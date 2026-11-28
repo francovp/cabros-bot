@@ -4394,9 +4394,9 @@
           },
           {
             "key": "if-none-match",
-            "value": "W/\"<ETag returned by the previous /api/status response>\"",
+            "value": "*",
             "type": "text",
-            "description": "Echo the ETag header from a prior /api/status response. When the body is unchanged, the conditional GET middleware short-circuits to 304 Not Modified with an empty body. Accepts the unprefixed base64 hash, the W/ weak form, or *."
+            "description": "Wildcard (*) triggers a deterministic 304 Not Modified with an empty body when ENABLE_HTTP_CONDITIONAL_GET=true. You may also supply an exact weak ETag (W/\"...\") or unprefixed base64 SHA-1 hash from a prior response."
           }
         ],
         "url": {
@@ -4417,6 +4417,25 @@
           "status": "Not Modified",
           "code": 304,
           "body": ""
+        }
+      ],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Conditional GET with If-None-Match returns 304 Not Modified', function () {",
+              "  pm.response.to.have.status(304);",
+              "  pm.expect(pm.response.text()).to.eql('');",
+              "});",
+              "pm.test('Conditional GET emits ETag, Cache-Control, and X-Conditional-Get hit headers', function () {",
+              "  pm.expect(pm.response.headers.get('ETag')).to.match(/^W\\//);",
+              "  pm.expect(pm.response.headers.get('Cache-Control')).to.eql('private, max-age=0, must-revalidate');",
+              "  pm.expect(pm.response.headers.get('X-Conditional-Get')).to.eql('hit');",
+              "});"
+            ]
+          }
         }
       ]
     },
@@ -4449,6 +4468,29 @@
           "status": "OK",
           "code": 200,
           "body": "{\"featureFlags\":{\"httpConditionalGet\":true},\"dependencies\":{\"httpCache\":{\"enabled\":true,\"etagHits\":3,\"etagMisses\":12,\"bodyBytesSaved\":15732,\"shortCircuitedResponses\":3,\"shortCircuitErrors\":0,\"lastResetAt\":\"2026-09-02T17:00:00.000Z\"}}}"
+        }
+      ],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status returns 200 OK with httpCache dependency snapshot', function () {",
+              "  pm.response.to.have.status(200);",
+              "  var json = pm.response.json();",
+              "  pm.expect(json.featureFlags).to.be.an('object');",
+              "  pm.expect(json.featureFlags.httpConditionalGet).to.be.a('boolean');",
+              "  pm.expect(json.dependencies.httpCache).to.be.an('object');",
+              "  pm.expect(json.dependencies.httpCache).to.include.all.keys('enabled', 'etagHits', 'etagMisses', 'bodyBytesSaved', 'shortCircuitedResponses', 'shortCircuitErrors');",
+              "});",
+              "pm.test('Status emits ETag and Cache-Control headers', function () {",
+              "  pm.expect(pm.response.headers.get('ETag')).to.be.a('string').and.not.be.empty;",
+              "  pm.expect(pm.response.headers.get('Cache-Control')).to.eql('private, max-age=0, must-revalidate');",
+              "  pm.expect(pm.response.headers.get('X-Conditional-Get')).to.eql('miss');",
+              "});"
+            ]
+          }
         }
       ]
     },

@@ -251,6 +251,7 @@ Telegram chats can use `/watchlist add BTCUSDT,ETHUSDT,NASDAQ:NVDA`, `/watchlist
 | `ADMIN_SSE_DRAIN_TIMEOUT_MS` | Integer | `15000` | `1000`-`60000` | Maximum time in milliseconds to wait for a backpressured SSE client socket to drain before eviction. Fresh valid Remote Config overrides the environment value; invalid Remote Config is ignored. |
 | `GENERIC_MESSAGE_MAX_LENGTH` | Integer | `4000` | `1`-`20000` | Maximum inbound characters before generic message webhook truncation. Fresh valid Remote Config overrides the environment value; invalid Remote Config is ignored, leaving the environment/default effective. |
 | `TRADE_LEDGER_MAX_SCAN` | Integer | `5000` | `1`-`20000` | Maximum durable trade fills scanned per positions or P&L summary calculation. Fresh valid Remote Config overrides the environment value; invalid Remote Config is ignored, leaving the environment/default effective. |
+| `ENABLE_HTTP_CONDITIONAL_GET` | Boolean | `true` | `true`/`false` | Enables SHA-1 weak `ETag`, `Cache-Control: private, max-age=0, must-revalidate`, and `304 Not Modified` short-circuiting on wrapped read endpoints (bandwidth optimization only; backend queries still execute). Fresh valid Firebase Remote Config overrides the environment value (`ENABLE_HTTP_CONDITIONAL_GET` env fallback, default `true`); invalid Remote Config is ignored. Set `false` to preserve native Express ETag semantics globally. |
 
 ---
 
