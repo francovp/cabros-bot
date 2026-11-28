@@ -421,6 +421,7 @@ MarkdownV2Formatter.smartEscapeMarkdownV2 = smartEscapeMarkdownV2;
 MarkdownV2Formatter.formatSignalClassMarker = (signalClass, options = {}) => formatSignalClassMarker(signalClass, { markdownV2: true, ...options });
 
 module.exports = MarkdownV2Formatter;
+module.exports.normalizeBackslashes = normalizeBackslashes;
 module.exports.smartEscapeMarkdownV2 = smartEscapeMarkdownV2;
 module.exports.findPotentialInvalidLines = findPotentialInvalidLines;
 module.exports.escapeRiskFieldValue = escapeRiskFieldValue;

@@ -245,12 +245,23 @@ function parseRetryAfter(headerValue) {
 	return null;
 }
 
-async function waitForPacing(maxWaitMs) {
+async function waitForPacing(maxWaitMs, signal) {
+	if (signal && signal.aborted) {
+		throw new EquityMarketDataError(REASONS.TIMEOUT, { status: 408 });
+	}
 	const config = getConfig();
 	const rpm = config.rpm;
+	const enteredAtMs = Date.now();
 
 	const reservation = pacingQueue.then(async () => {
+		if (signal && signal.aborted) {
+			throw new EquityMarketDataError(REASONS.TIMEOUT, { status: 408 });
+		}
 		const now = Date.now();
+		const remainingWaitMs = maxWaitMs !== undefined ? Math.max(0, maxWaitMs - (now - enteredAtMs)) : undefined;
+		if (remainingWaitMs !== undefined && remainingWaitMs <= 0) {
+			throw new EquityMarketDataError(REASONS.TIMEOUT, { status: 408 });
+		}
 		if (rpm <= 0 && cooldownUntilMs <= now) {
 			lastScheduledAtMs = now;
 			return;
@@ -258,19 +269,70 @@ async function waitForPacing(maxWaitMs) {
 
 		const minIntervalMs = rpm > 0 ? Math.ceil(60000 / rpm) : 0;
 		const nextAllowedTime = Math.max(lastScheduledAtMs + minIntervalMs, cooldownUntilMs, now);
-		lastScheduledAtMs = nextAllowedTime;
 		const delayMs = nextAllowedTime - now;
 
 		if (delayMs > 0) {
-			if (maxWaitMs !== undefined && delayMs >= maxWaitMs) {
+			if (remainingWaitMs !== undefined && delayMs >= remainingWaitMs) {
 				throw new EquityMarketDataError(REASONS.TIMEOUT, { status: 408 });
 			}
-			await new Promise((resolve) => setTimeout(resolve, delayMs));
+			const previousScheduledAtMs = lastScheduledAtMs;
+			lastScheduledAtMs = nextAllowedTime;
+			try {
+				await new Promise((resolve, reject) => {
+					let settled = false;
+					let sleepId;
+					const onAbort = () => {
+						if (settled) return;
+						settled = true;
+						clearTimeout(sleepId);
+						reject(new EquityMarketDataError(REASONS.TIMEOUT, { status: 408 }));
+					};
+					sleepId = setTimeout(() => {
+						if (settled) return;
+						settled = true;
+						if (signal && typeof signal.removeEventListener === 'function') {
+							signal.removeEventListener('abort', onAbort);
+						}
+						resolve();
+					}, delayMs);
+					if (signal) {
+						if (signal.aborted) {
+							onAbort();
+							return;
+						}
+						if (typeof signal.addEventListener === 'function') {
+							signal.addEventListener('abort', onAbort, { once: true });
+						}
+					}
+				});
+			} catch (error) {
+				if (lastScheduledAtMs === nextAllowedTime) {
+					lastScheduledAtMs = previousScheduledAtMs;
+				}
+				throw error;
+			}
+			return;
 		}
+		lastScheduledAtMs = nextAllowedTime;
 	});
 
 	pacingQueue = reservation.catch(() => {});
-	await reservation;
+	if (!signal || typeof signal.addEventListener !== 'function') {
+		await reservation;
+		return;
+	}
+	let onAbort;
+	const abortPromise = new Promise((_, reject) => {
+		onAbort = () => reject(new EquityMarketDataError(REASONS.TIMEOUT, { status: 408 }));
+		signal.addEventListener('abort', onAbort, { once: true });
+	});
+	try {
+		await Promise.race([reservation, abortPromise]);
+	} finally {
+		if (onAbort && typeof signal.removeEventListener === 'function') {
+			signal.removeEventListener('abort', onAbort);
+		}
+	}
 }
 
 function getConfig() {
@@ -389,10 +451,15 @@ function classifyResponseError(statusCode, body) {
 	return REASONS.UNAVAILABLE;
 }
 
-async function requestJson(path, params, timeoutOverride) {
+async function requestJson(path, params, timeoutOverride, requestOptions = {}) {
 	const config = getConfig();
 	if (!config.configured) {
 		throw new EquityMarketDataError(REASONS.NOT_CONFIGURED);
+	}
+
+	const callerSignal = requestOptions && requestOptions.signal;
+	if (callerSignal && callerSignal.aborted) {
+		throw new EquityMarketDataError(REASONS.TIMEOUT, { status: 408 });
 	}
 
 	const attempt = typeof twelveDataCircuitBreaker.acquireAttempt === 'function'
@@ -407,10 +474,15 @@ async function requestJson(path, params, timeoutOverride) {
 	const startMs = Date.now();
 
 	try {
-		await waitForPacing(totalTimeoutMs);
+		await waitForPacing(totalTimeoutMs, callerSignal);
 	} catch (error) {
 		if (probeToken) twelveDataCircuitBreaker.releaseProbe(probeToken);
 		throw error;
+	}
+
+	if (callerSignal && callerSignal.aborted) {
+		if (probeToken) twelveDataCircuitBreaker.releaseProbe(probeToken);
+		throw new EquityMarketDataError(REASONS.TIMEOUT, { status: 408 });
 	}
 
 	const elapsedMs = Date.now() - startMs;
@@ -418,6 +490,10 @@ async function requestJson(path, params, timeoutOverride) {
 
 	const controller = new AbortController();
 	const timeoutId = setTimeout(() => controller.abort(), remainingFetchTimeoutMs);
+	const onCallerAbort = () => controller.abort();
+	if (callerSignal && typeof callerSignal.addEventListener === 'function') {
+		callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+	}
 
 	// Counted only once pacing has granted a slot: a local pacing rejection happens
 	// before any network call and is therefore no evidence about the provider.
@@ -488,6 +564,9 @@ async function requestJson(path, params, timeoutOverride) {
 		throw normalized;
 	} finally {
 		clearTimeout(timeoutId);
+		if (callerSignal && typeof callerSignal.removeEventListener === 'function') {
+			callerSignal.removeEventListener('abort', onCallerAbort);
+		}
 	}
 }
 
@@ -512,10 +591,10 @@ function parseTimestamp(value) {
 	return Number.isFinite(timestamp) ? timestamp : null;
 }
 
-async function getQuote({ symbol, exchange, timeoutMs } = {}) {
+async function getQuote({ symbol, exchange, timeoutMs, signal } = {}) {
 	const normSymbol = normalizeSymbol(symbol);
 	const queryExchange = resolveQueryExchange(exchange);
-	const body = await requestJson('/quote', { symbol: normSymbol, exchange: queryExchange }, timeoutMs);
+	const body = await requestJson('/quote', { symbol: normSymbol, exchange: queryExchange }, timeoutMs, { signal });
 	const price = parsePrice(body.close ?? body.price);
 	if (price === null) {
 		throw new EquityMarketDataError(REASONS.INVALID_RESPONSE);

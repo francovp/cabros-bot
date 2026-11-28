@@ -29,21 +29,31 @@ cabros-bot abcdef1 (render, uptime 2h 15m)
 Build details: /api/capabilities
 ```
 
-### /precio `<symbol>`
+### /precio `<symbol>` (or `<symbol1,symbol2,...>` / `<symbol1> <symbol2>`)
 
-Get real-time price for crypto pairs (Binance) or equities/stocks (Twelve Data).
+Get real-time price for crypto pairs (Binance) or equities/stocks (Twelve Data). Accepts a single symbol (plain-text reply) or a batch of up to 10 comma- or space-separated symbols (deduplicated, preserving order, returned in a single consolidated MarkdownV2 reply with inline errors for invalid entries).
 
 **Examples:**
 ```
 /precio BTCUSDT
 /precio NVDA
 /precio NASDAQ:AAPL
+/precio BTCUSDT,ETHUSDT,NVDA
+/precio BTCUSDT ETHUSDT NVDA
 ```
 
 **Responses:**
 ```
 Precio de BTCUSDT es 65000
 Precio de NVDA es 125.50 (+2.32%)
+```
+
+Batch response:
+```
+📊 Precios
+• Precio de BTCUSDT es 65000
+• Precio de ETHUSDT es 3500
+• Precio de NVDA es 125.50 (+2.32%)
 ```
 
 ### /cryptobot id
