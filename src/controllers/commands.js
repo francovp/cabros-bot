@@ -1,4 +1,9 @@
-const { fetchSymbolPrice } = require('./commands/handlers/core/fetchPriceCryptoSymbol');
+const {
+	fetchSymbolPrice,
+	fetchSymbolsPrices,
+	parseSymbolList,
+	MAX_BATCH_SYMBOLS,
+} = require('./commands/handlers/core/fetchPriceCryptoSymbol');
 const { watchlistCommand } = require('./commands/handlers/watchlist');
 const { createStartCommand } = require('./commands/handlers/start/startCommand');
 const { userPriceAlertCmd } = require('./commands/handlers/core/userPriceAlertHandler');
@@ -19,7 +24,11 @@ const {
 const { resolveSymbolQuery } = require('../services/symbols/aliasResolver');
 const { isChatAuthorized } = require('../lib/telegramCommandAuth');
 const { chatPreferenceService } = require('../services/preferences/ChatPreferenceService');
-const { smartEscapeMarkdownV2 } = require('../services/notification/formatters/markdownV2Formatter');
+const {
+	normalizeBackslashes,
+	smartEscapeMarkdownV2,
+	escapeRiskFieldValue,
+} = require('../services/notification/formatters/markdownV2Formatter');
 const { getBuildInfo, formatVersionMessage } = require('../lib/deploymentEnvironment');
 const {
 	isMaintenanceModeEnabled,
@@ -177,6 +186,81 @@ async function telegramCommandRateLimiter(context, next) {
 }
 
 telegramCommandRateLimiter.reset = () => telegramCommandRateLimitBuckets.clear();
+const TELEGRAM_MAX_MESSAGE_LENGTH = 4096;
+const BATCH_PRICE_TRUNCATION_NOTICE = '\n\n_\\(Respuesta truncada por límite de Telegram\\)_';
+
+function escapeBatchPriceText(value) {
+	return escapeRiskFieldValue(normalizeBackslashes(String(value || '')));
+}
+
+function sliceSafeEscapedMarkdownV2(escapedText, maxLength) {
+	if (maxLength <= 0) return '';
+	if (escapedText.length <= maxLength) return escapedText;
+	let end = maxLength;
+	let trailingBackslashes = 0;
+	for (let i = end - 1; i >= 0 && escapedText[i] === '\\'; i--) {
+		trailingBackslashes += 1;
+	}
+	if (trailingBackslashes % 2 === 1) {
+		end -= 1;
+	}
+	return escapedText.slice(0, end);
+}
+
+function formatBatchEntryLines(rawText) {
+	return String(rawText || '')
+		.split('\n')
+		.map((line, index) => (index === 0 ? `• ${escapeBatchPriceText(line)}` : `  ${escapeBatchPriceText(line)}`))
+		.join('\n');
+}
+
+function formatBatchPriceReply(results, maxLength = TELEGRAM_MAX_MESSAGE_LENGTH) {
+	const header = '*📊 Precios*';
+	if (maxLength < header.length) {
+		return '';
+	}
+	const entries = results.map((r) => {
+		if (r.success && r.message) {
+			return formatBatchEntryLines(r.message);
+		}
+		return formatBatchEntryLines(`${r.symbol}: ${r.error || 'no disponible'}`);
+	});
+
+	const fullText = [header, ...entries].join('\n');
+	if (fullText.length <= maxLength) {
+		return fullText;
+	}
+
+	if (header.length + BATCH_PRICE_TRUNCATION_NOTICE.length > maxLength) {
+		return header;
+	}
+
+	const budget = maxLength - BATCH_PRICE_TRUNCATION_NOTICE.length;
+	let current = header;
+	let includedCount = 0;
+	for (const entry of entries) {
+		const candidate = `${current}\n${entry}`;
+		if (candidate.length <= budget) {
+			current = candidate;
+			includedCount += 1;
+			continue;
+		}
+		if (includedCount === 0 && current.length + 3 < budget) {
+			const availableForFirst = budget - current.length - 3; // "\n• " = 3 chars
+			const rawFirst = results[0]?.success && results[0]?.message
+				? String(results[0].message)
+				: `${results[0]?.symbol || ''}: ${results[0]?.error || 'no disponible'}`;
+			const escapedFirst = escapeBatchPriceText(rawFirst.replace(/\n+/g, ' '));
+			const sliced = sliceSafeEscapedMarkdownV2(escapedFirst, availableForFirst);
+			if (sliced.length > 0) {
+				current = `${current}\n• ${sliced}`;
+			}
+		}
+		break;
+	}
+	return `${current}${BATCH_PRICE_TRUNCATION_NOTICE}`;
+}
+
 const getPrice = async (context) => {
 	if (isMaintenanceModeEnabled()) {
 		await sendMaintenanceReply(context);
@@ -185,7 +269,8 @@ const getPrice = async (context) => {
 	const chatId = getChatId(context);
 	const text = (context.message && context.message.text) || '';
 	const messageSplited = text.trim().split(/\s+/);
-	const symbol = messageSplited[1] || '';
+	const rawArg = messageSplited.slice(1).join(' ');
+	const symbols = parseSymbolList(rawArg);
 	const commandSpan = sentryService.startInactiveSpan({
 		name: 'telegram.command.precio',
 		op: 'bot.command',
@@ -193,17 +278,34 @@ const getPrice = async (context) => {
 		attributes: {
 			'telegram.command': '/precio',
 			'telegram.chat_id': chatId ? String(chatId) : 'unknown',
-			'query.symbol': symbol || 'missing',
+			'query.symbol': rawArg || 'missing',
+			'query.batch_size': symbols.length,
 		},
 	});
 
 	try {
-		const result = await fetchSymbolPrice(context, { parentSpan: commandSpan });
-		if (result && result.message) {
-			await context.reply(result.message);
-		} else if (result && result.symbol && result.price !== undefined) {
-			await context.reply(`Precio de ${result.symbol} es ${result.price}`);
+		if (symbols.length === 0) {
+			const error = new Error('Por favor indica un símbolo. Ejemplo: /precio BTCUSDT o /precio NVDA');
+			error.userMessage = 'Por favor indica un símbolo. Ejemplo: /precio BTCUSDT o /precio NVDA';
+			error.isUserFriendly = true;
+			throw error;
 		}
+
+		if (symbols.length === 1) {
+			const result = await fetchSymbolPrice(context, {
+				parentSpan: commandSpan,
+				rawSymbol: symbols[0],
+			});
+			if (result && result.message) {
+				await context.reply(result.message);
+			} else if (result && result.symbol && result.price !== undefined) {
+				await context.reply(`Precio de ${result.symbol} es ${result.price}`);
+			}
+			return;
+		}
+
+		const results = await fetchSymbolsPrices(symbols, { parentSpan: commandSpan });
+		await context.reply(formatBatchPriceReply(results), { parse_mode: 'MarkdownV2' });
 	} catch (error) {
 		console.error(error);
 		if (!error.isUserFriendly) {
@@ -213,13 +315,14 @@ const getPrice = async (context) => {
 				extra: {
 					command: 'getPrice',
 					chatId,
-					symbol,
+					symbol: rawArg,
+					batchSize: symbols.length,
 				},
 			});
 		}
 		try {
-			const replyText = error.userMessage || (symbol
-				? `No pude obtener el precio de ${symbol}. Verifica el símbolo e intenta de nuevo.`
+			const replyText = error.userMessage || (rawArg
+				? `No pude obtener el precio de ${rawArg}. Verifica el símbolo e intenta de nuevo.`
 				: 'Por favor indica un símbolo. Ejemplo: /precio BTCUSDT o /precio NVDA');
 			await context.reply(replyText);
 		} catch (replyError) {
@@ -1510,6 +1613,7 @@ function buildHelpMessage() {
 		'*🤖 Comandos disponibles en Cabros Bot*',
 		'',
 		'• `/precio <simbolo>` — Consulta el precio en Binance o Twelve Data \\(ej: `/precio BTCUSDT`, `/precio NVDA`\\)',
+		'  _Hasta 10 símbolos separados por coma o espacio: `/precio BTCUSDT,ETHUSDT,NVDA` o `/precio BTCUSDT ETHUSDT`_',
 		'• `/alerta <simbolo> <operador> <precio>` — Configura o gestiona alertas de precio \\(alias: `/alert`\\)',
 		'  _Opciones: `/alerta BTCUSDT < 60000`, `/alerta list`, `/alerta cancel <id>`_',
 		'• `/cryptobot id` — Muestra el Chat ID actual de Telegram',

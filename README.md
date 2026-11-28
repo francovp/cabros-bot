@@ -261,7 +261,7 @@ When the Telegram bot is enabled (`ENABLE_TELEGRAM_BOT=true`), the bot provides 
 | Command | Arguments | Description |
 | :--- | :--- | :--- |
 | `/help`, `/start` | None | Displays command list and argument help. |
-| `/precio` | `<symbol>` | Real-time crypto (Binance) or equity (Twelve Data) price quote. |
+| `/precio` | `<symbol...>` | Real-time crypto (Binance) or equity (Twelve Data) price quote; supports up to 10 comma- or space-separated symbols in one consolidated reply. |
 | `/check`, `/pretrade`, `/setup` | `<symbol>` | Pre-trade snapshot: current price plus 7-day outcome hit-rate for one symbol. |
 | `/alerta`, `/alert` | `<symbol> <op> <price>` | Creates a user-defined price-threshold alert. Also `/alerta list` and `/alerta cancel <id>`. |
 | `/cryptobot` | `id` | Displays the current Telegram chat ID. |
