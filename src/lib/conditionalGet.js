@@ -7,7 +7,6 @@ const MAX_ETAG_BODY_BYTES = 100 * 1024;
 const CONDITIONAL_GET_FLAG = Symbol.for('cabros-bot.conditionalGet.applied');
 
 const stats = {
-	enabled: false,
 	etagHits: 0,
 	etagMisses: 0,
 	bodyBytesSaved: 0,
@@ -17,7 +16,6 @@ const stats = {
 };
 
 function resetForTesting() {
-	stats.enabled = false;
 	stats.etagHits = 0;
 	stats.etagMisses = 0;
 	stats.bodyBytesSaved = 0;
@@ -102,11 +100,15 @@ function withConditionalGet(handler, options = {}) {
 	// churn so steady state achieves 304 without altering ETag semantics.
 	const trackStats = options.trackStats !== false;
 
-	function shortCircuitTo304(res, etag, serialized) {
+	function shortCircuitTo304(res, etag, byteLength) {
 		if (trackStats) {
 			stats.etagHits += 1;
-			stats.bodyBytesSaved += Buffer.byteLength(serialized, 'utf8');
+			stats.bodyBytesSaved += byteLength;
 			stats.shortCircuitedResponses += 1;
+		}
+		if (typeof res.removeHeader === 'function') {
+			res.removeHeader('Content-Type');
+			res.removeHeader('Content-Length');
 		}
 		res.setHeader('ETag', etag);
 		res.setHeader('Cache-Control', cacheControl);
@@ -124,7 +126,8 @@ function withConditionalGet(handler, options = {}) {
 			if (trackStats) stats.etagMisses += 1;
 			return false;
 		}
-		if (serialized.length > MAX_ETAG_BODY_BYTES) {
+		const byteLength = isBuffer ? body.length : Buffer.byteLength(serialized, 'utf8');
+		if (byteLength > MAX_ETAG_BODY_BYTES) {
 			if (trackStats) stats.etagMisses += 1;
 			return false;
 		}
@@ -143,7 +146,7 @@ function withConditionalGet(handler, options = {}) {
 		res.setHeader('ETag', etag);
 		res.setHeader('Cache-Control', cacheControl);
 		if (ifNoneMatchMatches(req.headers['if-none-match'], etag)) {
-			shortCircuitTo304(res, etag, serialized);
+			shortCircuitTo304(res, etag, byteLength);
 			return true;
 		}
 		if (trackStats) stats.etagMisses += 1;
@@ -151,27 +154,50 @@ function withConditionalGet(handler, options = {}) {
 		return false;
 	}
 
-	return async function conditionalGetMiddleware(req, res, next) {
-		if (req.method !== 'GET') {
-			return handler(req, res, next);
+	async function invokeHandler(req, res, next) {
+		try {
+			return await handler(req, res, next);
+		} catch (error) {
+			return next(error);
 		}
+	}
+
+	return function conditionalGetMiddleware(req, res, next) {
 		// Preserve native Express ETag/freshness semantics globally whenever the
 		// gate is disabled (never mutate app.set('etag', false)). When enabled,
 		// applyEtag sets ETag before originalSend so Express skips generating its
 		// own default weak validator for this response.
-		if (!isEnabled()) {
-			return handler(req, res, next);
+		if (req.method !== 'GET' || !isEnabled()) {
+			return invokeHandler(req, res, next);
 		}
 
 		const originalJson = res.json.bind(res);
 		const originalSend = res.send.bind(res);
 
-		let statusCode = 200;
-		const originalStatus = res.status.bind(res);
-		res.status = function patchedStatus(code) {
-			statusCode = code;
-			return originalStatus(code);
-		};
+		function canEvaluateConditionalGet() {
+			if (res.headersSent || req.requestDeadlineExceeded || res[CONDITIONAL_GET_FLAG]) {
+				return false;
+			}
+			const effectiveStatus = Number.isInteger(res.statusCode) ? res.statusCode : 200;
+			return effectiveStatus >= 200 && effectiveStatus < 300 && effectiveStatus !== 204;
+		}
+
+		function tryApplyEtag(body) {
+			if (!canEvaluateConditionalGet()) {
+				return false;
+			}
+			try {
+				const shortCircuited = applyEtag(req, res, body);
+				res[CONDITIONAL_GET_FLAG] = true;
+				return shortCircuited;
+			} catch (error) {
+				if (trackStats) stats.shortCircuitErrors += 1;
+				if (process.env.NODE_ENV !== 'test') {
+					console.warn('[conditionalGet] ETag computation failed', error.message);
+				}
+				return false;
+			}
+		}
 
 		// Track whether applyEtag already ran for this response. Express's
 		// res.json() internally calls res.send() — without this guard, our
@@ -182,51 +208,24 @@ function withConditionalGet(handler, options = {}) {
 		res[CONDITIONAL_GET_FLAG] = false;
 
 		res.json = function patchedJson(body) {
-			if (statusCode >= 200 && statusCode < 300 && !res[CONDITIONAL_GET_FLAG]) {
-				try {
-					const shortCircuited = applyEtag(req, res, body);
-					res[CONDITIONAL_GET_FLAG] = true;
-					if (shortCircuited) {
-						return res;
-					}
-				} catch (error) {
-					if (trackStats) stats.shortCircuitErrors += 1;
-					if (process.env.NODE_ENV !== 'test') {
-						console.warn('[conditionalGet] ETag computation failed', error.message);
-					}
-				}
+			if (tryApplyEtag(body)) {
+				return res;
 			}
 			return originalJson(body);
 		};
 
 		res.send = function patchedSend(body) {
-			if (statusCode >= 200 && statusCode < 300 && !res[CONDITIONAL_GET_FLAG]) {
-				try {
-					const shortCircuited = applyEtag(req, res, body);
-					res[CONDITIONAL_GET_FLAG] = true;
-					if (shortCircuited) {
-						return res;
-					}
-				} catch (error) {
-					if (trackStats) stats.shortCircuitErrors += 1;
-					if (process.env.NODE_ENV !== 'test') {
-						console.warn('[conditionalGet] ETag computation failed', error.message);
-					}
-				}
+			if (tryApplyEtag(body)) {
+				return res;
 			}
 			return originalSend(body);
 		};
 
-		stats.enabled = true;
 		if (stats.lastResetAt === null) {
 			stats.lastResetAt = new Date().toISOString();
 		}
 
-		try {
-			return await handler(req, res, next);
-		} catch (error) {
-			return next(error);
-		}
+		return invokeHandler(req, res, next);
 	};
 }
 

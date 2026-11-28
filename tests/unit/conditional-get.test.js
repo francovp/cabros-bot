@@ -220,4 +220,73 @@ describe('conditionalGet middleware', () => {
 		expect(response.headers['cache-control']).toBe('private, max-age=0, must-revalidate');
 		expect(response.headers['x-conditional-get']).toBe('pass-through');
 	});
+
+	it('forwards rejected promises and sync errors to next(error) on bypass and enabled paths', async () => {
+		const boom = new Error('boom');
+		const app = express();
+		app.get('/disabled', conditionalGet.withConditionalGet(async () => {
+			throw boom;
+		}));
+		app.post('/non-get', conditionalGet.withConditionalGet(async () => {
+			throw boom;
+		}));
+		app.use((err, req, res, _next) => {
+			res.status(500).json({ error: err.message });
+		});
+
+		process.env.ENABLE_HTTP_CONDITIONAL_GET = 'false';
+		const disabledRes = await request(app).get('/disabled');
+		expect(disabledRes.status).toBe(500);
+		expect(disabledRes.body).toEqual({ error: 'boom' });
+
+		delete process.env.ENABLE_HTTP_CONDITIONAL_GET;
+		const postRes = await request(app).post('/non-get');
+		expect(postRes.status).toBe(500);
+		expect(postRes.body).toEqual({ error: 'boom' });
+	});
+
+	it('skips ETag evaluation when res.statusCode is set directly to non-2xx or request timed out', async () => {
+		const app = express();
+		app.get('/direct-404', conditionalGet.withConditionalGet((req, res) => {
+			res.statusCode = 404;
+			res.json({ error: 'missing' });
+		}));
+		app.get('/timed-out', conditionalGet.withConditionalGet((req, res) => {
+			req.requestDeadlineExceeded = true;
+			res.status(200).json({ ok: true });
+		}));
+
+		const notFoundRes = await request(app).get('/direct-404');
+		expect(notFoundRes.status).toBe(404);
+		expect(notFoundRes.headers['x-conditional-get']).toBeUndefined();
+
+		const timedOutRes = await request(app).get('/timed-out');
+		expect(timedOutRes.status).toBe(200);
+		expect(timedOutRes.headers['x-conditional-get']).toBeUndefined();
+		expect(conditionalGet.snapshotStats().etagMisses).toBe(0);
+	});
+
+	it('checks UTF-8 byte length against MAX_ETAG_BODY_BYTES and clears Content-Type on 304', async () => {
+		const app = express();
+		// 60,000 2-byte UTF-8 chars = 60,000 JS chars (< 100 KB) but 120,000 UTF-8 bytes (> 100 KB).
+		const largeUtf8 = 'é'.repeat(60000);
+		app.get('/large-utf8', conditionalGet.withConditionalGet((req, res) => {
+			res.type('text/plain').send(largeUtf8);
+		}));
+		app.get('/csv-export', conditionalGet.withConditionalGet((req, res) => {
+			res.type('text/csv').send('col1,col2\n1,2\n');
+		}));
+
+		const largeRes = await request(app).get('/large-utf8');
+		expect(largeRes.status).toBe(200);
+		expect(largeRes.headers['x-conditional-get']).toBeUndefined();
+
+		const firstCsv = await request(app).get('/csv-export');
+		expect(firstCsv.status).toBe(200);
+		const secondCsv = await request(app)
+			.get('/csv-export')
+			.set('If-None-Match', firstCsv.headers.etag);
+		expect(secondCsv.status).toBe(304);
+		expect(secondCsv.headers['content-type']).toBeUndefined();
+	});
 });

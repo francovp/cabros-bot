@@ -4199,6 +4199,7 @@ describe('Status endpoints', () => {
 		process.env.ENABLE_HTTP_CONDITIONAL_GET = 'true';
 		conditionalGet.resetForTesting();
 		const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1760000000000);
+		const uptimeSpy = jest.spyOn(process, 'uptime').mockReturnValue(123.45);
 		try {
 			const first = await request(app)
 				.get('/api/status')
@@ -4267,6 +4268,7 @@ describe('Status endpoints', () => {
 			expect(capSecond.headers['x-conditional-get']).toBe('hit');
 		} finally {
 			nowSpy.mockRestore();
+			uptimeSpy.mockRestore();
 		}
 	});
 
@@ -4286,7 +4288,7 @@ describe('Status endpoints', () => {
 		expect(response.body.featureFlags.httpConditionalGet).toBe(false);
 		expect(response.body.dependencies.httpCache.enabled).toBe(false);
 
-		// Unwrapped routes retain native Express ETag/304 behavior too.
+		// Other wrapped GET routes also retain native Express ETag/304 behavior when disabled.
 		const bannerFirst = await request(app).get('/api/banner');
 		expect(bannerFirst.status).toBe(200);
 		expect(bannerFirst.headers.etag).toBeDefined();

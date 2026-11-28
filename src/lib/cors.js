@@ -99,6 +99,8 @@ function createCorsOptions(env = process.env) {
 			'X-Idempotency-Key',
 			'If-Match',
 			'if-match',
+			'If-None-Match',
+			'if-none-match',
 			'x-webhook-timestamp',
 			'X-Webhook-Timestamp',
 			'x-webhook-signature',
@@ -106,6 +108,7 @@ function createCorsOptions(env = process.env) {
 		],
 		exposedHeaders: [
 			'ETag',
+			'X-Conditional-Get',
 			'Idempotency-Replay',
 			'x-request-id',
 			'Location',
