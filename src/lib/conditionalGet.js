@@ -16,8 +16,6 @@ const stats = {
 	lastResetAt: null,
 };
 
-const disabledEtagApps = new WeakSet();
-
 function resetForTesting() {
 	stats.enabled = false;
 	stats.etagHits = 0;
@@ -29,9 +27,6 @@ function resetForTesting() {
 }
 
 function isEnabled() {
-	if (process.env.NODE_ENV === 'test') {
-		return process.env.ENABLE_HTTP_CONDITIONAL_GET !== 'false';
-	}
 	try {
 		const remoteConfigService = require('../services/remoteConfig/RemoteConfigService');
 		const runtimeConfig = remoteConfigService.getRuntimeConfig();
@@ -98,30 +93,21 @@ function snapshotStats() {
 	};
 }
 
-function disableAppEtag(res) {
-	const app = res.app;
-	if (!app || typeof app.set !== 'function') return;
-	if (disabledEtagApps.has(app)) return;
-	try {
-		if (app.get('etag') !== false) {
-			app.set('etag', false);
-		}
-		disabledEtagApps.add(app);
-	} catch (error) {
-		// Best effort: leaving Express's default weak ETag in place is acceptable
-		// when the application cannot mutate the ETag setting (e.g. a router-only
-		// test harness without an owning app).
-	}
-}
-
 function withConditionalGet(handler, options = {}) {
 	const maxAge = Number.isFinite(options.maxAge) ? options.maxAge : 0;
 	const cacheControl = options.cacheControl || buildCacheControl({ maxAge });
+	// Introspection endpoints (e.g. /api/status, /api/capabilities) embed
+	// snapshotStats() in their own JSON representation. Disabling stats
+	// recording on those routes avoids self-invalidating etagMisses/etagHits
+	// churn so steady state achieves 304 without altering ETag semantics.
+	const trackStats = options.trackStats !== false;
 
 	function shortCircuitTo304(res, etag, serialized) {
-		stats.etagHits += 1;
-		stats.bodyBytesSaved += Buffer.byteLength(serialized, 'utf8');
-		stats.shortCircuitedResponses += 1;
+		if (trackStats) {
+			stats.etagHits += 1;
+			stats.bodyBytesSaved += Buffer.byteLength(serialized, 'utf8');
+			stats.shortCircuitedResponses += 1;
+		}
 		res.setHeader('ETag', etag);
 		res.setHeader('Cache-Control', cacheControl);
 		res.setHeader('X-Conditional-Get', 'hit');
@@ -132,13 +118,14 @@ function withConditionalGet(handler, options = {}) {
 		if (body === undefined || body === null) {
 			return false;
 		}
-		const serialized = typeof body === 'string' ? body : JSON.stringify(body);
-		if (typeof serialized !== 'string' || serialized.length === 0) {
-			stats.etagMisses += 1;
+		const isBuffer = Buffer.isBuffer(body);
+		const serialized = isBuffer ? body : (typeof body === 'string' ? body : JSON.stringify(body));
+		if ((!isBuffer && typeof serialized !== 'string') || serialized.length === 0) {
+			if (trackStats) stats.etagMisses += 1;
 			return false;
 		}
 		if (serialized.length > MAX_ETAG_BODY_BYTES) {
-			stats.etagMisses += 1;
+			if (trackStats) stats.etagMisses += 1;
 			return false;
 		}
 		// Respect a handler-set ETag (e.g. scanner-presets version-based
@@ -148,7 +135,7 @@ function withConditionalGet(handler, options = {}) {
 		const presetEtag = res.getHeader && res.getHeader('ETag');
 		if (presetEtag && typeof presetEtag === 'string' && presetEtag.length > 0) {
 			res.setHeader('Cache-Control', cacheControl);
-			stats.etagMisses += 1;
+			if (trackStats) stats.etagMisses += 1;
 			res.setHeader('X-Conditional-Get', 'pass-through');
 			return false;
 		}
@@ -159,21 +146,19 @@ function withConditionalGet(handler, options = {}) {
 			shortCircuitTo304(res, etag, serialized);
 			return true;
 		}
-		stats.etagMisses += 1;
+		if (trackStats) stats.etagMisses += 1;
 		res.setHeader('X-Conditional-Get', 'miss');
 		return false;
 	}
 
 	return async function conditionalGetMiddleware(req, res, next) {
-		// Disable Express's default weak-validator ETag generation on the owning
-		// app so the conditional GET semantics are owned entirely by this
-		// middleware. Without this, Express appends its own `W/"<body-size>-..."`
-		// ETag, which would conflict with the SHA-1 weak ETag we emit (and
-		// leak through when the gate is disabled).
-		disableAppEtag(res);
 		if (req.method !== 'GET') {
 			return handler(req, res, next);
 		}
+		// Preserve native Express ETag/freshness semantics globally whenever the
+		// gate is disabled (never mutate app.set('etag', false)). When enabled,
+		// applyEtag sets ETag before originalSend so Express skips generating its
+		// own default weak validator for this response.
 		if (!isEnabled()) {
 			return handler(req, res, next);
 		}
@@ -205,7 +190,7 @@ function withConditionalGet(handler, options = {}) {
 						return res;
 					}
 				} catch (error) {
-					stats.shortCircuitErrors += 1;
+					if (trackStats) stats.shortCircuitErrors += 1;
 					if (process.env.NODE_ENV !== 'test') {
 						console.warn('[conditionalGet] ETag computation failed', error.message);
 					}
@@ -223,7 +208,7 @@ function withConditionalGet(handler, options = {}) {
 						return res;
 					}
 				} catch (error) {
-					stats.shortCircuitErrors += 1;
+					if (trackStats) stats.shortCircuitErrors += 1;
 					if (process.env.NODE_ENV !== 'test') {
 						console.warn('[conditionalGet] ETag computation failed', error.message);
 					}

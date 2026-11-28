@@ -66,19 +66,53 @@ describe('conditionalGet middleware', () => {
 		expect(second.headers['x-conditional-get']).toBe('miss');
 	});
 
-	it('returns 200 (no short-circuit) when the gate flag is disabled', async () => {
+	it('preserves native Express ETag behavior globally when gate flag is disabled', async () => {
 		process.env.ENABLE_HTTP_CONDITIONAL_GET = 'false';
-		const app = buildApp((req, res) => res.json({ value: 1 }));
+		const app = express();
+		app.get('/probe', conditionalGet.withConditionalGet((req, res) => res.json({ value: 1 })));
+		app.get('/unwrapped', (req, res) => res.json({ ok: true }));
 
 		const first = await request(app).get('/probe');
 		expect(first.status).toBe(200);
 		expect(conditionalGet.isEnabled()).toBe(false);
-		expect(first.headers.etag).toBeUndefined();
+		expect(app.get('etag')).toBe('weak');
+		// Native Express ETag is preserved, while middleware headers are absent.
+		expect(first.headers.etag).toBeDefined();
+		expect(first.headers['x-conditional-get']).toBeUndefined();
+		expect(first.headers['cache-control']).toBeUndefined();
 
 		const second = await request(app)
 			.get('/probe')
-			.set('If-None-Match', first.headers.etag || 'W/"any"');
-		expect(second.status).toBe(200);
+			.set('If-None-Match', first.headers.etag);
+		expect(second.status).toBe(304);
+
+		// Unwrapped routes continue using Express's default weak ETag untouched.
+		const unwrapped = await request(app).get('/unwrapped');
+		expect(unwrapped.status).toBe(200);
+		expect(unwrapped.headers.etag).toBeDefined();
+	});
+
+	it('honors Remote Config toggling ENABLE_HTTP_CONDITIONAL_GET dynamically', async () => {
+		const remoteConfigService = require('../../src/services/remoteConfig/RemoteConfigService');
+		const savedRc = process.env.ENABLE_FIREBASE_REMOTE_CONFIG;
+		process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
+		try {
+			const app = buildApp((req, res) => res.json({ value: 1 }));
+			remoteConfigService._setRemoteOverridesForTesting({ ENABLE_HTTP_CONDITIONAL_GET: true }, Date.now());
+			const enabledRes = await request(app).get('/probe');
+			expect(enabledRes.headers['x-conditional-get']).toBe('miss');
+			expect(app.get('etag')).toBe('weak');
+
+			remoteConfigService._setRemoteOverridesForTesting({ ENABLE_HTTP_CONDITIONAL_GET: false }, Date.now());
+			const disabledRes = await request(app).get('/probe');
+			expect(disabledRes.status).toBe(200);
+			expect(disabledRes.headers['x-conditional-get']).toBeUndefined();
+			expect(disabledRes.headers.etag).toBeDefined();
+		} finally {
+			remoteConfigService._resetForTesting();
+			if (savedRc === undefined) delete process.env.ENABLE_FIREBASE_REMOTE_CONFIG;
+			else process.env.ENABLE_FIREBASE_REMOTE_CONFIG = savedRc;
+		}
 	});
 
 	it('treats `*` as a match for If-None-Match', async () => {
@@ -97,7 +131,27 @@ describe('conditionalGet middleware', () => {
 
 		const response = await request(app).post('/probe').send({});
 		expect(response.status).toBe(200);
-		expect(response.headers.etag).toBeUndefined();
+		expect(response.headers['x-conditional-get']).toBeUndefined();
+		expect(response.headers['cache-control']).toBeUndefined();
+	});
+
+	it('supports trackStats: false without mutating hit/miss counters', async () => {
+		const app = express();
+		app.get('/probe', conditionalGet.withConditionalGet((req, res) => res.json({ value: 1 }), { trackStats: false }));
+
+		const first = await request(app).get('/probe');
+		expect(first.status).toBe(200);
+		expect(first.headers['x-conditional-get']).toBe('miss');
+
+		const second = await request(app).get('/probe').set('If-None-Match', first.headers.etag);
+		expect(second.status).toBe(304);
+		expect(second.headers['x-conditional-get']).toBe('hit');
+
+		const stats = conditionalGet.snapshotStats();
+		expect(stats.etagHits).toBe(0);
+		expect(stats.etagMisses).toBe(0);
+		expect(stats.shortCircuitedResponses).toBe(0);
+		expect(stats.bodyBytesSaved).toBe(0);
 	});
 
 	it('records hit and miss counters in snapshotStats', async () => {
