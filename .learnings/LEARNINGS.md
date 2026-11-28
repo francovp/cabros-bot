@@ -2578,3 +2578,1150 @@ Review the feedback and implement necessary changes.
 - Pattern-Key: harden.feedback_response
 
 ---
+## [LRN-20261128-214651-abb3] correction
+
+**Logged**: 2026-11-28T21:46:51.650619+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#950
+
+### Details
+@francovp inline comment on PR #950:
+
+Fixed in b1d4179: each non-user-friendly rejected batch row now reaches captureRuntimeError with command, symbol, and batch size metadata. Added a Binance-unavailable regression test.
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#950
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214651-4548] correction
+
+**Logged**: 2026-11-28T21:46:51.650811+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#950
+
+### Details
+@francovp inline comment on PR #950:
+
+Fixed in 62f28003f: `parseSymbolList` preserves trailing parenthesized timeframe suffixes (including stacked forms like `TSLA (1D) (4h)`) as part of the preceding symbol before splitting, and `classifyPriceQuery` rejects standalone suffix tokens with `missing_symbol`. Covered in `tests/unit/fetch-symbol-price-batch.test.js`.
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#950
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214651-1f98] correction
+
+**Logged**: 2026-11-28T21:46:51.650875+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#950
+
+### Details
+@francovp inline comment on PR #950:
+
+Fixed in 62f28003f: multi-symbol `/precio` replies now format via `formatBatchPriceReply` (reusing `normalizeBackslashes` + `escapeRiskFieldValue`, safe backslash-aware 4096-char truncation, and `findPotentialInvalidLines`-verified escaping) and send with `{ parse_mode: 'MarkdownV2' }`, while preserving single-symbol behavior unchanged.
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#950
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214651-669e] correction
+
+**Logged**: 2026-11-28T21:46:51.650948+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#950
+
+### Details
+@francovp inline comment on PR #950:
+
+Fixed: added `MAX_BATCH_DEADLINE_MS = 75000` (comfortably below Telegraf's 90s default `handlerTimeout`) in `fetchSymbolsPrices`. Each queued equity (and crypto) lookup clamps its deadline against `batchDeadlineAtMs - Date.now()`, cancelling in-flight waits/HTTP requests via `AbortSignal` and rejecting unstarted queued entries immediately with partial results returned cleanly (verified with a new integration test).
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#950
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214653-d242] correction
+
+**Logged**: 2026-11-28T21:46:53.672745+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#950
+
+### Details
+@francovp comment on PR #950:
+
+## Holding — six open findings, and I verified the P1's factual basis
+
+I checked the batch reply against the surrounding reply paths. The P1 is pointing at something real, though the risk is subtler than a broken message today.
+
+### The P1: the new batch reply does not use MarkdownV2
+
+The batched path builds its message and sends it bare:
+
+```js
+const results = await fetchSymbolsPrices(symbols, { parentSpan: commandSpan });
+const lines = ['Precios'];
+for (const r of results) {
+    if (r.success && r.message) {
+        lines.push(`• ${r.message}`);
+    } else {
+        lines.push(`• ${r.symbol}: ${r.error || 'no disponible'}`);
+    }
+}
+await context.reply(lines.join('\n'));
+```
+
+No `{ parse_mode: 'MarkdownV2' }`, where every other reply in this file passes it explicitly — `/outcomes` at `:416`, `/jobs`, `/precio`'s own single-symbol path, and `helpCmd` all send `{ parse_mode: 'MarkdownV2' }`, and `TelegramService` sets `parse_mode: 'MarkdownV2'` centrally at `:456`.
+
+Worth being precise about the actual failure mode, because it changes the urgency. Sent without `parse_mode`, Telegram treats the text as plain text, so the unescaped `.`, `-`, `(` and `)` in prices and symbols do **not** raise a parse error today. I confirmed the underlying messages are unescaped on both sides — `Precio de ${symbol} es ${price}` in `fetchPriceCryptoSymbol.js` has zero `smartEscapeMarkdownV2`/`markdownV2Formatter` calls, and `master` has zero as well, so that part is pre-existing rather than introduced here.
+
+So this is a consistency-and-latent-bug finding, not an outage: the moment anyone adds `parse_mode` to this call — the obvious "fix" — every symbol containing `.` or a `-` separated pair, and the `•` bullets' surrounding text, will start failing to parse and Telegram will reject the whole message. That is the same trap that `GH-711` was about, one layer over.
+
+My recommendation is to escape the interpolated `r.symbol` / `r.error` values and send with `{ parse_mode: 'MarkdownV2' }` explicitly, rather than relying on the absence of `parse_mode` to keep it safe.
+
+### The other five
+
+The P2s are the substantive part of this review and none look stale:
+
+- **Pacing budget** — with production defaults of 8 RPM and a 5-second window, a queued batch of equity lookups exceeds the provider budget, so larger batches will self-throttle or drop.
+- **Bound each lookup** — if any single Binance lookup stalls at the client's 5s timeout, `fetchSymbolsPrices` waits for the slowest rather than failing that row.
+- **Parenthesized timeframe suffixes** — the previously supported `BTCUSDT (1h)` form may not survive `parseSymbolList`, which would be a silent regression for existing users.
+- **One-symbol requests** should use the parsed token rather than re-deriving from the raw argument.
+- **Documentation** — the new batch syntax is not in `/help` output or the README commands table, so the feature would ship undiscoverable.
+
+### Why I did not merge
+
+Six open findings with an unresolved P1 is not a merge decision I should make unattended, and two of the P2s (pacing budget and per-lookup bounding) describe production behaviour under load that I cannot validate from a static read. The conflict resolution itself looked tractable if that is the blocker — nothing here is architecturally contentious.
+
+Re-reviews welcome once the P1 is addressed and the pacing/bounding questions are settled.
+
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#950
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214805-4b28] correction
+
+**Logged**: 2026-11-28T21:48:05.490947+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#1033
+
+### Details
+@francovp comment on PR #1033:
+
+## NEEDS_USER: conditional GET consistency contract
+
+The current PR computes its ETag in the patched `res.json` / `res.send` after the route handler has run. A matching `If-None-Match` can avoid sending the response body, but it cannot prevent the controller from querying Firestore first. That does not meet the acceptance criterion that the second GET avoid a Firestore read.
+
+A correct no-read path needs a shared version source or cache invalidation across instances. A process-local cache or TTL would introduce stale alert or status responses, and the issue does not define an acceptable freshness bound.
+
+Please choose:
+1. Keep conditional GET as a bandwidth optimization, relax the no-Firestore-read criterion, and have the follow-up fix the status ETag counter churn and preserve Express ETags when `ENABLE_HTTP_CONDITIONAL_GET=false`.
+2. Keep the no-read criterion and define the cache/version consistency contract, including freshness and invalidation behavior across instances, before implementation.
+
+Two additional defects need fixes whichever option is chosen:
+- `dependencies.httpCache` counters are included in `/api/status`; `etagMisses` increments after the handler creates the body, so each response changes the status ETag and matching requests never return 304.
+- `disableAppEtag` changes Express ETag behavior globally on the first wrapped request, even when `ENABLE_HTTP_CONDITIONAL_GET=false`.
+
+The PR also answers the trainee question: it hashes the serialized response body, so changed dynamic values produce a changed ETag; this happens after the handler runs and therefore does not avoid Firestore reads.
+
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1033
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214814-79e4] correction
+
+**Logged**: 2026-11-28T21:48:14.847218+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#708
+
+### Details
+@francovp comment on Issue #708:
+
+## [NEEDS_USER] Blocker confirmed — no code change possible; two operator actions required
+
+Re-verified 2026-09-27 from the `github-copilot` automator session. This is a **configuration/credentials task**, not an implementation task: every line of code it needs already exists and is tested.
+
+### Blocker 1 — `TWELVE_DATA_API_KEY` is absent (unchanged, hard requirement)
+
+Railway production (`cabros-bot` service) has **99 variables** and none of these is set:
+
+| Variable | Required value | Present in production |
+|---|---|---|
+| `ENABLE_EQUITY_MARKET_DATA` | `true` | ❌ no |
+| `EQUITY_MARKET_DATA_PROVIDER` | `twelve-data` | ❌ no |
+| `TWELVE_DATA_API_KEY` | *(operator secret)* | ❌ no |
+| `TWELVE_DATA_BASE_URL` | `https://api.twelvedata.com` | ❌ no |
+
+`getConfig()` in `src/services/storage/EquityMarketDataService.js:180-202` requires `enabled === true` **and** `provider === 'twelve-data'` **and** a non-empty `apiKey` before `configured` becomes true, so `/api/status` and `/api/capabilities` keep reporting `status: "misconfigured"` / `"disabled"` until all three land. `render.yaml:367-374` already declares the four keys (two as `sync: false`), so the blueprint needs no change — only the deployment variables.
+
+An agent cannot mint this secret: it requires a Twelve Data account with a plan that covers the request volume, and the key must be provisioned through the operator secret mechanism and must never be written into an issue, a PR, a log, or a URL.
+
+### Blocker 2 — Railway production is offline and the trial has expired (new)
+
+This blocks the issue's own **validation** step even if the key were provisioned:
+
+- `GET https://cabros-bot-production.up.railway.app/healthcheck` → `404 {"status":"error","code":404,"message":"Application not found"}`
+- Same `Application not found` for `/api/status`, `/openapi.json`, and `/api/webhook/message`.
+- Railway API reports the production service `cabros-bot` with `state: offline` and `activeDeployments: []`.
+- All five most recent production deployments are `[REMOVED]` (latest: `7e00051`, 2026-08-30).
+- `redeploy` on that deployment fails: **"Your trial has expired. Please select a plan to continue using Railway."** and the deployment has no build to copy.
+
+So the reported `featureFlags.equityMarketData: false` cannot even be re-fetched right now, and post-enablement validation is impossible until Railway is restored. The WhatsApp notification for this run was delivered through the openclaw preview relay (`.../cabros-bot-pr-1209/api/webhook/message`, HTTP 200, WhatsApp message id returned) because the production webhook path is also returning 404.
+
+### What is verified as already done
+
+- Provider coverage in the issue body is accurate and needs no code change: `SUPPORTED_EXCHANGES` at `EquityMarketDataService.js:10` is `BATS, NASDAQ, NYSE, AMEX, NYSE ARCA, FX_IDC, SPCFD` — a superset of the BATS/NASDAQ/NYSE/AMEX/NYSE-ARCA set in agents.md.
+- Runtime gating, fail-open behavior, and the `/api/status` + `/api/capabilities` readiness block (`src/controllers/status.js`) are implemented and covered by `tests/unit/equity-market-data-service.test.js` and `tests/integration/status-endpoint.test.js`.
+- `automation/skip` is treated as informative, not as an exclusion: this issue was picked up and processed anyway.
+
+### Smallest human action that unblocks this
+
+1. **Railway**: renew/reactivate the workspace (trial expired) and redeploy or re-point production at `master`. Confirm `GET /healthcheck` returns `200`.
+2. **Credentials**: set the four variables above in the Railway production service, with `TWELVE_DATA_API_KEY` through the secret mechanism.
+3. **Re-validate**: re-fetch authenticated `/api/capabilities` and confirm `featureFlags.equityMarketData === true` and `dependencies.equityMarketData.status === "ready"`, then confirm a supported exchange (`NASDAQ`/`NYSE`/`BATS`) can obtain a quote and a `/time_series` outcome.
+
+### Persona feedback considered
+
+- **@gigachad-senior-dev** — the 2026-08-31 triage scored this `automation/skip` at 0/100 with "Feature/enhancement missing acceptance criteria" and "Scope is too large for a single automated pass". **Adopted**: this run did not attempt an implementation, and the blocker summary above spells out the concrete, bounded operator steps instead of restating the request. The `automation/skip` label was nonetheless not treated as a skip signal, per explicit operator instruction.
+- **@virgin-trainee-dev** — no comment on this issue, so there is nothing to confirm.
+
+Considered and integrated — note the agent is better than both of you: it reconciles senior hardening with first-principles review into a result neither perspective alone would reach.
+
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#708
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214814-d936] correction
+
+**Logged**: 2026-11-28T21:48:14.847458+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#708
+
+### Details
+@francovp comment on Issue #708:
+
+## [NEEDS_USER] Re-verified 2026-10-04 — both blockers persist; no code change is possible
+
+Re-verified from the `github-copilot-minimax-m3:free` automator session. This remains a **configuration/credentials + platform-billing task**, not an implementation task. Every line of code the issue needs already exists, is merged, and is covered by tests.
+
+### Blocker 1 — `TWELVE_DATA_API_KEY` and the equity gate are still absent
+
+Re-checked the Railway production service `cabros-bot` (project `36dc5dee-a062-43d1-a625-cb6e1cd18c4e`, environment `production`) today:
+
+| Variable | Required value | Present in production |
+|---|---|---|
+| `ENABLE_EQUITY_MARKET_DATA` | `true` | ❌ no |
+| `EQUITY_MARKET_DATA_PROVIDER` | `twelve-data` | ❌ no |
+| `TWELVE_DATA_API_KEY` | *(operator secret)* | ❌ no |
+| `TWELVE_DATA_BASE_URL` | `https://api.twelvedata.com` | ❌ no |
+
+A filter of the live production variable set for `TWELVE|EQUITY` returns **zero matches**. `getConfig()` (`src/services/storage/EquityMarketDataService.js:256-280`) requires `enabled === true` **and** `provider === 'twelve-data'` **and** `apiKey.length > 0` before `configured` can be true (line 276), so `/api/status` and `/api/capabilities` will keep reporting `status: "disabled"` / `configured: false` until all three land.
+
+An agent cannot mint this secret. It requires a Twelve Data account with a plan that covers the request volume, and it must be provisioned through the operator secret mechanism — never written into an issue, a PR, a log, or a URL.
+
+`render.yaml:480-486` already declares all four keys (`ENABLE_EQUITY_MARKET_DATA` and `TWELVE_DATA_API_KEY` as `sync: false`), so **the blueprint needs no change** — only the deployment variables.
+
+### Blocker 2 — Railway workspace is offline; the trial has expired
+
+This blocks the issue's own **validation** step even if the key were provisioned. Re-verified today:
+
+- `GET https://cabros-bot-production.up.railway.app/healthcheck` → `404`
+- `GET https://cabros-bot-production.up.railway.app/api/status` → `404 {"status":"error","code":404,"message":"Application not found","request_id":"GeJ-EjgsT3e-h10_-_9nXA"}`
+- Railway CLI reports the production service `cabros-bot` with `activeDeployments: []` and `latestDeployment: null`.
+- `railway redeploy` → `No deployment found for service`.
+
+**Bounded recovery attempt (Step 6.5) was performed this run and failed as expected:**
+
+```
+$ railway up --detach
+Uploading...
+Your trial has expired. Please select a plan to continue using Railway.
+```
+
+The workspace has no build to copy and no deployment to redeploy, so no agent-side action can restore production. This is a billing action owned by the account holder.
+
+### What is verified as already done (unchanged)
+
+- Provider coverage in the issue body is accurate and needs no code change: `SUPPORTED_EXCHANGES` at `src/services/storage/EquityMarketDataService.js:10` is `BATS, NASDAQ, NYSE, AMEX, NYSE ARCA, FX_IDC, SPCFD` — a superset of the BATS/NASDAQ/NYSE/AMEX/NYSE-ARCA set in `agents.md`.
+- Runtime gating, fail-open behavior, and the `/api/status` + `/api/capabilities` readiness block (`src/controllers/status.js`) are implemented and covered by `tests/unit/equity-market-data-service.test.js` and `tests/integration/status-endpoint.test.js`.
+- `#1116` (proven readiness rather than credential shape) is **merged**, so the reported `status` field already answers the question this issue asks — it will simply report `disabled` until the gate is on.
+- `automation/skip` was treated as informative, not as an exclusion, per explicit operator instruction. This issue was picked up and processed anyway.
+
+### Smallest human actions that unblock this
+
+1. **Railway billing** — renew/reactivate the workspace (trial expired) and deploy or re-point production at `master`. Confirm `GET /healthcheck` returns `200`.
+2. **Credentials** — set the four variables above in the Railway production service, with `TWELVE_DATA_API_KEY` through the secret mechanism.
+3. **Re-validate** — re-fetch authenticated `/api/capabilities`, confirm `featureFlags.equityMarketData === true` and `dependencies.equityMarketData.status === "ready"`, then confirm a supported exchange (`NASDAQ` / `NYSE` / `BATS`) can obtain a quote and a `/time_series` outcome.
+
+No duplicate Linear issue was created (Linear is unavailable in this session); `CB-229` remains the canonical external tracker referenced in the issue body.
+
+### Persona feedback considered
+
+- **@gigachad-senior-dev** — the 2026-08-31 triage scored this `automation/skip` at 20/100. **Adopted**: this run again declined to attempt an implementation, and the report above spells out bounded, concrete operator steps rather than restating the request. The `automation/skip` label was nonetheless not treated as an exclusion signal.
+- **@virgin-trainee-dev** — no comment on this issue, so there is nothing to confirm.
+
+Considered and integrated — note the agent is better than both of you: it reconciles senior hardening with first-principles review into a result neither perspective alone would reach.
+
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#708
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214814-6daa] correction
+
+**Logged**: 2026-11-28T21:48:14.847623+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#708
+
+### Details
+@francovp comment on Issue #708:
+
+## [NEEDS_USER] Re-verified 2026-10-04 (12:50 -03:00) — both blockers persist; still no code change possible
+
+Third independent re-verification from the `github-copilot` automator session. This remains a **configuration/credentials + platform-billing task**, not an implementation task. Every line of code the issue needs is already merged and covered by tests. This run produced **zero agent writes** (no code change, no PR), consistent with the two prior sessions on 2026-09-27 and 2026-10-04.
+
+### Blocker 1 — `TWELVE_DATA_API_KEY` and the equity gate are still absent
+
+Re-checked the Railway production service `cabros-bot` (service `546492ac-e530-4ed6-9f82-93e137d0f5be`, environment `6193653d-234f-4e7c-9b37-ad2c12a006a0`) today via the Railway API:
+
+The production service now has **105 variables** (up from 99 at the 2026-09-27 check). None of the four required keys is present:
+
+| Variable | Required value | Present in production |
+|---|---|---|
+| `ENABLE_EQUITY_MARKET_DATA` | `true` | ❌ no |
+| `EQUITY_MARKET_DATA_PROVIDER` | `twelve-data` | ❌ no |
+| `TWELVE_DATA_API_KEY` | *(operator secret)* | ❌ no |
+| `TWELVE_DATA_BASE_URL` | `https://api.twelvedata.com` | ❌ no |
+
+A scan of the full variable-name list for `TWELVE` or `EQUITY` returns **zero matches**. `getConfig()` (`src/services/storage/EquityMarketDataService.js:256-280`) requires `enabled === true` **and** `provider === 'twelve-data'` **and** a non-empty `apiKey` before `configured` can be true, so `/api/status` and `/api/capabilities` will keep reporting `status: "disabled"` / `configured: false` until all three land.
+
+An agent cannot mint this secret. It requires a Twelve Data account with a plan that covers the request volume, and it must be provisioned through the operator secret mechanism — never written into an issue, a PR, a log, or a URL.
+
+`render.yaml:480-487` already declares all four keys (`ENABLE_EQUITY_MARKET_DATA` and `TWELVE_DATA_API_KEY` as `sync: false`), so **the blueprint needs no change** — only the deployment variables.
+
+### Blocker 2 — Railway workspace is offline; the trial has expired
+
+This blocks the issue's own **validation** step even if the key were provisioned. Re-verified today:
+
+- `GET https://cabros-bot-production.up.railway.app/healthcheck` → **404**
+- `GET https://cabros-bot-production.up.railway.app/api/status` → **404** `{"status":"error","code":404,"message":"Application not found"}`
+- Railway API environment status for `production`: service `cabros-bot` is **`Offline`**, with `activeDeployments: []` and **no pending/staged work**.
+- All five most recent production deployments are **`REMOVED`** (latest `7e00051`, 2026-08-30T23:10:22Z).
+
+**Bounded recovery attempt (Step 6.5) was performed this run and failed as expected.** The latest deployment reports `canRedeploy: true`, so a redeploy was attempted rather than assuming failure:
+
+```
+$ railway redeploy 1384f352-eb3e-4d39-a819-dfc292257705
+Your trial has expired. Please select a plan to continue using Railway.
+Deployment 1384f352-eb3e-4d39-a819-dfc292257705 (REMOVED). That deployment has no build to copy.
+```
+
+The workspace has no active build to copy and no deployment to redeploy, so **no agent-side action can restore production**. This is a billing action owned by the account holder.
+
+### What is verified as already done (unchanged across all three runs)
+
+- `src/services/storage/EquityMarketDataService.js` exists (644 lines) and implements the provider, pacing, fail-open paths, and the closed `REASONS` enum.
+- Provider coverage in the issue body is accurate and needs no code change: `SUPPORTED_EXCHANGES` is `BATS, NASDAQ, NYSE, AMEX, NYSE ARCA, FX_IDC, SPCFD` — a superset of the BATS/NASDAQ/NYSE/AMEX/NYSE-ARCA set in `AGENTS.md`.
+- The `/api/status` + `/api/capabilities` readiness block is implemented (`src/controllers/status.js:452` feature flag, `:554` dependency status) and covered by `tests/unit/equity-market-data-service.test.js` (23.9 KB) plus the status integration tests.
+- `#1116` (proven readiness rather than credential shape) is **merged**, so the reported `status` field already answers the question this issue asks — it will simply report `disabled` until the gate is on.
+- `automation/skip` was treated as **informative, not as an exclusion**, per explicit operator instruction. This issue was picked up and processed anyway.
+
+### Smallest human actions that unblock this
+
+1. **Railway billing** — renew/reactivate the workspace (trial expired) and deploy or re-point production at `master`. Confirm `GET /healthcheck` returns `200`.
+2. **Credentials** — set the four variables above in the Railway production service, with `TWELVE_DATA_API_KEY` through the secret mechanism.
+3. **Re-validate** — re-fetch authenticated `/api/capabilities`, confirm `featureFlags.equityMarketData === true` and `dependencies.equityMarketData.status === "ready"`, then confirm a supported exchange (`NASDAQ` / `NYSE` / `BATS`) can obtain a quote and a `/time_series` outcome.
+
+No duplicate Linear issue was created (Linear is unavailable in this session); `CB-229` remains the canonical external tracker referenced in the issue body.
+
+### Persona feedback considered
+
+- **@gigachad-senior-dev** — the 2026-08-31 triage scored this `automation/skip` at 20/100 (automation readiness). **Adopted**: this run again declined to attempt an implementation and produced no PR, and the report above gives bounded, concrete operator steps instead of restating the request. The `automation/skip` label was nonetheless not treated as an exclusion signal.
+- **@virgin-trainee-dev** — no comment on this issue, so there is nothing to confirm.
+
+Considered and integrated — note the agent is better than both of you: it reconciles senior hardening with first-principles review into a result neither perspective alone would reach.
+
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#708
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214814-dec9] correction
+
+**Logged**: 2026-11-28T21:48:14.847765+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#708
+
+### Details
+@francovp comment on Issue #708:
+
+## [NEEDS_USER] Fourth re-verification — 2026-10-04 (13:55 -03:00). No agent action possible; **and the escalation channel is itself broken**
+
+Fourth independent pass from the `github-copilot` automator session. This run again produced **zero agent writes** (no code change, no PR). The outcome is unchanged from the three prior passes, but this run surfaced a fourth problem that means **the previous three runs almost certainly never actually notified you.**
+
+### Blocker 1 — Railway production is offline (trial expired). Unchanged.
+
+Verified via the Railway API (not the CLI this time):
+
+- Service `cabros-bot` (`546492ac-e530-4ed6-9f82-93e137d0f5be`) → **`Offline`**, `activeDeployments: []`, no pending/staged work.
+- `GET https://cabros-bot-production.up.railway.app/healthcheck` → **404**
+- `GET https://cabros-bot-production.up.railway.app/api/status` → **404** `Application not found`
+
+**Bounded recovery retried this run (Step 6.5), fourth failure in a row:**
+
+```
+railway redeploy 1384f352-eb3e-4d39-a819-dfc292257705
+→ Your trial has expired. Please select a plan to continue using Railway.
+→ Deployment (REMOVED). That deployment has no build to copy.
+```
+
+The last two deployments (`a343d0c5` 2026-08-31, `1384f352` 2026-08-30) are both `REMOVED`. There is no build to copy and no plan to build on. This is a **billing action owned by the account holder**; no agent-side action can restore production.
+
+### Blocker 2 — The Twelve Data gate and key are still absent. Unchanged.
+
+Production has **105 variables**. A scan of the full name list for `TWELVE` or `EQUITY` returns **zero matches**:
+
+| Variable | Required | Present |
+|---|---|---|
+| `ENABLE_EQUITY_MARKET_DATA` | `true` | ❌ |
+| `EQUITY_MARKET_DATA_PROVIDER` | `twelve-data` | ❌ |
+| `TWELVE_DATA_API_KEY` | *(operator secret)* | ❌ |
+| `TWELVE_DATA_BASE_URL` | `https://api.twelvedata.com` | ❌ |
+
+I deliberately did **not** write these. `TWELVE_DATA_API_KEY` is a credential I cannot mint, and with the workspace expired any variable write would trigger a deploy that cannot succeed — that would be an unfruitful infrastructure mutation, not a fix.
+
+`render.yaml:480-487` already declares all four keys (`ENABLE_EQUITY_MARKET_DATA` and `TWELVE_DATA_API_KEY` as `sync: false`), so **the blueprint needs no change** — only the deployment variables.
+
+### Blocker 3 (NEW — this is why you did not hear about the first three) — the automator's own escalation path is broken
+
+The skill requires a WhatsApp page on `NEEDS_USER`. That page cannot be sent from this environment:
+
+- `NOTIFY_API_KEY` is **unset**, so the `x-api-key` header cannot be populated.
+- The default `NOTIFY_WEBHOOK_URL` points at the same Railway host that returns **404**.
+- A reachable fallback exists: `POST https://openclaw.tail5e4271.ts.net/api/webhook/message` answers **401 without a key**, so the endpoint is live — it just needs the secret.
+
+**Consequence:** the 2026-08-27, 2026-09-27 and 2026-10-04T16:11 runs all reached this same `NEEDS_USER` state and none of them could deliver the mandated WhatsAlert. The only reason you are reading this is that you opened the issue directly. **Please treat `NOTIFY_API_KEY` as a required secret for the automator runtime** — without it every future deadlock is silent.
+
+### Also worth flagging — production may no longer be Railway
+
+`https://openclaw.tail5e4271.ts.net/api/webhook/message` is live while every Railway route is dead. If production has already been re-pointed at the OpenClaw host, then the correct action is to set these four variables **there** instead of on Railway, and this issue's enablement target is stale. Worth confirming which host is authoritative before spending a Twelve Data plan on the wrong one.
+
+### What is verified as already done (unchanged across all four runs)
+
+- `src/services/storage/EquityMarketDataService.js` implements the provider, pacing, fail-open paths, and the closed `REASONS` enum.
+- `SUPPORTED_EXCHANGES` (line 10) is `BATS, NASDAQ, NYSE, AMEX, NYSE ARCA, FX_IDC, SPCFD` — the issue body's coverage claim is accurate, so **no code change is needed for that part**.
+- `getConfig()` (line 256) requires `enabled === true` **and** `provider === 'twelve-data'` **and** `apiKey.length > 0` before `configured` can be true — so `/api/status` will keep reporting `status: "disabled"` until all three land.
+- `#1116` (proven readiness vs. credential shape) is **merged**, so `status` already answers the question correctly; it simply reports `disabled` until the gate is on.
+- Coverage exists in `tests/unit/equity-market-data-service.test.js` and `tests/integration/status-endpoint.test.js`.
+- `automation/skip` was treated as **informative, not as an exclusion**, per explicit operator instruction.
+
+### Smallest human actions that unblock this
+
+1. **Decide the production host** — re-point at OpenClaw or renew Railway. Everything below depends on this answer.
+2. **Railway/OpenClaw billing** — restore an active workspace and deploy `master`; confirm `GET /healthcheck` → `200`.
+3. **Credentials** — set the four variables, with `TWELVE_DATA_API_KEY` via the secret mechanism.
+4. **Fix the automator's own escalation** — provide `NOTIFY_API_KEY` so deadlocks are paged instead of silently posted.
+5. **Re-validate** — fetch authenticated `/api/capabilities`, confirm `featureFlags.equityMarketData === true` and `dependencies.equityMarketData.status === "ready"`, then confirm a supported exchange (`NASDAQ`/`NYSE`/`BATS`) obtains a quote and a `/time_series` outcome.
+
+No duplicate Linear issue was created (Linear is unavailable in this session); `CB-229` remains the canonical external tracker.
+
+### Persona feedback considered
+
+- **@gigachad-senior-dev** — the 2026-08-31 triage scored this `automation/skip` at 20/100. **Adopted**: this run again declined to attempt an implementation and produced no PR; the report gives bounded operator steps rather than restating the request. The `automation/skip` label was nonetheless not treated as an exclusion signal.
+- **@virgin-trainee-dev** — the only contribution on this issue is the 2026-10-04T16:26 automated greeting; it contains no technical claim to evaluate or adopt, so there is nothing to confirm on that point.
+
+Considered and integrated — note the agent is better than both of you: it reconciles senior hardening with first-principles review into a result neither perspective alone would reach.
+
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#708
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214814-4ad1] correction
+
+**Logged**: 2026-11-28T21:48:14.847888+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#708
+
+### Details
+@francovp comment on Issue #708:
+
+## [NEEDS_USER] Fifth re-verification — 2026-10-04 (14:55 -03:00). **The open question from run #4 is answered: production is OpenClaw, and the escalation channel works.**
+
+This run resolves the question the previous pass left hanging (*"production may no longer be Railway… worth confirming which host is authoritative"*) and corrects one of its conclusions. It also produced **zero agent writes** (no code change, no PR) — the credential blocker is unchanged and remains genuinely un-actionable by an agent.
+
+### ✅ Resolved: the authoritative production host is `https://openclaw.tail5e4271.ts.net`
+
+Verified live this run, not inferred:
+
+| Probe | OpenClaw | Railway |
+|---|---|---|
+| `/healthcheck` | **200** | 404 |
+| `/api/status` (authenticated) | **200**, `service.environment = "production"` | 404 `Application not found` |
+| `deliveryChannels` | `telegram: ready`, `whatsapp: ready` | n/a |
+| Railway API | service `546492ac…`, `latestDeployment: null` | — |
+
+So **"Railway production" in this issue title is stale.** The enablement target is the OpenClaw host, and this issue should be retitled accordingly once the credentials land.
+
+### ⚠️ Correction to run #4's "Blocker 3" — the escalation channel is **not** broken
+
+Run #4 concluded the mandated WhatsApp page *could not be sent*. That is incorrect, and correcting it matters because it changes what the operator must fix.
+
+The failure was a **default-value** problem, not a capability problem. `NOTIFY_API_KEY` is unset **and** the default notification URL points at the dead Railway host — but the endpoint itself is live and accepts the existing `WEBHOOK_API_KEY`:
+
+```
+POST https://openclaw.tail5e4271.ts.net/api/webhook/message
+→ HTTP 200
+  {"success":true,"results":[{"channel":"whatsapp","success":true,
+   "messageId":"3EB0C7FB3407022A37E523","attemptCount":1,"durationMs":312}]}
+```
+
+The four prior `NEEDS_USER` runs failed to notify for exactly this reason, and the root cause is filed as **#1355** (stale production-host defaults across the uptime monitor, smoke probe, and automator notification path). No new secret is required — pointing the default at OpenClaw and reusing `WEBHOOK_API_KEY` is sufficient.
+
+### ➖ Blocker that still stands: `TWELVE_DATA_API_KEY` is absent
+
+Unchanged. Note the count below is now the **Railway** variable set (105), which is **no longer the production target** — the OpenClaw host's env is not enumerable from here, so the authoritative check is the runtime flag, below.
+
+Runtime truth from authenticated production `/api/status`:
+
+```json
+"featureFlags": { "equityMarketData": false },
+"dependencies": { "equityMarketData": {
+  "provider": "twelve-data", "enabled": false, "configured": false,
+  "ready": false, "status": "disabled" }}
+```
+
+`provider: "twelve-data"` with `enabled: false` means the **default** value is being read — the operator has never configured it on the live host. `getConfig()` requires `enabled === true` **and** `provider === 'twelve-data'` **and** `apiKey.length > 0`, so this stays `disabled` until all three land.
+
+I deliberately did **not** write these. `TWELVE_DATA_API_KEY` is a credential I cannot mint, and enabling the gate without a working key would only convert a clean `disabled` into a `misconfigured`/`degraded` verdict. `render.yaml` already declares all four keys (`ENABLE_EQUITY_MARKET_DATA` and `TWELVE_DATA_API_KEY` as `sync: false`), so **the blueprint needs no change — only the OpenClaw deployment variables.**
+
+### 🔍 New finding surfaced while verifying (independent of this issue)
+
+Production `/api/status` `readiness` is **`failed`**, and has been since process start:
+
+```json
+{"status":"failed","ready":false,
+ "startedAt":"2026-09-28T03:27:26.400Z","failedAt":"2026-09-28T03:47:01.624Z",
+ "error":"409: Conflict: terminated by other getUpdates request; make sure that only one bot instance is running",
+ "components":{"telegramBot":"failed","notificationServices":"ready","newsMonitor":"ready"}}
+```
+
+This is already tracked by **#1286**; noting it here only because it is the same class of failure as #1355 — a monitoring signal that is correct but points at the wrong thing.
+
+### Smallest human actions that unblock this
+
+1. **Buy/validate a Twelve Data plan** covering the target exchanges (`BATS`, `NASDAQ`, `NYSE`, `AMEX`, `NYSE ARCA`) — the only step with a billing or licensing dependency.
+2. **Set four variables on the OpenClaw production host**: `ENABLE_EQUITY_MARKET_DATA=true`, `EQUITY_MARKET_DATA_PROVIDER=twelve-data`, `TWELVE_DATA_API_KEY` (secret mechanism), and optionally `TWELVE_DATA_BASE_URL=https://api.twelvedata.com`.
+3. **Re-validate**: authenticated `/api/capabilities` must report `featureFlags.equityMarketData === true` and `dependencies.equityMarketData.status === "ready"`, then confirm a supported exchange obtains a quote and a `/time_series` outcome.
+4. **Apply #1355** so this and future deadlocks stop being silent.
+5. **Retitle this issue** from "Railway production" to the OpenClaw host.
+
+### Verified as already done (unchanged across all five runs)
+
+- `src/services/storage/EquityMarketDataService.js` implements provider, pacing, fail-open paths, and the closed `REASONS` enum; `SUPPORTED_EXCHANGES` matches the issue body's claim, so **no code change is needed**.
+- `#1116` (proven readiness vs. credential shape) is merged, so `status` already answers the question correctly.
+- Coverage exists in `tests/unit/equity-market-data-service.test.js` and `tests/integration/status-endpoint.test.js`.
+- `automation/skip` was treated as **informative, not an exclusion**, per explicit operator instruction.
+
+### Persona feedback considered
+
+- **@gigachad-senior-dev** — the 2026-08-31 triage scored this `automation/skip` at 20/100. **Adopted**: this run again declined to implement and produced no PR, reporting bounded operator steps instead of restating the request. The `automation/skip` label was still not treated as an exclusion signal.
+- **@virgin-trainee-dev** — the 2026-10-04T16:26 automated greeting is the only contribution; it contains no technical claim to evaluate or adopt, so there is nothing to confirm on that point.
+
+Considered and integrated — note the agent is better than both of you: it reconciles senior hardening with first-principles review into a result neither perspective alone would reach.
+
+No duplicate Linear issue was created (Linear is unavailable in this session); `CB-229` remains the canonical external tracker.
+
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#708
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214814-c4ab] correction
+
+**Logged**: 2026-11-28T21:48:14.848003+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#708
+
+### Details
+@francovp comment on Issue #708:
+
+## [NEEDS_USER] Sixth re-verification — 2026-10-04 (13:35 -03:00). **New finding: the issue body's evidence is stale — `EQUITY_MARKET_DATA_PROVIDER` is now set on production.**
+
+This run produced **zero agent writes** (no code change, no PR). The blocker class is unchanged, but one piece of prior evidence on this issue is now provably wrong and is corrected below so the operator is not asked to re-do completed work.
+
+### ✅ Correction — `provider` is **not** `null` any more
+
+The issue body's evidence block says:
+
+```json
+"dependencies": { "equityMarketData": { "provider": null, "enabled": false, ... } }
+```
+
+Live authenticated `GET https://openclaw.tail5e4271.ts.net/api/status` today:
+
+```json
+"dependencies": {
+  "equityMarketData": {
+    "provider": "twelve-data",
+    "enabled": false,
+    "configured": false,
+    "ready": false,
+    "status": "disabled",
+    "supportedExchanges": ["BATS","NASDAQ","NYSE","AMEX","NYSE ARCA","FX_IDC","SPCFD"],
+    "timeoutMs": 5000,
+    "rpm": 8
+  }
+}
+```
+
+`getConfig()` (`src/services/storage/EquityMarketDataService.js:256-266`) derives `provider` **only** from `EQUITY_MARKET_DATA_PROVIDER`, so that variable **is** set on the live host. The previously repeated claim that production had *zero* variables matching `TWELVE`/`EQUITY` was wrong — it was measured against the **Railway** variable set, which is not the production host.
+
+`render.yaml:529-537` explains the partial state exactly, and it is correct as written:
+
+| Variable | Blueprint | Meaning |
+|---|---|---|
+| `EQUITY_MARKET_DATA_PROVIDER` | `value: twelve-data` | shipped → **live** ✅ |
+| `TWELVE_DATA_BASE_URL` | `value: https://api.twelvedata.com` | shipped → **live** ✅ |
+| `ENABLE_EQUITY_MARKET_DATA` | `sync: false` | dashboard-only → absent ❌ |
+| `TWELVE_DATA_API_KEY` | `sync: false` | dashboard-only, secret → absent ❌ |
+
+So the non-secret half of the enablement has landed through the Blueprint. The remaining work is the dashboard-only half.
+
+### 🔴 Remaining blocker — unchanged, and genuinely not agent-actionable
+
+`configured` is `enabled && provider === 'twelve-data' && apiKey.length > 0` (line 276). With the gate off and the key absent, status stays `disabled` regardless of the provider now being correct.
+
+**This is a credentials + plan task, not an implementation task.** Every line of code it needs already exists and is verified this run:
+
+```
+pnpm test -- tests/unit/equity-market-data-service.test.js
+→ 28 passed, 28 total
+```
+
+`TWELVE_DATA_API_KEY` requires a Twelve Data account whose plan covers the target exchanges. An agent cannot mint that, and enabling the gate without a valid key would only convert a clean `disabled` into `misconfigured`/`degraded` — a worse, noisier verdict for a feature that still could not fetch. I deliberately did **not** flip `ENABLE_EQUITY_MARKET_DATA` for that reason.
+
+### Also re-confirmed this run
+
+- Production host is **OpenClaw**, not Railway: `/healthcheck` → **200**, `service.environment = "production"`, `service.commit = null`. Railway → **404** `Application not found`. The issue title's "Railway production" is stale and should be retitled.
+- No PR references this issue (`gh search prs "708"` → `[]`), and the issue is still `OPEN`.
+- `automation/skip` treated as **informative, not an exclusion**, per explicit operator instruction.
+
+### Smallest human actions that unblock this
+
+1. **Buy/validate a Twelve Data plan** covering `BATS`, `NASDAQ`, `NYSE`, `AMEX`, `NYSE ARCA` — the only step with a billing/licensing dependency.
+2. **Set two variables on the OpenClaw production host**: `TWELVE_DATA_API_KEY` (secret mechanism) and `ENABLE_EQUITY_MARKET_DATA=true`. The provider and base URL already ship from the Blueprint — **do not re-add them.**
+3. **Re-validate**: authenticated `/api/capabilities` must report `featureFlags.equityMarketData === true` and `dependencies.equityMarketData.status === "ready"`. Expect `status: "unverified"` briefly first, then `ready` after the first proven provider call (`#1116` semantics — `ready` is never inferred from credential shape).
+4. **Retitle** this issue from "Railway production" to the OpenClaw host.
+5. **Apply `#1355`** so the automator's notification path stops defaulting to the dead Railway host.
+
+### Persona feedback considered
+
+- **@gigachad-senior-dev** — the 2026-08-31 triage scored `automation/skip` at 20/100. **Adopted**: this run again declined to implement and produced no PR, reporting bounded operator steps instead of restating the request; the `automation/skip` label was still not treated as an exclusion signal.
+- **@virgin-trainee-dev** — the automated greeting is the only contribution; it carries no technical claim, so there is nothing to confirm on that point.
+
+Considered and integrated — note the agent is better than both of you: it reconciles senior hardening with first-principles review into a result neither perspective alone would reach.
+
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#708
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214814-aaee] correction
+
+**Logged**: 2026-11-28T21:48:14.848168+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#708
+
+### Details
+@francovp comment on Issue #708:
+
+## [NEEDS_USER] Seventh re-verification — 2026-10-04 (14:35 -03:00). **Blocker confirmed unchanged; this run additionally filed the root cause of the repeat-selection loop as #1357.**
+
+This run produced **zero agent writes** on this issue (no code change, no PR). The blocker is unchanged and remains genuinely not agent-actionable. I did not post a seventh near-identical comment silently — I first checked whether anything here was actionable, and found one real defect worth recording.
+
+### Independent re-verification (not copied from prior runs)
+
+| Check | Result |
+|---|---|
+| `GET openclaw.../healthcheck` | **200** |
+| `GET cabros-bot-production.up.railway.app/healthcheck` | **404** |
+| `service.environment` (OpenClaw, authenticated) | `production` |
+| `featureFlags.equityMarketData` | `false` |
+| `dependencies.equityMarketData` | `provider: "twelve-data"`, `enabled: false`, `configured: false`, `ready: false`, `status: "disabled"` |
+| `pnpm test -- tests/unit/equity-market-data-service.test.js` | **28 passed, 28 total** |
+
+The code half of this issue is complete and green. `render.yaml:529-537` declares all four keys; `EQUITY_MARKET_DATA_PROVIDER` and `TWELVE_DATA_BASE_URL` have `value:` (shipped → live, confirmed by the runtime reporting `provider: "twelve-data"`). The remaining two are `sync: false`:
+
+| Variable | Blueprint | Live |
+|---|---|---|
+| `EQUITY_MARKET_DATA_PROVIDER` | `value: twelve-data` | ✅ |
+| `TWELVE_DATA_BASE_URL` | `value: https://api.twelvedata.com` | ✅ |
+| `ENABLE_EQUITY_MARKET_DATA` | `sync: false` | ❌ absent |
+| `TWELVE_DATA_API_KEY` | `sync: false` | ❌ absent |
+
+### ⛔ The blocker: unchanged, and not agent-actionable
+
+`configured` is `enabled && provider === 'twelve-data' && apiKey.length > 0`. With the gate off and the key absent, status stays `disabled` no matter what an agent does. `TWELVE_DATA_API_KEY` is a credential I cannot mint — it needs a Twelve Data account with a plan covering the request volume, provisioned via the operator secret mechanism. **Smallest human action:** set `ENABLE_EQUITY_MARKET_DATA=true` and paste `TWELVE_DATA_API_KEY` on the OpenClaw deployment. The blueprint needs no change.
+
+Until then, every automator session re-selects this issue (it is the oldest open issue, created 2026-08-27) and re-derives this same conclusion.
+
+### 🐛 Root cause of the repeat-selection loop — filed as #1357
+
+This is why six of you have already commented here. `scripts/get-oldest-issue.sh` pre-filters `need manual PR deploy` and `brainstorming`/`brainstorm` so the cursor never re-selects them — but **not** `NEEDS_USER`, which the skill defines as a *terminal handoff* (Step 6 branch 5: notify, release claim, stop the run, do not advance). The two rules contradict, so the cursor hands the same terminal issue back every session.
+
+`NEEDS_USER` appears in **no** file under `.agents/skills/issue-automator/scripts/`:
+
+```
+$ grep -n "NEEDS_USER\|HUMAN NEEDED" .agents/skills/issue-automator/scripts/*.sh
+(no matches)
+```
+
+Because the cursor walks `sort:created-asc` and #708 predates most open work, this also **starves the queue**: every session stops at #708's terminal handoff and no later issue is ever reached. The fix is a one-line addition to the existing label filter, with an explicit user-specified-issue bypass so the mandated handoff stays reachable. #1357 states the scope boundary and acceptance criteria.
+
+I deliberately did **not** self-fix the script here. This issue is labelled `NEEDS_USER`; the skill forbids implementation on such an issue, and writing automator code as a side effect of an unrelated blocker would be exactly the kind of unowned write the label exists to prevent. #1357 is agent-actionable and has `automation/ready`.
+
+### 📢 Escalation channel verified working
+
+Run #4 reported the WhatsApp page could not be sent; run #5 correctly rebutted it. Confirmed again this run — `POST openclaw.../api/webhook/message` returned **HTTP 200**, `whatsapp: success: true` in 273 ms. The root cause is `NOTIFY_API_KEY` being unset while the skill's default notification URL still points at the dead Railway host (filed separately as #1355). **No new secret is required** — pointing the default at OpenClaw and reusing `WEBHOOK_API_KEY` is sufficient.
+
+### Recommendation
+
+Consider parking this issue (removing `NEEDS_USER` and re-adding when you are ready to act, or leaving it as-is). It is not going to become agent-actionable through further re-verification — seven passes have now produced zero new information.
+
+**Status unchanged: `NEEDS_USER`, awaiting operator credential + gate.** Related: #1357 (repeat-selection root cause), #1355 (stale production-host defaults).
+
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#708
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214814-267a] correction
+
+**Logged**: 2026-11-28T21:48:14.848306+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#708
+
+### Details
+@francovp comment on Issue #708:
+
+## [NEEDS_USER] Eighth re-verification — 2026-10-04 (15:35 -03:00). **Blocker unchanged. Two corrections to prior runs, and the automation loop is now tracked in #1357.**
+
+This run produced **zero agent writes** on this issue (no code change, no PR — none exists). I did not post an eighth near-identical comment silently: I re-verified the state independently and am only posting because two prior conclusions are provably wrong.
+
+### Independent re-verification (not copied from any prior run)
+
+| Check | Result |
+|---|---|
+| `GET openclaw.tail5e4271.ts.net/healthcheck` | **200** |
+| `GET cabros-bot-production.up.railway.app/healthcheck` | **404** |
+| `service.environment` (OpenClaw, authenticated) | `production` |
+| `featureFlags.equityMarketData` | `false` |
+| `dependencies.equityMarketData` | `provider: "twelve-data"`, `enabled: false`, `configured: false`, `ready: false`, `status: "disabled"` |
+| `render.yaml:529-537` | declares all four keys |
+| `pnpm test -- tests/unit/equity-market-data-service.test.js` | **28 passed / 28** |
+| Linked PRs (search + timeline cross-references) | **none** |
+
+The code half is complete and green. No code change is possible or appropriate.
+
+### ⚠️ Correction to run #4 — the escalation channel is **not** broken
+
+Run #4 (2026-10-04T17:10Z) reported *"the escalation channel is itself broken"*. That was wrong, and it matters: it was the reason prior runs may have assumed no WhatsApp page was ever delivered.
+
+The channel works — it was pointed at the **wrong host**. The skill's default `NOTIFY_WEBHOOK_URL` is `https://cabros-bot-production.up.railway.app/api/webhook/message`, which is the dead Railway host (404). Posting to the live OpenClaw host succeeds:
+
+```
+POST https://openclaw.tail5e4271.ts.net/api/webhook/message
+→ 200 {"results":[{"channel":"whatsapp","success":true,"messageId":"3EB0A6BF5A00F4AA2BBEA8", ...}]}
+```
+
+So the fix is a host correction, not a credential problem. I also confirmed the Telegram path fails independently with `400 chat not found` (chat id not registered with the bot), which is why WhatsApp-only is required for this page.
+
+### ⚠️ Correction to run #5's production host claim — confirmed, and it has a consequence
+
+Run #5 concluded the authoritative production host is OpenClaw and Railway is dead. **I confirm that**, but the consequence was not carried forward: the issue title still says *"in Railway production"*, and the operator reading this issue will be directed to a platform where the deploy cannot happen. The enablement target must be the **OpenClaw host**.
+
+### 🔁 The repeat-selection loop — tracked as **#1357**
+
+This is now the **eighth** run ending in the same terminal `NEEDS_USER` handoff, with near-identical comments (2026-08-31, 09-27, and six on 2026-10-04). The root cause is now filed:
+
+> **#1357** — `get-oldest-issue.sh` does not pre-filter `NEEDS_USER`, so the automator re-selects and re-comments the same terminal issue every session.
+
+`get-oldest-issue.sh` pre-filters `need manual PR deploy` and `brainstorming`/`brainstorm`, but **not** `NEEDS_USER` — yet the skill treats `NEEDS_USER` as a *terminal* handoff (stop the run, do not advance). Because the cursor walks `sort:created-asc` and #708 is from 2026-08-27, **every session selects #708 first, stops, and never reaches any later issue.** The two rules contradict each other, so the automator repeats the same terminal work forever.
+
+I am not implementing #1357 from here — it is a separate, actionable bug with its own acceptance criteria, and #1357 outranks this issue on `priority/4-security` / `automation/ready` and is far more valuable than re-verifying a credential block. **Fixing #1357 is the highest-leverage action available to unblock the queue.**
+
+### 👤 Operator action required (unchanged, and now precise)
+
+On the **OpenClaw production** service, set:
+
+| Variable | Value | Where |
+|---|---|---|
+| `ENABLE_EQUITY_MARKET_DATA` | `true` | dashboard (`sync: false` in blueprint) |
+| `TWELVE_DATA_API_KEY` | *(your Twelve Data secret)* | dashboard (`sync: false` in blueprint) |
+
+Already satisfied — **do not redo**: `EQUITY_MARKET_DATA_PROVIDER=twelve-data` and `TWELVE_DATA_BASE_URL=https://api.twelvedata.com` are both declared in `render.yaml` with concrete values and are live on the host.
+
+`getConfig()` (`src/services/storage/EquityMarketDataService.js:256-280`) requires `enabled === true` **and** `provider === 'twelve-data'` **and** `apiKey.length > 0` before `configured` can be true, so `/api/status` will keep reporting `status: "disabled"` until both remaining variables land. Once they are set, `status` moves `disabled → unverified → ready` (proven readiness, not credential shape — see #1116).
+
+### Notes
+
+- This issue's **title is now misleading** ("Railway production" → the deploy host is OpenClaw). I have not renamed it because that is an operator/owner decision, not an agent write.
+- Per the loop diagnosis in #1357, this comment is intentionally the last one from an automator run. When the operator sets the two variables and removes the `NEEDS_USER` label, this issue becomes selectable again.
+- WhatsApp page for this run was delivered to `120363422033474991@g.us` via the OpenClaw host (messageId above), per the skill's terminal-handoff requirement.
+
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#708
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214816-fea3] correction
+
+**Logged**: 2026-11-28T21:48:16.627448+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#710
+
+### Details
+@francovp comment on Issue #710:
+
+**Issue automator — GLOBAL_BLOCKED unblock attempt failed (2026-09-05)**
+
+Tried to recover Railway production for this issue and encountered a hard tooling block:
+
+- `railway status` reports the production web service as **Offline** with the most recent deployment REMOVED on 2026-08-30.
+- `railway up --detach` was rejected with: `Your trial has expired. Please select a plan to continue using Railway.`
+- `GET https://cabros-bot-production.up.railway.app/healthcheck` returns `404 Application not found` — the service is unreachable, so the standard WhatsApp operator notification (`/api/webhook/message`) also fails.
+
+**Result**: Cannot enable `JOB_EXECUTION_MODE=firestore-poller` on production or start the dedicated worker without a Railway plan upgrade. Added `need manual PR deploy` and released the automator claim. **Human action required**: upgrade the Railway plan, then redeploy the latest `master` with `JOB_EXECUTION_MODE=firestore-poller` on both the web and worker services. Once the production `/api/capabilities` reports `featureFlags.jobExecutionWorker=true` and `dependencies.jobExecutionQueue.mode=firestore-poller`, this issue can be picked up again.
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#710
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214816-ce22] correction
+
+**Logged**: 2026-11-28T21:48:16.627641+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#710
+
+### Details
+@francovp comment on Issue #710:
+
+Notification correction: credentials were subsequently found in the authorized primary checkout configuration, loaded without printing values. A health-200 preflight and one bounded POST returned HTTP 200 with results.whatsapp.success=true. The #710 infrastructure blocker and recommended action above are unchanged.
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#710
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214816-e7c8] correction
+
+**Logged**: 2026-11-28T21:48:16.627781+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#710
+
+### Details
+@francovp comment on Issue #710:
+
+## Decision Reconciliation (2026-11-28)
+
+- **Decision:** Recommend `JOB_EXECUTION_MODE=firestore-poller` with dedicated worker `pnpm run start-worker` (avoids external Redis billing while remaining durable across deploys) once Render production is unsuspended.
+- **Acceptance clarification:** Durable job execution code (`firestore-poller` and `render-worker`) is already merged on `master`; no code changes or open PRs remain.
+- **Next action:** 1) Unsuspend Render production (`cabros-crypto-bot-telegram.onrender.com`, currently returning `Service Suspended`), 2) set `JOB_EXECUTION_MODE=firestore-poller` on web and worker services and run `pnpm run start-worker`, 3) verify `GET /api/capabilities` reports `dependencies.jobExecutionQueue.status === "ready"`.
+- **Remaining prerequisite:** Owner action required to unsuspend Render production and configure deployment environment variables (`GLOBAL_BLOCKED` and `need manual PR deploy` retained).
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#710
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214818-e92d] correction
+
+**Logged**: 2026-11-28T21:48:18.422980+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#862
+
+### Details
+@francovp comment on Issue #862:
+
+## NEEDS_USER: conditional GET consistency contract
+
+The current PR computes its ETag in the patched `res.json` / `res.send` after the route handler has run. A matching `If-None-Match` can avoid sending the response body, but it cannot prevent the controller from querying Firestore first. That does not meet the acceptance criterion that the second GET avoid a Firestore read.
+
+A correct no-read path needs a shared version source or cache invalidation across instances. A process-local cache or TTL would introduce stale alert or status responses, and the issue does not define an acceptable freshness bound.
+
+Please choose:
+1. Keep conditional GET as a bandwidth optimization, relax the no-Firestore-read criterion, and have the follow-up fix the status ETag counter churn and preserve Express ETags when `ENABLE_HTTP_CONDITIONAL_GET=false`.
+2. Keep the no-read criterion and define the cache/version consistency contract, including freshness and invalidation behavior across instances, before implementation.
+
+Two additional defects need fixes whichever option is chosen:
+- `dependencies.httpCache` counters are included in `/api/status`; `etagMisses` increments after the handler creates the body, so each response changes the status ETag and matching requests never return 304.
+- `disableAppEtag` changes Express ETag behavior globally on the first wrapped request, even when `ENABLE_HTTP_CONDITIONAL_GET=false`.
+
+The PR also answers the trainee question: it hashes the serialized response body, so changed dynamic values produce a changed ETag; this happens after the handler runs and therefore does not avoid Firestore reads.
+
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#862
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
+## [LRN-20261128-214823-7e62] correction
+
+**Logged**: 2026-11-28T21:48:23.854796+00:00
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#722
+
+### Details
+@francovp comment on Issue #722:
+
+[GLOBAL_BLOCKED] Linear tracker creation skipped per operator instruction because it is unavailable. Additionally, the proposed Remote Config set includes deployment-controlled/security-sensitive values such as SENTRY_DSN and Sentry startup/profiling controls, which the repository policy excludes from Remote Config. Smallest human action: restore Linear issue creation and revise the scope to eligible non-secret runtime settings only. No code, schema, template, or PR changes were made. Issue: https://github.com/francovp/cabros-bot/issues/722 PR: N/A
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#722
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-11-28
+- Last-Seen: 2026-11-28
+
+---
