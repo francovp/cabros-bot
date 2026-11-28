@@ -60,6 +60,16 @@ const FOREX_PAIRS = new Set(['USDCLP', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', '
 const MAX_BATCH_SYMBOLS = 10;
 const DEFAULT_LOOKUP_TIMEOUT_MS = 5000;
 const MAX_EQUITY_LOOKUP_TIMEOUT_MS = 30000;
+// Stay below Telegraf's default 90s handlerTimeout so serialized equity batches return partial results cleanly.
+const MAX_BATCH_DEADLINE_MS = 75000;
+
+function createTimeoutError(symbol) {
+	const error = new Error(`No se pudo obtener el precio de ${symbol} (tiempo de espera agotado).`);
+	error.userMessage = error.message;
+	error.isUserFriendly = false;
+	error.code = 'ETIMEDOUT';
+	return error;
+}
 
 function stripTrailingTimeframeSuffixes(value) {
 	let cleaned = String(value || '').trim();
@@ -116,17 +126,14 @@ function runWithDeadline(promiseOrFactory, timeoutMs, symbol) {
 	const targetPromise = typeof promiseOrFactory === 'function'
 		? promiseOrFactory(controller.signal)
 		: promiseOrFactory;
+	Promise.resolve(targetPromise).catch(() => {});
 	let timerId;
 	const timeoutPromise = new Promise((_, reject) => {
 		timerId = setTimeout(() => {
 			if (controller) {
 				controller.abort();
 			}
-			const error = new Error(`No se pudo obtener el precio de ${symbol} (tiempo de espera agotado).`);
-			error.userMessage = error.message;
-			error.isUserFriendly = false;
-			error.code = 'ETIMEDOUT';
-			reject(error);
+			reject(createTimeoutError(symbol));
 		}, timeoutMs);
 		if (typeof timerId.unref === 'function') {
 			timerId.unref();
@@ -537,6 +544,11 @@ async function fetchSymbolsPrices(symbols, options = {}) {
 		? options.timeoutMs
 		: Math.min(MAX_EQUITY_LOOKUP_TIMEOUT_MS, baseEquityTimeoutMs + equitySpacingMs);
 
+	const batchDeadlineMs = Number.isFinite(options.batchTimeoutMs) && options.batchTimeoutMs > 0
+		? options.batchTimeoutMs
+		: MAX_BATCH_DEADLINE_MS;
+	const batchDeadlineAtMs = Date.now() + batchDeadlineMs;
+
 	const useCache = options.useCache !== false;
 	let equityQueue = Promise.resolve();
 	const settled = await Promise.allSettled(
@@ -562,30 +574,40 @@ async function fetchSymbolsPrices(symbols, options = {}) {
 						return cachedEquity;
 					}
 				}
-				// Serialize uncached equity entries locally so each entry's runWithDeadline starts only on its turn,
-				// and propagate AbortSignal so expired waits cancel their pacing slot & HTTP request.
-				const result = equityQueue.then(() =>
-					runWithDeadline(
+				// Serialize uncached equity entries locally under an overall batch deadline (< Telegraf's 90s handlerTimeout),
+				// propagating AbortSignal so expired/queued entries cancel their pacing slot & HTTP request.
+				const result = equityQueue.then(() => {
+					const remainingBatchMs = batchDeadlineAtMs - Date.now();
+					if (remainingBatchMs <= 0) {
+						return Promise.reject(createTimeoutError(classification.symbol));
+					}
+					const entryTimeoutMs = Math.min(equityTimeoutMs, remainingBatchMs);
+					return runWithDeadline(
 						(signal) => fetchEquityPrice(classification.symbol, classification.exchange, {
 							...options,
 							useCache,
-							timeoutMs: equityTimeoutMs,
+							timeoutMs: entryTimeoutMs,
 							...(signal ? { signal } : {}),
 						}),
-						equityTimeoutMs,
+						entryTimeoutMs,
 						classification.symbol,
-					),
-				);
+					);
+				});
 				equityQueue = result.catch(() => {});
 				return result;
 			}
+			const remainingBatchMs = batchDeadlineAtMs - Date.now();
+			if (remainingBatchMs <= 0) {
+				return Promise.reject(createTimeoutError(classification.symbol));
+			}
+			const entryCryptoTimeoutMs = Math.min(cryptoTimeoutMs, remainingBatchMs);
 			return runWithDeadline(
 				fetchCryptoPrice(classification.symbol, {
 					...options,
 					useCache,
-					timeoutMs: cryptoTimeoutMs,
+					timeoutMs: entryCryptoTimeoutMs,
 				}),
-				cryptoTimeoutMs,
+				entryCryptoTimeoutMs,
 				classification.symbol,
 			);
 		}),
@@ -626,4 +648,5 @@ module.exports = {
 	fetchSymbolsPrices,
 	parseSymbolList,
 	MAX_BATCH_SYMBOLS,
+	MAX_BATCH_DEADLINE_MS,
 };

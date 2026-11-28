@@ -19,7 +19,7 @@ const priceQuoteCache = require('../../src/services/cache/PriceQuoteCache');
 const remoteConfigService = require('../../src/services/remoteConfig/RemoteConfigService');
 const { findPotentialInvalidLines } = require('../../src/services/notification/formatters/markdownV2Formatter');
 const { getPrice } = require('../../src/controllers/commands');
-const { fetchSymbolsPrices } = require('../../src/controllers/commands/handlers/core/fetchPriceCryptoSymbol');
+const { fetchSymbolsPrices, MAX_BATCH_DEADLINE_MS } = require('../../src/controllers/commands/handlers/core/fetchPriceCryptoSymbol');
 
 describe('/precio batch integration (issue #626)', () => {
 	const originalEnv = { ...process.env };
@@ -133,5 +133,58 @@ describe('/precio batch integration (issue #626)', () => {
 		const status = equityMarketDataService.getStatus();
 		expect(status.requestsFailed).toBe(0);
 		expect(status.circuitBreaker.state).toBe('closed');
+	});
+
+	it('bounds serialized equity batch duration below Telegraf handler timeout and cancels remaining entries', async () => {
+		expect(MAX_BATCH_DEADLINE_MS).toBeLessThan(90000);
+		process.env.EQUITY_MARKET_DATA_RPM = '0';
+		process.env.EQUITY_MARKET_DATA_TIMEOUT_MS = '500';
+		global.fetch = jest.fn((url, init) => {
+			const parsed = new URL(url);
+			const symbol = parsed.searchParams.get('symbol');
+			return new Promise((resolve, reject) => {
+				const timer = setTimeout(() => {
+					resolve({
+						ok: true,
+						status: 200,
+						headers: new Map(),
+						json: async () => ({
+							symbol,
+							name: `${symbol} Corp`,
+							exchange: 'NASDAQ',
+							currency: 'USD',
+							close: '125.50',
+							change: '1.00',
+							percent_change: '0.80',
+						}),
+					});
+				}, 70);
+				if (init && init.signal) {
+					init.signal.addEventListener('abort', () => {
+						clearTimeout(timer);
+						const err = new Error('Aborted');
+						err.name = 'AbortError';
+						reject(err);
+					}, { once: true });
+				}
+			});
+		});
+
+		const startedAt = Date.now();
+		const results = await fetchSymbolsPrices(['NVDA', 'AAPL', 'MSFT', 'TSLA', 'AMZN'], {
+			batchTimeoutMs: 170,
+		});
+		const elapsedMs = Date.now() - startedAt;
+
+		expect(elapsedMs).toBeLessThan(350);
+		expect(results.some((entry) => entry.success)).toBe(true);
+		const failed = results.filter((entry) => !entry.success);
+		expect(failed.length).toBeGreaterThan(0);
+		expect(failed.every((entry) => /tiempo de espera agotado/i.test(entry.error))).toBe(true);
+
+		const callsAtReturn = global.fetch.mock.calls.length;
+		expect(callsAtReturn).toBeLessThan(5);
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		expect(global.fetch.mock.calls.length).toBe(callsAtReturn);
 	});
 });
