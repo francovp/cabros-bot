@@ -42,6 +42,7 @@ const priceQuoteCache = require('../../src/services/cache/PriceQuoteCache');
 const { findPotentialInvalidLines } = require('../../src/services/notification/formatters/markdownV2Formatter');
 const {
 	parseSymbolList,
+	fetchSymbolPrice,
 	fetchSymbolsPrices,
 	MAX_BATCH_SYMBOLS,
 } = require('../../src/controllers/commands/handlers/core/fetchPriceCryptoSymbol');
@@ -129,9 +130,10 @@ describe('/precio batch symbol support (issue #626)', () => {
 			]);
 		});
 
-		it('preserves parenthesized timeframe suffixes attached to symbols', () => {
+		it('strips trailing parenthesized timeframe suffixes from symbols', () => {
 			expect(parseSymbolList('TSLA (1D)')).toEqual(['TSLA']);
 			expect(parseSymbolList('TSLA (1D) (4h)')).toEqual(['TSLA']);
+			expect(parseSymbolList('TSLA (1D)(4h)')).toEqual(['TSLA']);
 			expect(parseSymbolList('BTCUSDT (1h), NVDA (1D)')).toEqual([
 				'BTCUSDT',
 				'NVDA',
@@ -186,6 +188,40 @@ describe('/precio batch symbol support (issue #626)', () => {
 			expect(equityMarketDataService.getQuote).toHaveBeenCalledWith(
 				expect.objectContaining({ symbol: 'AAPL', timeoutMs: 12500 }),
 			);
+		});
+
+		it('does not report external failure to Sentry when a batch deadline aborts an equity lookup', async () => {
+			let capturedSignal;
+			equityMarketDataService.getQuote.mockImplementation(({ signal }) => {
+				capturedSignal = signal;
+				return new Promise((_resolve, reject) => {
+					signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+				});
+			});
+
+			const results = await fetchSymbolsPrices(['NVDA'], { timeoutMs: 30 });
+
+			expect(capturedSignal?.aborted).toBe(true);
+			expect(results[0]).toMatchObject({ symbol: 'NVDA', success: false });
+			expect(sentryService.captureExternalFailure).not.toHaveBeenCalled();
+		});
+
+		it('returns cached equity entries immediately without waiting on uncached equityQueue', async () => {
+			priceQuoteCache.set(priceQuoteCache.PROVIDERS.EQUITY, 'AAPL:default', {
+				symbol: 'AAPL',
+				price: 210,
+				assetClass: 'equity',
+				message: 'Precio de AAPL es 210',
+			});
+			equityMarketDataService.getQuote.mockImplementation(
+				() => new Promise(() => {}),
+			);
+
+			const results = await fetchSymbolsPrices(['NVDA', 'AAPL'], { timeoutMs: 40 });
+
+			expect(results[0]).toMatchObject({ symbol: 'NVDA', success: false });
+			expect(results[1]).toMatchObject({ symbol: 'AAPL', price: 210, success: true });
+			expect(equityMarketDataService.getQuote).toHaveBeenCalledTimes(1);
 		});
 
 		it('bounds each stalled lookup by deadline without blocking fast entries', async () => {
@@ -420,6 +456,16 @@ describe('/precio batch symbol support (issue #626)', () => {
 
 			await getPrice(context);
 			expect(context.reply).toHaveBeenCalledWith('Precio de BTCUSDT es 65000');
+		});
+
+		it('rejects multi-symbol input in single-symbol fetchSymbolPrice callers instead of dropping extra symbols', async () => {
+			await expect(
+				fetchSymbolPrice(buildContext('!precio BTCUSDT,ETHUSDT')),
+			).rejects.toMatchObject({
+				isUserFriendly: true,
+				userMessage: expect.stringContaining('solo símbolo'),
+			});
+			expect(mockGetAvgPrice).not.toHaveBeenCalled();
 		});
 
 		it('reports invalid symbols inline without blocking valid ones', async () => {

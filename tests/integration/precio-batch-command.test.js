@@ -19,6 +19,7 @@ const priceQuoteCache = require('../../src/services/cache/PriceQuoteCache');
 const remoteConfigService = require('../../src/services/remoteConfig/RemoteConfigService');
 const { findPotentialInvalidLines } = require('../../src/services/notification/formatters/markdownV2Formatter');
 const { getPrice } = require('../../src/controllers/commands');
+const { fetchSymbolsPrices } = require('../../src/controllers/commands/handlers/core/fetchPriceCryptoSymbol');
 
 describe('/precio batch integration (issue #626)', () => {
 	const originalEnv = { ...process.env };
@@ -95,5 +96,42 @@ describe('/precio batch integration (issue #626)', () => {
 		expect(replyText).toContain('AAPL');
 		expect(replyText).not.toContain('tiempo de espera agotado');
 		expect(findPotentialInvalidLines(replyText)).toEqual([]);
+	});
+
+	it('cancels expired queued equity pacing reservations when overlapping batches expire', async () => {
+		global.fetch = jest.fn(async (url) => {
+			const parsed = new URL(url);
+			const symbol = parsed.searchParams.get('symbol');
+			return {
+				ok: true,
+				status: 200,
+				headers: new Map(),
+				json: async () => ({
+					symbol,
+					name: `${symbol} Corp`,
+					exchange: 'NASDAQ',
+					currency: 'USD',
+					close: '125.50',
+					change: '1.00',
+					percent_change: '0.80',
+				}),
+			};
+		});
+
+		const [batchA, batchB] = await Promise.all([
+			fetchSymbolsPrices(['NVDA', 'AAPL', 'MSFT']),
+			fetchSymbolsPrices(['TSLA', 'AMZN', 'GOOG']),
+		]);
+
+		const callsAtReturn = global.fetch.mock.calls.length;
+		const failedEntries = [...batchA, ...batchB].filter((entry) => !entry.success);
+		expect(failedEntries.length).toBeGreaterThan(0);
+		expect(failedEntries.every((entry) => /tiempo de espera agotado/i.test(entry.error))).toBe(true);
+		expect(callsAtReturn).toBeLessThan(6);
+		await new Promise((resolve) => setTimeout(resolve, 450));
+		expect(global.fetch.mock.calls.length).toBe(callsAtReturn);
+		const status = equityMarketDataService.getStatus();
+		expect(status.requestsFailed).toBe(0);
+		expect(status.circuitBreaker.state).toBe('closed');
 	});
 });

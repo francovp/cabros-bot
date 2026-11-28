@@ -61,11 +61,23 @@ const MAX_BATCH_SYMBOLS = 10;
 const DEFAULT_LOOKUP_TIMEOUT_MS = 5000;
 const MAX_EQUITY_LOOKUP_TIMEOUT_MS = 30000;
 
+function stripTrailingTimeframeSuffixes(value) {
+	let cleaned = String(value || '').trim();
+	while (cleaned.endsWith(')')) {
+		const openIdx = cleaned.lastIndexOf('(');
+		if (openIdx === -1) break;
+		const inner = cleaned.slice(openIdx + 1, -1);
+		if (!/^[A-Za-z0-9]+$/.test(inner)) break;
+		cleaned = cleaned.slice(0, openIdx).trimEnd();
+	}
+	return cleaned;
+}
+
 /**
  * Parse a free-form input string into a deduplicated, order-preserving list
  * of trimmed symbol tokens. Supports comma- and whitespace-separated input,
- * while preserving trailing parenthesized timeframe suffixes (e.g. `TSLA (1D)`)
- * as part of their symbol instead of splitting them into separate tokens.
+ * stripping trailing parenthesized timeframe suffixes (e.g. `TSLA (1D)` -> `TSLA`)
+ * instead of splitting them into separate symbols.
  *
  * @param {string|null|undefined} rawInput
  * @returns {string[]}
@@ -74,27 +86,42 @@ function parseSymbolList(rawInput) {
 	if (typeof rawInput !== 'string' || rawInput.trim() === '') {
 		return [];
 	}
-	const normalizedInput = rawInput.replace(/([^\s,])(?:\s*\([A-Za-z0-9]+\))+(?=$|[\s,])/g, '$1');
 	const seen = new Set();
 	const out = [];
-	for (const token of normalizedInput.split(/[\s,]+/)) {
-		const trimmed = token.trim();
-		if (trimmed === '') continue;
-		const upper = trimmed.toUpperCase();
-		if (seen.has(upper)) continue;
-		seen.add(upper);
-		out.push(upper);
+	for (const segment of rawInput.split(',')) {
+		const trimmedSegment = segment.trim();
+		if (trimmedSegment === '') continue;
+		let hasSymbolInSegment = false;
+		for (const token of trimmedSegment.split(/\s+/)) {
+			const stripped = stripTrailingTimeframeSuffixes(token);
+			if (hasSymbolInSegment && stripped === '') {
+				continue;
+			}
+			const canonical = stripped !== '' ? stripped : token;
+			const upper = canonical.toUpperCase();
+			hasSymbolInSegment = true;
+			if (seen.has(upper)) continue;
+			seen.add(upper);
+			out.push(upper);
+		}
 	}
 	return out;
 }
 
-function runWithDeadline(promise, timeoutMs, symbol) {
+function runWithDeadline(promiseOrFactory, timeoutMs, symbol) {
 	if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-		return promise;
+		return typeof promiseOrFactory === 'function' ? promiseOrFactory(undefined) : promiseOrFactory;
 	}
+	const controller = typeof promiseOrFactory === 'function' ? new AbortController() : null;
+	const targetPromise = typeof promiseOrFactory === 'function'
+		? promiseOrFactory(controller.signal)
+		: promiseOrFactory;
 	let timerId;
 	const timeoutPromise = new Promise((_, reject) => {
 		timerId = setTimeout(() => {
+			if (controller) {
+				controller.abort();
+			}
 			const error = new Error(`No se pudo obtener el precio de ${symbol} (tiempo de espera agotado).`);
 			error.userMessage = error.message;
 			error.isUserFriendly = false;
@@ -105,7 +132,7 @@ function runWithDeadline(promise, timeoutMs, symbol) {
 			timerId.unref();
 		}
 	});
-	return Promise.race([promise, timeoutPromise]).finally(() => {
+	return Promise.race([targetPromise, timeoutPromise]).finally(() => {
 		if (timerId !== undefined) {
 			clearTimeout(timerId);
 		}
@@ -170,8 +197,8 @@ function classifyPriceQuery(rawInput) {
 		symbol = input.toUpperCase();
 	}
 
-	// Remove trailing timeframe suffix like (D) or (1h) if present
-	symbol = symbol.replace(/(?:\s*\([A-Za-z0-9]+\))+$/, '').trim();
+	// Remove trailing timeframe suffix like (D) or (1h) if present (linear scan, no ReDoS)
+	symbol = stripTrailingTimeframeSuffixes(symbol);
 	if (!symbol) {
 		return { valid: false, error: 'missing_symbol' };
 	}
@@ -338,7 +365,7 @@ async function fetchEquityPrice(symbol, exchange, options = {}) {
 		return cached;
 	}
 
-	const { parentSpan, timeoutMs } = options;
+	const { parentSpan, timeoutMs, signal } = options;
 	const priceFetchSpan = sentryService.startInactiveSpan({
 		name: 'twelve_data.get_quote',
 		op: 'http.client',
@@ -355,7 +382,12 @@ async function fetchEquityPrice(symbol, exchange, options = {}) {
 
 	const startTime = Date.now();
 	try {
-		const quote = await equityMarketDataService.getQuote({ symbol, exchange, timeoutMs });
+		const quote = await equityMarketDataService.getQuote({
+			symbol,
+			exchange,
+			timeoutMs,
+			...(signal ? { signal } : {}),
+		});
 		const price = quote.price >= 1 ? round10(quote.price, -2) : quote.price;
 		let changeStr = '';
 		if (quote.percentChange !== null && quote.percentChange !== undefined) {
@@ -377,6 +409,13 @@ async function fetchEquityPrice(symbol, exchange, options = {}) {
 		if (options.useCache === true) priceQuoteCache.set(priceQuoteCache.PROVIDERS.EQUITY, cacheKey, result);
 		return result;
 	} catch (e) {
+		if (signal && signal.aborted) {
+			const timeoutError = new Error(`No se pudo obtener el precio de ${symbol} (tiempo de espera agotado).`);
+			timeoutError.userMessage = timeoutError.message;
+			timeoutError.originalError = e;
+			timeoutError.isUserFriendly = false;
+			throw timeoutError;
+		}
 		const durationMs = Date.now() - startTime;
 		console.error('Error fetching equity quote from Twelve Data:', e);
 		sentryService.captureExternalFailure({
@@ -421,9 +460,16 @@ const fetchSymbolPrice = async (context, options = {}) => {
 	const text = (context && context.message && context.message.text) || '';
 	const messageSplited = text.trim().split(/\s+/);
 	const fallbackArg = messageSplited.slice(1).join(' ');
+	const parsedFallback = typeof options.rawSymbol === 'string' ? [] : parseSymbolList(fallbackArg);
+	if (typeof options.rawSymbol !== 'string' && parsedFallback.length > 1) {
+		const error = new Error('Por favor indica un solo símbolo. Ejemplo: /precio BTCUSDT o /precio NVDA');
+		error.userMessage = error.message;
+		error.isUserFriendly = true;
+		throw error;
+	}
 	const rawSymbol = typeof options.rawSymbol === 'string'
 		? options.rawSymbol
-		: (parseSymbolList(fallbackArg)[0] || messageSplited[1] || '');
+		: (parsedFallback[0] || messageSplited[1] || '');
 
 	const classification = classifyPriceQuery(rawSymbol);
 	if (!classification.valid) {
@@ -509,13 +555,22 @@ async function fetchSymbolsPrices(symbols, options = {}) {
 				throw err;
 			}
 			if (classification.assetClass === 'equity') {
-				// Serialize equity entries locally so each entry's runWithDeadline starts only on its turn.
+				if (useCache && equityStatus?.enabled && equityStatus?.configured) {
+					const cacheKey = `${classification.symbol}:${classification.exchange || 'default'}`;
+					const cachedEquity = priceQuoteCache.get(priceQuoteCache.PROVIDERS.EQUITY, cacheKey);
+					if (cachedEquity) {
+						return cachedEquity;
+					}
+				}
+				// Serialize uncached equity entries locally so each entry's runWithDeadline starts only on its turn,
+				// and propagate AbortSignal so expired waits cancel their pacing slot & HTTP request.
 				const result = equityQueue.then(() =>
 					runWithDeadline(
-						fetchEquityPrice(classification.symbol, classification.exchange, {
+						(signal) => fetchEquityPrice(classification.symbol, classification.exchange, {
 							...options,
 							useCache,
 							timeoutMs: equityTimeoutMs,
+							...(signal ? { signal } : {}),
 						}),
 						equityTimeoutMs,
 						classification.symbol,

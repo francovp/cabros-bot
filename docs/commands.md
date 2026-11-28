@@ -31,7 +31,7 @@ Build details: /api/capabilities
 
 ### /precio `<symbol>` (or `<symbol1,symbol2,...>` / `<symbol1> <symbol2>`)
 
-Get real-time price for crypto pairs (Binance) or equities/stocks (Twelve Data). Accepts a single symbol or a batch of up to 10 comma- or space-separated symbols (deduplicated, preserving order) and returns a single consolidated MarkdownV2 reply with inline errors for invalid entries.
+Get real-time price for crypto pairs (Binance) or equities/stocks (Twelve Data). Accepts a single symbol (plain-text reply) or a batch of up to 10 comma- or space-separated symbols (deduplicated, preserving order, returned in a single consolidated MarkdownV2 reply with inline errors for invalid entries).
 
 **Examples:**
 ```
