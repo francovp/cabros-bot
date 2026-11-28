@@ -91,6 +91,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -276,6 +279,9 @@
                 "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -369,12 +375,7 @@
             }
           },
           "304": {
-            "description": "Not Modified. Returned when the supplied If-None-Match header matches the current full-representation ETag and ENABLE_HTTP_CONDITIONAL_GET is enabled. Response body is empty; ETag, Cache-Control, and X-Conditional-Get headers are included.",
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/XRequestIdResponseHeader"
-              }
-            }
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "parameters": [
@@ -1463,6 +1464,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -1483,6 +1487,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -1528,6 +1535,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -1548,6 +1558,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -1613,6 +1626,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -1633,6 +1649,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -1766,6 +1785,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -1795,6 +1817,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -1851,6 +1876,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -1894,6 +1922,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -2296,6 +2327,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -2343,6 +2377,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -2375,6 +2412,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -2392,6 +2432,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -2511,6 +2554,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -2525,6 +2571,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -2668,6 +2717,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -2688,6 +2740,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ]
       },
@@ -2771,6 +2826,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -2785,6 +2843,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -3275,6 +3336,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -3295,6 +3359,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ]
       }
@@ -3382,6 +3449,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -3396,6 +3466,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -3428,6 +3501,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -3442,6 +3518,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -3764,6 +3843,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -3787,6 +3869,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -3835,6 +3920,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -3858,6 +3946,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4006,6 +4097,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4026,6 +4120,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ]
       }
@@ -4065,6 +4162,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -4088,6 +4188,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4136,6 +4239,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -4159,6 +4265,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4213,6 +4322,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -4236,6 +4348,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4284,6 +4399,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -4307,6 +4425,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4412,6 +4533,9 @@
                 "previous7d"
               ]
             }
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -4435,6 +4559,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4486,6 +4613,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -4518,6 +4648,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4646,6 +4779,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -4669,6 +4805,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4711,6 +4850,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -4734,6 +4876,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4791,6 +4936,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -4837,6 +4985,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4876,6 +5027,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -4927,6 +5081,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4985,6 +5142,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -5071,6 +5231,9 @@
                 "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -5421,6 +5584,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -5492,6 +5658,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -5939,6 +6108,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -5959,6 +6131,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -5992,6 +6167,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -6039,6 +6217,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -6405,6 +6586,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -6437,6 +6621,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -6479,6 +6666,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -6511,6 +6701,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -6650,6 +6843,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -6682,6 +6878,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -6754,6 +6953,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -6786,6 +6988,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -6855,6 +7060,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -6887,6 +7095,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -6927,12 +7138,7 @@
             "$ref": "#/components/responses/Error"
           },
           "304": {
-            "description": "Not Modified. Returned when the supplied If-None-Match header matches the current full-representation ETag and ENABLE_HTTP_CONDITIONAL_GET is enabled. Response body is empty; ETag, Cache-Control, and X-Conditional-Get headers are included.",
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/XRequestIdResponseHeader"
-              }
-            }
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -6983,12 +7189,7 @@
             "$ref": "#/components/responses/Error"
           },
           "304": {
-            "description": "Not Modified. Returned when the supplied If-None-Match header matches the current full-representation ETag and ENABLE_HTTP_CONDITIONAL_GET is enabled. Response body is empty; ETag, Cache-Control, and X-Conditional-Get headers are included.",
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/XRequestIdResponseHeader"
-              }
-            }
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7072,6 +7273,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7092,6 +7296,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ]
       }
@@ -7201,6 +7408,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7221,6 +7431,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ]
       },
@@ -7297,6 +7510,9 @@
           },
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ],
         "responses": {
@@ -7311,6 +7527,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7621,6 +7840,9 @@
                 "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7641,6 +7863,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ]
       }
@@ -7690,11 +7915,17 @@
                 "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "parameters": [
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ]
       }
@@ -8099,6 +8330,9 @@
                 "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -8119,6 +8353,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ]
       }
@@ -9110,6 +9347,9 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -9130,6 +9370,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
         ]
       },
@@ -13763,6 +14006,14 @@
             }
           }
         },
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestIdResponseHeader"
+          }
+        }
+      },
+      "NotModified": {
+        "description": "Not Modified. Returned when the supplied If-None-Match header matches the current full-representation ETag and ENABLE_HTTP_CONDITIONAL_GET is enabled. Response body is empty; ETag, Cache-Control, and X-Conditional-Get headers are included.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/XRequestIdResponseHeader"

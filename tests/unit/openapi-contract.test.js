@@ -1353,4 +1353,35 @@ describe('status dependency contract drift', () => {
 			expect(regex.test('a')).toBe(true);
 		});
 	});
+
+	it('documents IfNoneMatch and 304 NotModified for every conditionalGet-wrapped GET route (#862)', () => {
+		if (!fs.existsSync(contractPath)) return;
+		const spec = JSON.parse(fs.readFileSync(contractPath, 'utf8'));
+		const routesSource = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'routes', 'index.js'), 'utf8');
+		const appSource = fs.readFileSync(path.join(__dirname, '..', '..', 'app.js'), 'utf8');
+
+		const wrappedPaths = [];
+		for (const match of routesSource.matchAll(/router\.get\(['"]([^'"]+)['"][^;]*conditionalGet\(/g)) {
+			wrappedPaths.push(`/api${match[1]}`);
+		}
+		for (const match of appSource.matchAll(/app\.get\(['"]([^'"]+)['"][^;]*withConditionalGet\(/g)) {
+			wrappedPaths.push(match[1]);
+		}
+
+		expect(wrappedPaths.length).toBeGreaterThan(0);
+		expect(spec.components.parameters.IfNoneMatch).toBeDefined();
+		expect(spec.components.responses.NotModified).toBeDefined();
+
+		for (const rawPath of wrappedPaths) {
+			const openapiPath = rawPath.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
+			const op = spec.paths[openapiPath]?.get;
+			expect(op).toBeDefined();
+			expect(op.parameters).toEqual(expect.arrayContaining([
+				{ $ref: '#/components/parameters/IfNoneMatch' },
+			]));
+			expect(op.responses['304']).toEqual({
+				$ref: '#/components/responses/NotModified',
+			});
+		}
+	});
 });
