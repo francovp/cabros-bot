@@ -1166,6 +1166,20 @@
       },
       "description": "Public per-model LLM rate overrides as JSON {model:{input,output}} per 1M tokens. Ships with useInAppDefault so publishing preserves env/default.",
       "valueType": "STRING"
+    },
+    "LLM_GLOBAL_MAX_CONCURRENT": {
+      "defaultValue": {
+        "useInAppDefault": true
+      },
+      "description": "Process-wide LLM provider concurrency cap shared by Gemini-backed paths (alert grounding, news analysis + price fetch, signal-outcome Gemini price fetch). Ships with useInAppDefault so publishing preserves env/unbounded default until explicitly overridden.",
+      "valueType": "NUMBER"
+    },
+    "LLM_GLOBAL_QUEUE_TIMEOUT_MS": {
+      "defaultValue": {
+        "useInAppDefault": true
+      },
+      "description": "Bounded queue timeout when the LLM concurrency gate is at capacity (0 = shed immediately, no queue); shed/timeout deliveries fail open without enrichment. Ships with useInAppDefault so publishing preserves env/default.",
+      "valueType": "NUMBER"
     }
   },
   "version": {

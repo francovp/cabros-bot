@@ -134,6 +134,7 @@ async function bootstrapApplication() {
 	if (lifecycle.isShuttingDown()) return;
 
 	const remoteConfigStartup = remoteConfigService.start();
+	remoteConfigService.applyRuntimeConfig();
 
 	// Proven, bounded and detached: `dependencies.langfuse.ready` on /api/status
 	// needs one observed resolution to flip to true, and without this an idle

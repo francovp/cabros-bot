@@ -161,6 +161,8 @@ const PARAMETER_SCHEMA = Object.freeze({
 	ENABLE_EQUITY_SESSION_TAG: { type: 'boolean', defaultValue: true },
 	ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION: { type: 'boolean', defaultValue: false },
 	ALERT_SIGNAL_COOLDOWN_BARS: { type: 'number', defaultValue: 1, integer: true, min: 1, max: 10 },
+	LLM_GLOBAL_MAX_CONCURRENT: { type: 'number', defaultValue: Number.POSITIVE_INFINITY, integer: true, min: 1, max: 50 },
+	LLM_GLOBAL_QUEUE_TIMEOUT_MS: { type: 'number', defaultValue: 0, integer: true, min: 0, max: 30000 },
 	GLOBAL_ALERT_BUDGET_PER_24H: { type: 'number', defaultValue: 500, integer: true, min: 0, max: 1000000 },
 	PRICE_CACHE_TTL_MS_CRYPTO: { type: 'number', defaultValue: 15000, integer: true, min: 1000, max: 600000 },
 	PRICE_CACHE_TTL_MS_EQUITY: { type: 'number', defaultValue: 60000, integer: true, min: 1000, max: 600000 },
@@ -290,6 +292,7 @@ let templateVersion = null;
 let lastSuccessfulLoad = null;
 let lastErrorCategory = null;
 let refreshTimer = null;
+let expirationTimer = null;
 let refreshTimeout = null;
 let refreshStartPending = false;
 let refreshStartGeneration = 0;
@@ -314,6 +317,32 @@ function notifyChangeListeners(prevOverrides, nextOverrides, version) {
 		} catch (err) {
 			console.warn('[RemoteConfigService] Change listener failed:', err?.message);
 		}
+	}
+}
+
+function clearExpirationTimer() {
+	if (expirationTimer) {
+		clearTimeout(expirationTimer);
+		expirationTimer = null;
+	}
+}
+
+function scheduleExpirationTimer(delayMs) {
+	clearExpirationTimer();
+	if (!isEnabled()) {
+		return;
+	}
+	const timeout = typeof delayMs === 'number' ? delayMs : getMaxAgeMs();
+	if (timeout <= 0) {
+		applyRuntimeConfig();
+		return;
+	}
+	expirationTimer = setTimeout(() => {
+		expirationTimer = null;
+		applyRuntimeConfig();
+	}, timeout + 1);
+	if (typeof expirationTimer.unref === 'function') {
+		expirationTimer.unref();
 	}
 }
 
@@ -465,6 +494,24 @@ function getRuntimeConfig() {
 		Object.assign(config, remoteOverrides);
 	}
 	return config;
+}
+
+/**
+ * Apply runtime config to consumers that need it (e.g. LlmConcurrencyGate).
+ * Called after environment and remote config are reconciled.
+ */
+function applyRuntimeConfig() {
+	try {
+		// Lazy-require to avoid pulling the gate into remote-config tests.
+		const llmConcurrencyGate = require('../llm/LlmConcurrencyGate');
+		const config = getRuntimeConfig();
+		llmConcurrencyGate.configure({
+			maxConcurrent: config.LLM_GLOBAL_MAX_CONCURRENT,
+			queueTimeoutMs: config.LLM_GLOBAL_QUEUE_TIMEOUT_MS,
+		});
+	} catch (error) {
+		console.warn('[remoteConfig] failed to apply runtime config:', error.message);
+	}
 }
 
 /**
@@ -723,6 +770,8 @@ async function loadNow(options = {}) {
 			if (invalidValue) {
 				console.warn('[RemoteConfigService] Ignored invalid allow-listed value');
 			}
+			applyRuntimeConfig();
+			scheduleExpirationTimer(getMaxAgeMs());
 			notifyChangeListeners(prevOverrides, remoteOverrides, templateVersion);
 			return true;
 		} catch (error) {
@@ -732,6 +781,8 @@ async function loadNow(options = {}) {
 			lastErrorCategory = getErrorCategory(error);
 			consecutiveFailures += 1;
 			console.warn('[RemoteConfigService] Remote Config load failed:', lastErrorCategory);
+			clearExpirationTimer();
+			applyRuntimeConfig();
 			notifyChangeListeners(prevOverrides, remoteOverrides, null);
 			return false;
 		} finally {
@@ -743,7 +794,11 @@ async function loadNow(options = {}) {
 }
 
 async function start() {
-	if (!isEnabled() || refreshTimer || refreshTimeout || refreshStartPending) {
+	if (!isEnabled()) {
+		applyRuntimeConfig();
+		return false;
+	}
+	if (refreshTimer || refreshTimeout || refreshStartPending) {
 		return false;
 	}
 
@@ -842,6 +897,7 @@ function stop() {
 		refreshTimer.clear();
 		refreshTimer = null;
 	}
+	clearExpirationTimer();
 }
 
 function resetForTesting() {
@@ -853,11 +909,13 @@ function resetForTesting() {
 	lastErrorCategory = null;
 	loadingPromise = null;
 	consecutiveFailures = 0;
+	applyRuntimeConfig();
 }
 
 module.exports = {
 	PARAMETER_SCHEMA,
 	getRuntimeConfig,
+	applyRuntimeConfig,
 	getRemoteOverride,
 	getStatus,
 	loadNow,
@@ -873,6 +931,9 @@ module.exports = {
 		lastSuccessfulLoad = new Date(loadedAt).toISOString();
 		lastErrorCategory = null;
 		consecutiveFailures = 0;
+		applyRuntimeConfig();
+		const remainingMs = (loadedAt + getMaxAgeMs()) - Date.now();
+		scheduleExpirationTimer(remainingMs);
 		notifyChangeListeners(prevOverrides, remoteOverrides, templateVersion);
 	},
 };

@@ -61,6 +61,7 @@ const { globalAlertBudget } = require('../services/notifications/globalAlertBudg
 const { adminPagingDeduplicator } = require('../services/notification/adminPagingDeduplicator');
 const { getWhatsAppTemplateStatus } = require('../services/notification/WhatsAppService');
 const geminiQuotaManager = require('../services/grounding/geminiQuotaManager');
+const llmConcurrencyGate = require('../services/llm/LlmConcurrencyGate');
 const groundingMetrics = require('../services/grounding/metrics');
 const { signalRepeatCooldown } = require('../services/alerts/signalRepeatCooldown');
 const portfolioAnalyticsService = require('../services/portfolio/PortfolioAnalyticsService');
@@ -350,6 +351,7 @@ function getGeminiDependency({
 
 function getGeminiQuotaDependency({ gemini }) {
 	const snapshot = geminiQuotaManager.getSnapshot();
+	const gateSnapshot = llmConcurrencyGate.getSnapshot();
 	const status = !gemini.enabled
 		? 'disabled'
 		: (!gemini.configured
@@ -373,6 +375,7 @@ function getGeminiQuotaDependency({ gemini }) {
 		triggersTotal: snapshot.triggersTotal,
 		braveFallbacksDuringCooldown: snapshot.braveFallbacksDuringCooldown,
 		lastBraveFallbackAt: snapshot.lastBraveFallbackAt,
+		concurrencyGate: gateSnapshot,
 		metrics: groundingMetrics.getSnapshot(),
 	};
 }

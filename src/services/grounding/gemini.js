@@ -294,9 +294,10 @@ function getPromptProvenance(prompt) {
 }
 
 const domainQuality = require('./domainQuality');
+const { isGateError } = require('../llm/LlmConcurrencyGate');
 
 function shouldRetryGeminiWithFallback(error) {
-	if (!error) {
+	if (!error || isGateError(error)) {
 		return false;
 	}
 
@@ -392,7 +393,7 @@ async function generateGroundedSummary({ text, searchResults = [], searchResultT
 
 		return validateGeminiResponse(response);
 	} catch (error) {
-		if (signal?.aborted || error.name === 'AbortError' || error.message === 'Grounding timeout' || (typeof error.message === 'string' && error.message.includes('timeout'))) {
+		if (isGateError(error) || signal?.aborted || error.name === 'AbortError' || error.message === 'Grounding timeout' || (typeof error.message === 'string' && error.message.includes('timeout'))) {
 			throw error;
 		}
 		throw new Error(`Summary generation failed: ${error.message}`);

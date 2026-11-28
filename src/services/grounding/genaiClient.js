@@ -18,6 +18,7 @@ const { getCloudflareAiClient } = require('../inference/cloudflareAiClient');
 const { normalizeUsageMetadata, tokenCostBudgetService } = require('../../lib/tokenUsage');
 const sentryService = require('../monitoring/SentryService');
 const geminiQuotaManager = require('./geminiQuotaManager');
+const llmConcurrencyGate = require('../llm/LlmConcurrencyGate');
 
 function isGeminiQuotaError(error) {
 	return geminiQuotaManager.isQuotaError(error);
@@ -47,6 +48,7 @@ class NonRetryableProviderError extends Error {
 class GenaiClient {
 	constructor() {
 		this.genAI = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
+		this.llmConcurrencyGate = llmConcurrencyGate;
 	}
 
 	async _searchBrave(query, count = 3, signal = null) {
@@ -155,29 +157,56 @@ class GenaiClient {
 			throw signal.reason || new Error('Grounding timeout');
 		}
 
-		let abortCleanup = null;
-		geminiQuotaManager.recordRequest();
-		let generatePromise = this.genAI.models.generateContent({
-			model: model,
-			contents: query,
-			config: toolConfig,
-		});
-
-		if (signal) {
-			const abortPromise = new Promise((_, reject) => {
-				const onAbort = () => reject(signal.reason || new Error('Grounding timeout'));
-				signal.addEventListener('abort', onAbort, { once: true });
-				abortCleanup = () => signal.removeEventListener('abort', onAbort);
-			});
-			generatePromise = Promise.race([generatePromise, abortPromise]);
+		// Acquire a process-wide LLM concurrency slot so search calls respect
+		// the same cross-surface cap as llmCall().
+		const releaseGate = await llmConcurrencyGate.acquire({ signal });
+		// Recheck abort state immediately after acquire - a caller can release
+		// an active slot and abort a queued waiter in the same synchronous turn
+		// after _drainOne() removes the waiter's abort listener.
+		if (signal?.aborted) {
+			releaseGate();
+			throw signal.reason || new Error('Grounding timeout');
+		}
+		// Recheck cooldown after acquire - another queued caller may have
+		// observed a 429 and opened the cooldown while we were waiting.
+		if (geminiQuotaManager.isCooldownActive()) {
+			releaseGate();
+			const remainingMs = geminiQuotaManager.getRemainingCooldownMs();
+			const error = new Error(`Gemini quota cooldown active (${remainingMs}ms remaining)`);
+			error.code = 'GEMINI_QUOTA_EXHAUSTED';
+			error.status = 429;
+			error.retryDelay = remainingMs;
+			throw error;
 		}
 
+		let abortCleanup = null;
 		let result;
 		try {
+			geminiQuotaManager.recordRequest();
+			let generatePromise = this.genAI.models.generateContent({
+				model: model,
+				contents: query,
+				config: toolConfig,
+			});
+
+			if (signal) {
+				const abortPromise = new Promise((_, reject) => {
+					const onAbort = () => reject(signal.reason || new Error('Grounding timeout'));
+					signal.addEventListener('abort', onAbort, { once: true });
+					abortCleanup = () => signal.removeEventListener('abort', onAbort);
+				});
+				generatePromise = Promise.race([generatePromise, abortPromise]);
+			}
+
 			result = await generatePromise;
 			if (abortCleanup) abortCleanup();
+			releaseGate();
 		} catch (error) {
 			if (abortCleanup) abortCleanup();
+			if (isGeminiQuotaError(error)) {
+				geminiQuotaManager.triggerQuotaCooldown(error);
+			}
+			releaseGate();
 			throw error;
 		}
 
@@ -301,11 +330,17 @@ class GenaiClient {
 			}
 			console.warn('[genaiClient] Google Search returned no results. Falling back to Brave Search.');
 		} catch (error) {
-			if (signal?.aborted || error.name === 'AbortError' || error.message === 'Grounding timeout' || (typeof error.message === 'string' && error.message.includes('timeout'))) {
+			const isGateTimeout = error?.code === 'LLM_GATE_TIMEOUT';
+			if (!isGateTimeout && (signal?.aborted || error.name === 'AbortError' || error.message === 'Grounding timeout' || (typeof error.message === 'string' && error.message.includes('timeout')))) {
 				throw error;
 			}
 			if (isGeminiQuotaError(error)) {
-				geminiQuotaManager.triggerQuotaCooldown(error);
+				// _executeGoogleSearch triggers the cooldown before releasing its
+				// gate slot so queued waiters observe it immediately; avoid
+				// double-counting the same rejection in triggersTotal (#718).
+				if (!geminiQuotaManager.recordedQuotaErrors?.has?.(error)) {
+					geminiQuotaManager.triggerQuotaCooldown(error);
+				}
 				braveFallbackCausedByQuota = true;
 			}
 			if (rethrowQuotaErrors && isGeminiQuotaError(error)) {
@@ -365,31 +400,58 @@ class GenaiClient {
 			throw error;
 		}
 
-		let abortCleanup = null;
-		geminiQuotaManager.recordRequest();
-		let generatePromise = this.genAI.models.generateContent({
-			model,
-			contents: prompt,
-			config: {
-				maxOutputTokens: opts.maxTokens !== undefined ? opts.maxTokens : null,
-				temperature,
-				...(signal ? { abortSignal: signal } : {}),
-			},
-			context,
+		// Acquire a process-wide LLM concurrency slot before contacting the
+		// provider. Shed / queue-timeout failures are typed errors callers
+		// catch and fail-open into the un-enriched path.
+		const releaseGate = await llmConcurrencyGate.acquire({
+			timeoutMs: opts.gateTimeoutMs,
+			signal,
 		});
-
-		if (signal) {
-			const abortPromise = new Promise((_, reject) => {
-				const onAbort = () => reject(signal.reason || new Error('Grounding timeout'));
-				signal.addEventListener('abort', onAbort, { once: true });
-				abortCleanup = () => signal.removeEventListener('abort', onAbort);
-			});
-			generatePromise = Promise.race([generatePromise, abortPromise]);
+		// Recheck abort state immediately after acquire - a caller can release
+		// an active slot and abort a queued waiter in the same synchronous turn
+		// after _drainOne() removes the waiter's abort listener.
+		if (signal?.aborted) {
+			releaseGate();
+			throw signal.reason || new Error('Grounding timeout');
+		}
+		// Recheck cooldown after acquire - another queued caller may have
+		// observed a 429 and opened the cooldown while we were waiting.
+		if (geminiQuotaManager.isCooldownActive()) {
+			releaseGate();
+			const remainingMs = geminiQuotaManager.getRemainingCooldownMs();
+			const error = new Error(`Gemini quota cooldown active (${remainingMs}ms remaining)`);
+			error.code = 'GEMINI_QUOTA_EXHAUSTED';
+			error.status = 429;
+			error.retryDelay = remainingMs;
+			throw error;
 		}
 
+		let abortCleanup = null;
 		try {
+			geminiQuotaManager.recordRequest();
+			let generatePromise = this.genAI.models.generateContent({
+				model,
+				contents: prompt,
+				config: {
+					maxOutputTokens: opts.maxTokens !== undefined ? opts.maxTokens : null,
+					temperature,
+					...(signal ? { abortSignal: signal } : {}),
+				},
+				context,
+			});
+
+			if (signal) {
+				const abortPromise = new Promise((_, reject) => {
+					const onAbort = () => reject(signal.reason || new Error('Grounding timeout'));
+					signal.addEventListener('abort', onAbort, { once: true });
+					abortCleanup = () => signal.removeEventListener('abort', onAbort);
+				});
+				generatePromise = Promise.race([generatePromise, abortPromise]);
+			}
+
 			const response = await generatePromise;
 			if (abortCleanup) abortCleanup();
+			if (releaseGate) releaseGate();
 
 			// Handle response structure - could be direct or wrapped in response property
 			const result = response?.response || response || {};
@@ -431,11 +493,12 @@ class GenaiClient {
 			};
 		} catch (error) {
 			if (abortCleanup) abortCleanup();
-			if (signal?.aborted || error.name === 'AbortError' || error.message === 'Grounding timeout' || (typeof error.message === 'string' && error.message.includes('timeout'))) {
-				throw error;
-			}
 			if (isGeminiQuotaError(error)) {
 				geminiQuotaManager.triggerQuotaCooldown(error);
+			}
+			if (releaseGate) releaseGate();
+			if (signal?.aborted || error.name === 'AbortError' || error.message === 'Grounding timeout' || (typeof error.message === 'string' && error.message.includes('timeout'))) {
+				throw error;
 			}
 			if (this._isNonRetryableGeminiError(error)) {
 				throw new NonRetryableProviderError(
@@ -498,8 +561,16 @@ class GenaiClient {
 					modelUsed,
 				};
 			} catch (error) {
-				if (error instanceof NonRetryableProviderError) {
-					console.warn('[GenaiClient] Gemini non-retryable provider error, skipping failover:', error.message);
+				if (
+					error instanceof NonRetryableProviderError
+					|| error?.code === 'LLM_GATE_ABORTED'
+					|| opts.signal?.aborted
+					|| error?.name === 'AbortError'
+					|| error?.message === 'Grounding timeout'
+				) {
+					if (error instanceof NonRetryableProviderError) {
+						console.warn('[GenaiClient] Gemini non-retryable provider error, skipping failover:', error.message);
+					}
 					throw error;
 				}
 				console.warn('[GenaiClient] Gemini call failed, attempting failover:', error.message);
@@ -598,8 +669,16 @@ class GenaiClient {
 
 		// If we reach here, all configured providers failed
 		const finalError = new Error(`All LLM providers failed. Last error: ${lastError ? lastError.message : 'No providers configured'}`);
-		if (lastError?.code === 'GEMINI_QUOTA_EXHAUSTED') {
-			finalError.code = 'GEMINI_QUOTA_EXHAUSTED';
+		if (
+			lastError?.code === 'GEMINI_QUOTA_EXHAUSTED'
+			|| lastError?.code === 'LLM_GATE_SHED'
+			|| lastError?.code === 'LLM_GATE_TIMEOUT'
+			|| lastError?.code === 'LLM_GATE_ABORTED'
+		) {
+			finalError.code = lastError.code;
+			if (lastError.status !== undefined) finalError.status = lastError.status;
+			if (lastError.shed) finalError.shed = true;
+			if (lastError.timedOut) finalError.timedOut = true;
 		} else if (lastError && isGeminiQuotaError(lastError)) {
 			geminiQuotaManager.markQuotaErrorCounted(finalError);
 		}

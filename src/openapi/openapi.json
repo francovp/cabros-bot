@@ -12607,6 +12607,16 @@
                   "triggersTotal": 0,
                   "braveFallbacksDuringCooldown": 0,
                   "lastBraveFallbackAt": null,
+                  "concurrencyGate": {
+                    "maxConcurrent": 10,
+                    "queueTimeoutMs": 0,
+                    "inFlight": 0,
+                    "queueDepth": 0,
+                    "acquiredTotal": 0,
+                    "shedTotal": 0,
+                    "timeoutTotal": 0,
+                    "abortedTotal": 0
+                  },
                   "metrics": {
                     "totalRequests": 0,
                     "successRequests": 0,
@@ -27177,6 +27187,48 @@
           },
           "metrics": {
             "$ref": "#/components/schemas/JsonObject"
+          },
+          "concurrencyGate": {
+            "type": "object",
+            "description": "Process-wide LLM concurrency gate counters.",
+            "properties": {
+              "maxConcurrent": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1
+              },
+              "queueTimeoutMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "inFlight": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "queueDepth": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "acquiredTotal": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "shedTotal": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "timeoutTotal": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "abortedTotal": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": true
           }
         }
       },

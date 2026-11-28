@@ -62,6 +62,9 @@ async function main() {
 		throw error;
 	}
 
+	if (typeof remoteConfigService.applyRuntimeConfig === 'function') {
+		remoteConfigService.applyRuntimeConfig();
+	}
 	const bot = buildNotificationBot();
 	let runtime = null;
 	let stopping = false;
