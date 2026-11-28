@@ -1171,7 +1171,7 @@
       "defaultValue": {
         "useInAppDefault": true
       },
-      "description": "Process-wide LLM provider concurrency cap shared by Gemini-backed paths (alert grounding, news analysis + price fetch, expanded-analysis, scanner confluence, job workers). Ships with useInAppDefault so publishing preserves env/unbounded default until explicitly overridden.",
+      "description": "Process-wide LLM provider concurrency cap shared by Gemini-backed paths (alert grounding, news analysis + price fetch, signal-outcome Gemini price fetch). Ships with useInAppDefault so publishing preserves env/unbounded default until explicitly overridden.",
       "valueType": "NUMBER"
     },
     "LLM_GLOBAL_QUEUE_TIMEOUT_MS": {

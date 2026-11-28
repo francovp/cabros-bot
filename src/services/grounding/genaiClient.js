@@ -561,8 +561,16 @@ class GenaiClient {
 					modelUsed,
 				};
 			} catch (error) {
-				if (error instanceof NonRetryableProviderError || error?.code === 'LLM_GATE_ABORTED') {
-					console.warn('[GenaiClient] Gemini non-retryable provider error, skipping failover:', error.message);
+				if (
+					error instanceof NonRetryableProviderError
+					|| error?.code === 'LLM_GATE_ABORTED'
+					|| opts.signal?.aborted
+					|| error?.name === 'AbortError'
+					|| error?.message === 'Grounding timeout'
+				) {
+					if (error instanceof NonRetryableProviderError) {
+						console.warn('[GenaiClient] Gemini non-retryable provider error, skipping failover:', error.message);
+					}
 					throw error;
 				}
 				console.warn('[GenaiClient] Gemini call failed, attempting failover:', error.message);

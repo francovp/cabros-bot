@@ -217,7 +217,17 @@ class LlmConcurrencyGate {
 	}
 }
 
+function isGateError(error) {
+	if (!error) return false;
+	return error.code === 'LLM_GATE_SHED'
+		|| error.code === 'LLM_GATE_TIMEOUT'
+		|| error.code === 'LLM_GATE_ABORTED'
+		|| Boolean(error.shed)
+		|| Boolean(error.timedOut);
+}
+
 const instance = new LlmConcurrencyGate();
 
 module.exports = instance;
 module.exports.LlmConcurrencyGate = LlmConcurrencyGate;
+module.exports.isGateError = isGateError;

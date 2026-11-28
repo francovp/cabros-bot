@@ -126,4 +126,24 @@ describe('Gemini Enriched Alert - GROUNDING_MAX_LENGTH enforcement', () => {
 
 		getChatPromptSpy.mockRestore();
 	});
+
+	it('does not retry with the fallback model when primary call is shed by LLM concurrency gate', async () => {
+		const shedError = Object.assign(new Error('LLM concurrency gate at capacity; shedding call'), {
+			code: 'LLM_GATE_SHED',
+			status: 503,
+			shed: true,
+		});
+		genaiClient.llmCallv2.mockRejectedValueOnce(shedError);
+
+		await expect(generateEnrichedAlert({
+			text: 'BTCUSDT breakout',
+			searchResults: [],
+		})).rejects.toMatchObject({
+			code: 'LLM_GATE_SHED',
+			status: 503,
+			shed: true,
+		});
+
+		expect(genaiClient.llmCallv2).toHaveBeenCalledTimes(1);
+	});
 });

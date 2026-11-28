@@ -494,5 +494,38 @@ describe('Grounding Service', () => {
 			expect(getCircuitBreakerStatus().state).toBe('closed');
 			expect(getCircuitBreakerStatus().consecutiveFailures).toBe(0);
 		});
+
+		it('releases half-open probe when groundAlert hits LLM_GATE_SHED and keeps deriveSearchQuery closed on gate errors', async () => {
+			process.env.CIRCUIT_BREAKER_THRESHOLD = '1';
+			process.env.CIRCUIT_BREAKER_COOLDOWN_MS = '1000';
+
+			// Trip breaker open, then advance past cooldown to half-open
+			genaiClient.search.mockRejectedValueOnce(new Error('Upstream down'));
+			await expect(groundAlert({ text: 'trip' })).rejects.toThrow();
+			expect(getCircuitBreakerStatus().state).toBe('open');
+			_getCircuitBreakerForTesting().openedAt = new Date(Date.now() - 1500).toISOString();
+			expect(getCircuitBreakerStatus().state).toBe('half-open');
+
+			// Half-open probe hits LLM_GATE_SHED: probe must be released (not wedged!)
+			const shedError = Object.assign(new Error('shed'), { code: 'LLM_GATE_SHED', status: 503, shed: true });
+			genaiClient.search.mockResolvedValueOnce({ results: [], totalResults: 0 });
+			generateEnrichedAlert.mockRejectedValueOnce(shedError);
+
+			await expect(groundAlert({ text: 'probe shed' })).rejects.toMatchObject({ code: 'LLM_GATE_SHED' });
+			expect(_getCircuitBreakerForTesting().isProbeInFlight).toBe(false);
+
+			// Subsequent probe can still execute and recover to closed
+			genaiClient.search.mockResolvedValueOnce({ results: [], totalResults: 0 });
+			generateEnrichedAlert.mockResolvedValueOnce({ sentiment: 'NEUTRAL', sentiment_score: 0.5, insights: [], sources: [] });
+			await expect(groundAlert({ text: 'probe recover' })).resolves.toMatchObject({ sentiment: 'NEUTRAL' });
+			expect(getCircuitBreakerStatus().state).toBe('closed');
+
+			// deriveSearchQuery also does not trip breaker on LLM_GATE_SHED
+			genaiClient.llmCallv2.mockRejectedValueOnce(shedError);
+			const fallbackText = await deriveSearchQuery('raw alert text');
+			expect(fallbackText).toBe('raw alert text');
+			expect(getCircuitBreakerStatus().state).toBe('closed');
+			expect(getCircuitBreakerStatus().consecutiveFailures).toBe(0);
+		});
 	});
 });
