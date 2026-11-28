@@ -17,6 +17,7 @@ const genaiClient = require('../../src/services/grounding/genaiClient');
 const sentryService = require('../../src/services/monitoring/SentryService');
 const geminiQuotaManager = require('../../src/services/grounding/geminiQuotaManager');
 const llmConcurrencyGate = require('../../src/services/llm/LlmConcurrencyGate');
+const remoteConfigService = require('../../src/services/remoteConfig/RemoteConfigService');
 
 // Mock fetch globally
 global.fetch = jest.fn();
@@ -28,9 +29,48 @@ describe('GenaiClient robustness', () => {
 		// Reset genAI to avoid using the real SDK in tests
 		genaiClient.genAI = { models: { generateContent: jest.fn().mockResolvedValue({}) } };
 		jest.resetAllMocks();
+		remoteConfigService._resetForTesting();
 	});
 
 	describe('Google Search (Default)', () => {
+		it('uses Remote Config model selectors for search and alert enrichment', async () => {
+			const previousRemoteConfigGate = process.env.ENABLE_FIREBASE_REMOTE_CONFIG;
+			process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
+			remoteConfigService._setRemoteOverridesForTesting({
+				GROUNDING_MODEL_NAME: 'remote-grounding-model',
+				GEMINI_MODEL_NAME: 'remote-gemini-model',
+			});
+			genaiClient.genAI.models.generateContent
+				.mockResolvedValueOnce({
+					response: {
+						text: 'Google Answer',
+						candidates: [{ groundingMetadata: { groundingChunks: [{ web: { title: 'Source', uri: 'https://example.com' } }] } }],
+					},
+				})
+				.mockResolvedValueOnce({ response: { text: 'Enriched answer' } });
+
+			try {
+				await genaiClient.search({ query: 'test' });
+				await genaiClient.llmCallv2({ systemPrompt: 'system', userPrompt: 'user' });
+
+				expect(genaiClient.genAI.models.generateContent).toHaveBeenNthCalledWith(
+					1,
+					expect.objectContaining({ model: 'remote-grounding-model' }),
+				);
+				expect(genaiClient.genAI.models.generateContent).toHaveBeenNthCalledWith(
+					2,
+					expect.objectContaining({ model: 'remote-gemini-model' }),
+				);
+			} finally {
+				if (previousRemoteConfigGate === undefined) {
+					delete process.env.ENABLE_FIREBASE_REMOTE_CONFIG;
+				} else {
+					process.env.ENABLE_FIREBASE_REMOTE_CONFIG = previousRemoteConfigGate;
+				}
+				remoteConfigService._resetForTesting();
+			}
+		});
+
 		it('uses Google Search when FORCE_BRAVE_SEARCH is false', async () => {
 			// Mock successful Google Search response
 			genaiClient.genAI.models.generateContent.mockResolvedValueOnce({
@@ -49,6 +89,7 @@ describe('GenaiClient robustness', () => {
 			expect(res.results).toHaveLength(1);
 			expect(res.results[0].title).toBe('G1');
 			expect(res.searchResultText).toBe('Google Answer');
+			expect(geminiQuotaManager.getSnapshot().requestsInWindow).toBe(1);
 
 			// Should not call Brave (fetch)
 			expect(global.fetch).not.toHaveBeenCalled();
@@ -95,6 +136,11 @@ describe('GenaiClient robustness', () => {
 			expect(res.results).toHaveLength(1);
 			expect(res.results[0].title).toBe('BraveQuotaFallback');
 			expect(global.fetch).toHaveBeenCalledTimes(1);
+			expect(geminiQuotaManager.getSnapshot()).toEqual(expect.objectContaining({
+				requestsInWindow: 1,
+				exhaustedEventsInWindow: 1,
+				quotaStatus: 'exhausted',
+			}));
 		});
 
 		it('rethrows Gemini quota exhaustion when requested by caller', async () => {
@@ -400,6 +446,27 @@ describe('GenaiClient robustness', () => {
 	});
 
 	describe('llmCall quota cooldown handling', () => {
+		it('marks wrapped quota errors as already recorded by the provider boundary', async () => {
+			const providerError = Object.assign(new Error('RESOURCE_EXHAUSTED: quota exceeded'), {
+				status: 429,
+				retryDelay: 1000,
+			});
+			genaiClient.genAI.models.generateContent.mockRejectedValueOnce(providerError);
+
+			let wrappedError;
+			try {
+				await genaiClient.llmCall({ prompt: 'test prompt' });
+			} catch (error) {
+				wrappedError = error;
+			}
+
+			expect(wrappedError).toMatchObject({
+				message: expect.stringContaining('RESOURCE_EXHAUSTED'),
+			});
+			geminiQuotaManager.triggerQuotaCooldown(wrappedError);
+			expect(geminiQuotaManager.getSnapshot().exhaustedEventsInWindow).toBe(1);
+		});
+
 		it('throws quota error and does not invoke generateContent when cooldown is active', async () => {
 			geminiQuotaManager.triggerQuotaCooldown({ status: 429, retryDelay: 10000 });
 
@@ -544,6 +611,137 @@ describe('GenaiClient robustness', () => {
 			expect(call2Err.message).toContain('Gemini quota cooldown active');
 			expect(geminiQuotaManager.isCooldownActive()).toBe(true);
 
+			genaiClient.llmConcurrencyGate.resetForTesting();
+		});
+
+		it('releases gate slot and rejects without calling provider when queued llmCall is aborted on the same turn as slot release', async () => {
+			genaiClient.llmConcurrencyGate.configure({ maxConcurrent: 1, queueTimeoutMs: 5000 });
+
+			let resolveFirstCall;
+			const firstCallPromise = new Promise((resolve) => {
+				resolveFirstCall = resolve;
+			});
+
+			genaiClient.genAI.models.generateContent = jest.fn()
+				.mockImplementationOnce(() => firstCallPromise)
+				.mockImplementation(() => Promise.resolve({ response: { text: () => 'should not run' } }));
+
+			const controller = new AbortController();
+			const call1 = genaiClient.llmCall({ prompt: 'prompt1' });
+			const call2 = genaiClient.llmCall({ prompt: 'prompt2', opts: { signal: controller.signal } });
+
+			await new Promise(resolve => setImmediate(resolve));
+
+			// Resolve call1 and abort call2 in the same synchronous turn after _drainOne()
+			// removes call2's abort listener.
+			resolveFirstCall({ response: { text: () => 'ok' } });
+			await call1;
+			controller.abort(new Error('Aborted in drain turn'));
+
+			await expect(call2).rejects.toThrow('Aborted in drain turn');
+			expect(genaiClient.genAI.models.generateContent).toHaveBeenCalledTimes(1);
+			expect(genaiClient.llmConcurrencyGate.getSnapshot().inFlight).toBe(0);
+
+			genaiClient.llmConcurrencyGate.resetForTesting();
+		});
+
+		it('releases gate slot and rejects without calling provider when queued _executeGoogleSearch is aborted on the same turn as slot release', async () => {
+			genaiClient.llmConcurrencyGate.configure({ maxConcurrent: 1, queueTimeoutMs: 5000 });
+
+			let resolveFirstCall;
+			const firstCallPromise = new Promise((resolve) => {
+				resolveFirstCall = resolve;
+			});
+
+			genaiClient.genAI.models.generateContent = jest.fn()
+				.mockImplementationOnce(() => firstCallPromise)
+				.mockImplementation(() => Promise.resolve({ response: { candidates: [] } }));
+
+			const controller = new AbortController();
+			const call1 = genaiClient._executeGoogleSearch('query1', 'model', 3, false);
+			const call2 = genaiClient._executeGoogleSearch('query2', 'model', 3, false, controller.signal);
+
+			await new Promise(resolve => setImmediate(resolve));
+
+			// Wait for call1's releaseGate() to drain call2, then abort before call2 resumes.
+			resolveFirstCall({ response: { candidates: [] } });
+			await call1;
+			controller.abort(new Error('Aborted search in drain turn'));
+
+			await expect(call2).rejects.toThrow('Aborted search in drain turn');
+			expect(genaiClient.genAI.models.generateContent).toHaveBeenCalledTimes(1);
+			expect(genaiClient.llmConcurrencyGate.getSnapshot().inFlight).toBe(0);
+
+			genaiClient.llmConcurrencyGate.resetForTesting();
+		});
+
+		it('releases gate slot when generateContent throws synchronously in llmCall or _executeGoogleSearch', async () => {
+			genaiClient.llmConcurrencyGate.configure({ maxConcurrent: 1, queueTimeoutMs: 0 });
+			genaiClient.genAI.models.generateContent = jest.fn(() => {
+				throw new TypeError('Invalid SDK arguments');
+			});
+
+			await expect(genaiClient.llmCall({ prompt: 'sync boom' })).rejects.toThrow('Invalid SDK arguments');
+			expect(genaiClient.llmConcurrencyGate.getSnapshot().inFlight).toBe(0);
+
+			await expect(genaiClient._executeGoogleSearch('sync boom', 'model', 3, false)).rejects.toThrow('Invalid SDK arguments');
+			expect(genaiClient.llmConcurrencyGate.getSnapshot().inFlight).toBe(0);
+
+			genaiClient.llmConcurrencyGate.resetForTesting();
+		});
+
+		it('falls back to Brave Search on LLM_GATE_TIMEOUT just like LLM_GATE_SHED', async () => {
+			genaiClient.llmConcurrencyGate.configure({ maxConcurrent: 1, queueTimeoutMs: 5 });
+
+			let resolveFirstCall;
+			const firstCallPromise = new Promise((resolve) => {
+				resolveFirstCall = resolve;
+			});
+
+			genaiClient.genAI.models.generateContent = jest.fn(() => firstCallPromise);
+			global.fetch.mockResolvedValueOnce({
+				ok: true,
+				json: async () => ({
+					web: {
+						results: [{ title: 'Brave Fallback', url: 'https://example.com', description: 'ok' }],
+					},
+				}),
+			});
+
+			const call1 = genaiClient._executeGoogleSearch('occupy', 'model', 3, false);
+			await new Promise(resolve => setImmediate(resolve));
+
+			const result = await genaiClient.search({ query: 'fallback test' });
+			expect(result.results).toHaveLength(1);
+			expect(result.results[0].title).toBe('Brave Fallback');
+
+			resolveFirstCall({ response: { candidates: [] } });
+			await call1;
+			genaiClient.llmConcurrencyGate.resetForTesting();
+		});
+
+		it('preserves LLM_GATE_SHED and LLM_GATE_TIMEOUT metadata through llmCallv2', async () => {
+			genaiClient.llmConcurrencyGate.configure({ maxConcurrent: 1, queueTimeoutMs: 0 });
+
+			let resolveFirstCall;
+			const firstCallPromise = new Promise((resolve) => {
+				resolveFirstCall = resolve;
+			});
+			genaiClient.genAI.models.generateContent = jest.fn(() => firstCallPromise);
+
+			const occupied = genaiClient.llmCall({ prompt: 'occupy' });
+			await new Promise(resolve => setImmediate(resolve));
+
+			await expect(
+				genaiClient.llmCallv2({ systemPrompt: 's', userPrompt: 'u' }),
+			).rejects.toMatchObject({
+				code: 'LLM_GATE_SHED',
+				status: 503,
+				shed: true,
+			});
+
+			resolveFirstCall({ response: { text: () => 'done' } });
+			await occupied;
 			genaiClient.llmConcurrencyGate.resetForTesting();
 		});
 	});
