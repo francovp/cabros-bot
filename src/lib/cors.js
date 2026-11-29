@@ -109,6 +109,7 @@ function createCorsOptions(env = process.env) {
 		exposedHeaders: [
 			'ETag',
 			'X-Conditional-Get',
+			'X-Cabros-Key-Slot',
 			'Idempotency-Replay',
 			'x-request-id',
 			'Location',

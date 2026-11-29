@@ -102,7 +102,7 @@ describe('CORS configuration', () => {
 				]),
 			);
 			expect(options.exposedHeaders).toEqual(
-				expect.arrayContaining(['ETag', 'X-Conditional-Get', 'Idempotency-Replay', 'x-request-id', 'Location']),
+				expect.arrayContaining(['ETag', 'X-Conditional-Get', 'X-Cabros-Key-Slot', 'Idempotency-Replay', 'x-request-id', 'Location']),
 			);
 		});
 

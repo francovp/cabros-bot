@@ -25,6 +25,7 @@ describe('public OpenAPI documentation', () => {
 			type: 'apiKey',
 			in: 'header',
 			name: 'x-api-key',
+			description: expect.stringContaining('X-Cabros-Key-Slot'),
 		}));
 		expect(response.body.components.securitySchemes.AdminApiKeyHeader).toEqual(expect.objectContaining({
 			type: 'apiKey',
@@ -209,4 +210,3 @@ describe('public OpenAPI documentation', () => {
 		});
 	});
 });
-

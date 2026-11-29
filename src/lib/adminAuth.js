@@ -281,7 +281,7 @@ async function validateAdminAccess(req, res, next) {
 
 	const suppliedApiKey = req.headers['x-api-key']
 		|| (isAdminApiKeyScoped() || expiredLegacyQueryKey ? undefined : req.query['api-key']);
-	if (suppliedApiKey !== undefined && isValidAdminApiKey(req)) {
+	if (suppliedApiKey !== undefined && isValidAdminApiKey(req, res)) {
 		if (!isAdminApiKeyScoped() && !expiredLegacyQueryKey && _isQueryApiKeyPresent(req)) {
 			warnQueryApiKeyDeprecationOnce(req);
 		}

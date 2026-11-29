@@ -13,6 +13,7 @@ const { alertSubscriberService } = require('../services/subscribers/AlertSubscri
 const idempotencyStorageService = require('../services/storage/IdempotencyStorageService');
 const alertFeedbackStorageService = require('../services/storage/AlertFeedbackStorageService');
 const { isFirestoreConfigured } = require('../services/storage/firestoreConfig');
+const { getAuthKeyStatus } = require('../lib/auth');
 const { resolveRemoteOverride } = require('../services/remoteConfig/resolveRemoteOverride');
 const SignalOutcomeService = require('../services/storage/SignalOutcomeService');
 const { jobQueue } = require('../services/jobs/JobQueue');
@@ -641,11 +642,16 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 	const scannerPresetSchedulerStatus = scannerPresetSchedulerService.getStatus();
 	const scannerPresetSchedulerHeartbeat = workerHeartbeatMonitor.getScannerPresetSchedulerSnapshot();
 
+	const authKeyStatus = getAuthKeyStatus();
 	const webhookAuth = {
 		...dependencyStatus({
 			enabled: true,
-			configured: hasValue(process.env.WEBHOOK_API_KEY),
+			configured: authKeyStatus.configured,
 		}),
+		rotationEnabled: authKeyStatus.enabled,
+		slots: authKeyStatus.slots,
+		previousExpiresAt: authKeyStatus.previousExpiresAt,
+		...(authKeyStatus.enabled ? { metrics: authKeyStatus.metrics } : {}),
 		scope: 'webhook',
 	};
 
