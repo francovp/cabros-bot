@@ -466,5 +466,68 @@ describe('ChatSubscriptionService', () => {
 			expect(del.deleted).toBe(1);
 			await expect(fsService.listSubscriptions({ chatId: 'chat-fallback' })).resolves.toHaveLength(0);
 		});
+
+		it('does not serve stale memory cache hits when Firestore subscription was deleted by another replica', async () => {
+			const storedDocs = new Map();
+			const makeDocSnapshot = (id, data) => ({ id, data: () => ({ ...data }) });
+			const fsService = new ChatSubscriptionService({
+				minIntervalMs: 60 * 60 * 1000,
+				isFirestoreConfigured: () => true,
+				getFirestore: () => ({
+					collection: () => ({
+						where: (_f, _op, val) => ({
+							get: async () => ({
+								forEach: (cb) => {
+									for (const [id, data] of storedDocs.entries()) {
+										if (data.chatId === val) cb(makeDocSnapshot(id, data));
+									}
+								},
+							}),
+						}),
+						doc: (id) => ({
+							set: async (data) => {
+								storedDocs.set(id, { ...data });
+							},
+						}),
+					}),
+				}),
+			});
+
+			const first = await fsService.createSubscription({
+				chatId: 'chat-replica',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+			expect(first.created).toBe(true);
+
+			// Simulate cancellation on another replica directly in Firestore.
+			storedDocs.clear();
+
+			const second = await fsService.createSubscription({
+				chatId: 'chat-replica',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+			expect(second.created).toBe(true);
+			expect(second.subscription.subscriptionId).not.toBe(first.subscription.subscriptionId);
+		});
+
+		it('keeps expiresAt beyond nextRunAt when interval exceeds ALERT_STORAGE_RETENTION_DAYS', async () => {
+			process.env.ALERT_STORAGE_RETENTION_DAYS = '90';
+			const res = await service.createSubscription({
+				chatId: 'chat-long-ttl',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '100d',
+			});
+			expect(res.created).toBe(true);
+			expect(new Date(res.subscription.expiresAt).getTime()).toBeGreaterThan(
+				new Date(res.subscription.nextRunAt).getTime(),
+			);
+			const listed = await service.listSubscriptions({ chatId: 'chat-long-ttl' });
+			expect(listed).toHaveLength(1);
+		});
 	});
 });

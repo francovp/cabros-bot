@@ -319,10 +319,13 @@ function retentionDays() {
  * Computes Firestore TTL expiration (`expiresAt`). In-memory reads also filter
  * expired entries via `isRecordExpired` when Firestore TTL is absent.
  */
-function computeExpiresAt(createdAt) {
+function computeExpiresAt(baseDate, intervalMs = 0) {
 	const days = retentionDays();
-	const ms = days * 86400 * 1000;
-	return new Date(createdAt.getTime() + ms);
+	const retentionMs = days * 86400 * 1000;
+	const minRunTtlMs = Number.isFinite(intervalMs) && intervalMs > 0
+		? intervalMs + 86400 * 1000
+		: 0;
+	return new Date(baseDate.getTime() + Math.max(retentionMs, minRunTtlMs));
 }
 
 function serializeSubscription(record) {
@@ -472,16 +475,19 @@ class ChatSubscriptionService {
 
 	async _createSubscriptionInternal(payload, key) {
 		const nowMs = Date.now();
+		const firestoreReady = this._isFirestoreConfigured();
 		const existingId = this._keyToId.get(key);
 		const existing = existingId ? this._byId.get(existingId) : null;
 		if (existing && !isRecordExpired(existing, nowMs)) {
-			return { subscription: serializeSubscription(existing), created: false, clamped: payload.clamped };
-		}
-		if (existing) {
+			// Skip memory shortcut when Firestore is configured (unless locally pending)
+			// so multi-replica deletions are verified against durable storage.
+			if (!firestoreReady || this._pendingCreates.has(existing.subscriptionId)) {
+				return { subscription: serializeSubscription(existing), created: false, clamped: payload.clamped };
+			}
+		} else if (existing) {
 			this._deleteFromMemory(existing.subscriptionId);
 		}
 
-		const firestoreReady = this._isFirestoreConfigured();
 		if (firestoreReady) {
 			try {
 				const db = this._getFirestore();
@@ -498,7 +504,7 @@ class ChatSubscriptionService {
 					lastResultSummary: null,
 					createdAt: now,
 					updatedAt: now,
-					expiresAt: computeExpiresAt(now),
+					expiresAt: computeExpiresAt(now, payload.intervalMs),
 				});
 
 				if (typeof db.runTransaction === 'function') {
@@ -543,6 +549,9 @@ class ChatSubscriptionService {
 						};
 						this._storeInMemory(restored);
 						return { subscription: serializeSubscription(restored), created: false, clamped: payload.clamped };
+					}
+					if (existing && existing.subscriptionId !== txResult.createdRecord.subscriptionId) {
+						this._deleteFromMemory(existing.subscriptionId);
 					}
 					this._storeInMemory(txResult.createdRecord);
 					return { subscription: serializeSubscription(txResult.createdRecord), created: true, clamped: payload.clamped };
@@ -590,6 +599,9 @@ class ChatSubscriptionService {
 				}
 				await collection.doc(newId).set(newDocData);
 				const createdRecord = { subscriptionId: newId, ...newDocData };
+				if (existing && existing.subscriptionId !== newId) {
+					this._deleteFromMemory(existing.subscriptionId);
+				}
 				this._storeInMemory(createdRecord);
 				return { subscription: serializeSubscription(createdRecord), created: true, clamped: payload.clamped };
 			} catch (error) {
@@ -600,6 +612,9 @@ class ChatSubscriptionService {
 			}
 		}
 
+		if (existing) {
+			this._deleteFromMemory(existing.subscriptionId);
+		}
 		const existingForChat = await this.listSubscriptions({ chatId: payload.chatId, limit: 1000 });
 		if (existingForChat.length >= MAX_SUBSCRIPTIONS_PER_CHAT) {
 			throw new ChatSubscriptionValidationError(
@@ -619,7 +634,7 @@ class ChatSubscriptionService {
 			lastResultSummary: null,
 			createdAt: now,
 			updatedAt: now,
-			expiresAt: computeExpiresAt(now),
+			expiresAt: computeExpiresAt(now, payload.intervalMs),
 		};
 
 		this._storeInMemory(record);
@@ -798,7 +813,9 @@ class ChatSubscriptionService {
 			return false;
 		}
 		const intervalMs = await this.getIntervalFor(chatId, subscriptionId);
-		const nextRunAt = new Date(Date.now() + (intervalMs || this.getEffectiveMinIntervalMs()));
+		const effectiveInterval = intervalMs || this.getEffectiveMinIntervalMs();
+		const now = new Date();
+		const nextRunAt = new Date(now.getTime() + effectiveInterval);
 		const truncatedSummary = typeof summary === 'string'
 			? summary.slice(0, MAX_RESULT_SUMMARY_LENGTH)
 			: null;
@@ -806,7 +823,8 @@ class ChatSubscriptionService {
 			lastJobId: jobId || null,
 			lastResultSummary: truncatedSummary,
 			nextRunAt,
-			updatedAt: new Date(),
+			updatedAt: now,
+			expiresAt: computeExpiresAt(now, effectiveInterval),
 		};
 		const memoryRec = this._byId.get(subscriptionId);
 		if (memoryRec && memoryRec.chatId === String(chatId)) {
