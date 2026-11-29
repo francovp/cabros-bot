@@ -29867,6 +29867,338 @@
           ]
         },
         {
+          "name": "GET Signal Outcomes Co-occurrence",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Compute source-pair co-occurrence, agreement rate, aligned/contradicted hit rates, and lift ordered by lift desc.",
+            "url": {
+              "raw": "{{baseUrl}}/api/outcomes/cooccurrence?window=1D&bucketMinutes=5&minSamples=20&limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "outcomes",
+                "cooccurrence"
+              ],
+              "query": [
+                {
+                  "key": "window",
+                  "value": "1D"
+                },
+                {
+                  "key": "bucketMinutes",
+                  "value": "5"
+                },
+                {
+                  "key": "minSamples",
+                  "value": "20"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "200 Success",
+              "status": "OK",
+              "code": 200,
+              "body": "{\n  \"success\": true,\n  \"window\": \"1D\",\n  \"bucketMinutes\": 5,\n  \"from\": \"2026-10-29T12:00:00.000Z\",\n  \"to\": \"2026-11-28T12:00:00.000Z\",\n  \"minSamplesApplied\": 20,\n  \"overallHitRate\": 0.54,\n  \"cooccurrence\": [\n    {\n      \"sourceA\": \"market-scanner\",\n      \"sourceB\": \"webhook-alert\",\n      \"pair\": \"market-scanner + webhook-alert\",\n      \"alignedCount\": 18,\n      \"contradictedCount\": 4,\n      \"sampleCount\": 22,\n      \"agreementRate\": 0.8182,\n      \"alignedEvaluatedCount\": 18,\n      \"contradictedEvaluatedCount\": 4,\n      \"hitRateWhenAligned\": 0.7222,\n      \"hitRateWhenContradicted\": 0.25,\n      \"overallHitRate\": 0.54,\n      \"lift\": 1.3374\n    }\n  ],\n  \"excludedBelowThreshold\": 1,\n  \"pagination\": {\n    \"limit\": 10,\n    \"offset\": 0,\n    \"totalPairs\": 1,\n    \"returnedPairs\": 1,\n    \"hasMore\": false,\n    \"nextOffset\": null\n  },\n  \"coverage\": {\n    \"scannedDocs\": 48,\n    \"filteredDocs\": 48,\n    \"docsParticipatingInBuckets\": 44,\n    \"bucketsEvaluated\": 24,\n    \"multiSourceBuckets\": 22,\n    \"overallEvaluated\": 48,\n    \"maxScanDocs\": 1000,\n    \"truncatedByScanLimit\": false\n  },\n  \"warnings\": [],\n  \"requestId\": \"gh829-sample-1\"\n}"
+            },
+            {
+              "name": "400 Invalid Parameters",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"error\": \"Invalid minSamples. Expected an integer between 1 and 1000.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+            },
+            {
+              "name": "401 Unauthorized",
+              "status": "Unauthorized",
+              "code": 401,
+              "body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+            },
+            {
+              "name": "403 Feature Disabled",
+              "status": "Forbidden",
+              "code": 403,
+              "body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+            },
+            {
+              "name": "503 Storage Unavailable",
+              "status": "Service Unavailable",
+              "code": 503,
+              "body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": true\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Cooccurrence array and bucketMinutes are present\", function () {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.cooccurrence).to.be.an(\"array\");",
+                  "    pm.expect(jsonData.bucketMinutes).to.eql(5);",
+                  "});",
+                  "pm.test(\"X-Request-Id is present\", function () {",
+                  "    var reqId = pm.response.headers.get(\"X-Request-Id\");",
+                  "    if (typeof reqId !== \"string\" || reqId.length === 0) {",
+                  "        throw new Error(\"Missing X-Request-Id response header\");",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET Signal Outcomes Co-occurrence (request ID echo)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              },
+              {
+                "key": "X-Request-Id",
+                "value": "gh829-echo-001",
+                "type": "text"
+              }
+            ],
+            "description": "Verify X-Request-Id correlation header is echoed on /api/outcomes/cooccurrence.",
+            "url": {
+              "raw": "{{baseUrl}}/api/outcomes/cooccurrence?window=1D&minSamples=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "outcomes",
+                "cooccurrence"
+              ],
+              "query": [
+                {
+                  "key": "window",
+                  "value": "1D"
+                },
+                {
+                  "key": "minSamples",
+                  "value": "20"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"X-Request-Id is echoed\", function () {",
+                  "    pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh829-echo-001\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET Signal Outcomes Co-occurrence (Invalid minSamples=0)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              },
+              {
+                "key": "X-Request-Id",
+                "value": "gh829-invalid-min-samples",
+                "type": "text"
+              }
+            ],
+            "description": "Negative validation example confirming minSamples=0 returns HTTP 400 INVALID_REQUEST.",
+            "url": {
+              "raw": "{{baseUrl}}/api/outcomes/cooccurrence?minSamples=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "outcomes",
+                "cooccurrence"
+              ],
+              "query": [
+                {
+                  "key": "minSamples",
+                  "value": "0"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "400 Invalid minSamples",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"error\": \"Invalid minSamples. Expected an integer between 1 and 1000.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Standard error envelope\", function () {",
+                  "  const body = pm.response.json();",
+                  "  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error) {",
+                  "    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET Signal Outcomes Co-occurrence (Invalid bucketMinutes=61)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative validation example confirming bucketMinutes above 60 returns HTTP 400 INVALID_REQUEST.",
+            "url": {
+              "raw": "{{baseUrl}}/api/outcomes/cooccurrence?bucketMinutes=61",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "outcomes",
+                "cooccurrence"
+              ],
+              "query": [
+                {
+                  "key": "bucketMinutes",
+                  "value": "61"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "400 Invalid bucketMinutes",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"error\": \"Invalid bucketMinutes. Expected an integer between 1 and 60.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Standard error envelope\", function () {",
+                  "  const body = pm.response.json();",
+                  "  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error) {",
+                  "    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET Signal Outcomes Co-occurrence (Unauthorized)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Request-Id",
+                "value": "gh829-unauth",
+                "type": "text"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Negative authentication example confirming missing API key returns HTTP 401 UNAUTHORIZED.",
+            "url": {
+              "raw": "{{baseUrl}}/api/outcomes/cooccurrence?window=1D",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "outcomes",
+                "cooccurrence"
+              ],
+              "query": [
+                {
+                  "key": "window",
+                  "value": "1D"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "401 Unauthorized",
+              "status": "Unauthorized",
+              "code": 401,
+              "body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 401\", function () { pm.response.to.have.status(401); });",
+                  "pm.test(\"Standard error envelope\", function () {",
+                  "  const body = pm.response.json();",
+                  "  if (body.success !== false || body.code !== \"UNAUTHORIZED\" || typeof body.error !== \"string\" || !body.error) {",
+                  "    throw new Error(\"Unexpected 401 error envelope: \" + JSON.stringify(body));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "GET Signal Outcomes Trend",
           "request": {
             "method": "GET",

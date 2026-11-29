@@ -51,7 +51,7 @@ Each capability lists: one-line description, primary endpoint or command, status
 | Stored alert audit trail | `GET /api/alerts`, `GET /api/alerts/:id` | live | — |
 | Aggregate metrics + risk coverage | `GET /api/alerts/summary` | live | — |
 | Alert JSONL/CSV export | `GET /api/alerts/export` | live | — |
-| Outcome query, summary & leaderboard | `GET /api/outcomes`, `GET /api/outcomes/summary`, `GET /api/outcomes/leaderboard` | live | #826 |
+| Outcome query, summary & leaderboard | `GET /api/outcomes`, `GET /api/outcomes/summary`, `GET /api/outcomes/leaderboard`, `GET /api/outcomes/cooccurrence` | live | #826, #829 |
 | Replay an alert to current channels | `POST /api/alerts/:id/replay` | live | #840 |
 | Twelve Data equity outcomes | `ENABLE_EQUITY_MARKET_DATA=true` | opt-in | — |
 

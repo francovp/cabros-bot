@@ -7,6 +7,7 @@ const {
 	getOutcomesCalibration,
 	getOutcomesTrend,
 	getOutcomesLeaderboard,
+	getOutcomesCooccurrence,
 	getOutcomeById,
 	exportOutcomes,
 	parseExportLimit,
@@ -31,6 +32,7 @@ jest.mock('../../src/services/storage/SignalOutcomeService', () => ({
 	listOutcomes: jest.fn(),
 	summarizeOutcomes: jest.fn(),
 	getOutcomesLeaderboard: jest.fn(),
+	getOutcomesCooccurrence: jest.fn(),
 	getOutcomesCalibration: jest.fn(),
 	getOutcomesTrend: jest.fn(),
 	getOutcomeById: jest.fn(),
@@ -1719,6 +1721,101 @@ describe('Outcomes Controller Unit Tests', () => {
 			const req = httpMocks.createRequest({ method: 'GET', url: '/api/outcomes/leaderboard' });
 			const res = httpMocks.createResponse();
 			await getOutcomesLeaderboard(req, res);
+
+			expect(res.statusCode).toBe(503);
+			expect(res._getJSONData().code).toBe('STORAGE_UNAVAILABLE');
+		});
+	});
+
+	describe('getOutcomesCooccurrence', () => {
+		it('returns 403 when signal outcome tracking is disabled', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(false);
+			const req = httpMocks.createRequest({ method: 'GET', url: '/api/outcomes/cooccurrence' });
+			const res = httpMocks.createResponse();
+			await getOutcomesCooccurrence(req, res);
+
+			expect(res.statusCode).toBe(403);
+			expect(res._getJSONData().code).toBe('FEATURE_DISABLED');
+			expect(signalOutcomeService.getOutcomesCooccurrence).not.toHaveBeenCalled();
+		});
+
+		it('returns 400 INVALID_REQUEST on invalid parameters without calling service', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/cooccurrence',
+				query: { minSamples: '0', bucketMinutes: '61' },
+			});
+			const res = httpMocks.createResponse();
+			await getOutcomesCooccurrence(req, res);
+
+			expect(res.statusCode).toBe(400);
+			expect(res._getJSONData().code).toBe('INVALID_REQUEST');
+			expect(signalOutcomeService.getOutcomesCooccurrence).not.toHaveBeenCalled();
+		});
+
+		it('returns 200 and forwards normalized parameters, requestId, and deadline signal', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.getOutcomesCooccurrence.mockResolvedValue({
+				success: true,
+				window: '1D',
+				bucketMinutes: 15,
+				minSamplesApplied: 20,
+				overallHitRate: 0.5,
+				cooccurrence: [{ pair: 'market-scanner + webhook-alert', lift: 1.5 }],
+				excludedBelowThreshold: 0,
+				warnings: [],
+			});
+
+			const controller = new AbortController();
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/cooccurrence',
+				requestId: 'req-cooc-ctrl',
+				requestDeadlineSignal: controller.signal,
+				query: {
+					window: '1d',
+					bucketMinutes: '15',
+					minSamples: '20',
+					limit: '10',
+					offset: '0',
+					source: 'webhook-alert',
+					enriched: 'true',
+					symbol: 'BINANCE:BTCUSDT',
+				},
+			});
+			const res = httpMocks.createResponse();
+			await getOutcomesCooccurrence(req, res);
+
+			expect(res.statusCode).toBe(200);
+			const data = res._getJSONData();
+			expect(data.success).toBe(true);
+			expect(data.requestId).toBe('req-cooc-ctrl');
+			expect(signalOutcomeService.getOutcomesCooccurrence).toHaveBeenCalledWith(expect.objectContaining({
+				window: '1D',
+				bucketMinutes: 15,
+				minSamples: 20,
+				limit: 10,
+				offset: 0,
+				source: 'webhook-alert',
+				enriched: true,
+				symbol: 'BTCUSDT',
+				exchange: 'BINANCE',
+				requestId: 'req-cooc-ctrl',
+				signal: controller.signal,
+				nowMs: expect.any(Number),
+			}));
+		});
+
+		it('returns 503 STORAGE_UNAVAILABLE when Firestore is unavailable', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const error = new Error('Firestore down');
+			error.code = 'STORAGE_UNAVAILABLE';
+			signalOutcomeService.getOutcomesCooccurrence.mockRejectedValue(error);
+
+			const req = httpMocks.createRequest({ method: 'GET', url: '/api/outcomes/cooccurrence' });
+			const res = httpMocks.createResponse();
+			await getOutcomesCooccurrence(req, res);
 
 			expect(res.statusCode).toBe(503);
 			expect(res._getJSONData().code).toBe('STORAGE_UNAVAILABLE');

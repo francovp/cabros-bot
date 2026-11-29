@@ -216,6 +216,21 @@ Rank signal outcome cohorts (`setupType`, `symbol`, `exchange`, `side`, `promptS
   - `isStatisticallyReliable`: `true` iff `trades >= 30` and `expectancyRCI95` excludes zero (`lower > 0` or `upper < 0`), surfacing both reliably net-positive and reliably net-negative cohorts.
 - **Feature gate**: requires `ENABLE_SIGNAL_OUTCOME_TRACKING=true` and Remote Config `ENABLE_OUTCOMES_LEADERBOARD !== false` (reflected in `GET /api/status` under `featureFlags.outcomesLeaderboard`). Returns `403 FEATURE_DISABLED` when disabled, `400 INVALID_REQUEST` on bad params, and `503 STORAGE_UNAVAILABLE` when Firestore cannot be read.
 
+#### GET /api/outcomes/cooccurrence
+
+Compute source-pair co-occurrence and agreement lift over a bounded `tradingSignalOutcomes` window (`max 31 days`, `max 1000 scanned documents`, 60-second filter-keyed in-process memoization cache invalidated on outcome writes). Also surfaced in summary form under `cooccurrence.topPairs` (capped at 5 pairs) on `GET /api/outcomes/summary`.
+
+- **Bucketing**: groups signals by `(symbol, exchange, windowBucket)` where `bucketMinutes` is configurable from `1` to `60` minutes (default `5`). Deduplicates same-source bursts within a bucket and compares unordered `(sourceA, sourceB)` pairs.
+- **Query parameters**:
+  - `from`, `to`: optional ISO-8601 timestamps (`from <= to`, range `<= 31 days`; defaults to trailing 30 days).
+  - `bucketMinutes`: integer `1..60` (default `5`).
+  - `window`: `1h | 4h | 1D | 1W` (case-insensitive, default `1D`).
+  - `minSamples`: integer `1..1000` (default `20`) gating pairs to suppress single-sample noise.
+  - `limit`: integer `1..50` (default `10`).
+  - `offset`: integer `0..1000` (default `0`).
+  - `source`, `enriched` (`true`/`false`), `symbol`, `exchange`: optional filters.
+- **Metrics**: `alignedCount`, `contradictedCount`, `sampleCount`, `agreementRate`, `hitRateWhenAligned`, `hitRateWhenContradicted`, `overallHitRate`, and `lift` (`hitRateWhenAligned / overallHitRate`), ordered by `lift desc`.
+
 #### GET /api/outcomes/trend
 
 Query precomputed daily outcome snapshot metrics (hit rate, wins, losses, MFE, MAE) over time for a given evaluation window (`1h`, `4h`, `1D`, `1W`) and date range (up to 180 days, default 30 days).
