@@ -611,7 +611,14 @@ class NewsAnalyzer {
 			return a.index - b.index;
 		});
 
-		const deliveryUnits = isNarrativeClusteringEnabled()
+		const hasSymbolRoutes = Boolean(
+			(routing && routing.symbolRoutes && typeof routing.symbolRoutes === 'object' && Object.keys(routing.symbolRoutes).length > 0)
+			|| candidates.some((c) => {
+				const pendingRoutes = c.result?._pendingDelivery?.routing?.symbolRoutes;
+				return pendingRoutes && typeof pendingRoutes === 'object' && Object.keys(pendingRoutes).length > 0;
+			}),
+		);
+		const deliveryUnits = (isNarrativeClusteringEnabled() && !hasSymbolRoutes)
 			? this.buildNarrativeDeliveryUnits(candidates)
 			: candidates;
 

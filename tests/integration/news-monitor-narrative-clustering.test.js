@@ -303,4 +303,32 @@ describe('News Monitor - Pre-Dispatch Narrative Clustering Integration', () => {
 			saveAlertSpy.mockRestore();
 		}
 	});
+
+	it('bypasses narrative clustering when per-symbol symbolRoutes is provided and honors volume cap', async () => {
+		process.env.NEWS_MAX_ALERTS_PER_BATCH = '1';
+
+		const res = await request(app)
+			.post('/api/news-monitor')
+			.set('x-api-key', 'test-key')
+			.send({
+				crypto: ['BNBUSDT', 'BUSDUSDT'],
+				symbolRoutes: {
+					BNBUSDT: { channels: ['telegram'] },
+					BUSDUSDT: { channels: ['telegram'] },
+				},
+			})
+			.expect(200);
+
+		expect(mockTelegramSendMessage).toHaveBeenCalledTimes(1);
+		expect(mockTelegramSendMessage.mock.calls[0][1]).not.toContain('Story:');
+		expect(res.body.summary).toEqual(expect.objectContaining({
+			total: 2,
+			analyzed: 1,
+			throttled: 1,
+			alerts_sent: 1,
+			narrativeClustered: 0,
+		}));
+		const analyzedResult = res.body.results.find((r) => r.status === 'analyzed');
+		expect(analyzedResult.alert.enriched.narrativeCluster).toBeUndefined();
+	});
 });
