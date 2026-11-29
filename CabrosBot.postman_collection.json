@@ -1840,6 +1840,34 @@
     },
     {
       "name": "Get Status - API key rotation",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200 and webhookAuth rotation shape', function () {",
+              "  pm.response.to.have.status(200);",
+              "  const body = pm.response.json();",
+              "  const auth = body.dependencies && body.dependencies.webhookAuth;",
+              "  pm.expect(auth).to.be.an('object');",
+              "  pm.expect(auth.enabled).to.be.a('boolean');",
+              "  pm.expect(auth.configured).to.be.a('boolean');",
+              "  pm.expect(auth.rotationEnabled).to.be.a('boolean');",
+              "  pm.expect(auth.slots).to.be.an('array');",
+              "  pm.expect(auth.scope).to.eql('webhook');",
+              "  if (auth.rotationEnabled) {",
+              "    pm.expect(auth.metrics && auth.metrics.requestsBySlot).to.be.an('object');",
+              "  }",
+              "  const slotHeader = pm.response.headers.get('X-Cabros-Key-Slot');",
+              "  if (slotHeader !== undefined && slotHeader !== null) {",
+              "    pm.expect(['current', 'previous', 'next']).to.include(slotHeader);",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ],
       "request": {
         "method": "GET",
         "header": [
@@ -1873,6 +1901,168 @@
           "status": "OK",
           "code": 200,
           "body": "{\"dependencies\":{\"webhookAuth\":{\"enabled\":true,\"configured\":true,\"ready\":true,\"status\":\"ready\",\"rotationEnabled\":false,\"slots\":[\"current\"],\"previousExpiresAt\":null,\"scope\":\"webhook\"}}}"
+        }
+      ]
+    },
+    {
+      "name": "Webhook Alert - API key rotation overlap (dry-run)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Accepted rotated or active webhook API key', function () {",
+              "  pm.response.to.have.status(200);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.eql(true);",
+              "  pm.expect(body.dryRun).to.eql(true);",
+              "  const slotHeader = pm.response.headers.get('X-Cabros-Key-Slot');",
+              "  if (slotHeader !== undefined && slotHeader !== null) {",
+              "    pm.expect(['current', 'previous', 'next']).to.include(slotHeader);",
+              "  }",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "x-api-key",
+            "value": "{{apiKey}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/webhook/alert?dryRun=true",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "webhook",
+            "alert"
+          ],
+          "query": [
+            {
+              "key": "dryRun",
+              "value": "true",
+              "description": "Validate auth and payload without sending notifications."
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"text\": \"BINANCE:BTCUSDT (1h) COMPRA — rotation overlap check\"\n}"
+        },
+        "description": "Verifies webhook authentication during key rotation. Set {{apiKey}} to WEBHOOK_API_KEY, WEBHOOK_API_KEY_PREVIOUS, or WEBHOOK_API_KEY_NEXT when ENABLE_API_KEY_ROTATION=true; X-Cabros-Key-Slot reports the matched slot."
+      },
+      "response": [
+        {
+          "name": "200 OK - previous slot accepted during overlap",
+          "status": "OK",
+          "code": 200,
+          "header": [
+            {
+              "key": "X-Cabros-Key-Slot",
+              "value": "previous"
+            }
+          ],
+          "body": "{\"success\":true,\"dryRun\":true,\"enriched\":false,\"outcomeAnnotation\":null,\"payload\":{\"text\":\"BINANCE:BTCUSDT (1h) COMPRA — rotation overlap check\",\"enrichedData\":null,\"signalClass\":\"directional\"},\"tokenUsage\":null,\"requestId\":\"req-rot-prev\"}"
+        },
+        {
+          "name": "200 OK - next slot accepted when pre-staged",
+          "status": "OK",
+          "code": 200,
+          "header": [
+            {
+              "key": "X-Cabros-Key-Slot",
+              "value": "next"
+            }
+          ],
+          "body": "{\"success\":true,\"dryRun\":true,\"enriched\":false,\"outcomeAnnotation\":null,\"payload\":{\"text\":\"BINANCE:BTCUSDT (1h) COMPRA — rotation overlap check\",\"enrichedData\":null,\"signalClass\":\"directional\"},\"tokenUsage\":null,\"requestId\":\"req-rot-next\"}"
+        }
+      ]
+    },
+    {
+      "name": "Webhook Alert - API key rotation expired or revoked key (403)",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const expiredKey = pm.environment.get('expiredPreviousApiKey') || 'expired-previous-api-key';",
+              "pm.request.headers.upsert({ key: 'x-api-key', value: expiredKey });"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Expired or invalid rotated key is rejected with 403 error envelope', function () {",
+              "  pm.response.to.have.status(403);",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.eql(false);",
+              "  pm.expect(body.error).to.be.a('string').and.to.include('Forbidden');",
+              "  pm.expect(body.code).to.be.a('string');",
+              "  pm.expect(body.retryable).to.eql(false);",
+              "  pm.expect(body.requestId).to.be.a('string');",
+              "  const slotHeader = pm.response.headers.get('X-Cabros-Key-Slot');",
+              "  pm.expect(slotHeader === undefined || slotHeader === null).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/webhook/alert?dryRun=true",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "webhook",
+            "alert"
+          ],
+          "query": [
+            {
+              "key": "dryRun",
+              "value": "true",
+              "description": "Dry-run flag on rejected rotation auth probe."
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"text\": \"BINANCE:BTCUSDT (1h) COMPRA — expired slot check\"\n}"
+        },
+        "description": "Negative variant verifying that an expired WEBHOOK_API_KEY_PREVIOUS (past WEBHOOK_API_KEY_PREVIOUS_EXPIRES_AT) or unknown key is rejected with 403 Forbidden and standardized error envelope without X-Cabros-Key-Slot."
+      },
+      "response": [
+        {
+          "name": "403 Forbidden - expired or revoked key",
+          "status": "Forbidden",
+          "code": 403,
+          "body": "{\"success\":false,\"error\":\"Forbidden: Invalid API key\",\"code\":\"FEATURE_DISABLED\",\"requestId\":\"req-rot-403\",\"retryable\":false}"
         }
       ]
     },

@@ -49,6 +49,10 @@ Comprehensive guides and technical documentation are maintained inside the [`doc
 | **[SDK Major Drift Audit](docs/runtime-sdk-major-drift-audit.md)** | Dependency audit and version compatibility policy across Node.js runtime and SDKs. |
 
 - `WEBHOOK_API_KEY` - API key used to secure `/api/*` webhook endpoints. Required in production-like environments (`NODE_ENV=production`, Render, Vercel, Railway), where endpoints fail-closed with HTTP 503 if unset. When configured, clients must provide the key via the `x-api-key` header (or the `api-key` query parameter)
+- `ENABLE_API_KEY_ROTATION` - Opt-in (`true` to enable, `false` by default) to accept `WEBHOOK_API_KEY_PREVIOUS` and `WEBHOOK_API_KEY_NEXT` alongside `WEBHOOK_API_KEY` during zero-downtime key rotation, tagging `req.apiKeySlot`, emitting `X-Cabros-Key-Slot`, and exposing slot status/metrics on `/api/status`. Environment-only (security credential control; excluded from Firebase Remote Config)
+- `WEBHOOK_API_KEY_PREVIOUS` - Retiring webhook key accepted during the overlap window when `ENABLE_API_KEY_ROTATION=true` and `WEBHOOK_API_KEY` is configured. Environment-only (excluded from Firebase Remote Config)
+- `WEBHOOK_API_KEY_PREVIOUS_EXPIRES_AT` - Optional ISO-8601 timestamp after which `WEBHOOK_API_KEY_PREVIOUS` is automatically revoked (malformed values warn once and fail open to keep `previous` active). Environment-only (excluded from Firebase Remote Config)
+- `WEBHOOK_API_KEY_NEXT` - Optional pre-staged next webhook key accepted when `ENABLE_API_KEY_ROTATION=true` and `WEBHOOK_API_KEY` is configured. Environment-only (excluded from Firebase Remote Config)
 - `WEBHOOK_SIGNING_SECRET` - Optional shared secret for HMAC-SHA256 verification on inbound `POST /api/webhook/alert` requests. Environment-only because it is a credential; it is excluded from Firebase Remote Config
 - `WEBHOOK_SIGNING_TOLERANCE_MS` - Maximum request timestamp age in milliseconds for HMAC verification (default: `300000`). Environment-only because it controls authentication/replay protection; it is excluded from Firebase Remote Config
 - When signing is enabled, send `x-webhook-timestamp` as Unix milliseconds and `x-webhook-signature: sha256=<hex digest>`. Sign the exact string `timestamp + "\\n" + method + "\\n" + path/query + "\\n" + raw request body`; missing headers return `401 WEBHOOK_SIGNATURE_MISSING`, and invalid/expired signatures return `403 WEBHOOK_SIGNATURE_INVALID`. API-key-only behavior is unchanged when `WEBHOOK_SIGNING_SECRET` is unset
@@ -123,6 +127,11 @@ PORT=3000
 ```
 
 `WEBHOOK_API_KEY` authenticates webhook ingest. Set `ADMIN_API_KEY` to scope admin/operator API-key access to a separate header-only credential, and `BINANCE_TRADING_API_KEY` to give Binance trading routes their own header-only credential. For backward compatibility, each surface falls back to the existing credential only while its dedicated key is unset.
+
+To rotate `WEBHOOK_API_KEY` without downtime, set `ENABLE_API_KEY_ROTATION=true`:
+1. Set `WEBHOOK_API_KEY_PREVIOUS` to the current key (or pre-stage `WEBHOOK_API_KEY_NEXT`), optionally set `WEBHOOK_API_KEY_PREVIOUS_EXPIRES_AT`, and deploy.
+2. Swap `WEBHOOK_API_KEY` to the new key; both keys authenticate and responses emit `X-Cabros-Key-Slot` (`current|previous|next`).
+3. Monitor `dependencies.webhookAuth.metrics.requestsBySlot` on `GET /api/status` until `previous` traffic drains, then unset `WEBHOOK_API_KEY_PREVIOUS` (and `WEBHOOK_API_KEY_NEXT` if pre-staged).
 
 Validate your configuration with the built-in diagnostic doctor:
 

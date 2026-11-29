@@ -249,8 +249,8 @@ function validateApiKey(req, res, next) {
 		return sendErrorFrom(res, 401, { error: 'Unauthorized: Missing API key' });
 	}
 
-	const match = findMatchingKeySlot(apiKey);
-	if (!match) {
+	let matchedSlot = SLOT_CURRENT;
+	if (!isValidApiKey(req, (slotName) => { matchedSlot = slotName; })) {
 		auditLog(
 			AUDIT_CATEGORIES.AUTH_FAILURE,
 			'anonymous',
@@ -266,7 +266,7 @@ function validateApiKey(req, res, next) {
 		warnQueryApiKeyDeprecationOnce(req);
 	}
 
-	applyAcceptedSlotMetadata(req, res, match.name);
+	applyAcceptedSlotMetadata(req, res, matchedSlot);
 
 	next();
 }
@@ -286,9 +286,16 @@ function findMatchingKeySlot(supplied) {
 	return matched;
 }
 
-function isValidApiKey(req) {
-	const apiKey = extractHeaderApiKey(req) || (req && req.query && req.query['api-key']);
-	return findMatchingKeySlot(apiKey) !== null;
+function isValidApiKey(req, onMatch) {
+	const validApiKey = normalizeSlotValue(process.env.WEBHOOK_API_KEY);
+	if (!validApiKey) return false;
+
+	const apiKey = req && req.headers && (req.headers['x-api-key'] || req.headers['X-API-Key'])
+		|| req && req.query && req.query['api-key'];
+	const match = findMatchingKeySlot(apiKey);
+	if (!match) return false;
+	if (typeof onMatch === 'function') onMatch(match.name);
+	return true;
 }
 
 // Replay protection: each valid signature verifies once. Bounded in-memory
@@ -420,11 +427,9 @@ function isValidAdminApiKey(req, res) {
 	// Preserve legacy webhook-key behavior, including query compatibility,
 	// until the operator configures the dedicated admin credential.
 	if (normalizeSlotValue(process.env.WEBHOOK_API_KEY)) {
-		const apiKey = extractHeaderApiKey(req) || (req && req.query && req.query['api-key']);
-		const match = findMatchingKeySlot(apiKey);
-		if (!match) return false;
-		if (res) applyAcceptedSlotMetadata(req, res, match.name);
-		return true;
+		return isValidApiKey(req, (slotName) => {
+			if (res) applyAcceptedSlotMetadata(req, res, slotName);
+		});
 	}
 	// The permissive local/test behavior is handled by validateApiKey only when
 	// Firebase auth is disabled. With Firebase auth enabled, no key is valid.

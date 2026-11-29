@@ -258,9 +258,47 @@ describe('Security: API Key Rotation (GH-857)', () => {
 			expect(res.status).toBe(401);
 			expect(res.body.code).toBe('API_KEY_QUERY_REMOVED');
 		});
+
+		it('handles mixed-case X-API-Key header and omitted req.query in direct middleware calls', () => {
+			const headers = {};
+			const res = {
+				statusCode: 200,
+				setHeader(name, value) { headers[String(name).toLowerCase()] = value; },
+				status(code) { this.statusCode = code; return this; },
+				json(payload) { this.body = payload; return this; },
+			};
+			const next = jest.fn();
+			const req = { headers: { 'X-API-Key': 'old-key' }, url: '/api/webhook/alert' };
+
+			validateApiKey(req, res, next);
+
+			expect(next).toHaveBeenCalledTimes(1);
+			expect(req.apiKeySlot).toBe('previous');
+			expect(headers['x-cabros-key-slot']).toBe('previous');
+		});
 	});
 
 	describe('validateAdminAccess rotation interaction', () => {
+		function createMockRes() {
+			const headers = {};
+			return {
+				headers,
+				statusCode: 200,
+				body: null,
+				setHeader(name, value) {
+					headers[String(name).toLowerCase()] = value;
+				},
+				status(code) {
+					this.statusCode = code;
+					return this;
+				},
+				json(payload) {
+					this.body = payload;
+					return this;
+				},
+			};
+		}
+
 		it('applies slot tagging and metrics on Firebase-enabled admin fallback when ADMIN_API_KEY is unset', async () => {
 			process.env.ENABLE_FIREBASE_ADMIN_AUTH = 'true';
 			process.env.ENABLE_API_KEY_ROTATION = 'true';
@@ -268,17 +306,14 @@ describe('Security: API Key Rotation (GH-857)', () => {
 			process.env.WEBHOOK_API_KEY_PREVIOUS = 'old-key';
 			delete process.env.ADMIN_API_KEY;
 
-			const adminApp = express();
-			adminApp.get('/admin-check', validateAdminAccess, (req, res) => {
-				res.status(200).json({ slot: req.apiKeySlot });
-			});
+			const req = { headers: { 'x-api-key': 'old-key' }, query: {}, url: '/api/status' };
+			const res = createMockRes();
+			const next = jest.fn();
 
-			const res = await request(adminApp)
-				.get('/admin-check')
-				.set('x-api-key', 'old-key');
+			await validateAdminAccess(req, res, next);
 
-			expect(res.status).toBe(200);
-			expect(res.body.slot).toBe('previous');
+			expect(next).toHaveBeenCalledTimes(1);
+			expect(req.apiKeySlot).toBe('previous');
 			expect(res.headers['x-cabros-key-slot']).toBe('previous');
 			expect(getAuthKeyStatus().metrics.requestsBySlot.previous).toBe(1);
 		});
@@ -290,20 +325,18 @@ describe('Security: API Key Rotation (GH-857)', () => {
 			process.env.WEBHOOK_API_KEY_PREVIOUS = 'old-key';
 			process.env.ADMIN_API_KEY = 'dedicated-admin-key';
 
-			const adminApp = express();
-			adminApp.get('/admin-check', validateAdminAccess, (req, res) => {
-				res.status(200).json({ slot: req.apiKeySlot || null });
-			});
+			const rejectedReq = { headers: { 'x-api-key': 'old-key' }, query: {}, url: '/api/status' };
+			const rejectedRes = createMockRes();
+			const rejectedNext = jest.fn();
+			await validateAdminAccess(rejectedReq, rejectedRes, rejectedNext);
+			expect(rejectedNext).not.toHaveBeenCalled();
+			expect(rejectedRes.statusCode).toBe(403);
 
-			await request(adminApp)
-				.get('/admin-check')
-				.set('x-api-key', 'old-key')
-				.expect(403);
-
-			const adminRes = await request(adminApp)
-				.get('/admin-check')
-				.set('x-api-key', 'dedicated-admin-key')
-				.expect(200);
+			const adminReq = { headers: { 'x-api-key': 'dedicated-admin-key' }, query: {}, url: '/api/status' };
+			const adminRes = createMockRes();
+			const adminNext = jest.fn();
+			await validateAdminAccess(adminReq, adminRes, adminNext);
+			expect(adminNext).toHaveBeenCalledTimes(1);
 			expect(adminRes.headers['x-cabros-key-slot']).toBeUndefined();
 		});
 	});
