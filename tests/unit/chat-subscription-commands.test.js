@@ -60,4 +60,19 @@ describe('chatSubscriptionCommands (Telegram MarkdownV2)', () => {
 		expect(unsubCtx.reply.mock.calls[0][0]).toContain('Canceladas 1');
 		expect(await chatSubscriptionService.listSubscriptions({ chatId: '123456789' })).toHaveLength(0);
 	});
+
+	it('strips @botusername from addressed /subscribe@Bot and /unsubscribe@Bot commands', async () => {
+		const subCtx = makeCtx('/subscribe@CabrosBot scanner scans=top_gainers exchange=BINANCE timeframe=4h interval=4h');
+		await handleSubscribeCommand(subCtx);
+		expect(subCtx.reply.mock.calls[0][0]).toContain('Suscripción creada');
+
+		const subs = await chatSubscriptionService.listSubscriptions({ chatId: '123456789' });
+		expect(subs).toHaveLength(1);
+		const shortId = subs[0].subscriptionId.split('-')[0];
+
+		const unsubCtx = makeCtx(`/unsubscribe@CabrosBot ${shortId}`);
+		await handleUnsubscribeCommand(unsubCtx);
+		expect(unsubCtx.reply.mock.calls[0][0]).toContain('Canceladas 1');
+		expect(await chatSubscriptionService.listSubscriptions({ chatId: '123456789' })).toHaveLength(0);
+	});
 });

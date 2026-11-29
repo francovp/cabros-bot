@@ -57,7 +57,7 @@ async function handleSubscribeCommand(context) {
 		return;
 	}
 	const text = (context.message && context.message.text) || '';
-	const args = text.replace(/^\/subscribe\b/i, '').trim();
+	const args = text.replace(/^\/subscribe(?:@[A-Za-z0-9_]+)?(?:\s+|$)/i, '').trim();
 	if (!args) {
 		await replyMarkdownV2(
 			context,
@@ -166,7 +166,7 @@ async function handleUnsubscribeCommand(context) {
 		return;
 	}
 	const text = (context.message && context.message.text) || '';
-	const args = text.replace(/^\/unsubscribe\b/i, '').trim();
+	const args = text.replace(/^\/unsubscribe(?:@[A-Za-z0-9_]+)?(?:\s+|$)/i, '').trim();
 	if (!args) {
 		await replyMarkdownV2(context, 'Uso: /unsubscribe <id> o /unsubscribe --all');
 		return;

@@ -536,7 +536,13 @@ Traders can self-serve recurring TradingView scanner or expanded analysis report
 - `/subscriptions` (or `/suscripciones`) — lists up to 50 active subscriptions for the current chat sorted by `nextRunAt` ascending.
 - `/unsubscribe <id>` or `/unsubscribe --all` — cancels one subscription (by UUID or unique short prefix) or all subscriptions for the chat.
 
-`CHAT_SUBSCRIPTION_MIN_INTERVAL_MS` (default `3600000` / 60 minutes) clamps intervals below the floor and logs a warning. Admin/webhook callers can manage subscriptions via `GET /api/chat-subscriptions`, `POST /api/chat-subscriptions`, `DELETE /api/chat-subscriptions`, `DELETE /api/chat-subscriptions/:subscriptionId`, and `GET /api/chat-subscriptions/status`. Scheduled runs delegate to `jobService.createJob()` with `channels: ['telegram']` and `telegramChatId` so reports go only to the subscribing chat.
+`CHAT_SUBSCRIPTION_MIN_INTERVAL_MS` (integer, default `3600000` / 60 minutes, bounds `60000`-`86400000`; environment-only burst-abuse guardrail) clamps intervals below the floor and logs a warning. `ENABLE_CHAT_SUBSCRIPTION_SCHEDULER` (default `false`) and `CHAT_SUBSCRIPTION_SCHEDULER_ROLE` (`web`, `worker`, or `disabled`, default `web`) remain environment-only process-startup and role gates. Admin/webhook callers can manage subscriptions via `GET /api/chat-subscriptions`, `POST /api/chat-subscriptions`, `DELETE /api/chat-subscriptions`, `DELETE /api/chat-subscriptions/:subscriptionId`, and `GET /api/chat-subscriptions/status`. Scheduled runs delegate to `jobService.createJob()` with `channels: ['telegram']` and `telegramChatId` so reports go only to the subscribing chat.
+
+| Remote Config parameter | Environment/default fallback | Bounds | Purpose |
+| --- | --- | --- | --- |
+| `CHAT_SUBSCRIPTION_SCHEDULER_INTERVAL_MS` | `60000` | integer `1000`-`3600000` | Background sweep cadence in milliseconds for due per-chat subscriptions. |
+| `CHAT_SUBSCRIPTION_SCHEDULER_BATCH_LIMIT` | `25` | integer `1`-`100` | Maximum due chat subscriptions processed per scheduler sweep. |
+| `CHAT_SUBSCRIPTION_SCHEDULER_LEASE_MS` | `120000` | integer `10000`-`600000` | Distributed Firestore lease duration in milliseconds across web/worker replicas. |
 
 ### Signal Outcome Single-Evaluator Guarantee
 

@@ -288,5 +288,87 @@ describe('ChatSubscriptionService', () => {
 			const afterRemoteDelete = await fsService.listSubscriptions({ chatId: 'chat-fs' });
 			expect(afterRemoteDelete).toHaveLength(0);
 		});
+
+		it('preserves pending schedule updates across listSubscriptions when durable update fails', async () => {
+			const storedDocs = new Map();
+			const fsService = new ChatSubscriptionService({
+				minIntervalMs: 60 * 60 * 1000,
+				isFirestoreConfigured: () => true,
+				getFirestore: () => ({
+					collection: () => ({
+						where: () => ({
+							get: async () => ({
+								forEach: (cb) => {
+									for (const [id, data] of storedDocs.entries()) {
+										cb({ id, data: () => data, ref: { delete: async () => storedDocs.delete(id) } });
+									}
+								},
+							}),
+						}),
+						doc: (id) => ({
+							set: async (data) => { storedDocs.set(id, data); },
+							update: async () => { throw new Error('Firestore transient write error'); },
+							get: async () => ({ exists: storedDocs.has(id), data: () => storedDocs.get(id) }),
+						}),
+					}),
+				}),
+			});
+
+			const { subscription } = await fsService.createSubscription({
+				chatId: 'chat-upd',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+			const oldNext = new Date(Date.now() - 60000);
+			storedDocs.get(subscription.subscriptionId).nextRunAt = oldNext;
+
+			await fsService.markRunResult({
+				chatId: 'chat-upd',
+				subscriptionId: subscription.subscriptionId,
+				jobId: 'job-99',
+				summary: 'dispatched',
+			});
+
+			const listed = await fsService.listSubscriptions({ chatId: 'chat-upd' });
+			expect(listed).toHaveLength(1);
+			expect(new Date(listed[0].nextRunAt).getTime()).toBeGreaterThan(Date.now());
+			expect(listed[0].lastJobId).toBe('job-99');
+		});
+
+		it('throws 503 when durable Firestore cancellation fails instead of reporting deleted', async () => {
+			const fsService = new ChatSubscriptionService({
+				minIntervalMs: 60 * 60 * 1000,
+				isFirestoreConfigured: () => true,
+				getFirestore: () => ({
+					collection: () => ({
+						where: () => ({
+							get: async () => { throw new Error('Firestore delete outage'); },
+						}),
+					}),
+				}),
+			});
+			await expect(
+				fsService.deleteSubscription({ chatId: 'chat-err', all: true }),
+			).rejects.toMatchObject({
+				statusCode: 503,
+				code: 'CHAT_SUBSCRIPTION_STORAGE_UNAVAILABLE',
+			});
+		});
+
+		it('enforces per-chat subscription cap under concurrent distinct creates', async () => {
+			const results = await Promise.allSettled(
+				Array.from({ length: MAX_SUBSCRIPTIONS_PER_CHAT + 3 }, (_, idx) => service.createSubscription({
+					chatId: 'chat-race',
+					type: 'analysis',
+					params: { symbols: `BINANCE:RACE${idx}` },
+					intervalMs: '4h',
+				})),
+			);
+			const fulfilled = results.filter((r) => r.status === 'fulfilled');
+			const rejected = results.filter((r) => r.status === 'rejected');
+			expect(fulfilled).toHaveLength(MAX_SUBSCRIPTIONS_PER_CHAT);
+			expect(rejected).toHaveLength(3);
+		});
 	});
 });
