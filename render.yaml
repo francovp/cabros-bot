@@ -8,7 +8,7 @@ services:
   runtime: node
   repo: https://github.com/francovp/cabros-bot
   branch: master
-  buildCommand: corepack enable && pnpm install --frozen-lockfile
+  buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm run build:changelog
   startCommand: corepack enable && pnpm start
   healthCheckPath: /ready
   pullRequestPreviewsEnabled: true

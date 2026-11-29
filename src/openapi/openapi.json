@@ -9521,6 +9521,205 @@
           }
         ]
       }
+    },
+    "/api/release-notes": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "List structured release-note entries from changelog.json",
+        "description": "Returns a bounded summary of structured release-note entries parsed from changelog.json. Supports limit (1-50, default 20), type (comma-separated Conventional Commits types), and since (ISO-8601 or YYYY-MM-DD). Missing or unreadable changelogs fail open with HTTP 200, empty entries, and a reason field.",
+        "operationId": "listReleaseNotes",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            },
+            "description": "Maximum entries to return (1-50, default 20)."
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "feat,fix,perf"
+            },
+            "description": "Comma-separated list of Conventional Commits types to include."
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "example": "2026-08-25"
+            },
+            "description": "Only include entries merged on or after this ISO-8601 timestamp or YYYY-MM-DD date."
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Release-note summary",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseNotesSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
+      }
+    },
+    "/api/release-notes/{version}": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Retrieve a release-notes snapshot for a version or date",
+        "description": "Returns the snapshot matching the configured changelog.version or entries merged on or after an ISO-8601 / YYYY-MM-DD date. Unknown identifiers return 404 NOT_FOUND.",
+        "operationId": "getReleaseNotesVersion",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "example": "2026-09-01"
+            },
+            "description": "Release version identifier (matches changelog.version or an ISO-8601 / YYYY-MM-DD date)."
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Release-notes snapshot",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseNotesSnapshot"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Version snapshot not found",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
+      }
     }
   },
   "components": {
@@ -29448,6 +29647,216 @@
             "format": "date-time",
             "nullable": true,
             "description": "ISO-8601 timestamp of the first request that activated the middleware in this process; null until the first call."
+          }
+        }
+      },
+      "ReleaseNotesEntry": {
+        "type": "object",
+        "description": "Single changelog entry extracted from changelog.json",
+        "required": [
+          "type",
+          "summary",
+          "mergedAt"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "feat",
+              "fix",
+              "perf",
+              "chore",
+              "docs",
+              "refactor",
+              "test",
+              "build",
+              "style",
+              "ci",
+              "revert",
+              "other"
+            ]
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          },
+          "breaking": {
+            "type": "boolean",
+            "default": false
+          },
+          "pr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mergedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "commitSha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shortSha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        }
+      },
+      "ReleaseNotesSummary": {
+        "type": "object",
+        "required": [
+          "success",
+          "summary"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "summary": {
+            "type": "object",
+            "required": [
+              "version",
+              "total",
+              "entries"
+            ],
+            "properties": {
+              "version": {
+                "type": "string"
+              },
+              "generatedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "sinceTag": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sinceDate": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Reason field when the changelog is unavailable (e.g. changelog_not_generated)."
+              },
+              "total": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "counts": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "days": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "entries": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReleaseNotesEntry"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ReleaseNotesSnapshot": {
+        "type": "object",
+        "required": [
+          "success",
+          "snapshot"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "snapshot": {
+            "type": "object",
+            "required": [
+              "version",
+              "entries"
+            ],
+            "properties": {
+              "version": {
+                "type": "string"
+              },
+              "generatedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "sinceTag": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sinceDate": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "entries": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReleaseNotesEntry"
+                }
+              }
+            }
           }
         }
       }

@@ -237,6 +237,7 @@ describe('OpenAPI contract', () => {
 			'GET /api/preferences/{channel}/{chatId}', 'PUT /api/preferences/{channel}/{chatId}', 'DELETE /api/preferences/{channel}/{chatId}',
 			'GET /api/selftest', 'POST /api/selftest/run',
 			'GET /api/ops/snooze', 'POST /api/ops/snooze', 'DELETE /api/ops/snooze',
+			'GET /api/release-notes', 'GET /api/release-notes/{version}',
 		]);
 
 		const unauthenticatedOperations = new Set([
@@ -346,6 +347,8 @@ describe('OpenAPI contract', () => {
 			'GET /api/news-monitor/analyses': 'admin.viewer',
 			'POST /api/admin/test-alert': 'admin.operator',
 			'GET /api/admin/events': 'admin.viewer',
+			'GET /api/release-notes': 'admin.viewer',
+			'GET /api/release-notes/{version}': 'admin.viewer',
 			'GET /api/preferences/{channel}/{chatId}': 'admin.viewer',
 			'PUT /api/preferences/{channel}/{chatId}': 'admin.operator',
 			'DELETE /api/preferences/{channel}/{chatId}': 'admin.operator',

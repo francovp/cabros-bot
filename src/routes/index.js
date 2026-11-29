@@ -266,6 +266,13 @@ function getRoutes(botOrGetter) {
 	router.post('/ops/snooze', ...adminWrite, postSnooze);
 	router.delete('/ops/snooze', ...adminWrite, deleteSnooze);
 
+	const {
+		getReleaseNotes,
+		getReleaseNotesVersion,
+	} = require('../controllers/releaseNotes/releaseNotes');
+	router.get('/release-notes', ...adminRead, conditionalGet(getReleaseNotes));
+	router.get('/release-notes/:version', ...adminRead, conditionalGet(getReleaseNotesVersion));
+
 	return router;
 }
 

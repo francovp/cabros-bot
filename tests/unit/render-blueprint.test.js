@@ -59,6 +59,7 @@ describe('Render BullMQ job queue blueprint (#1117)', () => {
 				'- key: REDIS_URL\n    fromService:\n      name: cabros-crypto-bot-telegram-queue\n      type: keyvalue\n      property: connectionString',
 			);
 		}
+		expect(serviceBlock('cabros-crypto-bot-telegram-iac')).toContain('pnpm run build:changelog');
 		expect(blueprint).toContain('maxmemoryPolicy: noeviction');
 	});
 });

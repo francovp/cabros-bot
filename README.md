@@ -212,6 +212,8 @@ Webhook ingest uses `WEBHOOK_API_KEY`. Admin/operator routes accept Firebase ID 
 | `GET` | `/api/research/strategies` | Compare 6 TradingView MCP strategies (RSI, Bollinger, MACD, EMA Cross, Supertrend, Donchian) for one symbol | [OpenAPI Spec](/openapi.json) |
 | `POST` | `/api/research/walk-forward` | Run out-of-sample walk-forward validation for a strategy to detect overfitting | [OpenAPI Spec](/openapi.json) |
 | `POST` | `/api/research/backtest` | Run historical backtest for a strategy with commission and slippage | [OpenAPI Spec](/openapi.json) |
+| `GET` | `/api/release-notes` | Machine-readable changelog summary derived from `changelog.json` | [OpenAPI Spec](/openapi.json) |
+| `GET` | `/api/release-notes/:version` | Release-notes snapshot for a specific version or ISO-8601 date | [OpenAPI Spec](/openapi.json) |
 
 Pre-flight cost estimation (Issue #745): pass `dryRun=cost` (or `?estimate=true`) on `/api/news-monitor`, `/api/jobs/tradingview-analysis`, `/api/webhook/expanded-analysis-alert`, `/api/webhook/market-scanner-alert`, or call `POST /api/operations/estimate` with `{ operation, ...operationBody }`, to receive a `costEstimate` with `tokensIn`, `tokensOut`, `estimatedTotalTokens`, `estimatedCostUsd`, `providerBreakdown`, `externalCosts`, and `quotaImpact`. The estimator makes zero billable calls (no Gemini, TradingView MCP, Brave Search, Firestore, or remote Langfuse). Input tokens use a rough upper bound (`ceil(chars / 4)`); output tokens use configured budgets. TradingView MCP and Brave costs are reported as `unknown` (null), never $0. Gated by `ENABLE_DRY_RUN_COST` (default `true`). Rates come from Remote Config `LLM_COST_RATES_JSON` with env fallback and bundled `PRICING_PER_1M` defaults; `/api/status` exposes `dependencies.costEstimation`.
 
@@ -1139,3 +1141,10 @@ The template uses `useInAppDefault: true` to preserve deployment fallbacks until
 While a snooze is active, `NotificationManager.sendToAll` and `sendToChannels` short-circuit the named channels and return `SendResult` objects with `success: false`, `category: "SNOOZED"`, and `snoozedUntil`. The webhook response includes the same `SNOOZED` `deliveryResults` so the TradingView caller can see the alert was admitted but not delivered. Snoozed alerts are still persisted to Firestore (existing fire-and-forget path) and the existing dead-letter pipeline is unaffected; the `SNOOZED` category is a distinct `SendResult.category` so downstream admin paging does not treat it as a failure.
 
 `/api/status` and `/api/capabilities` expose the current snooze under `dependencies.snooze` (`{ active, activatedAt, expiresAt, reason, channels }` or `{ active: false }`) so operators can correlate "alerts look quiet" reports with the active suppression window.
+
+### Release Notes & Build-time Changelog (#846)
+
+- `GET /api/release-notes` returns a bounded summary of structured release-note entries derived from `changelog.json` (`limit` 1-50 default 20, `type` comma-separated Conventional Commits types, `since` ISO-8601 or `YYYY-MM-DD`). Missing or malformed files return 200 with `entries: []` and a `reason` field (`changelog_not_generated`, `changelog_malformed`, etc.).
+- `GET /api/release-notes/:version` returns the snapshot matching the configured `changelog.version` or entries merged on or after an ISO-8601 / `YYYY-MM-DD` date (`404 NOT_FOUND` otherwise).
+- Both endpoints require `admin.viewer` authentication (`ADMIN_API_KEY`, legacy `WEBHOOK_API_KEY`, or Firebase bearer token) and support conditional GET (`If-None-Match` / `304 Not Modified`).
+- Run `pnpm run build:changelog` (`scripts/generate-changelog.mjs`, supporting `--branch`, `--since`, `--limit`, `--tag`) before deploys to generate `changelog.json` from `git log`. Secrets, API keys, and webhook URLs in commit subjects are redacted before returning entries.
