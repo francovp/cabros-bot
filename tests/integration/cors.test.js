@@ -71,13 +71,15 @@ describe('CORS Integration Tests', () => {
 		const res = await request(app)
 			.options('/api/jobs')
 			.set('Origin', 'https://cabros-bot.web.app')
-			.set('Access-Control-Request-Method', 'POST')
-			.set('Access-Control-Request-Headers', 'Content-Type, x-api-key, idempotency-key, If-Match');
+			.set('Access-Control-Request-Method', 'GET')
+			.set('Access-Control-Request-Headers', 'Content-Type, x-api-key, idempotency-key, If-Match, If-None-Match');
 
 		expect([200, 204]).toContain(res.status);
 		expect(res.headers['access-control-allow-origin']).toBe('https://cabros-bot.web.app');
 		expect(res.headers['access-control-allow-headers']).toMatch(/idempotency-key/i);
 		expect(res.headers['access-control-allow-headers']).toMatch(/if-match/i);
+		expect(res.headers['access-control-allow-headers']).toMatch(/if-none-match/i);
+		expect(res.headers['access-control-expose-headers']).toMatch(/x-conditional-get/i);
 	});
 
 	it('rejects preflight OPTIONS requests for untrusted origins (no CORS headers)', async () => {
