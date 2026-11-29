@@ -96,7 +96,7 @@ export function listCommits({ branch, since, limit, tag, explicitTag = false, cw
 	else rangeArgs.push(resolvedRef);
 
 	const result = safeExec(['log', '--no-merges',
-		'--pretty=format:%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1e',
+		'--pretty=format:%H%x1f%h%x1f%an%x1f%cI%x1f%s%x1e',
 		'-n', String(limit), ...rangeArgs], cwd);
 
 	if (typeof result !== 'string') return result;

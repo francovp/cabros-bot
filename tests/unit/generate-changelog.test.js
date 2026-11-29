@@ -124,6 +124,30 @@ describe('scripts/generate-changelog.mjs', () => {
 		expect(skipped.skipped).toBe(true);
 	});
 
+	it('uses committer timestamp (%cI) as mergedAt so rebased commits honor integration --since windows', () => {
+		tempRepo = initTempRepo();
+		const envJan = { ...process.env, GIT_AUTHOR_DATE: '2026-01-15T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-15T00:00:00Z' };
+		const envRebased = { ...process.env, GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-03-01T00:00:00Z' };
+
+		fs.writeFileSync(path.join(tempRepo, 'jan.txt'), 'jan');
+		execFileSync('git', ['add', '.'], { cwd: tempRepo });
+		execFileSync('git', ['commit', '-m', 'chore: january baseline (#40)'], { cwd: tempRepo, env: envJan });
+
+		fs.writeFileSync(path.join(tempRepo, 'rebased.txt'), 'rebased');
+		execFileSync('git', ['add', '.'], { cwd: tempRepo });
+		execFileSync('git', ['commit', '-m', 'feat: rebased integration (#41)'], { cwd: tempRepo, env: envRebased });
+
+		const outPath = path.join(tempRepo, 'changelog.json');
+		const { payload } = runGeneratorModule(
+			'(mod, input) => mod.generateChangelog({ since: "2026-02-01T00:00:00Z", limit: 10 }, { cwd: input.cwd, outputPath: input.outPath })',
+			{ cwd: tempRepo, outPath },
+		);
+
+		expect(payload.entries).toHaveLength(1);
+		expect(payload.entries[0].issues).toEqual([41]);
+		expect(Date.parse(payload.entries[0].mergedAt)).toBe(Date.parse('2026-03-01T00:00:00Z'));
+	});
+
 	it('fails open with git_enumeration_failed when git directory is invalid', () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'changelog-nogit-'));
 		tempRepo = dir;
