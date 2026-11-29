@@ -21,6 +21,7 @@
     "cleanup:preview-channels": "node scripts/cleanup-preview-channels.js",
     "uptime:monitor": "node ops/external-uptime-monitor.js",
     "preinstall": "npx only-allow pnpm",
+    "prestart": "node scripts/generate-changelog.mjs --if-missing",
     "start": "node index.js",
     "start-worker": "node worker.js",
     "start:signal-outcome-worker": "node src/workers/signalOutcomeWorker.js",

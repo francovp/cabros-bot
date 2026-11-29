@@ -91,6 +91,39 @@ describe('scripts/generate-changelog.mjs', () => {
 		expect(payload.entries.some((e) => e.commitSha === 'oldsha')).toBe(false);
 	});
 
+	it('applies --since even when an older reachable tag exists and supports --if-missing', () => {
+		tempRepo = initTempRepo();
+		const envOld = { ...process.env, GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z' };
+		const envFeb = { ...process.env, GIT_AUTHOR_DATE: '2026-02-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-02-01T00:00:00Z' };
+		const envMar = { ...process.env, GIT_AUTHOR_DATE: '2026-03-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-03-01T00:00:00Z' };
+
+		fs.writeFileSync(path.join(tempRepo, 'a.txt'), 'a');
+		execFileSync('git', ['add', '.'], { cwd: tempRepo });
+		execFileSync('git', ['commit', '-m', 'chore: initial tag commit (#1)'], { cwd: tempRepo, env: envOld });
+		execFileSync('git', ['tag', 'v0.1.0'], { cwd: tempRepo });
+
+		fs.writeFileSync(path.join(tempRepo, 'b.txt'), 'b');
+		execFileSync('git', ['add', '.'], { cwd: tempRepo });
+		execFileSync('git', ['commit', '-m', 'feat: feb commit (#2)'], { cwd: tempRepo, env: envFeb });
+
+		fs.writeFileSync(path.join(tempRepo, 'c.txt'), 'c');
+		execFileSync('git', ['add', '.'], { cwd: tempRepo });
+		execFileSync('git', ['commit', '-m', 'feat: mar commit (#3)'], { cwd: tempRepo, env: envMar });
+
+		const outPath = path.join(tempRepo, 'changelog.json');
+		const { payload } = runGeneratorModule(
+			'(mod, input) => mod.generateChangelog({ since: "2026-02-15T00:00:00Z", limit: 10 }, { cwd: input.cwd, outputPath: input.outPath })',
+			{ cwd: tempRepo, outPath },
+		);
+		expect(payload.entries.map((e) => e.issues)).toEqual([[3]]);
+
+		const skipped = runGeneratorModule(
+			'(mod, input) => mod.generateChangelog({ ifMissing: true }, { cwd: input.cwd, outputPath: input.outPath })',
+			{ cwd: tempRepo, outPath },
+		);
+		expect(skipped.skipped).toBe(true);
+	});
+
 	it('fails open with git_enumeration_failed when git directory is invalid', () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'changelog-nogit-'));
 		tempRepo = dir;

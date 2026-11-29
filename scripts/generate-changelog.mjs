@@ -25,7 +25,7 @@ const VALID_TYPES = new Set([
 ]);
 
 export function parseArgs(argv) {
-	const args = { branch: 'master', since: null, limit: 200, tag: null };
+	const args = { branch: 'master', since: null, limit: 200, tag: null, ifMissing: false };
 	for (const arg of argv.slice(2)) {
 		if (arg.startsWith('--branch=')) args.branch = arg.slice('--branch='.length);
 		else if (arg.startsWith('--since=')) args.since = arg.slice('--since='.length);
@@ -34,6 +34,7 @@ export function parseArgs(argv) {
 			if (Number.isInteger(parsed) && parsed > 0) args.limit = parsed;
 		}
 		else if (arg.startsWith('--tag=')) args.tag = arg.slice('--tag='.length);
+		else if (arg === '--if-missing') args.ifMissing = true;
 		else if (arg === '--help' || arg === '-h') args.help = true;
 	}
 	return args;
@@ -90,8 +91,8 @@ export function listCommits({ branch, since, limit, tag, explicitTag = false, cw
 		}
 	}
 
+	if (since) rangeArgs.push(`--since=${since}`);
 	if (effectiveTag) rangeArgs.push(`${effectiveTag}..${resolvedRef}`);
-	else if (since) rangeArgs.push(`--since=${since}`, resolvedRef);
 	else rangeArgs.push(resolvedRef);
 
 	const result = safeExec(['log', '--no-merges',
@@ -170,7 +171,10 @@ function readPackageVersion(cwd = REPO_ROOT) {
 }
 
 export function generateChangelog(options = {}, { cwd = REPO_ROOT, outputPath = OUTPUT_PATH } = {}) {
-	const args = { branch: 'master', since: null, limit: 200, tag: null, ...options };
+	const args = { branch: 'master', since: null, limit: 200, tag: null, ifMissing: false, ...options };
+	if (args.ifMissing && existsSync(outputPath)) {
+		return { payload: null, failed: false, skipped: true };
+	}
 	const explicitTag = Boolean(options.tag);
 	const tag = args.tag || readLatestTag(cwd);
 	const commitsOrError = listCommits({
@@ -223,7 +227,10 @@ function main() {
 		return 0;
 	}
 
-	const { payload, failed } = generateChangelog(args);
+	const { payload, failed, skipped } = generateChangelog(args);
+	if (skipped) {
+		return 0;
+	}
 	if (failed) {
 		process.stderr.write(`[generate-changelog] git enumeration failed: ${payload.error}\n`);
 		return 0;

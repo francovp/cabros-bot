@@ -45224,6 +45224,314 @@
           }
         }
       ]
+    },
+    {
+      "name": "Get Release Notes (invalid limit - 400)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "x-api-key",
+            "value": "{{adminApiKey}}",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/release-notes?limit=9999",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "release-notes"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "9999"
+            }
+          ]
+        },
+        "description": "Negative variant: rejects limit outside 1-50 with 400 INVALID_REQUEST."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 400\", function () {",
+              "  pm.expect(pm.response.code).to.eql(400);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test(\"returns structured error envelope\", function () {",
+              "  pm.expect(json.success).to.eql(false);",
+              "  pm.expect(json.code).to.eql(\"INVALID_REQUEST\");",
+              "  pm.expect(json.retryable).to.eql(false);",
+              "  pm.expect(json.requestId).to.be.a(\"string\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "400 INVALID_REQUEST",
+          "status": "Bad Request",
+          "code": 400,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\"success\": false, \"error\": \"Invalid limit. Use an integer between 1 and 50.\", \"code\": \"INVALID_REQUEST\", \"requestId\": \"gh1272-test-001\", \"retryable\": false}"
+        }
+      ]
+    },
+    {
+      "name": "Get Release Notes (invalid type - 400)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "x-api-key",
+            "value": "{{adminApiKey}}",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/release-notes?type=feat,bogus",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "release-notes"
+          ],
+          "query": [
+            {
+              "key": "type",
+              "value": "feat,bogus"
+            }
+          ]
+        },
+        "description": "Negative variant: rejects unknown Conventional Commits type with 400 INVALID_REQUEST."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 400\", function () {",
+              "  pm.expect(pm.response.code).to.eql(400);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test(\"returns structured error envelope\", function () {",
+              "  pm.expect(json.success).to.eql(false);",
+              "  pm.expect(json.code).to.eql(\"INVALID_REQUEST\");",
+              "  pm.expect(json.retryable).to.eql(false);",
+              "  pm.expect(json.requestId).to.be.a(\"string\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "400 INVALID_REQUEST",
+          "status": "Bad Request",
+          "code": 400,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\"success\": false, \"error\": \"Invalid changelog type(s): bogus\", \"code\": \"INVALID_REQUEST\", \"requestId\": \"gh1272-test-001\", \"retryable\": false}"
+        }
+      ]
+    },
+    {
+      "name": "Get Release Notes (invalid since - 400)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "x-api-key",
+            "value": "{{adminApiKey}}",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/release-notes?since=test-1",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "release-notes"
+          ],
+          "query": [
+            {
+              "key": "since",
+              "value": "test-1"
+            }
+          ]
+        },
+        "description": "Negative variant: rejects non-ISO since filter with 400 INVALID_REQUEST."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 400\", function () {",
+              "  pm.expect(pm.response.code).to.eql(400);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test(\"returns structured error envelope\", function () {",
+              "  pm.expect(json.success).to.eql(false);",
+              "  pm.expect(json.code).to.eql(\"INVALID_REQUEST\");",
+              "  pm.expect(json.retryable).to.eql(false);",
+              "  pm.expect(json.requestId).to.be.a(\"string\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "400 INVALID_REQUEST",
+          "status": "Bad Request",
+          "code": 400,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\"success\": false, \"error\": \"Invalid since date. Use an ISO-8601 timestamp or YYYY-MM-DD.\", \"code\": \"INVALID_REQUEST\", \"requestId\": \"gh1272-test-001\", \"retryable\": false}"
+        }
+      ]
+    },
+    {
+      "name": "Get Release Notes (unauthorized - 401)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/release-notes",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "release-notes"
+          ]
+        },
+        "description": "Negative variant: missing x-api-key / Authorization header returns 401 UNAUTHORIZED."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 401\", function () {",
+              "  pm.expect(pm.response.code).to.eql(401);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test(\"returns structured error envelope\", function () {",
+              "  pm.expect(json.success).to.eql(false);",
+              "  pm.expect(json.code).to.eql(\"UNAUTHORIZED\");",
+              "  pm.expect(json.retryable).to.eql(false);",
+              "  pm.expect(json.requestId).to.be.a(\"string\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "401 UNAUTHORIZED",
+          "status": "Unauthorized",
+          "code": 401,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\"success\": false, \"error\": \"Unauthorized: Missing API key\", \"code\": \"UNAUTHORIZED\", \"requestId\": \"gh1272-test-001\", \"retryable\": false}"
+        }
+      ]
+    },
+    {
+      "name": "Get Release Notes Snapshot (not found - 404)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "x-api-key",
+            "value": "{{adminApiKey}}",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/release-notes/unknown-version",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "release-notes",
+            "unknown-version"
+          ]
+        },
+        "description": "Negative variant: unknown version identifier returns 404 NOT_FOUND."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 404\", function () {",
+              "  pm.expect(pm.response.code).to.eql(404);",
+              "});",
+              "var json = pm.response.json();",
+              "pm.test(\"returns structured error envelope\", function () {",
+              "  pm.expect(json.success).to.eql(false);",
+              "  pm.expect(json.code).to.eql(\"NOT_FOUND\");",
+              "  pm.expect(json.retryable).to.eql(false);",
+              "  pm.expect(json.requestId).to.be.a(\"string\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "404 NOT_FOUND",
+          "status": "Not Found",
+          "code": 404,
+          "_postman_previewlanguage": "json",
+          "header": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            }
+          ],
+          "body": "{\"success\": false, \"error\": \"No release-notes snapshot found for version \\\"unknown-version\\\".\", \"code\": \"NOT_FOUND\", \"requestId\": \"gh1272-test-001\", \"retryable\": false}"
+        }
+      ]
     }
   ]
 }
