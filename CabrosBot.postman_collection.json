@@ -30023,6 +30023,503 @@
           ]
         },
         {
+          "name": "GET Signal Outcomes Co-occurrence (Filtered & Paginated)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Filtered and paginated co-occurrence query exercising bucketMinutes, source, enriched, symbol, exchange, limit, offset, and from/to bounds.",
+            "url": {
+              "raw": "{{baseUrl}}/api/outcomes/cooccurrence?window=1D&bucketMinutes=15&minSamples=20&limit=5&offset=0&source=webhook-alert&enriched=true&symbol=BTCUSDT&exchange=BINANCE&from=2026-10-29T12:00:00.000Z&to=2026-11-28T12:00:00.000Z",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "outcomes",
+                "cooccurrence"
+              ],
+              "query": [
+                {
+                  "key": "window",
+                  "value": "1D"
+                },
+                {
+                  "key": "bucketMinutes",
+                  "value": "15"
+                },
+                {
+                  "key": "minSamples",
+                  "value": "20"
+                },
+                {
+                  "key": "limit",
+                  "value": "5"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                },
+                {
+                  "key": "source",
+                  "value": "webhook-alert"
+                },
+                {
+                  "key": "enriched",
+                  "value": "true"
+                },
+                {
+                  "key": "symbol",
+                  "value": "BTCUSDT"
+                },
+                {
+                  "key": "exchange",
+                  "value": "BINANCE"
+                },
+                {
+                  "key": "from",
+                  "value": "2026-10-29T12:00:00.000Z"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-11-28T12:00:00.000Z"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "200 Filtered Success",
+              "status": "OK",
+              "code": 200,
+              "body": "{\n  \"success\": true,\n  \"window\": \"1D\",\n  \"bucketMinutes\": 15,\n  \"from\": \"2026-10-29T12:00:00.000Z\",\n  \"to\": \"2026-11-28T12:00:00.000Z\",\n  \"minSamplesApplied\": 20,\n  \"overallHitRate\": 0.54,\n  \"cooccurrence\": [\n    {\n      \"sourceA\": \"market-scanner\",\n      \"sourceB\": \"webhook-alert\",\n      \"pair\": \"market-scanner + webhook-alert\",\n      \"alignedCount\": 18,\n      \"contradictedCount\": 4,\n      \"sampleCount\": 22,\n      \"agreementRate\": 0.8182,\n      \"alignedEvaluatedCount\": 18,\n      \"contradictedEvaluatedCount\": 4,\n      \"hitRateWhenAligned\": 0.7222,\n      \"hitRateWhenContradicted\": 0.25,\n      \"overallHitRate\": 0.54,\n      \"lift\": 1.3374\n    }\n  ],\n  \"excludedBelowThreshold\": 0,\n  \"pagination\": {\n    \"limit\": 5,\n    \"offset\": 0,\n    \"totalPairs\": 1,\n    \"returnedPairs\": 1,\n    \"hasMore\": false,\n    \"nextOffset\": null\n  },\n  \"coverage\": {\n    \"scannedDocs\": 48,\n    \"filteredDocs\": 32,\n    \"docsParticipatingInBuckets\": 30,\n    \"bucketsEvaluated\": 20,\n    \"multiSourceBuckets\": 18,\n    \"overallEvaluated\": 32,\n    \"maxScanDocs\": 1000,\n    \"truncatedByScanLimit\": false\n  },\n  \"warnings\": [],\n  \"requestId\": \"gh829-filtered-1\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Filtered cooccurrence and pagination contract\", function () {",
+                  "    var jsonData = pm.response.json();",
+                  "    pm.expect(jsonData.cooccurrence).to.be.an(\"array\");",
+                  "    pm.expect(jsonData.bucketMinutes).to.eql(15);",
+                  "    pm.expect(jsonData.pagination.limit).to.eql(5);",
+                  "    pm.expect(jsonData.pagination.offset).to.eql(0);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET Signal Outcomes Co-occurrence (Invalid window=2D)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative validation example confirming window=2D returns HTTP 400 INVALID_REQUEST.",
+            "url": {
+              "raw": "{{baseUrl}}/api/outcomes/cooccurrence?window=2D",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "outcomes",
+                "cooccurrence"
+              ],
+              "query": [
+                {
+                  "key": "window",
+                  "value": "2D"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "400 INVALID_REQUEST",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"error\": \"Invalid window '2D'. Supported values: 1h, 4h, 1D, 1W.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Standard error envelope\", function () {",
+                  "  const body = pm.response.json();",
+                  "  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+                  "    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET Signal Outcomes Co-occurrence (Invalid limit=51)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative validation example confirming limit=51 returns HTTP 400 INVALID_REQUEST.",
+            "url": {
+              "raw": "{{baseUrl}}/api/outcomes/cooccurrence?limit=51",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "outcomes",
+                "cooccurrence"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "51"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "400 INVALID_REQUEST",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"error\": \"Invalid limit. Expected an integer between 1 and 50.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Standard error envelope\", function () {",
+                  "  const body = pm.response.json();",
+                  "  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+                  "    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET Signal Outcomes Co-occurrence (Invalid offset=1001)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative validation example confirming offset=1001 returns HTTP 400 INVALID_REQUEST.",
+            "url": {
+              "raw": "{{baseUrl}}/api/outcomes/cooccurrence?offset=1001",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "outcomes",
+                "cooccurrence"
+              ],
+              "query": [
+                {
+                  "key": "offset",
+                  "value": "1001"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "400 INVALID_REQUEST",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"error\": \"Invalid offset. Expected an integer between 0 and 1000.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Standard error envelope\", function () {",
+                  "  const body = pm.response.json();",
+                  "  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+                  "    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET Signal Outcomes Co-occurrence (Invalid enriched=maybe)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative validation example confirming enriched=maybe returns HTTP 400 INVALID_REQUEST.",
+            "url": {
+              "raw": "{{baseUrl}}/api/outcomes/cooccurrence?enriched=maybe",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "outcomes",
+                "cooccurrence"
+              ],
+              "query": [
+                {
+                  "key": "enriched",
+                  "value": "maybe"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "400 INVALID_REQUEST",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"error\": \"Invalid enriched filter. Use true or false.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Standard error envelope\", function () {",
+                  "  const body = pm.response.json();",
+                  "  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+                  "    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET Signal Outcomes Co-occurrence (Malformed timestamp)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative validation example confirming from=not-a-date returns HTTP 400 INVALID_REQUEST.",
+            "url": {
+              "raw": "{{baseUrl}}/api/outcomes/cooccurrence?from=not-a-date",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "outcomes",
+                "cooccurrence"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "not-a-date"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "400 INVALID_REQUEST",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"error\": \"Invalid from timestamp. Use ISO-8601 format.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Standard error envelope\", function () {",
+                  "  const body = pm.response.json();",
+                  "  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+                  "    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET Signal Outcomes Co-occurrence (Reversed date range)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative validation example confirming from=2026-11-10T00:00:00.000Z&to=2026-11-01T00:00:00.000Z returns HTTP 400 INVALID_REQUEST.",
+            "url": {
+              "raw": "{{baseUrl}}/api/outcomes/cooccurrence?from=2026-11-10T00:00:00.000Z&to=2026-11-01T00:00:00.000Z",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "outcomes",
+                "cooccurrence"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-11-10T00:00:00.000Z"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-11-01T00:00:00.000Z"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "400 INVALID_REQUEST",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"error\": \"Invalid time window. from must be before or equal to to.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Standard error envelope\", function () {",
+                  "  const body = pm.response.json();",
+                  "  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+                  "    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET Signal Outcomes Co-occurrence (Range exceeds 31 days)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative validation example confirming from=2026-10-01T00:00:00.000Z&to=2026-11-05T00:00:00.000Z returns HTTP 400 INVALID_REQUEST.",
+            "url": {
+              "raw": "{{baseUrl}}/api/outcomes/cooccurrence?from=2026-10-01T00:00:00.000Z&to=2026-11-05T00:00:00.000Z",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "outcomes",
+                "cooccurrence"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-10-01T00:00:00.000Z"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-11-05T00:00:00.000Z"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "400 INVALID_REQUEST",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"error\": \"Date range cannot exceed 31 days.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Standard error envelope\", function () {",
+                  "  const body = pm.response.json();",
+                  "  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+                  "    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "GET Signal Outcomes Co-occurrence (Invalid minSamples=0)",
           "request": {
             "method": "GET",
@@ -30062,7 +30559,7 @@
               "name": "400 Invalid minSamples",
               "status": "Bad Request",
               "code": 400,
-              "body": "{\n  \"error\": \"Invalid minSamples. Expected an integer between 1 and 1000.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+              "body": "{\n  \"error\": \"Invalid minSamples. Expected an integer between 1 and 1000.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-invalid-min-samples\",\n  \"retryable\": false\n}"
             }
           ],
           "event": [
@@ -30074,7 +30571,7 @@
                   "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
                   "pm.test(\"Standard error envelope\", function () {",
                   "  const body = pm.response.json();",
-                  "  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error) {",
+                  "  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
                   "    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
                   "  }",
                   "});"
@@ -30130,7 +30627,7 @@
                   "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
                   "pm.test(\"Standard error envelope\", function () {",
                   "  const body = pm.response.json();",
-                  "  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error) {",
+                  "  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
                   "    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
                   "  }",
                   "});"
@@ -30177,7 +30674,7 @@
               "name": "401 Unauthorized",
               "status": "Unauthorized",
               "code": 401,
-              "body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+              "body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\",\n  \"success\": false,\n  \"requestId\": \"gh829-unauth\",\n  \"retryable\": false\n}"
             }
           ],
           "event": [
@@ -30189,7 +30686,7 @@
                   "pm.test(\"HTTP 401\", function () { pm.response.to.have.status(401); });",
                   "pm.test(\"Standard error envelope\", function () {",
                   "  const body = pm.response.json();",
-                  "  if (body.success !== false || body.code !== \"UNAUTHORIZED\" || typeof body.error !== \"string\" || !body.error) {",
+                  "  if (body.success !== false || body.code !== \"UNAUTHORIZED\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
                   "    throw new Error(\"Unexpected 401 error envelope: \" + JSON.stringify(body));",
                   "  }",
                   "});"
