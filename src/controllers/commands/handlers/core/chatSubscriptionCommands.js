@@ -6,7 +6,10 @@ const {
 	MAX_LIST_ENTRIES,
 } = require('../../../../services/chatSubscriptions/ChatSubscriptionService');
 const { isMaintenanceModeEnabled } = require('../../../../lib/maintenanceMode');
+const { splitMessageIntoChunks } = require('../../../../lib/messageHelper');
 const sentryService = require('../../../../services/monitoring/SentryService');
+
+const TELEGRAM_SAFE_ESCAPED_LIMIT = 3800;
 
 function getChatId(context) {
 	if (!context || !context.chat) return null;
@@ -21,12 +24,51 @@ function escapeMarkdownV2Text(text) {
 	return String(text || '').replace(/([\\_*[\]()~`>#+\-=|{}.!])/g, '\\$1');
 }
 
+function splitForMarkdownV2(rawText, maxEscapedLength = TELEGRAM_SAFE_ESCAPED_LIMIT) {
+	const text = String(rawText || '');
+	if (!text || escapeMarkdownV2Text(text).length <= maxEscapedLength) {
+		return [text];
+	}
+	const blocks = text.split('\n\n');
+	const chunks = [];
+	let current = '';
+	const flush = () => {
+		if (current) {
+			chunks.push(current);
+			current = '';
+		}
+	};
+	for (const block of blocks) {
+		if (escapeMarkdownV2Text(block).length > maxEscapedLength) {
+			flush();
+			// Halving raw budget guarantees escaped output stays below 4096 even if every char is escaped.
+			const subChunks = splitMessageIntoChunks(block, Math.floor(maxEscapedLength / 2));
+			for (const sub of subChunks) {
+				chunks.push(sub);
+			}
+			continue;
+		}
+		const candidate = current ? `${current}\n\n${block}` : block;
+		if (escapeMarkdownV2Text(candidate).length <= maxEscapedLength) {
+			current = candidate;
+		} else {
+			flush();
+			current = block;
+		}
+	}
+	flush();
+	return chunks.length > 0 ? chunks : [text];
+}
+
 async function replyMarkdownV2(context, rawText) {
-	const escaped = escapeMarkdownV2Text(rawText);
-	try {
-		await context.reply(escaped, { parse_mode: 'MarkdownV2' });
-	} catch (_) {
-		await context.reply(rawText);
+	const chunks = splitForMarkdownV2(rawText);
+	for (const chunk of chunks) {
+		const escaped = escapeMarkdownV2Text(chunk);
+		try {
+			await context.reply(escaped, { parse_mode: 'MarkdownV2' });
+		} catch (_) {
+			await context.reply(chunk);
+		}
 	}
 }
 

@@ -75,4 +75,25 @@ describe('chatSubscriptionCommands (Telegram MarkdownV2)', () => {
 		expect(unsubCtx.reply.mock.calls[0][0]).toContain('Canceladas 1');
 		expect(await chatSubscriptionService.listSubscriptions({ chatId: '123456789' })).toHaveLength(0);
 	});
+
+	it('splits long /subscriptions listings into bounded MarkdownV2 Telegram chunks <= 4096 chars', async () => {
+		const manySymbols = Array.from({ length: 50 }, (_, idx) => `BINANCE:SYMBOL${idx}USDT`);
+		for (let i = 0; i < 10; i += 1) {
+			await chatSubscriptionService.createSubscription({
+				chatId: '987654321',
+				type: 'analysis',
+				params: { symbols: manySymbols },
+				intervalMs: `${i + 1}h`,
+			});
+		}
+
+		const ctx = makeCtx('/subscriptions', '987654321');
+		await handleListSubscriptionsCommand(ctx);
+
+		expect(ctx.reply.mock.calls.length).toBeGreaterThan(1);
+		for (const [text, options] of ctx.reply.mock.calls) {
+			expect(options).toEqual({ parse_mode: 'MarkdownV2' });
+			expect(text.length).toBeLessThanOrEqual(4096);
+		}
+	});
 });

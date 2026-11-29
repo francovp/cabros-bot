@@ -8,6 +8,7 @@ const {
 	SUPPORTED_MCP_TIMEFRAMES,
 } = require('../tradingview/parseTradingViewSignal');
 const { SUPPORTED_SCAN_TYPES } = require('../tradingview/marketScannerReport');
+const { parseSymbolIdentifier } = require('../tradingview/expandedAnalysisAlertReport');
 
 const COLLECTION_NAME = 'chatSubscriptions';
 const DEFAULT_MIN_INTERVAL_MS = 3600000;
@@ -178,6 +179,11 @@ function normalizeSymbols(symbols, defaultExchange = 'BINANCE') {
 		// Qualify bare tickers with the subscription exchange because JobService
 		// expanded-analysis expects EXCHANGE:SYMBOL identifiers.
 		const qualified = upper.includes(':') ? upper : `${defaultExchange}:${upper}`;
+		try {
+			parseSymbolIdentifier(qualified);
+		} catch (error) {
+			throw new ChatSubscriptionValidationError(error.message);
+		}
 		normalized.push(qualified);
 	}
 	const deduped = Array.from(new Set(normalized));

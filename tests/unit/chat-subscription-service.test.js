@@ -412,6 +412,19 @@ describe('ChatSubscriptionService', () => {
 			).rejects.toThrow(/Too many symbols \(51\)/i);
 		});
 
+		it('rejects malformed qualified symbols using parseSymbolIdentifier parity', async () => {
+			for (const badSymbol of ['BINANCE:', 'BINANCE:BTC:USDT', `BINANCE:${'A'.repeat(31)}`]) {
+				await expect(
+					service.createSubscription({
+						chatId: 'chat-bad-sym',
+						type: 'analysis',
+						params: { symbols: [badSymbol] },
+						intervalMs: '4h',
+					}),
+				).rejects.toThrow(/EXCHANGE:SYMBOL/i);
+			}
+		});
+
 		it('preserves memory-fallback creates across subsequent empty Firestore reads and supports deletion', async () => {
 			let failWrite = true;
 			const fsService = new ChatSubscriptionService({
