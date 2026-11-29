@@ -45863,6 +45863,12 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns subscriptions array and count', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.subscriptions).to.be.an('array');",
+                  "  pm.expect(json.count).to.be.a('number');",
+                  "});",
                   "pm.test('Generates a non-empty X-Request-Id response header when omitted', function () {",
                   "  pm.expect(pm.response.headers.get('X-Request-Id')).to.be.a('string').and.not.be.empty;",
                   "});"
@@ -45971,6 +45977,12 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('Status is 201 or 200', function () { pm.expect([200, 201]).to.include(pm.response.code); });",
+                  "pm.test('Returns created or replayed subscription payload', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.subscription).to.be.an('object');",
+                  "  pm.expect(json.subscription.subscriptionId).to.be.a('string');",
+                  "});",
                   "pm.test('Generates a non-empty X-Request-Id response header when omitted', function () {",
                   "  pm.expect(pm.response.headers.get('X-Request-Id')).to.be.a('string').and.not.be.empty;",
                   "});"
@@ -46076,6 +46088,12 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns deleted count and requested target', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.deleted).to.be.a('number');",
+                  "  pm.expect(json.requested).to.eql('all');",
+                  "});",
                   "pm.test('Generates a non-empty X-Request-Id response header when omitted', function () {",
                   "  pm.expect(pm.response.headers.get('X-Request-Id')).to.be.a('string').and.not.be.empty;",
                   "});"
@@ -46182,6 +46200,11 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns deleted count', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.deleted).to.be.a('number');",
+                  "});",
                   "pm.test('Generates a non-empty X-Request-Id response header when omitted', function () {",
                   "  pm.expect(pm.response.headers.get('X-Request-Id')).to.be.a('string').and.not.be.empty;",
                   "});"
@@ -46280,6 +46303,12 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns enabled flag and status metadata', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.enabled).to.be.a('boolean');",
+                  "  pm.expect(json.status).to.be.a('string');",
+                  "});",
                   "pm.test('Generates a non-empty X-Request-Id response header when omitted', function () {",
                   "  pm.expect(pm.response.headers.get('X-Request-Id')).to.be.a('string').and.not.be.empty;",
                   "});"
@@ -46326,6 +46355,222 @@
                 "exec": [
                   "pm.test('Echoes supplied X-Request-Id response header', function () {",
                   "  pm.expect(pm.response.headers.get('X-Request-Id')).to.eql('gh813-test-001');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET List Chat Subscriptions (invalid limit - 400)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/chat-subscriptions?chatId=123456789&limit=1e1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "chat-subscriptions"
+              ],
+              "query": [
+                {
+                  "key": "chatId",
+                  "value": "123456789"
+                },
+                {
+                  "key": "limit",
+                  "value": "1e1"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Invalid limit",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"success\": false,\n  \"error\": \"limit query parameter must be an integer between 1 and 50\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', function () { pm.response.to.have.status(400); });",
+                  "pm.test('Returns INVALID_REQUEST envelope', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(false);",
+                  "  pm.expect(json.code).to.eql('INVALID_REQUEST');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET List Chat Subscriptions (missing API key - 401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/chat-subscriptions?chatId=123456789",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "chat-subscriptions"
+              ],
+              "query": [
+                {
+                  "key": "chatId",
+                  "value": "123456789"
+                }
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Unauthorized",
+              "status": "Unauthorized",
+              "code": 401,
+              "body": "{\n  \"success\": false,\n  \"error\": \"Unauthorized\",\n  \"code\": \"UNAUTHORIZED\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401', function () { pm.response.to.have.status(401); });",
+                  "pm.test('Returns UNAUTHORIZED envelope', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(false);",
+                  "  pm.expect(json.code).to.eql('UNAUTHORIZED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST Create Chat Subscription (null timeframe - 400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/chat-subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "chat-subscriptions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"chatId\": \"123456789\",\n  \"type\": \"scanner\",\n  \"params\": {\n    \"scans\": [\"top_gainers\"],\n    \"timeframe\": null\n  },\n  \"interval\": \"4h\"\n}"
+            }
+          },
+          "response": [
+            {
+              "name": "Invalid timeframe",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"success\": false,\n  \"error\": \"Unsupported timeframe\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', function () { pm.response.to.have.status(400); });",
+                  "pm.test('Returns INVALID_REQUEST envelope', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(false);",
+                  "  pm.expect(json.code).to.eql('INVALID_REQUEST');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE Chat Subscription (missing chatId - 400)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/chat-subscriptions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "chat-subscriptions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "response": [
+            {
+              "name": "Missing chatId",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"success\": false,\n  \"error\": \"chatId is required\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+            }
+          ],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', function () { pm.response.to.have.status(400); });",
+                  "pm.test('Returns INVALID_REQUEST envelope', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(false);",
+                  "  pm.expect(json.code).to.eql('INVALID_REQUEST');",
                   "});"
                 ]
               }

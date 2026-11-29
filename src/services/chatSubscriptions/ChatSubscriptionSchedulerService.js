@@ -245,6 +245,41 @@ class ChatSubscriptionSchedulerService {
 		}
 	}
 
+	async _renewSweepLease() {
+		if (!isFirestoreConfigured()) {
+			return true;
+		}
+		try {
+			const db = alertStorageService.getFirestore();
+			if (!db || typeof db.runTransaction !== 'function') {
+				return true;
+			}
+			const lockRef = db.collection(LOCK_COLLECTION).doc(LOCK_DOC_ID);
+			const nowMs = Date.now();
+			const leaseMs = this.getLeaseMs();
+			return await db.runTransaction(async (tx) => {
+				const snap = await tx.get(lockRef);
+				if (!snap.exists) {
+					return false;
+				}
+				const data = snap.data() || {};
+				if (data.ownerId !== this.workerId) {
+					return false;
+				}
+				tx.set(lockRef, {
+					ownerId: this.workerId,
+					lockedUntil: new Date(nowMs + leaseMs),
+					updatedAt: new Date(nowMs),
+				}, { merge: true });
+				return true;
+			});
+		} catch (error) {
+			// Fail-open on transient Firestore errors; only proven ownership loss halts the sweep.
+			console.warn('[ChatSubscriptionScheduler] Lease renewal failed-open:', error.message);
+			return true;
+		}
+	}
+
 	async _releaseSweepLease() {
 		if (!isFirestoreConfigured()) {
 			return;
@@ -299,6 +334,13 @@ class ChatSubscriptionSchedulerService {
 			for (const sub of candidates) {
 				if (this.shutdownRequested) {
 					break;
+				}
+				if (heldLease) {
+					const renewed = await this._renewSweepLease();
+					if (!renewed) {
+						this.leaseHeldSkipCount += 1;
+						break;
+					}
 				}
 				try {
 					await this._executeSubscription(sub);

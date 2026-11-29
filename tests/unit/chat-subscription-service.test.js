@@ -370,5 +370,88 @@ describe('ChatSubscriptionService', () => {
 			expect(fulfilled).toHaveLength(MAX_SUBSCRIPTIONS_PER_CHAT);
 			expect(rejected).toHaveLength(3);
 		});
+
+		it('rejects explicit null for timeframe, scans, and exchange instead of coercing', async () => {
+			await expect(
+				service.createSubscription({
+					chatId: 'chat-null',
+					type: 'scanner',
+					params: { scans: ['top_gainers'], timeframe: null },
+					intervalMs: '4h',
+				}),
+			).rejects.toThrow(/timeframe must be a non-empty string/i);
+
+			await expect(
+				service.createSubscription({
+					chatId: 'chat-null',
+					type: 'scanner',
+					params: { scans: null, timeframe: '4h' },
+					intervalMs: '4h',
+				}),
+			).rejects.toThrow(/scans must be an array or comma-separated string/i);
+
+			await expect(
+				service.createSubscription({
+					chatId: 'chat-null',
+					type: 'scanner',
+					params: { scans: ['top_gainers'], exchange: null },
+					intervalMs: '4h',
+				}),
+			).rejects.toThrow(/exchange must be a non-empty string/i);
+		});
+
+		it('rejects analysis subscriptions exceeding 50 distinct symbols', async () => {
+			const symbols = Array.from({ length: 51 }, (_, idx) => `BINANCE:COIN${idx}USDT`);
+			await expect(
+				service.createSubscription({
+					chatId: 'chat-sym-cap',
+					type: 'analysis',
+					params: { symbols },
+					intervalMs: '4h',
+				}),
+			).rejects.toThrow(/Too many symbols \(51\)/i);
+		});
+
+		it('preserves memory-fallback creates across subsequent empty Firestore reads and supports deletion', async () => {
+			let failWrite = true;
+			const fsService = new ChatSubscriptionService({
+				minIntervalMs: 60 * 60 * 1000,
+				isFirestoreConfigured: () => true,
+				getFirestore: () => ({
+					collection: () => ({
+						where: () => ({
+							get: async () => {
+								if (failWrite) {
+									throw new Error('transient Firestore outage');
+								}
+								return { forEach: () => {} };
+							},
+						}),
+					}),
+				}),
+			});
+
+			const { subscription, created } = await fsService.createSubscription({
+				chatId: 'chat-fallback',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+			expect(created).toBe(true);
+
+			// Subsequent healthy Firestore read returns no docs; pending create must survive.
+			failWrite = false;
+			const listed = await fsService.listSubscriptions({ chatId: 'chat-fallback' });
+			expect(listed).toHaveLength(1);
+			expect(listed[0].subscriptionId).toBe(subscription.subscriptionId);
+
+			// Pending memory create can still be deleted cleanly.
+			const del = await fsService.deleteSubscription({
+				chatId: 'chat-fallback',
+				subscriptionId: subscription.subscriptionId,
+			});
+			expect(del.deleted).toBe(1);
+			await expect(fsService.listSubscriptions({ chatId: 'chat-fallback' })).resolves.toHaveLength(0);
+		});
 	});
 });

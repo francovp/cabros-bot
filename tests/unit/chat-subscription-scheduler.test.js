@@ -151,4 +151,62 @@ describe('ChatSubscriptionSchedulerService', () => {
 		expect(await service.startWorker({ source: 'worker' })).toBe(false);
 		expect(service.running).toBe(false);
 	});
+
+	it('halts _runSweep and increments leaseHeldSkipCount when lease ownership is lost before execution', async () => {
+		mockSubscriptionService.listSubscriptions.mockResolvedValueOnce([
+			{
+				subscriptionId: 'sub-lease-1',
+				chatId: 'chat-1',
+				type: 'scanner',
+				params: { exchange: 'BINANCE', timeframe: '4h', scans: ['top_gainers'] },
+				intervalMs: 4 * 3600 * 1000,
+				nextRunAt: new Date(Date.now() - 1000).toISOString(),
+			},
+			{
+				subscriptionId: 'sub-lease-2',
+				chatId: 'chat-2',
+				type: 'scanner',
+				params: { exchange: 'BINANCE', timeframe: '4h', scans: ['top_losers'] },
+				intervalMs: 4 * 3600 * 1000,
+				nextRunAt: new Date(Date.now() - 1000).toISOString(),
+			},
+		]);
+		const acquireSpy = jest.spyOn(service, '_acquireSweepLease').mockResolvedValueOnce({ acquired: true, reason: 'acquired' });
+		const renewSpy = jest.spyOn(service, '_renewSweepLease')
+			.mockResolvedValueOnce(true)
+			.mockResolvedValueOnce(false);
+
+		await service._runSweep();
+
+		expect(acquireSpy).toHaveBeenCalledTimes(1);
+		expect(renewSpy).toHaveBeenCalledTimes(2);
+		expect(mockJobService.createJob).toHaveBeenCalledTimes(1);
+		expect(service.lastRunExecutedCount).toBe(1);
+		expect(service.leaseHeldSkipCount).toBe(1);
+	});
+
+	it('_renewSweepLease returns false when Firestore lock is owned by another worker', async () => {
+		let isolatedRenewed = true;
+		await jest.isolateModulesAsync(async () => {
+			const fc = require('../../src/services/storage/firestoreConfig');
+			jest.spyOn(fc, 'isFirestoreConfigured').mockReturnValue(true);
+			const storage = require('../../src/services/storage/AlertStorageService');
+			jest.spyOn(storage, 'getFirestore').mockReturnValue({
+				collection: () => ({
+					doc: () => ({ id: 'sweep' }),
+				}),
+				runTransaction: async (fn) => fn({
+					get: async () => ({
+						exists: true,
+						data: () => ({ ownerId: 'other-worker' }),
+					}),
+					set: jest.fn(),
+				}),
+			});
+			const { ChatSubscriptionSchedulerService: IsolatedCls } = require('../../src/services/chatSubscriptions/ChatSubscriptionSchedulerService');
+			const isolated = new IsolatedCls({ workerId: 'worker-a' });
+			isolatedRenewed = await isolated._renewSweepLease();
+		});
+		expect(isolatedRenewed).toBe(false);
+	});
 });

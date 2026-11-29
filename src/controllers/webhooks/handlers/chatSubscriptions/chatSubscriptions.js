@@ -45,12 +45,21 @@ function listChatSubscriptions(req, res) {
 			code: 'INVALID_REQUEST',
 		});
 	}
-	const parsedLimit = limit === undefined ? 50 : Number(limit);
-	if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 50) {
-		return sendErrorFrom(res, 400, {
-			error: 'Invalid limit. Use an integer between 1 and 50.',
-			code: 'INVALID_REQUEST',
-		});
+	let parsedLimit = 50;
+	if (limit !== undefined) {
+		if (typeof limit !== 'string' || !/^\d+$/.test(limit.trim())) {
+			return sendErrorFrom(res, 400, {
+				error: 'Invalid limit. Use a digit-only integer between 1 and 50.',
+				code: 'INVALID_REQUEST',
+			});
+		}
+		parsedLimit = Number.parseInt(limit.trim(), 10);
+		if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 50) {
+			return sendErrorFrom(res, 400, {
+				error: 'Invalid limit. Use a digit-only integer between 1 and 50.',
+				code: 'INVALID_REQUEST',
+			});
+		}
 	}
 	chatSubscriptionService
 		.listSubscriptions({ chatId: String(chatId), limit: parsedLimit })

@@ -151,6 +151,36 @@ describe('chat subscription endpoints', () => {
 		expect(del.body.deleted).toBe(0);
 	});
 
+	it('returns 400 on non-integer or out-of-range limit query parameter', async () => {
+		const sci = await request(app)
+			.get('/api/chat-subscriptions?chatId=chat-limit&limit=1e1')
+			.set('x-api-key', 'test-api-key');
+		expect(sci.status).toBe(400);
+		expect(sci.body.success).toBe(false);
+		expect(sci.body.code).toBe('INVALID_REQUEST');
+
+		const zero = await request(app)
+			.get('/api/chat-subscriptions?chatId=chat-limit&limit=0')
+			.set('x-api-key', 'test-api-key');
+		expect(zero.status).toBe(400);
+		expect(zero.body.code).toBe('INVALID_REQUEST');
+	});
+
+	it('rejects null params.timeframe on POST /api/chat-subscriptions with 400', async () => {
+		const res = await request(app)
+			.post('/api/chat-subscriptions')
+			.set('x-api-key', 'test-api-key')
+			.send({
+				chatId: 'chat-null-tf',
+				type: 'scanner',
+				params: { scans: ['top_gainers'], timeframe: null },
+				interval: '4h',
+			});
+		expect(res.status).toBe(400);
+		expect(res.body.success).toBe(false);
+		expect(res.body.code).toBe('INVALID_REQUEST');
+	});
+
 	it('exposes scheduler status at GET /api/chat-subscriptions/status', async () => {
 		const res = await request(app)
 			.get('/api/chat-subscriptions/status')

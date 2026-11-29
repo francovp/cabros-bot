@@ -14,6 +14,7 @@ const DEFAULT_MIN_INTERVAL_MS = 3600000;
 const MAX_SUBSCRIPTION_INTERVAL_MS = 365 * 24 * 3600 * 1000;
 const MAX_SUBSCRIPTIONS_PER_CHAT = 10;
 const MAX_LIST_ENTRIES = 50;
+const MAX_ANALYSIS_SYMBOLS = 50;
 const MAX_RESULT_SUMMARY_LENGTH = 100;
 
 const SUPPORTED_TYPES = new Set(['scanner', 'analysis']);
@@ -93,15 +94,15 @@ function getMinIntervalMs() {
 }
 
 function normalizeTimeframe(raw) {
-	if (raw === undefined || raw === null || raw === '') {
+	if (raw === undefined) {
 		return '1D';
 	}
-	if (typeof raw !== 'string') {
-		throw new ChatSubscriptionValidationError('timeframe must be a string');
+	if (raw === null || typeof raw !== 'string') {
+		throw new ChatSubscriptionValidationError('timeframe must be a non-empty string');
 	}
 	const trimmed = raw.trim();
 	if (!trimmed) {
-		return '1D';
+		throw new ChatSubscriptionValidationError('timeframe must be a non-empty string');
 	}
 	const upper = trimmed.toUpperCase();
 	if (!SUPPORTED_TIMEFRAME_ALIASES.has(upper)) {
@@ -113,8 +114,11 @@ function normalizeTimeframe(raw) {
 }
 
 function normalizeScans(scans) {
-	if (scans === undefined || scans === null) {
+	if (scans === undefined) {
 		return ['top_gainers', 'top_losers', 'volume_breakout_scanner'];
+	}
+	if (scans === null) {
+		throw new ChatSubscriptionValidationError('scans must be an array or comma-separated string');
 	}
 	let list;
 	if (Array.isArray(scans)) {
@@ -176,7 +180,13 @@ function normalizeSymbols(symbols, defaultExchange = 'BINANCE') {
 		const qualified = upper.includes(':') ? upper : `${defaultExchange}:${upper}`;
 		normalized.push(qualified);
 	}
-	return Array.from(new Set(normalized));
+	const deduped = Array.from(new Set(normalized));
+	if (deduped.length > MAX_ANALYSIS_SYMBOLS) {
+		throw new ChatSubscriptionValidationError(
+			`Too many symbols (${deduped.length}); maximum allowed is ${MAX_ANALYSIS_SYMBOLS}`,
+		);
+	}
+	return deduped;
 }
 
 function parseIntervalMs(raw) {
@@ -240,13 +250,16 @@ function clampIntervalMs(requested, minOverride) {
 }
 
 function normalizeExchange(raw) {
-	if (raw === undefined || raw === null || raw === '') {
+	if (raw === undefined) {
 		return 'BINANCE';
 	}
-	if (typeof raw !== 'string') {
-		throw new ChatSubscriptionValidationError('exchange must be a string');
+	if (raw === null || typeof raw !== 'string') {
+		throw new ChatSubscriptionValidationError('exchange must be a non-empty string');
 	}
 	const trimmed = raw.trim().toUpperCase();
+	if (!trimmed) {
+		throw new ChatSubscriptionValidationError('exchange must be a non-empty string');
+	}
 	if (!/^[A-Z0-9._:-]{2,30}$/.test(trimmed)) {
 		throw new ChatSubscriptionValidationError(`Invalid exchange '${raw}'`);
 	}
@@ -340,6 +353,7 @@ class ChatSubscriptionService {
 		this._inFlightCreates = new Map();
 		this._chatQueues = new Map();
 		this._pendingScheduleUpdates = new Map();
+		this._pendingCreates = new Set();
 	}
 
 	async _withChatLock(chatId, fn) {
@@ -603,6 +617,9 @@ class ChatSubscriptionService {
 		};
 
 		this._storeInMemory(record);
+		if (firestoreReady) {
+			this._pendingCreates.add(record.subscriptionId);
+		}
 		return { subscription: serializeSubscription(record), created: true, clamped: payload.clamped };
 	}
 
@@ -637,13 +654,26 @@ class ChatSubscriptionService {
 								this._pendingScheduleUpdates.delete(doc.id);
 							}
 						}
+						this._pendingCreates.delete(doc.id);
 						byId.set(doc.id, rec);
 						this._storeInMemory(rec);
 					}
 				});
+				// Preserve memory-fallback creates whose initial Firestore write failed so
+				// a subsequent healthy read does not prune them before delivery/cancellation.
+				for (const pendingId of Array.from(this._pendingCreates)) {
+					const pendingRec = this._byId.get(pendingId);
+					if (!pendingRec || isRecordExpired(pendingRec, nowMs)) {
+						this._pendingCreates.delete(pendingId);
+						continue;
+					}
+					if ((!safeChatId || pendingRec.chatId === safeChatId) && !byId.has(pendingId)) {
+						byId.set(pendingId, pendingRec);
+					}
+				}
 				// Prune local cache entries removed from Firestore by other replicas.
 				for (const [cachedId, cachedRec] of Array.from(this._byId.entries())) {
-					if ((!safeChatId || cachedRec.chatId === safeChatId) && !byId.has(cachedId)) {
+					if ((!safeChatId || cachedRec.chatId === safeChatId) && !byId.has(cachedId) && !this._pendingCreates.has(cachedId)) {
 						this._deleteFromMemory(cachedId);
 					}
 				}
@@ -717,11 +747,22 @@ class ChatSubscriptionService {
 								deletedIds.add(candidate.subscriptionId);
 								this._deleteFromMemory(candidate.subscriptionId);
 								this._pendingScheduleUpdates.delete(candidate.subscriptionId);
+								this._pendingCreates.delete(candidate.subscriptionId);
 							}),
 						);
 					}
 				}
 				await Promise.all(deletes);
+				const pendingMemCandidates = Array.from(this._pendingCreates)
+					.map((id) => this._byId.get(id))
+					.filter((rec) => rec && rec.chatId === safeChatId && !deletedIds.has(rec.subscriptionId));
+				for (const idToDelete of findTargetIds(pendingMemCandidates)) {
+					if (this._deleteFromMemory(idToDelete)) {
+						deletedIds.add(idToDelete);
+						this._pendingScheduleUpdates.delete(idToDelete);
+						this._pendingCreates.delete(idToDelete);
+					}
+				}
 			} catch (error) {
 				// Fail honestly rather than claiming durable deletion succeeded when
 				// Firestore failed; otherwise the subscription would reappear on next read.
@@ -804,6 +845,7 @@ class ChatSubscriptionService {
 		this._inFlightCreates.clear();
 		this._chatQueues.clear();
 		this._pendingScheduleUpdates.clear();
+		this._pendingCreates.clear();
 	}
 }
 
