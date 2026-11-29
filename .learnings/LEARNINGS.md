@@ -1,3 +1,142 @@
+## [LRN-20261129-094500-001] correction
+
+**Logged**: 2026-11-29T09:45:00Z
+**Priority**: high
+**Status**: pending
+**Area**: ci/security
+
+### Summary
+CI workflow `paths-ignore` patterns incomplete for documentation-only bypass; secret scanning must trigger on `pull_request` without path filters to catch secrets in PRs from forks.
+
+### Details
+On PR #1445, @gigachad-senior-dev[bot] provided detailed follow-up review identifying multiple gaps:
+1. **Missing documentation patterns**: The `paths-ignore` list in `.github/workflows/node.js.yml` misses `CHANGELOG*`, `*.rst`, `*.adoc`, and `packages/*/docs/**` — these bypass patterns should be folded into the PR, not a follow-up.
+2. **Secret scanning workflow**: Must be verified to trigger on `pull_request` (not just `push`) without path filters, otherwise it won't catch secrets in PRs from forks.
+3. **Workflow tests**: Need `act`-based workflow tests covering: doc-only → Node.js CI skipped + secret scanning runs; doc + code → both run; doc with fake secret → secret scanning detects it.
+4. **Automation exclusions**: Add `.learnings/**` to `paths-ignore` so future automated learning runs don't trigger CI or pollute diff scope.
+5. **YAML deduplication**: Use a YAML anchor to deduplicate the `push` and `pull_request` ignore patterns to prevent drift.
+
+### Suggested Action
+When hardening CI workflows for documentation-only changes: verify secret scanning triggers on `pull_request` without path filters; expand bypass patterns to cover all documentation formats and locations; add workflow tests using `act` to prove `paths-ignore` semantics; exclude automation-generated files (`.learnings/**`) from CI triggers; use YAML anchors to deduplicate workflow triggers.
+
+### Metadata
+- Source: github_review
+- Related Files: .github/workflows/node.js.yml, .github/workflows/secret-scanning.yml
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], ci, security, secret-scanning, paths-ignore, documentation-bypass
+- Pattern-Key: harden.ci_doc_bypass_patterns
+- Recurrence-Count: 1
+- First-Seen: 2026-11-29
+- Last-Seen: 2026-11-29
+
+---
+
+## [LRN-20261129-094500-002] correction
+
+**Logged**: 2026-11-29T09:45:00Z
+**Priority**: high
+**Status**: pending
+**Area**: telegram/formatting
+
+### Summary
+Batched `/precio` command reply does not use MarkdownV2 formatting — P1 finding from review.
+
+### Details
+On PR #950, @francovp identified that the new batch reply implementation in `formatBatchPriceReply` does not apply MarkdownV2 escaping and the 4096-char cap with `{ parse_mode: 'MarkdownV2' }`. The batched path was missing the consistent formatting applied in other Telegram reply paths, creating a surface for parsing errors and inconsistent UX.
+
+### Suggested Action
+Ensure all Telegram bot reply paths consistently apply `parse_mode: 'MarkdownV2'` with proper escaping. Add formatting validation to the Telegram command test suite to catch regressions.
+
+### Metadata
+- Source: github_review
+- Related Files: src/controllers/commands/handlers/core/fetchPriceCryptoSymbol.js, tests/unit/fetchPriceCryptoSymbol.test.js
+- Tags: correction, feedback, trainee, engagement, francovp, telegram, markdownv2, formatting, batch-reply
+- Pattern-Key: harden.telegram_formatting_consistency
+- Recurrence-Count: 1
+- First-Seen: 2026-11-29
+- Last-Seen: 2026-11-29
+
+---
+
+## [LRN-20261129-094500-003] correction
+
+**Logged**: 2026-11-29T09:45:00Z
+**Priority**: medium
+**Status**: pending
+**Area**: api/news-monitor
+
+### Summary
+News monitor clustering PR paused pending upstream design decisions on issue #847 — clustering added metadata but could not consolidate delivery.
+
+### Details
+On PR #1076, @francovp noted the PR was paused because it clustered after `NewsAnalyzer` had already sent each symbol alert, so it added metadata but could not consolidate delivery. The request contract, 10-minute cross-request behavior, and "View individual alerts" destination also needed definition. This highlights the importance of settling the delivery contract *before* implementing clustering logic.
+
+### Suggested Action
+When adding post-processing features that depend on upstream delivery semantics, define the consolidation contract and request/response shape first. Ensure the feature can actually achieve its consolidation goal within the existing pipeline architecture.
+
+### Metadata
+- Source: github_review
+- Related Files: src/services/news/NewsAnalyzer.js, src/controllers/news-monitor.js
+- Tags: correction, feedback, trainee, engagement, francovp, news-monitor, clustering, delivery-contract, paused-pr
+- Pattern-Key: simplify.delivery_contract_first
+- Recurrence-Count: 1
+- First-Seen: 2026-11-29
+- Last-Seen: 2026-11-29
+
+---
+
+## [LRN-20261129-094500-004] correction
+
+**Logged**: 2026-11-29T09:45:00Z
+**Priority**: medium
+**Status**: pending
+**Area**: llm/governor
+
+### Summary
+Cross-surface LLM concurrency governor fail-open behavior questioned — shed requests deliver bare text without enrichment.
+
+### Details
+On PR #905, @virgin-trainee-dev asked about the fail-open contract: if the gate sheds a request, it delivers bare text without enrichment. @gigachad-senior-dev[bot] responded positively to the "closed-loop learning" thinking and recommended shipping categorization and observability now, with enrichment-layer resilience as follow-up. This validates the importance of observability on shed requests to understand enrichment loss patterns.
+
+### Suggested Action
+Instrument shed-request categorization and observability (metrics, logging) to enable future enrichment-layer resilience improvements. Track enrichment loss patterns by surface and priority.
+
+### Metadata
+- Source: github_review
+- Related Files: src/services/llm/LLMConcurrencyGovernor.js, src/controllers/llmGovernor.js
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], llm, concurrency-governor, fail-open, observability
+- Pattern-Key: harden.llm_governor_observability
+- Recurrence-Count: 1
+- First-Seen: 2026-11-29
+- Last-Seen: 2026-11-29
+
+---
+
+## [LRN-20261129-094500-005] correction
+
+**Logged**: 2026-11-29T09:45:00Z
+**Priority**: high
+**Status**: pending
+**Area**: api/caching
+
+### Summary
+ETag conditional GET implementation does not avoid Firestore reads — ETag computed post-handler, so matching If-None-Match cannot prevent controller from querying Firestore first.
+
+### Details
+On PR #1033, @francovp identified that the current PR computes its ETag in the patched `res.json` / `res.send` after the route handler has run. A matching `If-None-Match` can avoid sending the response body, but it cannot prevent the controller from querying Firestore first. This does not meet the acceptance criterion that the second GET avoid a Firestore read. Two options presented: (1) Keep as bandwidth optimization only, relax no-Firestore-read criterion; (2) Keep no-read criterion and define cache/version consistency contract with freshness/invalidation behavior across instances. Additional defects: `dependencies.httpCache` counters change status ETag on every response, and `disableAppEtag` changes Express ETag behavior globally on first wrapped request even when `ENABLE_HTTP_CONDITIONAL_GET=false`.
+
+### Suggested Action
+When implementing conditional GET for read endpoints, decide upfront whether goal is bandwidth savings only (post-handler ETag) or true read avoidance (pre-handler version/cache). If read avoidance required, design shared version source or cache invalidation strategy across instances with explicit freshness bounds before implementation.
+
+### Metadata
+- Source: github_review
+- Related Files: src/controllers/etag.js, src/routes/index.js, tests/integration/etag-endpoint.test.js
+- Tags: correction, feedback, trainee, engagement, francovp, etag, conditional-get, firestore, caching, architecture
+- Pattern-Key: harden.conditional_get_contract
+- Recurrence-Count: 2
+- First-Seen: 2026-11-12
+- Last-Seen: 2026-11-29
+
+---
 ## [LRN-20261124-094500-001] correction
 
 **Logged**: 2026-11-24T09:45:00Z
