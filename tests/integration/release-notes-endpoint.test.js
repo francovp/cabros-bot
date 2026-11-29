@@ -5,8 +5,6 @@ const path = require('node:path');
 const os = require('node:os');
 
 const request = require('supertest');
-const app = require('../../app');
-const { getRoutes } = require('../../src/routes');
 
 function createTempChangelog(entries) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-notes-it-'));
@@ -28,13 +26,16 @@ function createTempChangelog(entries) {
 describe('Release Notes API Integration Tests', () => {
 	let savedEnv;
 	let tempDir;
-	let releaseNotesModule;
+	let tempFile;
+	let activeService;
+	let app;
 
 	beforeAll(() => {
-		// Configure the env once.
+		savedEnv = { ...process.env };
 		process.env.WEBHOOK_API_KEY = 'test-key';
+		delete process.env.ADMIN_API_KEY;
+		delete process.env.ENABLE_FIREBASE_ADMIN_AUTH;
 
-		// Create the changelog fixture.
 		const created = createTempChangelog([
 			{
 				type: 'feat',
@@ -72,21 +73,29 @@ describe('Release Notes API Integration Tests', () => {
 			},
 		]);
 		tempDir = created.dir;
+		tempFile = created.file;
 
-		// Mock the service to return our fixture-backed singleton.
-		jest.doMock('../../src/services/releaseNotes/ReleaseNotesService', () => {
-			const actual = jest.requireActual('../../src/services/releaseNotes/ReleaseNotesService');
-			return {
-				...actual,
-				releaseNotesService: new actual.ReleaseNotesService({ changelogPath: created.file }),
-			};
-		});
+		const actual = require('../../src/services/releaseNotes/ReleaseNotesService');
+		activeService = new actual.ReleaseNotesService({ changelogPath: tempFile });
+		jest.doMock('../../src/services/releaseNotes/ReleaseNotesService', () => ({
+			...actual,
+			releaseNotesService: activeService,
+		}));
 
-		// Add the API routes to the app exactly once.
+		app = require('../../app');
+		const { getRoutes } = require('../../src/routes');
 		app.use('/api', getRoutes(null));
 	});
 
 	afterAll(() => {
+		if (savedEnv) {
+			for (const key of Object.keys(process.env)) {
+				if (!(key in savedEnv)) {
+					delete process.env[key];
+				}
+			}
+			Object.assign(process.env, savedEnv);
+		}
 		if (tempDir) {
 			fs.rmSync(tempDir, { recursive: true, force: true });
 		}
@@ -121,20 +130,26 @@ describe('Release Notes API Integration Tests', () => {
 		expect(res.body.summary.entries[0].type).toBe('feat');
 	});
 
-	it('returns 400 for an invalid limit', async () => {
-		const res = await request(app)
-			.get('/api/release-notes?limit=9999')
-			.set('x-api-key', 'test-key')
-			.expect(400);
-		expect(res.body.code).toBe('INVALID_REQUEST');
-	});
-
-	it('returns 400 for invalid types', async () => {
-		const res = await request(app)
-			.get('/api/release-notes?type=feat,bogus')
-			.set('x-api-key', 'test-key')
-			.expect(400);
-		expect(res.body.code).toBe('INVALID_REQUEST');
+	it('returns structured error envelopes for invalid limit, type, array type, and since', async () => {
+		for (const url of [
+			'/api/release-notes?limit=9999',
+			'/api/release-notes?limit=10abc',
+			'/api/release-notes?type=feat,bogus',
+			'/api/release-notes?type=feat&type=fix',
+			'/api/release-notes?since=test-1',
+		]) {
+			const res = await request(app)
+				.get(url)
+				.set('x-api-key', 'test-key')
+				.expect(400);
+			expect(res.body).toEqual(expect.objectContaining({
+				success: false,
+				code: 'INVALID_REQUEST',
+				retryable: false,
+				requestId: expect.any(String),
+				error: expect.any(String),
+			}));
+		}
 	});
 
 	it('filters by since date', async () => {
@@ -145,12 +160,80 @@ describe('Release Notes API Integration Tests', () => {
 		expect(res.body.summary.entries).toHaveLength(2);
 	});
 
-	it('returns the version snapshot by date string', async () => {
-		const res = await request(app)
+	it('returns the version snapshot by configured version and date string', async () => {
+		const byVersion = await request(app)
+			.get('/api/release-notes/0.1.0')
+			.set('x-api-key', 'test-key')
+			.expect(200);
+		expect(byVersion.body.snapshot.version).toBe('0.1.0');
+		expect(byVersion.body.snapshot.entries).toHaveLength(3);
+
+		const byDate = await request(app)
 			.get('/api/release-notes/2026-09-01')
 			.set('x-api-key', 'test-key')
 			.expect(200);
-		expect(res.body.snapshot.entries).toHaveLength(2);
-		expect(res.body.snapshot.entries[0].commitSha).toBe('aaa');
+		expect(byDate.body.snapshot.entries).toHaveLength(2);
+		expect(byDate.body.snapshot.entries[0].commitSha).toBe('aaa');
+	});
+
+	it('returns structured 404 error envelope for unknown or permissive-date version identifiers', async () => {
+		for (const ver of ['not-a-valid-version', 'test-1', '1']) {
+			const res = await request(app)
+				.get(`/api/release-notes/${ver}`)
+				.set('x-api-key', 'test-key')
+				.expect(404);
+			expect(res.body).toEqual(expect.objectContaining({
+				success: false,
+				code: 'NOT_FOUND',
+				retryable: false,
+				requestId: expect.any(String),
+				error: expect.any(String),
+			}));
+		}
+	});
+
+	it('emits ETag and honors If-None-Match on both release-notes endpoints', async () => {
+		const listFirst = await request(app)
+			.get('/api/release-notes')
+			.set('x-api-key', 'test-key')
+			.expect(200);
+		expect(listFirst.headers.etag).toBeDefined();
+
+		await request(app)
+			.get('/api/release-notes')
+			.set('x-api-key', 'test-key')
+			.set('If-None-Match', listFirst.headers.etag)
+			.expect(304);
+
+		const snapFirst = await request(app)
+			.get('/api/release-notes/0.1.0')
+			.set('x-api-key', 'test-key')
+			.expect(200);
+		expect(snapFirst.headers.etag).toBeDefined();
+
+		await request(app)
+			.get('/api/release-notes/0.1.0')
+			.set('x-api-key', 'test-key')
+			.set('If-None-Match', snapFirst.headers.etag)
+			.expect(304);
+	});
+
+	it('fails open with HTTP 200 and reason when changelog.json is missing', async () => {
+		const originalPath = activeService.changelogPath;
+		activeService.changelogPath = path.join(tempDir, 'does-not-exist.json');
+		activeService.clearCache();
+
+		try {
+			const res = await request(app)
+				.get('/api/release-notes')
+				.set('x-api-key', 'test-key')
+				.expect(200);
+			expect(res.body.success).toBe(true);
+			expect(res.body.summary.entries).toEqual([]);
+			expect(res.body.summary.reason).toBe('changelog_not_generated');
+		} finally {
+			activeService.changelogPath = originalPath;
+			activeService.clearCache();
+		}
 	});
 });

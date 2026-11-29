@@ -8,7 +8,6 @@ const {
 	ReleaseNotesService,
 	DEFAULT_LIMIT,
 	MAX_LIMIT,
-	VALID_TYPES,
 } = require('../../src/services/releaseNotes/ReleaseNotesService');
 
 function createTempChangelog(entries) {
@@ -71,7 +70,29 @@ describe('ReleaseNotesService', () => {
 			expect(changelog.version).toBe('0.1.0');
 		});
 
-		it('returns malformed payload when entries is missing', () => {
+		it('redacts webhook URLs, API keys, env-style secrets, and tokens from changelog entries', () => {
+			const created = createTempChangelog([
+				{
+					type: 'fix',
+					scope: 'https://hooks.example.com/hook',
+					summary: 'rotate WEBHOOK_API_KEY=supersecret123 BOT_TOKEN=123456789:ABCdefGHIjklMNOpqrsTUVwxyz1234567890 and redis://user:pass@redis.internal:6379 Bearer tok_12345',
+					author: 'alice',
+					mergedAt: '2026-09-01T00:00:00Z',
+					commitSha: 'sec1',
+				},
+			]);
+			tempDir = created.dir;
+			service = new ReleaseNotesService({ changelogPath: created.file });
+			const changelog = service.loadChangelog();
+			expect(changelog.entries[0].scope).toBe('[REDACTED_URL]');
+			expect(changelog.entries[0].summary).not.toContain('supersecret123');
+			expect(changelog.entries[0].summary).not.toContain('ABCdefGHIjklMNOpqrsTUVwxyz1234567890');
+			expect(changelog.entries[0].summary).not.toContain('user:pass@redis.internal');
+			expect(changelog.entries[0].summary).not.toContain('tok_12345');
+			expect(changelog.entries[0].summary).toContain('Bearer [REDACTED]');
+		});
+
+		it('returns malformed payload when entries is missing and ignores malformed entry items', () => {
 			const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-notes-'));
 			const file = path.join(dir, 'changelog.json');
 			fs.writeFileSync(file, JSON.stringify({ version: '1.0.0' }));
@@ -80,6 +101,84 @@ describe('ReleaseNotesService', () => {
 			const changelog = service.loadChangelog();
 			expect(changelog.entries).toEqual([]);
 			expect(changelog.reason).toBe('changelog_malformed');
+
+			fs.writeFileSync(
+				file,
+				JSON.stringify({
+					version: '1.0.0',
+					entries: [null, 'bad-entry', { type: 123, summary: 'valid', mergedAt: 'not-a-date' }],
+				}),
+			);
+			const sanitized = service.loadChangelog();
+			expect(sanitized.entries).toHaveLength(1);
+			expect(sanitized.entries[0].type).toBe('other');
+			const summary = service.getSummary({ limit: 5 });
+			expect(summary.total).toBe(1);
+			expect(summary.days).toEqual({});
+		});
+
+		it('returns changelog_parse_failed when JSON is invalid', () => {
+			const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-notes-'));
+			const file = path.join(dir, 'changelog.json');
+			fs.writeFileSync(file, '{invalid json');
+			tempDir = dir;
+			service = new ReleaseNotesService({ changelogPath: file, logger: { warn: jest.fn() } });
+			const changelog = service.loadChangelog();
+			expect(changelog.entries).toEqual([]);
+			expect(changelog.reason).toBe('changelog_parse_failed');
+		});
+
+		it('returns changelog_read_failed when path is a directory', () => {
+			const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-notes-'));
+			tempDir = dir;
+			service = new ReleaseNotesService({ changelogPath: dir, logger: { warn: jest.fn() } });
+			const changelog = service.loadChangelog();
+			expect(changelog.entries).toEqual([]);
+			expect(changelog.reason).toBe('changelog_read_failed');
+		});
+	});
+
+	describe('loadChangelogCached', () => {
+		it('invalidates cache when file mtime/size changes and on clearCache', () => {
+			const created = createTempChangelog([
+				{ type: 'feat', summary: 'first', mergedAt: '2026-09-01T00:00:00Z', commitSha: '1' },
+			]);
+			tempDir = created.dir;
+			tempFile = created.file;
+			service = new ReleaseNotesService({ changelogPath: tempFile });
+
+			expect(service.loadChangelogCached().entries).toHaveLength(1);
+
+			fs.writeFileSync(
+				tempFile,
+				JSON.stringify({
+					version: '0.1.0',
+					entries: [
+						{ type: 'feat', summary: 'first', mergedAt: '2026-09-01T00:00:00Z', commitSha: '1' },
+						{ type: 'fix', summary: 'second', mergedAt: '2026-09-02T00:00:00Z', commitSha: '2' },
+					],
+				}),
+			);
+
+			expect(service.loadChangelogCached().entries).toHaveLength(2);
+			service.clearCache();
+			expect(service._cached).toBeNull();
+		});
+
+		it('returns cloned entry arrays so external mutation does not corrupt cache', () => {
+			const created = createTempChangelog([
+				{ type: 'feat', summary: 'first', mergedAt: '2026-09-01T00:00:00Z', commitSha: '1', issues: [10] },
+			]);
+			tempDir = created.dir;
+			service = new ReleaseNotesService({ changelogPath: created.file });
+
+			const snap1 = service.getVersion('0.1.0');
+			snap1.entries[0].issues.push(999);
+			snap1.entries.pop();
+
+			const snap2 = service.getVersion('0.1.0');
+			expect(snap2.entries).toHaveLength(1);
+			expect(snap2.entries[0].issues).toEqual([10]);
 		});
 	});
 
@@ -98,11 +197,14 @@ describe('ReleaseNotesService', () => {
 			expect(service.parseLimit(String(MAX_LIMIT))).toBe(MAX_LIMIT);
 		});
 
-		it('rejects out-of-range values', () => {
+		it('rejects out-of-range, partial-numeric, decimal, and array values', () => {
 			expect(service.parseLimit('0')).toBeNull();
 			expect(service.parseLimit('-1')).toBeNull();
 			expect(service.parseLimit(String(MAX_LIMIT + 1))).toBeNull();
 			expect(service.parseLimit('abc')).toBeNull();
+			expect(service.parseLimit('10abc')).toBeNull();
+			expect(service.parseLimit('10.5')).toBeNull();
+			expect(service.parseLimit(['10', '20'])).toBeNull();
 		});
 	});
 
@@ -123,9 +225,9 @@ describe('ReleaseNotesService', () => {
 			expect(service.parseTypes('FEAT,Fix')).toEqual(['feat', 'fix']);
 		});
 
-		it('rejects invalid types', () => {
-			const result = service.parseTypes('feat,bogus');
-			expect(result.error).toMatch(/Invalid changelog type/);
+		it('rejects invalid types and array inputs', () => {
+			expect(service.parseTypes('feat,bogus').error).toMatch(/Invalid changelog type/);
+			expect(service.parseTypes(['feat', 'fix']).error).toMatch(/Invalid changelog type/);
 		});
 	});
 
@@ -138,14 +240,17 @@ describe('ReleaseNotesService', () => {
 			expect(service.parseSince(undefined)).toBeUndefined();
 		});
 
-		it('accepts ISO-8601 strings', () => {
-			const value = service.parseSince('2026-09-01T00:00:00Z');
-			expect(value).toBe('2026-09-01T00:00:00.000Z');
+		it('accepts strict ISO-8601 and YYYY-MM-DD strings', () => {
+			expect(service.parseSince('2026-09-01T00:00:00Z')).toBe('2026-09-01T00:00:00.000Z');
+			expect(service.parseSince('2026-09-01')).toBe('2026-09-01T00:00:00.000Z');
 		});
 
-		it('rejects invalid timestamps', () => {
+		it('rejects non-ISO strings and invalid calendar dates', () => {
 			expect(service.parseSince('not a date').error).toMatch(/Invalid since/);
 			expect(service.parseSince('').error).toMatch(/Invalid since/);
+			expect(service.parseSince('test-1').error).toMatch(/Invalid since/);
+			expect(service.parseSince('1').error).toMatch(/Invalid since/);
+			expect(service.parseSince('2026-02-31').error).toMatch(/Invalid since/);
 		});
 	});
 
@@ -240,15 +345,15 @@ describe('ReleaseNotesService', () => {
 			const created = createTempChangelog([
 				{
 					type: 'feat',
-					summary: 'add A',
-					mergedAt: '2026-09-03T00:00:00Z',
-					commitSha: 'a',
-				},
-				{
-					type: 'feat',
 					summary: 'add B',
 					mergedAt: '2026-08-15T00:00:00Z',
 					commitSha: 'b',
+				},
+				{
+					type: 'feat',
+					summary: 'add A',
+					mergedAt: '2026-09-03T00:00:00Z',
+					commitSha: 'a',
 				},
 			]);
 			tempDir = created.dir;
@@ -256,11 +361,11 @@ describe('ReleaseNotesService', () => {
 			service = new ReleaseNotesService({ changelogPath: tempFile });
 		});
 
-		it('returns the full snapshot for the configured version', () => {
+		it('returns the full snapshot sorted newest-first for the configured version', () => {
 			const snapshot = service.getVersion('0.1.0');
 			expect(snapshot).not.toBeNull();
 			expect(snapshot.version).toBe('0.1.0');
-			expect(snapshot.entries).toHaveLength(2);
+			expect(snapshot.entries.map((e) => e.commitSha)).toEqual(['a', 'b']);
 		});
 
 		it('returns entries merged on or after a date version', () => {
@@ -269,8 +374,18 @@ describe('ReleaseNotesService', () => {
 			expect(snapshot.entries[0].commitSha).toBe('a');
 		});
 
-		it('returns null for an invalid identifier', () => {
+		it('returns null for invalid identifiers and permissive V8 date strings', () => {
 			expect(service.getVersion('not a date and not the version')).toBeNull();
+			expect(service.getVersion('test-1')).toBeNull();
+			expect(service.getVersion('1')).toBeNull();
+			expect(service.getVersion('2026-02-31')).toBeNull();
+		});
+
+		it('returns null for 0.0.0 when changelog.json has not been generated', () => {
+			const missingService = new ReleaseNotesService({
+				changelogPath: path.join(os.tmpdir(), `missing-${Date.now()}.json`),
+			});
+			expect(missingService.getVersion('0.0.0')).toBeNull();
 		});
 	});
 });

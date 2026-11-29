@@ -129,4 +129,14 @@ docs/antigravity/
 
 docs/superpowers/
 .omo/
+.impeccable/
+
+# Local browser verification artifacts
+.playwright-cli/
+output/playwright/
+
+# Backlog hygiene report artifact
+backlog-report.md
+
+# Generated build-time release notes artifact
 changelog.json
