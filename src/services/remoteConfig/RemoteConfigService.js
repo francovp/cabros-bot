@@ -161,6 +161,7 @@ const PARAMETER_SCHEMA = Object.freeze({
 	ENABLE_EQUITY_SESSION_TAG: { type: 'boolean', defaultValue: true },
 	ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION: { type: 'boolean', defaultValue: false },
 	ALERT_SIGNAL_COOLDOWN_BARS: { type: 'number', defaultValue: 1, integer: true, min: 1, max: 10 },
+	ENABLE_HTTP_CONDITIONAL_GET: { type: 'boolean', defaultValue: true },
 	LLM_GLOBAL_MAX_CONCURRENT: { type: 'number', defaultValue: Number.POSITIVE_INFINITY, integer: true, min: 1, max: 50 },
 	LLM_GLOBAL_QUEUE_TIMEOUT_MS: { type: 'number', defaultValue: 0, integer: true, min: 0, max: 30000 },
 	GLOBAL_ALERT_BUDGET_PER_24H: { type: 'number', defaultValue: 500, integer: true, min: 0, max: 1000000 },

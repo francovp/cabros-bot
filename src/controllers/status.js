@@ -74,6 +74,7 @@ const { burstAggregator } = require('../services/alerts/burstAggregator');
 const { userPriceAlertService } = require('../services/alerts/UserPriceAlertService');
 const { alertModeration } = require('../services/alerts/alertModeration');
 const { getCoalescingStatus } = require('../services/grounding/grounding');
+const conditionalGet = require('../lib/conditionalGet');
 const { workerHeartbeatMonitor } = require('../services/workerHeartbeat/WorkerHeartbeatMonitor');
 const { isFeatureEnabled: isMarketCalendarGatingEnabled, getDatasetMetadata: getMarketCalendarMetadata } = require('../services/marketCalendar/notificationGate');
 const aliasResolver = require('../services/symbols/aliasResolver');
@@ -731,6 +732,7 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			alertHtfRender: runtimeConfig.ENABLE_ALERT_HTF_RENDER,
 			alertModeration: alertModeration.isEnabled(),
 			whatsappCommands: whatsAppCommandBridgeService.isEnabled(),
+			httpConditionalGet: runtimeConfig.ENABLE_HTTP_CONDITIONAL_GET !== false,
 			demoMode: isEnabled(process.env.ENABLE_DEMO_MODE),
 			globalAlertBudget: globalAlertBudget.isEnabled(),
 			portfolioAnalytics: portfolioAnalyticsService.isEnabled(),
@@ -938,6 +940,7 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			},
 			alertFeedback: alertFeedbackStorageService.getStatus(),
 			jobExecutionQueue: jobExecutionQueueStatus,
+			httpCache: conditionalGet.snapshotStats(),
 			demo: getDemoStatus(),
 			binanceTrading: {
 				enabled: binanceTradingStatus.enabled,

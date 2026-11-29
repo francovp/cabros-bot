@@ -111,4 +111,29 @@ describe('GET /api/public/status', () => {
 		expect(withHeader.status).toBe(200);
 		expect(withHeader.body).toEqual(noAuth.body);
 	});
+
+	it('emits ETag/Cache-Control and returns 304 Not Modified for unchanged /api/public/status polls', async () => {
+		readyApp();
+		const first = await request(app).get('/api/public/status');
+		expect(first.status).toBe(200);
+		expect(first.headers.etag).toMatch(/^W\/"[A-Za-z0-9+/=]+"$/);
+		expect(first.headers['cache-control']).toBe('private, max-age=0, must-revalidate');
+		expect(first.headers['x-conditional-get']).toBe('miss');
+
+		const second = await request(app)
+			.get('/api/public/status')
+			.set('If-None-Match', first.headers.etag);
+		expect(second.status).toBe(304);
+		expect(second.text).toBe('');
+		expect(second.headers.etag).toBe(first.headers.etag);
+		expect(second.headers['cache-control']).toBe('private, max-age=0, must-revalidate');
+		expect(second.headers['x-conditional-get']).toBe('hit');
+
+		const mismatch = await request(app)
+			.get('/api/public/status')
+			.set('If-None-Match', 'W/"stale-etag"');
+		expect(mismatch.status).toBe(200);
+		expect(mismatch.headers['x-conditional-get']).toBe('miss');
+		expect(mismatch.body.status.ok).toBe(true);
+	});
 });

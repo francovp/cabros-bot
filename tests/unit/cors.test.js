@@ -97,11 +97,12 @@ describe('CORS configuration', () => {
 					'idempotency-key',
 					'x-idempotency-key',
 					'If-Match',
+					'If-None-Match',
 					'x-request-id',
 				]),
 			);
 			expect(options.exposedHeaders).toEqual(
-				expect.arrayContaining(['ETag', 'Idempotency-Replay', 'x-request-id', 'Location']),
+				expect.arrayContaining(['ETag', 'X-Conditional-Get', 'Idempotency-Replay', 'x-request-id', 'Location']),
 			);
 		});
 

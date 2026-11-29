@@ -10,6 +10,7 @@ const bootstrapReadiness = require('./src/lib/bootstrapReadiness');
 const { buildEnvironmentBannerMiddleware } = require('./src/lib/environmentBanner');
 const { getPublicStatus } = require('./src/controllers/publicStatus');
 const { getStatus: getAdminStatus } = require('./src/controllers/status');
+const { withConditionalGet } = require('./src/lib/conditionalGet');
 const requestDeadline = require('./src/lib/requestDeadline');
 const requestLogger = require('./src/lib/requestLogger');
 const { buildWebhookBodySize } = require('./src/lib/webhookBodySize');
@@ -127,7 +128,7 @@ if (process.env.NODE_ENV === 'test' && process.env.ENABLE_API_ONLY_MODE === 'tru
 // Public, unauthenticated, read-only status snapshot. Mounted before the
 // rate limiter so monitoring traffic and embedded status widgets never hit
 // the global bucket and never require operator credentials.
-app.get('/api/public/status', getPublicStatus(getAdminStatus));
+app.get('/api/public/status', withConditionalGet(getPublicStatus(getAdminStatus)));
 
 // Public, read-only API contract and interactive documentation (mounted before
 // the rate limiter so browsing documentation and the admin console does not consume

@@ -100,6 +100,7 @@ const {
 const { postTestAlert } = require('../controllers/admin/testAlert');
 const { handleSseStream } = require('../controllers/admin/sseEvents');
 const { idempotencyMiddleware } = require('../lib/idempotency');
+const { withConditionalGet } = require('../lib/conditionalGet');
 const {
 	ADMIN_OPERATOR,
 	ADMIN_VIEWER,
@@ -116,6 +117,7 @@ function getRoutes(botOrGetter) {
 	const router = express.Router();
 	const adminRead = [validateAdminAccess, requireAdminRole(ADMIN_VIEWER)];
 	const adminWrite = [validateAdminAccess, requireAdminRole(ADMIN_OPERATOR)];
+	const conditionalGet = withConditionalGet;
 	const sseRead = [requireConfiguredSseAccess, requireAdminRole(ADMIN_VIEWER)];
 	const binanceOrderRead = [requireConfiguredBinanceTradingAccess, requireAdminRole(ADMIN_VIEWER)];
 	const binanceOrderWrite = [requireConfiguredBinanceTradingAccess, requireAdminRole(ADMIN_OPERATOR)];
@@ -131,36 +133,36 @@ function getRoutes(botOrGetter) {
 	/* codeql[js/missing-rate-limiting] */
 	router.post('/webhook/symbol-analysis', validateApiKey, validateWebhookSignature, maintenanceModeMiddleware, validateRequest('/api/webhook/symbol-analysis'), idempotencyMiddleware, postSymbolAnalysis());
 	router.post('/webhook/canary-alert', validateApiKey, postCanaryAlert(botOrGetter));
-	router.get('/alerts', ...adminRead, listAlerts);
-	router.get('/alerts/replays', ...adminRead, listReplays);
-	router.get('/alerts/summary', ...adminRead, summarizeAlerts);
-	router.get('/alerts/export', ...adminRead, exportAlerts);
+	router.get('/alerts', ...adminRead, conditionalGet(listAlerts));
+	router.get('/alerts/replays', ...adminRead, conditionalGet(listReplays));
+	router.get('/alerts/summary', ...adminRead, conditionalGet(summarizeAlerts));
+	router.get('/alerts/export', ...adminRead, conditionalGet(exportAlerts));
 	router.post('/alerts/batch/replay', ...adminWrite, idempotencyMiddleware, batchReplayAlerts(botOrGetter));
 	router.post('/alerts/batch/export', ...adminRead, batchExportAlerts);
 	router.post('/alerts/batch/delete', ...adminWrite, batchDeleteAlerts);
 	router.post('/alerts/:alertId/replay', ...adminWrite, idempotencyMiddleware, replayAlert(botOrGetter));
-	router.get('/alerts/:alertId', ...adminRead, getAlertById);
+	router.get('/alerts/:alertId', ...adminRead, conditionalGet(getAlertById));
 	router.post('/alerts/feedback', ...adminWrite, idempotencyMiddleware, submitFeedback);
-	router.get('/alerts/feedback/summary', ...adminRead, getFeedbackSummary);
+	router.get('/alerts/feedback/summary', ...adminRead, conditionalGet(getFeedbackSummary));
 	router.post('/alerts/:alertId/acknowledge', ...adminWrite, idempotencyMiddleware, acknowledgeAlert);
-	router.get('/alerts/:alertId/acknowledgements/breakdown', ...adminRead, getAcknowledgementBreakdown);
+	router.get('/alerts/:alertId/acknowledgements/breakdown', ...adminRead, conditionalGet(getAcknowledgementBreakdown));
 	router.post('/admin/test-alert', ...adminWrite, idempotencyMiddleware, postTestAlert(botOrGetter));
 	router.get('/admin/events', ...sseRead, handleSseStream);
-	router.get('/outcomes', ...adminRead, listOutcomes);
-	router.get('/outcomes/summary', ...adminRead, summarizeOutcomes);
-	router.get('/outcomes/leaderboard', ...adminRead, getOutcomesLeaderboard);
-	router.get('/pretrade-check', ...adminRead, getPretradeCheckHandler());
-	router.get('/portfolio/snapshot', ...adminRead, getPortfolioSnapshot);
-	router.get('/outcomes/trend', ...adminRead, getOutcomesTrend);
-	router.get('/enrollments', ...adminRead, listEnrollments);
-	router.get('/outcomes/calibration', ...adminRead, getOutcomesCalibration);
-	router.get('/outcomes/export', ...adminRead, exportOutcomes);
-	router.get('/outcomes/:outcomeId', ...adminRead, getOutcomeById);
-	router.get('/symbol-analyses', ...adminRead, listSymbolAnalyses);
-	router.get('/symbol-analyses/summary', ...adminRead, summarizeSymbolAnalyses);
+	router.get('/outcomes', ...adminRead, conditionalGet(listOutcomes));
+	router.get('/outcomes/summary', ...adminRead, conditionalGet(summarizeOutcomes));
+	router.get('/outcomes/leaderboard', ...adminRead, conditionalGet(getOutcomesLeaderboard));
+	router.get('/pretrade-check', ...adminRead, conditionalGet(getPretradeCheckHandler()));
+	router.get('/portfolio/snapshot', ...adminRead, conditionalGet(getPortfolioSnapshot));
+	router.get('/outcomes/trend', ...adminRead, conditionalGet(getOutcomesTrend));
+	router.get('/enrollments', ...adminRead, conditionalGet(listEnrollments));
+	router.get('/outcomes/calibration', ...adminRead, conditionalGet(getOutcomesCalibration));
+	router.get('/outcomes/export', ...adminRead, conditionalGet(exportOutcomes));
+	router.get('/outcomes/:outcomeId', ...adminRead, conditionalGet(getOutcomeById));
+	router.get('/symbol-analyses', ...adminRead, conditionalGet(listSymbolAnalyses));
+	router.get('/symbol-analyses/summary', ...adminRead, conditionalGet(summarizeSymbolAnalyses));
 	router.post('/scanner-presets', ...adminWrite, postPreset);
-	router.get('/scanner-presets', ...adminRead, listPresets);
-	router.get('/scanner-presets/:id', ...adminRead, getPreset);
+	router.get('/scanner-presets', ...adminRead, conditionalGet(listPresets));
+	router.get('/scanner-presets/:id', ...adminRead, conditionalGet(getPreset));
 	router.put('/scanner-presets/:id', ...adminWrite, updatePreset);
 	router.delete('/scanner-presets/:id', ...adminWrite, deletePreset);
 	router.post('/scanner-presets/:id/run', ...adminWrite, idempotencyMiddleware, postRunPreset(botOrGetter));
@@ -184,44 +186,44 @@ function getRoutes(botOrGetter) {
 
 	// Symbol alias resolver (issue #845) — operator-only lookup endpoints.
 	router.post('/symbols/resolve', ...adminWrite, postResolveSymbol());
-	router.get('/symbols/aliases', ...adminRead, getAliases());
+	router.get('/symbols/aliases', ...adminRead, conditionalGet(getAliases()));
 
 	// Alert subscriber webhook endpoints
-	router.get('/alert-subscribers', ...adminRead, listSubscribers);
+	router.get('/alert-subscribers', ...adminRead, conditionalGet(listSubscribers));
 	router.post('/alert-subscribers', ...adminWrite, idempotencyMiddleware, postSubscriber);
-	router.get('/alert-subscribers/:id', ...adminRead, getSubscriber);
+	router.get('/alert-subscribers/:id', ...adminRead, conditionalGet(getSubscriber));
 	router.put('/alert-subscribers/:id', ...adminWrite, updateSubscriber);
 	router.patch('/alert-subscribers/:id', ...adminWrite, updateSubscriber);
 	router.delete('/alert-subscribers/:id', ...adminWrite, deleteSubscriber);
 	router.post('/alert-subscribers/:id/test', ...adminWrite, idempotencyMiddleware, testSubscriber);
 
 	// Per-chat alert preferences endpoints
-	router.get('/preferences/:channel/:chatId', ...adminRead, getPreferencesHandler);
+	router.get('/preferences/:channel/:chatId', ...adminRead, conditionalGet(getPreferencesHandler));
 	router.put('/preferences/:channel/:chatId', ...adminWrite, putPreferencesHandler);
 	router.delete('/preferences/:channel/:chatId', ...adminWrite, deletePreferencesHandler);
 
 	// Async job endpoints
 	router.post('/jobs/tradingview-analysis', ...adminWrite, idempotencyMiddleware, postCreateJob(botOrGetter));
-	router.get('/jobs', ...adminRead, getJobList);
-	router.get('/jobs/:jobId', ...adminRead, getJobStatus);
+	router.get('/jobs', ...adminRead, conditionalGet(getJobList));
+	router.get('/jobs/:jobId', ...adminRead, conditionalGet(getJobStatus));
 	router.post('/jobs/:jobId/cancel', ...adminWrite, postCancelJob);
 	router.post('/jobs/:jobId/retry', ...adminWrite, idempotencyMiddleware, postRetryJob(botOrGetter));
 	router.post('/jobs/:jobId/retry-failed', ...adminWrite, idempotencyMiddleware, postRetryFailedJob(botOrGetter));
-	router.get('/trading/binance/orders', ...binanceOrderRead, getBinanceOrders);
-	router.get('/trading/binance/orders/audit', ...binanceOrderRead, getBinanceOrderAudit);
+	router.get('/trading/binance/orders', ...binanceOrderRead, conditionalGet(getBinanceOrders));
+	router.get('/trading/binance/orders/audit', ...binanceOrderRead, conditionalGet(getBinanceOrderAudit));
 	router.post('/trading/binance/orders/preview', ...binanceOrderRead, postBinanceOrderPreview);
-	router.get('/trading/binance/account/balances', ...binanceOrderRead, getBinanceAccountBalances);
+	router.get('/trading/binance/account/balances', ...binanceOrderRead, conditionalGet(getBinanceAccountBalances));
 	router.post('/trading/binance/orders', ...binanceOrderWrite, idempotencyMiddleware, postBinanceOrder);
 	router.delete('/trading/binance/orders', ...binanceOrderWrite, deleteBinanceOrder);
-	router.get('/trading/binance/pause', ...binanceOrderRead, getBinancePause);
+	router.get('/trading/binance/pause', ...binanceOrderRead, conditionalGet(getBinancePause));
 	router.post('/trading/binance/pause', ...binanceOrderWrite, idempotencyMiddleware, postBinancePause);
 	router.post('/trading/binance/resume', ...binanceOrderWrite, idempotencyMiddleware, postBinanceResume);
-	router.get('/trading/binance/reconciliation', ...binanceOrderRead, getBinanceReconciliation);
-	router.get('/trading/binance/reconciliation/:reservationId', ...binanceOrderRead, getBinanceReconciliationById);
+	router.get('/trading/binance/reconciliation', ...binanceOrderRead, conditionalGet(getBinanceReconciliation));
+	router.get('/trading/binance/reconciliation/:reservationId', ...binanceOrderRead, conditionalGet(getBinanceReconciliationById));
 	router.post('/trading/binance/reconciliation/:reservationId', ...binanceOrderWrite, idempotencyMiddleware, postResolveAmbiguousReservation);
-	router.get('/trading/positions', ...adminRead, getPositions);
-	router.get('/trading/pnl/summary', ...adminRead, getPnlSummary);
-	router.get('/trading/trades', ...adminRead, getTrades);
+	router.get('/trading/positions', ...adminRead, conditionalGet(getPositions));
+	router.get('/trading/pnl/summary', ...adminRead, conditionalGet(getPnlSummary));
+	router.get('/trading/trades', ...adminRead, conditionalGet(getTrades));
 
 	const { getNewsMonitor } = require('../controllers/webhooks/handlers/newsMonitor/newsMonitor');
 	const {
@@ -230,20 +232,20 @@ function getRoutes(botOrGetter) {
 		getNewsMonitorStatus,
 	} = require('../controllers/webhooks/handlers/newsMonitor/pauseState');
 	const newsMonitor = getNewsMonitor();
-	router.get('/news-monitor/summary', ...adminRead, newsMonitor.handleSummary.bind(newsMonitor));
-	router.get('/news-monitor/analyses', ...adminRead, newsMonitor.handleListAnalyses.bind(newsMonitor));
+	router.get('/news-monitor/summary', ...adminRead, conditionalGet(newsMonitor.handleSummary.bind(newsMonitor)));
+	router.get('/news-monitor/analyses', ...adminRead, conditionalGet(newsMonitor.handleListAnalyses.bind(newsMonitor)));
 	router.post('/news-monitor', validateApiKey, maintenanceModeMiddleware, newsMonitor.handleRequest.bind(newsMonitor));
 	router.get('/news-monitor', validateApiKey, maintenanceModeMiddleware, newsMonitor.handleRequest.bind(newsMonitor));
 	router.post('/news-monitor/pause', ...adminWrite, postPauseNewsMonitor);
 	router.post('/news-monitor/resume', ...adminWrite, postResumeNewsMonitor);
-	router.get('/news-monitor/status', ...adminRead, getNewsMonitorStatus);
+	router.get('/news-monitor/status', ...adminRead, conditionalGet(getNewsMonitorStatus));
 
-	router.get('/status', ...adminRead, getApiStatus);
-	router.get('/capabilities', ...adminRead, getApiStatus);
-	router.get('/metrics', ...adminRead, getMetrics);
+	router.get('/status', ...adminRead, conditionalGet(getApiStatus, { trackStats: false }));
+	router.get('/capabilities', ...adminRead, conditionalGet(getApiStatus, { trackStats: false }));
+	router.get('/metrics', ...adminRead, conditionalGet(getMetrics));
 
 	const { getSelfTest, postSelfTestRun } = require('../controllers/diagnostics/selftest');
-	router.get('/selftest', ...adminRead, getSelfTest(botOrGetter));
+	router.get('/selftest', ...adminRead, conditionalGet(getSelfTest(botOrGetter)));
 	router.post('/selftest/run', ...adminWrite, postSelfTestRun(botOrGetter));
 
 	// Public, unauthenticated deployment banner snapshot for external
@@ -251,16 +253,16 @@ function getRoutes(botOrGetter) {
 	// appears in the OpenAPI contract but explicitly opts out of API-key
 	// auth via `security: []` (see src/openapi/openapi.json).
 	const { getEnvironmentBannerPayload } = require('../lib/environmentBanner');
-	router.get('/banner', (req, res) => {
+	router.get('/banner', conditionalGet((req, res) => {
 		return res.status(200).json(getEnvironmentBannerPayload());
-	});
+	}));
 
 	const { getDemoAlert, getDemoOutcomes, getDemoScanner } = require('../controllers/demo');
 	router.get('/demo/alert', validateApiKey, getDemoAlert());
 	router.get('/demo/outcomes', validateApiKey, getDemoOutcomes());
 	router.get('/demo/scanner', validateApiKey, getDemoScanner());
 
-	router.get('/ops/snooze', ...adminRead, getSnooze);
+	router.get('/ops/snooze', ...adminRead, conditionalGet(getSnooze));
 	router.post('/ops/snooze', ...adminWrite, postSnooze);
 	router.delete('/ops/snooze', ...adminWrite, deleteSnooze);
 

@@ -39,6 +39,7 @@ const promptReadiness = require('../../src/services/prompts/promptReadiness');
 const symbolAnalysisStorageService = require('../../src/services/storage/SymbolAnalysisStorageService');
 const sentryService = require('../../src/services/monitoring/SentryService');
 const { getRoutes } = require('../../src/routes');
+const conditionalGet = require('../../src/lib/conditionalGet');
 const { workerHeartbeatMonitor } = require('../../src/services/workerHeartbeat/WorkerHeartbeatMonitor');
 const { assertWithinBudget } = require('../helpers/perfBudget');
 
@@ -193,6 +194,7 @@ describe('Status endpoints', () => {
 		geminiQuotaManager.resetForTesting();
 		groundingMetrics.resetForTesting();
 		deliveryMetricsService.resetForTesting();
+		conditionalGet.resetForTesting();
 		firestoreWriteMetricsService.resetForTesting();
 		resetAdminAuthReadinessForTesting();
 		tradingViewMcpService.runtimeStatus = savedTradingViewRuntimeStatus;
@@ -4191,6 +4193,105 @@ describe('Status endpoints', () => {
 				discord: expect.objectContaining({ successRate: 1.0 }),
 			}),
 		}));
+	});
+
+	it('returns 304 Not Modified on /api/status when the representation is steady and 200 when httpCache counters change', async () => {
+		process.env.ENABLE_HTTP_CONDITIONAL_GET = 'true';
+		conditionalGet.resetForTesting();
+		const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1760000000000);
+		const uptimeSpy = jest.spyOn(process, 'uptime').mockReturnValue(123.45);
+		try {
+			const first = await request(app)
+				.get('/api/status')
+				.set('x-api-key', 'status-key');
+			expect(first.status).toBe(200);
+			expect(first.headers.etag).toMatch(/^W\/"[A-Za-z0-9+/=]+"$/);
+			expect(first.headers['cache-control']).toBe('private, max-age=0, must-revalidate');
+			expect(first.headers['x-conditional-get']).toBe('miss');
+			expect(first.body.featureFlags.httpConditionalGet).toBe(true);
+			expect(first.body.dependencies.httpCache).toEqual(expect.objectContaining({
+				enabled: true,
+				etagHits: 0,
+				etagMisses: 0,
+			}));
+
+			// Polling /api/status again with matching If-None-Match does not self-churn
+			// etagMisses/etagHits, so it achieves 304 Not Modified when steady.
+			const second = await request(app)
+				.get('/api/status')
+				.set('x-api-key', 'status-key')
+				.set('If-None-Match', first.headers.etag);
+			expect(second.status).toBe(304);
+			expect(second.text).toBe('');
+			expect(second.headers.etag).toBe(first.headers.etag);
+			expect(second.headers['cache-control']).toBe('private, max-age=0, must-revalidate');
+			expect(second.headers['x-conditional-get']).toBe('hit');
+
+			// Traffic on another wrapped read endpoint increments real httpCache stats,
+			// so the next /api/status poll sees changed representation -> 200 OK.
+			const presetMiss = await request(app)
+				.get('/api/scanner-presets')
+				.set('x-api-key', 'status-key');
+			expect(presetMiss.status).toBe(200);
+			const presetHit = await request(app)
+				.get('/api/scanner-presets')
+				.set('x-api-key', 'status-key')
+				.set('If-None-Match', presetMiss.headers.etag);
+			expect(presetHit.status).toBe(304);
+
+			const third = await request(app)
+				.get('/api/status')
+				.set('x-api-key', 'status-key')
+				.set('If-None-Match', first.headers.etag);
+			expect(third.status).toBe(200);
+			expect(third.headers['x-conditional-get']).toBe('miss');
+			expect(third.body.dependencies.httpCache).toEqual(expect.objectContaining({
+				enabled: true,
+				etagHits: 1,
+				etagMisses: 1,
+				shortCircuitedResponses: 1,
+			}));
+			expect(third.body.dependencies.httpCache.bodyBytesSaved).toBeGreaterThan(0);
+
+			// /api/capabilities also emits conditional GET headers and honors 304.
+			const capFirst = await request(app)
+				.get('/api/capabilities')
+				.set('x-api-key', 'status-key');
+			expect(capFirst.status).toBe(200);
+			expect(capFirst.headers.etag).toMatch(/^W\/"[A-Za-z0-9+/=]+"$/);
+			const capSecond = await request(app)
+				.get('/api/capabilities')
+				.set('x-api-key', 'status-key')
+				.set('If-None-Match', capFirst.headers.etag);
+			expect(capSecond.status).toBe(304);
+			expect(capSecond.text).toBe('');
+			expect(capSecond.headers['x-conditional-get']).toBe('hit');
+		} finally {
+			nowSpy.mockRestore();
+			uptimeSpy.mockRestore();
+		}
+	});
+
+	it('reports httpCache as disabled and preserves global Express ETag semantics when gate is false', async () => {
+		process.env.ENABLE_HTTP_CONDITIONAL_GET = 'false';
+		conditionalGet.resetForTesting();
+
+		const response = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+		expect(response.status).toBe(200);
+		expect(response.app?.get?.('etag') ?? app.get('etag')).toBe('weak');
+		// Native Express ETag remains active rather than being stripped globally.
+		expect(response.headers.etag).toBeDefined();
+		expect(response.headers['x-conditional-get']).toBeUndefined();
+		expect(response.headers['cache-control']).toBeUndefined();
+		expect(response.body.featureFlags.httpConditionalGet).toBe(false);
+		expect(response.body.dependencies.httpCache.enabled).toBe(false);
+
+		// Other wrapped GET routes also retain native Express ETag/304 behavior when disabled.
+		const bannerFirst = await request(app).get('/api/banner');
+		expect(bannerFirst.status).toBe(200);
+		expect(bannerFirst.headers.etag).toBeDefined();
 	});
 
 	describe('discord source routing feature flag', () => {

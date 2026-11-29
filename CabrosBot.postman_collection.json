@@ -4383,6 +4383,118 @@
       ]
     },
     {
+      "name": "Get Status - conditional GET (304)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "x-api-key",
+            "value": "{{adminApiKey}}",
+            "type": "text"
+          },
+          {
+            "key": "if-none-match",
+            "value": "*",
+            "type": "text",
+            "description": "Wildcard (*) triggers a deterministic 304 Not Modified with an empty body when ENABLE_HTTP_CONDITIONAL_GET=true. You may also supply an exact weak ETag (W/\"...\") or unprefixed base64 SHA-1 hash from a prior response."
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/status",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "status"
+          ]
+        },
+        "description": "Protected status request demonstrating the ETag/If-None-Match short-circuit (bandwidth optimization only; backend checks still execute normally). The first call returns 200 with an ETag header computed over the full response body; supplying that ETag (or *) in If-None-Match returns 304 with an empty body when the underlying representation is unchanged. The X-Conditional-Get response header reports hit, miss, or pass-through. dependencies.httpCache exposes the in-process etagHits, etagMisses, bodyBytesSaved, and shortCircuitedResponses counters for tracked read endpoints (excluding /api/status and /api/capabilities to avoid self-churn). Set ENABLE_HTTP_CONDITIONAL_GET=false to bypass the middleware while preserving native Express ETag semantics."
+      },
+      "response": [
+        {
+          "name": "304 Not Modified",
+          "status": "Not Modified",
+          "code": 304,
+          "body": ""
+        }
+      ],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Conditional GET with If-None-Match returns 304 Not Modified', function () {",
+              "  pm.response.to.have.status(304);",
+              "  pm.expect(pm.response.text()).to.eql('');",
+              "});",
+              "pm.test('Conditional GET emits ETag, Cache-Control, and X-Conditional-Get hit headers', function () {",
+              "  pm.expect(pm.response.headers.get('ETag')).to.match(/^W\\//);",
+              "  pm.expect(pm.response.headers.get('Cache-Control')).to.eql('private, max-age=0, must-revalidate');",
+              "  pm.expect(pm.response.headers.get('X-Conditional-Get')).to.eql('hit');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Get Status - httpCache dependency snapshot",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "x-api-key",
+            "value": "{{adminApiKey}}",
+            "type": "text"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/status",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "status"
+          ]
+        },
+        "description": "Protected status request exposing the conditional GET dependency snapshot under dependencies.httpCache (enabled, etagHits, etagMisses, bodyBytesSaved, shortCircuitedResponses, shortCircuitErrors, lastResetAt) and the featureFlags.httpConditionalGet gate. Counters reset on process restart."
+      },
+      "response": [
+        {
+          "name": "200 OK - httpCache populated",
+          "status": "OK",
+          "code": 200,
+          "body": "{\"featureFlags\":{\"httpConditionalGet\":true},\"dependencies\":{\"httpCache\":{\"enabled\":true,\"etagHits\":3,\"etagMisses\":12,\"bodyBytesSaved\":15732,\"shortCircuitedResponses\":3,\"shortCircuitErrors\":0,\"lastResetAt\":\"2026-09-02T17:00:00.000Z\"}}}"
+        }
+      ],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status returns 200 OK with httpCache dependency snapshot', function () {",
+              "  pm.response.to.have.status(200);",
+              "  var json = pm.response.json();",
+              "  pm.expect(json.featureFlags).to.be.an('object');",
+              "  pm.expect(json.featureFlags.httpConditionalGet).to.be.a('boolean');",
+              "  pm.expect(json.dependencies.httpCache).to.be.an('object');",
+              "  pm.expect(json.dependencies.httpCache).to.include.all.keys('enabled', 'etagHits', 'etagMisses', 'bodyBytesSaved', 'shortCircuitedResponses', 'shortCircuitErrors');",
+              "});",
+              "pm.test('Status emits ETag and Cache-Control headers', function () {",
+              "  pm.expect(pm.response.headers.get('ETag')).to.be.a('string').and.not.be.empty;",
+              "  pm.expect(pm.response.headers.get('Cache-Control')).to.eql('private, max-age=0, must-revalidate');",
+              "  pm.expect(pm.response.headers.get('X-Conditional-Get')).to.eql('miss');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "Webhooks",
       "item": [
         {
