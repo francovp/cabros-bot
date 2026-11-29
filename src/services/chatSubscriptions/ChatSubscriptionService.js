@@ -473,6 +473,48 @@ class ChatSubscriptionService {
 		return createPromise;
 	}
 
+	_countActivePendingCreates(chatId, durableIds, nowMs) {
+		let count = 0;
+		for (const pendingId of Array.from(this._pendingCreates)) {
+			const pendingRec = this._byId.get(pendingId);
+			if (!pendingRec || isRecordExpired(pendingRec, nowMs)) {
+				this._pendingCreates.delete(pendingId);
+				continue;
+			}
+			if (pendingRec.chatId === chatId && !durableIds.has(pendingId)) {
+				count += 1;
+			}
+		}
+		return count;
+	}
+
+	_evaluateDurableAdmission(snap, payload, key, nowMs) {
+		let activeCount = 0;
+		let reused = null;
+		const durableIds = new Set();
+		snap.forEach((doc) => {
+			const data = doc.data() || {};
+			if (isRecordExpired(data, nowMs)) {
+				return;
+			}
+			durableIds.add(doc.id);
+			activeCount += 1;
+			if (!reused && buildSubscriptionKey(payload.chatId, data.type, data.params || {}, data.intervalMs) === key) {
+				reused = { id: doc.id, data };
+			}
+		});
+		if (reused) {
+			return { reused };
+		}
+		const pendingCount = this._countActivePendingCreates(payload.chatId, durableIds, nowMs);
+		if (activeCount + pendingCount >= MAX_SUBSCRIPTIONS_PER_CHAT) {
+			throw new ChatSubscriptionValidationError(
+				`Chat already has ${MAX_SUBSCRIPTIONS_PER_CHAT} subscriptions; unsubscribe before adding more.`,
+			);
+		}
+		return { reused: null };
+	}
+
 	async _createSubscriptionInternal(payload, key) {
 		const nowMs = Date.now();
 		const firestoreReady = this._isFirestoreConfigured();
@@ -511,23 +553,9 @@ class ChatSubscriptionService {
 					const txResult = await db.runTransaction(async (tx) => {
 						const q = collection.where('chatId', '==', payload.chatId);
 						const snap = await tx.get(q);
-						let activeCount = 0;
-						let reused = null;
-						snap.forEach((doc) => {
-							const data = doc.data() || {};
-							if (isRecordExpired(data, nowMs)) return;
-							activeCount += 1;
-							if (!reused && buildSubscriptionKey(payload.chatId, data.type, data.params || {}, data.intervalMs) === key) {
-								reused = { id: doc.id, data };
-							}
-						});
-						if (reused) {
-							return { reused };
-						}
-						if (activeCount >= MAX_SUBSCRIPTIONS_PER_CHAT) {
-							throw new ChatSubscriptionValidationError(
-								`Chat already has ${MAX_SUBSCRIPTIONS_PER_CHAT} subscriptions; unsubscribe before adding more.`,
-							);
+						const admission = this._evaluateDurableAdmission(snap, payload, key, nowMs);
+						if (admission.reused) {
+							return { reused: admission.reused };
 						}
 						tx.set(collection.doc(newId), newDocData);
 						return { createdRecord: { subscriptionId: newId, ...newDocData } };
@@ -559,31 +587,20 @@ class ChatSubscriptionService {
 
 				// Fallback for Firestore mocks without runTransaction (still single-field indexed).
 				const existingSnap = await collection.where('chatId', '==', payload.chatId).get();
-				let reused = null;
-				let activeCount = 0;
-				existingSnap.forEach((doc) => {
-					const data = doc.data() || {};
-					if (isRecordExpired(data, nowMs)) {
-						return;
-					}
-					activeCount += 1;
-					if (!reused && buildSubscriptionKey(payload.chatId, data.type, data.params || {}, data.intervalMs) === key) {
-						reused = { id: doc.id, data };
-					}
-				});
-				if (reused) {
+				const admission = this._evaluateDurableAdmission(existingSnap, payload, key, nowMs);
+				if (admission.reused) {
 					const restored = {
-						subscriptionId: reused.id,
-						chatId: reused.data.chatId,
-						type: reused.data.type,
-						params: reused.data.params || {},
-						intervalMs: reused.data.intervalMs,
-						nextRunAt: reused.data.nextRunAt,
-						lastJobId: reused.data.lastJobId || null,
-						lastResultSummary: reused.data.lastResultSummary || null,
-						createdAt: reused.data.createdAt,
-						updatedAt: reused.data.updatedAt,
-						expiresAt: reused.data.expiresAt,
+						subscriptionId: admission.reused.id,
+						chatId: admission.reused.data.chatId,
+						type: admission.reused.data.type,
+						params: admission.reused.data.params || {},
+						intervalMs: admission.reused.data.intervalMs,
+						nextRunAt: admission.reused.data.nextRunAt,
+						lastJobId: admission.reused.data.lastJobId || null,
+						lastResultSummary: admission.reused.data.lastResultSummary || null,
+						createdAt: admission.reused.data.createdAt,
+						updatedAt: admission.reused.data.updatedAt,
+						expiresAt: admission.reused.data.expiresAt,
 					};
 					this._storeInMemory(restored);
 					return {
@@ -591,11 +608,6 @@ class ChatSubscriptionService {
 						created: false,
 						clamped: payload.clamped,
 					};
-				}
-				if (activeCount >= MAX_SUBSCRIPTIONS_PER_CHAT) {
-					throw new ChatSubscriptionValidationError(
-						`Chat already has ${MAX_SUBSCRIPTIONS_PER_CHAT} subscriptions; unsubscribe before adding more.`,
-					);
 				}
 				await collection.doc(newId).set(newDocData);
 				const createdRecord = { subscriptionId: newId, ...newDocData };

@@ -529,5 +529,69 @@ describe('ChatSubscriptionService', () => {
 			const listed = await service.listSubscriptions({ chatId: 'chat-long-ttl' });
 			expect(listed).toHaveLength(1);
 		});
+
+		it('counts pending memory-fallback creates against MAX_SUBSCRIPTIONS_PER_CHAT after Firestore recovers', async () => {
+			let failWrite = true;
+			const storedDocs = new Map();
+			const makeDocSnapshot = (id, data) => ({ id, data: () => ({ ...data }) });
+			const fsService = new ChatSubscriptionService({
+				minIntervalMs: 60 * 60 * 1000,
+				isFirestoreConfigured: () => true,
+				getFirestore: () => ({
+					collection: () => ({
+						where: (_f, _op, val) => ({
+							get: async () => {
+								if (failWrite) throw new Error('transient outage');
+								return {
+									forEach: (cb) => {
+										for (const [id, data] of storedDocs.entries()) {
+											if (data.chatId === val) cb(makeDocSnapshot(id, data));
+										}
+									},
+								};
+							},
+						}),
+						doc: (id) => ({
+							set: async (data) => {
+								if (failWrite) throw new Error('transient outage');
+								storedDocs.set(id, { ...data });
+							},
+						}),
+					}),
+				}),
+			});
+
+			// Create 1 fallback subscription while Firestore write fails.
+			const fallbackRes = await fsService.createSubscription({
+				chatId: 'chat-cap-recover',
+				type: 'analysis',
+				params: { symbols: ['BINANCE:COIN0USDT'] },
+				intervalMs: '4h',
+			});
+			expect(fallbackRes.created).toBe(true);
+
+			// Recover Firestore: remaining 9 slots succeed, 10th durable (11th total) must reject.
+			failWrite = false;
+			for (let idx = 1; idx < MAX_SUBSCRIPTIONS_PER_CHAT; idx += 1) {
+				await fsService.createSubscription({
+					chatId: 'chat-cap-recover',
+					type: 'analysis',
+					params: { symbols: [`BINANCE:COIN${idx}USDT`] },
+					intervalMs: '4h',
+				});
+			}
+
+			await expect(
+				fsService.createSubscription({
+					chatId: 'chat-cap-recover',
+					type: 'analysis',
+					params: { symbols: ['BINANCE:OVERCAPUSDT'] },
+					intervalMs: '4h',
+				}),
+			).rejects.toThrow(/already has 10 subscriptions/i);
+
+			const listed = await fsService.listSubscriptions({ chatId: 'chat-cap-recover', limit: 20 });
+			expect(listed).toHaveLength(MAX_SUBSCRIPTIONS_PER_CHAT);
+		});
 	});
 });
