@@ -212,14 +212,10 @@ function sameStory(a, b) {
 	const overlap = (a.__shingles && b.__shingles)
 		? jaccard(a.__shingles, b.__shingles)
 		: computeShingleOverlap(a.headline, b.headline);
-	const matches = [
-		tickersShared >= MIN_TICKER_OVERLAP,
-		regulatorsShared >= 1,
-		organizationsShared >= 1,
-		overlap >= MIN_SHINGLE_OVERLAP,
-	];
-	const matchCount = matches.filter(Boolean).length;
-	if (matchCount >= 2) {
+	const hasEntityOverlap = tickersShared >= MIN_TICKER_OVERLAP
+		|| regulatorsShared >= 1
+		|| organizationsShared >= 1;
+	if (hasEntityOverlap && overlap >= MIN_SHINGLE_OVERLAP) {
 		return true;
 	}
 	const tokensA = a.__tokens || tokenize(a.headline);

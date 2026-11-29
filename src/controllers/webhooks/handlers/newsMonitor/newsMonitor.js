@@ -237,6 +237,7 @@ class NewsMonitorHandler {
 					originalPersistedState,
 					analysisRecord,
 					_collapsedIntoCluster,
+					_clusterDeliveryResults,
 					_alertSent,
 					_isClusterPrimary,
 					...publicResult
@@ -294,7 +295,9 @@ class NewsMonitorHandler {
 							&& result.attemptedDeliveryResults.some((delivery) => delivery && delivery.success === true);
 						const currentDeliveryResults = isCachedRedelivery
 							? result.attemptedDeliveryResults
-							: (result.deliveryResults || []);
+							: (result._collapsedIntoCluster && Array.isArray(result._clusterDeliveryResults)
+								? result._clusterDeliveryResults
+								: (result.deliveryResults || []));
 						if (result.status !== AnalysisStatus.ANALYZED && !isCachedRedelivery) {
 							continue;
 						}

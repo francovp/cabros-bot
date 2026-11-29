@@ -4,6 +4,7 @@ const { getRoutes } = require('../../src/routes');
 const { initializeNotificationServices, resetNotificationManagerForTesting } = require('../../src/controllers/webhooks/handlers/alert/alert');
 const { getCacheInstance } = require('../../src/controllers/webhooks/handlers/newsMonitor/cache');
 const narrativeClustering = require('../../src/services/newsMonitor/narrativeClustering');
+const alertStorageService = require('../../src/services/storage/AlertStorageService');
 
 jest.mock('../../src/services/grounding/gemini');
 jest.mock('../../src/services/grounding/genaiClient');
@@ -260,5 +261,46 @@ describe('News Monitor - Pre-Dispatch Narrative Clustering Integration', () => {
 		expect(mockTelegramSendMessage.mock.calls[0][1]).not.toContain('Story:');
 		const bnbResult = res.body.results.find((r) => r.symbol === 'BNBUSDT');
 		expect(bnbResult.alert.enriched.narrativeCluster.articleCount).toBe(1);
+	});
+
+	it('persists token usage for collapsed cluster members while still sending only one notification', async () => {
+		const gemini = require('../../src/services/grounding/gemini');
+		const baseImpl = gemini.analyzeNewsForSymbol.getMockImplementation();
+		gemini.analyzeNewsForSymbol.mockImplementation(async (symbol, _context, opts = {}) => {
+			if (opts && opts.tokenUsage && typeof opts.tokenUsage.addUsage === 'function') {
+				opts.tokenUsage.addUsage({ inputTokens: 60, outputTokens: 40 });
+			}
+			return baseImpl(symbol, _context, opts);
+		});
+
+		const isEnabledSpy = jest.spyOn(alertStorageService, 'isEnabled').mockReturnValue(true);
+		const saveAlertSpy = jest.spyOn(alertStorageService, 'saveAlert').mockResolvedValue('saved-doc-id');
+		try {
+			const res = await request(app)
+				.post('/api/news-monitor')
+				.set('x-api-key', 'test-key')
+				.send({ crypto: ['BNBUSDT', 'BUSDUSDT'], channels: ['telegram'] })
+				.expect(200);
+
+			expect(mockTelegramSendMessage).toHaveBeenCalledTimes(1);
+			expect(res.body.summary.alerts_sent).toBe(1);
+			expect(res.body.summary.narrativeClustered).toBe(1);
+			expect(res.body.results.every((r) => r._clusterDeliveryResults === undefined)).toBe(true);
+
+			// Allow post-response fire-and-forget persistence loop to flush.
+			await new Promise((resolve) => setTimeout(resolve, 25));
+
+			expect(saveAlertSpy).toHaveBeenCalledTimes(2);
+			const savedSymbols = saveAlertSpy.mock.calls.map(([payload]) => payload.symbol).sort();
+			expect(savedSymbols).toEqual(['BNBUSDT', 'BUSDUSDT']);
+			const totalPersistedTokens = saveAlertSpy.mock.calls.reduce(
+				(sum, [payload]) => sum + (payload.tokenUsage?.totalTokens || 0),
+				0,
+			);
+			expect(totalPersistedTokens).toBe(200);
+		} finally {
+			isEnabledSpy.mockRestore();
+			saveAlertSpy.mockRestore();
+		}
 	});
 });

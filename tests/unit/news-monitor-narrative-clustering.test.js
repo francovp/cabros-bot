@@ -138,6 +138,15 @@ describe('News Monitor - Narrative Clustering', () => {
 			expect(clusters).toHaveLength(2);
 		});
 
+		it('does not merge distinct events that merely share a regulator and an organization', () => {
+			const alerts = [
+				baseAlert({ symbol: 'COIN', headline: 'SEC approves Coinbase spot ETF listing' }),
+				baseAlert({ symbol: 'BASE', headline: 'SEC sues Coinbase over staking violations' }),
+			];
+			const clusters = clusterAlerts(alerts, { now });
+			expect(clusters).toHaveLength(2);
+		});
+
 		it('clusters identical multi-token lowercase headlines without uppercase entities', () => {
 			const alerts = [
 				baseAlert({ symbol: 'SOLUSDT', headline: 'solana network outage halts transactions' }),

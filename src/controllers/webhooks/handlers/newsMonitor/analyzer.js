@@ -1725,6 +1725,7 @@ class NewsAnalyzer {
 					candidate._isClusterPrimary = true;
 				} else {
 					candidate._collapsedIntoCluster = true;
+					candidate._clusterDeliveryResults = deliveryResults;
 				}
 
 				this._recordSignalOutcomeForAlert(candidate.alert, requestId, { ...(pending.options || {}), ...callOptions });

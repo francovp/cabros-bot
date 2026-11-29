@@ -1946,7 +1946,7 @@ The news-monitor endpoint now supports opt-in in-process narrative clustering. A
 
 **Behavior & Fail-Open**:
 - Cluster keys are deterministic SHA-256 hashes of the normalized headline so the same story across two requests receives the same id.
-- Stories are grouped within a batch by entity/shingle overlap (≥2 of: shared ticker, regulator, organization, or ≥0.6 shingle Jaccard) or multi-token identical normalized headlines within the cluster window; generic 2-word phrases like `Market Update` do not falsely merge.
+- Stories are grouped within a batch by shared entity overlap (`ticker`, `regulator`, or `organization`) AND `>=0.6` 2-shingle Jaccard similarity (or multi-token identical normalized headlines with `>=3` tokens) within the cluster window; generic 2-word phrases like `Market Update` and distinct events sharing only entities do not falsely merge.
 - When ≥2 alerts in a batch share a story, `NewsAnalyzer` dispatches one consolidated story alert (omitting any alert-detail URL when no authorized detail route exists), marks collapsed members so `summary.alerts_sent` counts the single consolidated delivery, and caches all member symbols.
 - Singletons (`articleCount: 1`), disabled mode, and clustering errors fall back to the existing per-symbol flow. Cross-request clustering is deferred to v2.
 
