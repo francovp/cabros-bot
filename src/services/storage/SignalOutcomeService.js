@@ -658,6 +658,12 @@ const {
 	clearLeaderboardCache,
 	DEFAULT_LEADERBOARD_WINDOW,
 } = require('./outcomesLeaderboard');
+const {
+	queryOutcomesCooccurrence,
+	buildSummaryCooccurrenceSection,
+	clearCooccurrenceCache,
+	DEFAULT_COOCCURRENCE_WINDOW,
+} = require('./outcomesCooccurrence');
 
 function normalizeOutcomePromptProvenance(provenance) {
 	if (!provenance || typeof provenance !== 'object') {
@@ -1429,6 +1435,7 @@ function recordSignal(params) {
 		recordSignalInternal(params).then((id) => {
 			if (id) {
 				clearLeaderboardCache();
+				clearCooccurrenceCache();
 			}
 			return id;
 		}),
@@ -2116,6 +2123,7 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 	} finally {
 		if (evaluatedCount > 0) {
 			clearLeaderboardCache();
+			clearCooccurrenceCache();
 		}
 		if (leaseRenewHandle) {
 			await leaseRenewHandle.stop();
@@ -2406,7 +2414,7 @@ function createCoverageBucket() {
 	};
 }
 
-function createEmptyMetricsSummary(breakdownTypes = []) {
+function createEmptyMetricsSummary(breakdownTypes = [], window = undefined) {
 	const summary = {
 		available: false,
 		totalSignalsReceived: 0,
@@ -2457,6 +2465,7 @@ function createEmptyMetricsSummary(breakdownTypes = []) {
 				},
 			},
 		},
+		cooccurrence: buildSummaryCooccurrenceSection([], { window }),
 	};
 	if (breakdownTypes.includes('symbol')) {
 		summary.symbolBreakdown = [];
@@ -3225,7 +3234,7 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 		: Math.max(parsedFrom.getTime(), retentionCutoffMs);
 	if (effectiveFromMs > parsedTo.getTime()) {
 		return finalizeSummaryWithGroupingAndCompare(
-			createEmptyMetricsSummary(requestedBreakdowns),
+			createEmptyMetricsSummary(requestedBreakdowns, window),
 			normalizedGroupBy.value,
 			normalizedCompare.value,
 			null,
@@ -3305,7 +3314,7 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 
 	if (matchedDocs.length === 0) {
 		return finalizeSummaryWithGroupingAndCompare(
-			createEmptyMetricsSummary(requestedBreakdowns),
+			createEmptyMetricsSummary(requestedBreakdowns, window),
 			normalizedGroupBy.value,
 			normalizedCompare.value,
 			null,
@@ -3321,7 +3330,7 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 
 	if (docs.length === 0) {
 		return finalizeSummaryWithGroupingAndCompare(
-			createEmptyMetricsSummary(requestedBreakdowns),
+			createEmptyMetricsSummary(requestedBreakdowns, window),
 			normalizedGroupBy.value,
 			normalizedCompare.value,
 			null,
@@ -3821,6 +3830,11 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 				},
 			},
 		},
+		cooccurrence: buildSummaryCooccurrenceSection(docs, {
+			window,
+			parsedFrom: effectiveFrom,
+			parsedTo,
+		}),
 	};
 	if (requestedBreakdowns.includes('symbol')) {
 		summary.symbolBreakdown = sortOutcomeBreakdown(symbolBreakdownBuckets, 'symbol');
@@ -4815,6 +4829,7 @@ function _resetForTesting() {
 	lastRunLeaseHeld = false;
 	leaseHeldSkipCount = 0;
 	clearLeaderboardCache();
+	clearCooccurrenceCache();
 }
 
 async function rollupOutcomesDaily(options = {}) {
@@ -4827,6 +4842,18 @@ async function getOutcomesTrend(options = {}) {
 	return dailyRollupService.getOutcomesTrend({ firestore, ...options });
 }
 
+function createOutcomeDocsFetcher(defaultSignal = null) {
+	return async (parsedFrom, parsedTo, abortSignal) => {
+		const firestore = AlertStorageService.getFirestore();
+		if (!firestore) {
+			throw createStorageUnavailableError();
+		}
+		return fetchOutcomeDocs(firestore, parsedFrom, parsedTo, {
+			abortSignal: abortSignal || defaultSignal || null,
+		});
+	};
+}
+
 /**
  * Return a ranked, statistically-guarded cohort leaderboard over bounded `tradingSignalOutcomes` reads.
  * @param {Object} [options]
@@ -4834,15 +4861,18 @@ async function getOutcomesTrend(options = {}) {
  */
 async function getOutcomesLeaderboard(options = {}) {
 	return queryOutcomesLeaderboard(options, {
-		fetchDocs: async (parsedFrom, parsedTo, abortSignal) => {
-			const firestore = AlertStorageService.getFirestore();
-			if (!firestore) {
-				throw createStorageUnavailableError();
-			}
-			return fetchOutcomeDocs(firestore, parsedFrom, parsedTo, {
-				abortSignal: abortSignal || options.signal || null,
-			});
-		},
+		fetchDocs: createOutcomeDocsFetcher(options.signal || null),
+	});
+}
+
+/**
+ * Return source-pair co-occurrence analytics over bounded `tradingSignalOutcomes` reads.
+ * @param {Object} [options]
+ * @returns {Promise<Object>}
+ */
+async function getOutcomesCooccurrence(options = {}) {
+	return queryOutcomesCooccurrence(options, {
+		fetchDocs: createOutcomeDocsFetcher(options.signal || null),
 	});
 }
 
@@ -4852,6 +4882,9 @@ module.exports = {
 	getOutcomesLeaderboard,
 	clearLeaderboardCache,
 	DEFAULT_LEADERBOARD_WINDOW,
+	getOutcomesCooccurrence,
+	clearCooccurrenceCache,
+	DEFAULT_COOCCURRENCE_WINDOW,
 	recordSignal,
 	getSessionContext,
 	evaluatePendingOutcomes,

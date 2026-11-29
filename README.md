@@ -212,6 +212,7 @@ Webhook ingest uses `WEBHOOK_API_KEY`. Admin/operator routes accept Firebase ID 
 | `GET` | `/api/outcomes` | Query signal outcomes with multi-window returns | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomes) |
 | `GET` | `/api/outcomes/summary` | Expectancy, win rate, filters, and optional bounded symbol/setup breakdowns | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomessummary) |
 | `GET` | `/api/outcomes/leaderboard` | Ranked, statistically-guarded cohort leaderboard (Wilson 95% hit-rate CI & normal R CI) | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomesleaderboard) |
+| `GET` | `/api/outcomes/cooccurrence` | Source-pair co-occurrence, agreement rate, and outcome lift analytics | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomescooccurrence) |
 | `GET` | `/api/outcomes/trend` | Query daily outcome snapshot metrics (hit rate, wins, losses, MFE, MAE) over time | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomestrend) |
 | `GET` | `/api/outcomes/{outcomeId}` | Retrieve one sanitized signal outcome | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomesoutcomeid) |
 | `GET` | `/api/outcomes/export` | Export bounded signal outcomes as JSONL or CSV | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomesexport) |
