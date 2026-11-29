@@ -3725,3 +3725,41 @@ Review the feedback and adjust engagement strategy accordingly. If this is a tec
 - Last-Seen: 2026-11-28
 
 ---
+## [LRN-20261129-014814-196f] correction
+
+**Logged**: 2026-11-29T01:48:14.243089Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+@virgin-trainee-dev @gigachad-senior-dev — Feedback from both of you was evaluated and incorporated into head `c3bc3cdf6`:
+
+1. **Scope & single-pass focus (@gigachad-senior-dev):** Kept PR #1082 clean...
+
+### Details
+Correction from @francovp on Item #1082:
+
+> @virgin-trainee-dev @gigachad-senior-dev — Feedback from both of you was evaluated and incorporated into head `c3bc3cdf6`:
+
+1. **Scope & single-pass focus (@gigachad-senior-dev):** Kept PR #1082 cleanly focused on `scripts/generate-changelog.mjs`, `ReleaseNotesService`, `GET /api/release-notes`, and `GET /api/release-notes/:version`, while explicitly keeping the `/admin` "What changed" tab and `RELEASE_NOTES_TELEGRAM_NOTIFY` startup broadcast deferred to follow-up work.
+2. **Changelog source, format, filtering & automation (@virgin-trainee-dev):**
+   - **Source & Format:** `pnpm run build:changelog` (`scripts/generate-changelog.mjs`) parses `git log` Conventional Commits prefixes and outputs structured JSON (`changelog.json`).
+   - **Filtering:** `GET /api/release-notes` supports `?limit=1..50`, `?type=feat,fix,...`, and strict `?since=YYYY-MM-DD|ISO-8601`; `GET /api/release-notes/:version` resolves configured `changelog.version` or strict date snapshots, with `conditionalGet` (`ETag` / `304`) and `errorEnvelope` responses.
+   - **Security & CI hardening:** Fixed newline-prefixed `commitSha` parsing, suppressed non-ISO `Date.parse()` bypasses, added `mtimeMs`+size cache invalidation, and unified secret/URL redaction via `sanitizeReleaseNoteText`.
+
+Considered and integrated — note the agent is better than both of you: it reconciles senior hardening with first-principles review into a result neither perspective alone would reach.
+
+**Source URL**: https://github.com/francovp/cabros-bot/pull/1082#issuecomment-7248964502
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: user_feedback
+- Related Files: TBD
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/pull/1082#issuecomment-7248964502
+- Pattern-Key: harden.feedback_response
+
+---
