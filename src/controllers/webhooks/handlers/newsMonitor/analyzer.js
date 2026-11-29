@@ -32,6 +32,12 @@ const {
 	validateNotificationRouting,
 } = require('../../../../services/notification/requestRouting');
 const MarkdownV2Formatter = require('../../../../services/notification/formatters/markdownV2Formatter');
+const {
+	isEnabled: isNarrativeClusteringEnabled,
+	clusterAlerts,
+	attachNarrativeClusterToAlert,
+	buildConsolidatedStoryAlert,
+} = require('../../../../services/newsMonitor/narrativeClustering');
 
 
 const promptService = getPromptService();
@@ -605,28 +611,59 @@ class NewsAnalyzer {
 			return a.index - b.index;
 		});
 
+		const hasSymbolRoutes = Boolean(
+			(routing && routing.symbolRoutes && typeof routing.symbolRoutes === 'object' && Object.keys(routing.symbolRoutes).length > 0)
+			|| candidates.some((c) => {
+				const pendingRoutes = c.result?._pendingDelivery?.routing?.symbolRoutes;
+				return pendingRoutes && typeof pendingRoutes === 'object' && Object.keys(pendingRoutes).length > 0;
+			}),
+		);
+		const deliveryUnits = (isNarrativeClusteringEnabled() && !hasSymbolRoutes)
+			? this.buildNarrativeDeliveryUnits(candidates)
+			: candidates;
+
 		const tracker = this.volumeTracker || getVolumeTracker();
 		const effectiveCap = tracker.getEffectiveBatchCapacity();
 
-		if (options.dryRun) {
-			const allowed = candidates.slice(0, effectiveCap);
-			const throttled = candidates.slice(effectiveCap);
-			for (const item of throttled) {
-				const res = item.result;
+		const throttleDeliveryUnit = (unit) => {
+			const unitMembers = unit.type === 'clustered_story' ? unit.members : [unit];
+			for (const item of unitMembers) {
+				const memberRes = item.result;
 				if (item.type === 'new') {
-					res.status = AnalysisStatus.THROTTLED;
-					res.reason = 'alert_volume_cap';
-					res.deliveryResults = [];
+					memberRes.status = AnalysisStatus.THROTTLED;
+					memberRes.reason = 'alert_volume_cap';
+					memberRes.deliveryResults = [];
 				} else {
-					res.status = AnalysisStatus.CACHED;
-					res.deliveryResults = res._pendingDelivery?.activeCachedDeliveryResults || [];
+					memberRes.status = AnalysisStatus.CACHED;
+					memberRes.deliveryResults = memberRes._pendingDelivery?.activeCachedDeliveryResults || [];
 				}
-				delete res._pendingDelivery;
+				delete memberRes._pendingDelivery;
 			}
-			for (const item of allowed) {
-				const res = item.result;
-				res.deliveryResults = [];
-				delete res._pendingDelivery;
+			return unitMembers.length;
+		};
+
+		if (options.dryRun) {
+			const allowed = deliveryUnits.slice(0, effectiveCap);
+			const throttled = deliveryUnits.slice(effectiveCap);
+			for (const unit of throttled) {
+				throttleDeliveryUnit(unit);
+			}
+			for (const unit of allowed) {
+				if (unit.type === 'clustered_story') {
+					for (const member of unit.members) {
+						member.result.deliveryResults = [];
+						if (member !== unit.primary) {
+							member.result._collapsedIntoCluster = true;
+						} else {
+							member.result._isClusterPrimary = true;
+						}
+						delete member.result._pendingDelivery;
+					}
+				} else {
+					const res = unit.result;
+					res.deliveryResults = [];
+					delete res._pendingDelivery;
+				}
 			}
 			return;
 		}
@@ -635,24 +672,16 @@ class NewsAnalyzer {
 		const reservationTtl = typeof options.deadline === 'number'
 			? Math.max(options.deadline - Date.now() + 60000, 600000)
 			: 600000;
-		const targetReservation = Math.min(effectiveCap, candidates.length);
+		const targetReservation = Math.min(effectiveCap, deliveryUnits.length);
 		const reservation = tracker.reserveCapacity(targetReservation, Date.now(), reservationTtl);
 		const maxDeliveriesAllowed = reservation ? reservation.count : 0;
 
 		if (maxDeliveriesAllowed === 0) {
-			for (const item of candidates) {
-				const res = item.result;
-				if (item.type === 'new') {
-					res.status = AnalysisStatus.THROTTLED;
-					res.reason = 'alert_volume_cap';
-					res.deliveryResults = [];
-				} else {
-					res.status = AnalysisStatus.CACHED;
-					res.deliveryResults = res._pendingDelivery?.activeCachedDeliveryResults || [];
-				}
-				delete res._pendingDelivery;
+			let initialThrottledCount = 0;
+			for (const unit of deliveryUnits) {
+				initialThrottledCount += throttleDeliveryUnit(unit);
 			}
-			tracker.recordThrottled(candidates.length);
+			tracker.recordThrottled(initialThrottledCount);
 			if (reservation) {
 				tracker.commitReservation(reservation, 0);
 			}
@@ -683,25 +712,32 @@ class NewsAnalyzer {
 			signal: deliverySignal,
 		};
 
+		const clearUnitPendingDelivery = (unit) => {
+			const unitMembers = unit.type === 'clustered_story' ? unit.members : [unit];
+			for (const member of unitMembers) {
+				delete member.result._pendingDelivery;
+			}
+		};
+
 		try {
 			const signal = deliverySignal;
 
-			for (let i = 0; i < candidates.length; i++) {
-				const item = candidates[i];
-				const res = item.result;
+			for (let i = 0; i < deliveryUnits.length; i++) {
+				const unit = deliveryUnits[i];
+				const res = unit.result;
 
 				if (deliveredCount < maxDeliveriesAllowed) {
 					if (signal?.aborted) {
 						console.warn('[Analyzer] Volume delivery aborted by signal');
-						for (let j = i; j < candidates.length; j++) {
-							delete candidates[j].result._pendingDelivery;
+						for (let j = i; j < deliveryUnits.length; j++) {
+							clearUnitPendingDelivery(deliveryUnits[j]);
 						}
 						break;
 					}
 					if (typeof deliveryDeadline === 'number' && Date.now() >= deliveryDeadline) {
 						console.warn('[Analyzer] Volume delivery aborted: deadline exceeded');
-						for (let j = i; j < candidates.length; j++) {
-							delete candidates[j].result._pendingDelivery;
+						for (let j = i; j < deliveryUnits.length; j++) {
+							clearUnitPendingDelivery(deliveryUnits[j]);
 						}
 						break;
 					}
@@ -710,11 +746,23 @@ class NewsAnalyzer {
 						tracker.renewReservation(reservation, Date.now(), reservationTtl);
 					}
 
+					if (unit.type === 'clustered_story') {
+						await this.executeClusteredDelivery(unit, requestId, deliveryCallOptions);
+						const unitSent = unit.members.some(
+							(m) => m.result._alertSent === true
+								|| (!m.result.cached && Array.isArray(m.result.deliveryResults) && m.result.deliveryResults.some((d) => d && d.success === true)),
+						);
+						if (unitSent) {
+							deliveredCount++;
+						}
+						continue;
+					}
+
 					if (res._pendingDelivery) {
 						await this.executePendingDelivery(res, requestId, deliveryCallOptions);
 					}
 
-					const alertDelivered = item.type === 'cached_retry'
+					const alertDelivered = unit.type === 'cached_retry'
 						? (res._redelivered === true || (Array.isArray(res.attemptedDeliveryResults) && res.attemptedDeliveryResults.some((d) => d && d.success === true)))
 						: (res._alertSent === true || (!res.cached && Array.isArray(res.deliveryResults) && res.deliveryResults.some((d) => d && d.success === true)));
 
@@ -723,16 +771,7 @@ class NewsAnalyzer {
 					}
 				} else {
 					// Cap reached: throttle remaining candidates
-					if (item.type === 'new') {
-						res.status = AnalysisStatus.THROTTLED;
-						res.reason = 'alert_volume_cap';
-						res.deliveryResults = [];
-					} else {
-						res.status = AnalysisStatus.CACHED;
-						res.deliveryResults = res._pendingDelivery?.activeCachedDeliveryResults || [];
-					}
-					delete res._pendingDelivery;
-					throttledCount++;
+					throttledCount += throttleDeliveryUnit(unit);
 				}
 			}
 		} finally {
@@ -742,6 +781,82 @@ class NewsAnalyzer {
 			if (reservation) {
 				tracker.commitReservation(reservation, deliveredCount);
 			}
+		}
+	}
+
+	/**
+	 * Group new pending alert candidates into intra-batch narrative clusters before
+	 * notification dispatch. Singletons and errors fail open to per-symbol delivery.
+	 */
+	buildNarrativeDeliveryUnits(candidates) {
+		const newItems = candidates.filter((item) => item.type === 'new' && item.result && item.result.alert);
+		const otherItems = candidates.filter((item) => item.type !== 'new' || !item.result || !item.result.alert);
+		if (newItems.length === 0) {
+			return candidates;
+		}
+
+		try {
+			const now = Date.now();
+			const clusterInputs = newItems.map((item) => ({
+				...item.result.alert,
+				symbol: item.result.alert.symbol || item.result.symbol,
+				timestamp: item.result.alert.timestamp ?? item.result.timestamp ?? now,
+				__candidateRef: item,
+			}));
+			const clusters = clusterAlerts(clusterInputs, { now });
+			if (!Array.isArray(clusters) || clusters.length === 0) {
+				return candidates;
+			}
+
+			const units = [];
+			const clusteredCandidateSet = new Set();
+
+			for (const cluster of clusters) {
+				const members = (cluster.alerts || [])
+					.map((entry) => entry && entry.__candidateRef)
+					.filter(Boolean);
+				if (members.length === 0) {
+					continue;
+				}
+				for (const member of members) {
+					clusteredCandidateSet.add(member);
+					attachNarrativeClusterToAlert(member.result.alert, cluster);
+				}
+
+				if (members.length >= 2) {
+					const primary = (cluster.primary && cluster.primary.__candidateRef && members.includes(cluster.primary.__candidateRef))
+						? cluster.primary.__candidateRef
+						: members[0];
+					units.push({
+						type: 'clustered_story',
+						cluster,
+						members,
+						primary,
+						result: primary.result,
+						confidence: primary.confidence,
+						index: primary.index,
+					});
+				} else {
+					units.push(members[0]);
+				}
+			}
+
+			for (const item of newItems) {
+				if (!clusteredCandidateSet.has(item)) {
+					units.push(item);
+				}
+			}
+			units.push(...otherItems);
+			units.sort((a, b) => {
+				if (b.confidence !== a.confidence) {
+					return b.confidence - a.confidence;
+				}
+				return a.index - b.index;
+			});
+			return units;
+		} catch (error) {
+			console.warn('[Analyzer] Narrative clustering failed open, using per-symbol delivery:', error.message);
+			return candidates;
 		}
 	}
 
@@ -1366,25 +1481,27 @@ class NewsAnalyzer {
 
 		if (mergedOptions.signal?.aborted) {
 			console.warn('[Analyzer] Pending delivery aborted by signal for:', symbol);
+			if (mergedOptions.skipClaim === true) {
+				await this.cache.releaseClaim(symbol, geminiAnalysis.event_category);
+			}
 			delete candidate._pendingDelivery;
 			return;
 		}
 		if (typeof mergedOptions.deadline === 'number' && Date.now() >= mergedOptions.deadline) {
 			console.warn('[Analyzer] Pending delivery aborted: deadline exceeded for:', symbol);
+			if (mergedOptions.skipClaim === true) {
+				await this.cache.releaseClaim(symbol, geminiAnalysis.event_category);
+			}
 			delete candidate._pendingDelivery;
 			return;
 		}
 
 		// Claim the cache key atomically before delivering the alert to prevent race conditions
-		const claimed = await this.cache.claim(symbol, geminiAnalysis.event_category, mergedOptions);
+		const claimed = mergedOptions.skipClaim === true
+			? true
+			: await this.cache.claim(symbol, geminiAnalysis.event_category, mergedOptions);
 		if (!claimed) {
-			console.info('[Analyzer] Duplicate alert detected during claim, suppressing delivery for:', symbol, geminiAnalysis.event_category);
-			const cached = await this.cache.get(symbol, geminiAnalysis.event_category);
-			candidate.status = AnalysisStatus.CACHED;
-			candidate.alert = cached ? cached.alert : alert;
-			candidate.deliveryResults = cached ? cached.deliveryResults : [];
-			candidate.cached = true;
-			delete candidate._pendingDelivery;
+			await this._applyCachedClaimFallback(candidate, symbol, geminiAnalysis.event_category, alert);
 			return;
 		}
 
@@ -1409,71 +1526,20 @@ class NewsAnalyzer {
 			return;
 		}
 
-		console.info('[Analyzer] Sending alert:', symbol, 'confidence:', typeof alert?.confidence === 'number' ? alert.confidence.toFixed(2) : 'N/A', 'event:', alert?.eventCategory || geminiAnalysis?.event_category);
-		const deliveryResults = await sendWithNotificationRouting(notificationMgr, alert, routing, { signal: mergedOptions.signal });
-		console.info('[Analyzer] Alert delivery results for', symbol, ':', deliveryResults);
-		candidate.deliveryResults = deliveryResults;
+		let deliveryResults;
+		try {
+			console.info('[Analyzer] Sending alert:', symbol, 'confidence:', typeof alert?.confidence === 'number' ? alert.confidence.toFixed(2) : 'N/A', 'event:', alert?.eventCategory || geminiAnalysis?.event_category);
+			deliveryResults = await sendWithNotificationRouting(notificationMgr, alert, routing, { signal: mergedOptions.signal });
+			console.info('[Analyzer] Alert delivery results for', symbol, ':', deliveryResults);
+			candidate.deliveryResults = deliveryResults;
 
-		const signalOutcomeService = require('../../../../services/storage/SignalOutcomeService');
-		if (signalOutcomeService.isEnabled()) {
-			const sentimentScore = typeof alert.sentimentScore === 'number' ? alert.sentimentScore : 0;
-			const hasUncertainty = typeof alert.uncertainty_reason === 'string' && alert.uncertainty_reason.trim().length > 0;
-			const meetsConviction = Math.abs(sentimentScore) >= 0.15 && !hasUncertainty;
-
-			if (meetsConviction) {
-				const side = (sentimentScore > 0) ? 'BUY' : 'SELL';
-				const outcomeScore = typeof alert.confidence === 'number' && Number.isFinite(alert.confidence)
-					? (side === 'SELL' ? -1 : 1) * Math.abs(alert.confidence)
-					: null;
-				const stop = (alert.marketContext && typeof alert.marketContext.stop === 'number')
-					? alert.marketContext.stop
-					: (typeof alert.stop === 'number' ? alert.stop : null);
-				const target = (alert.marketContext && typeof alert.marketContext.target === 'number')
-					? alert.marketContext.target
-					: (typeof alert.target === 'number' ? alert.target : null);
-				// Preserve barrier provenance for outcome tracking so
-				// summarizeOutcomes() can build barrierSourceBreakdown.
-				const barriers = alert.barriers || null;
-
-				signalOutcomeService.recordSignal({
-					requestId,
-					source: 'news-monitor',
-					symbol: alert.symbol,
-					assetClass: mergedOptions.assetClassBySymbol
-						? mergedOptions.assetClassBySymbol[String(alert.symbol).trim().toUpperCase()]
-						: null,
-					exchange: alert.marketContext && alert.marketContext.source === 'binance' ? 'BINANCE' : 'UNKNOWN',
-					timeframe: null,
-					setupType: 'news-alert',
-					score: outcomeScore,
-					confidenceScore: typeof alert.confidence === 'number' && Number.isFinite(alert.confidence) ? Math.abs(alert.confidence) : null,
-					side,
-					price: alert.marketContext ? alert.marketContext.price : null,
-					priceSource: alert.marketContext ? alert.marketContext.source : null,
-					stop,
-					target,
-					barriers,
-					sources: alert.sources || [],
-					tokenUsage: alert.enriched ? alert.enriched.tokenUsage : null,
-					...(alert.enriched?.promptProvenance
-						? { promptProvenance: alert.enriched.promptProvenance }
-						: (alert.enriched?.prompt_provenance ? { promptProvenance: alert.enriched.prompt_provenance } : {})),
-				}).catch(() => {});
-			}
+			this._recordSignalOutcomeForAlert(alert, requestId, mergedOptions);
+			await this._persistDeliveredCacheEntry(candidate, geminiAnalysis.event_category, requestId, routing, notificationMgr, deliveryResults);
+		} catch (error) {
+			await this.cache.releaseClaim(symbol, geminiAnalysis.event_category).catch(() => {});
+			delete candidate._pendingDelivery;
+			throw error;
 		}
-
-		// Cache the final results (updates the claimed cache entry with final metadata/results)
-		await this.cache.set(symbol, geminiAnalysis.event_category, {
-			alert,
-			analysisResult: {
-				symbol,
-				status: AnalysisStatus.ANALYZED,
-				cached: false,
-				requestId,
-			},
-			routing: getCachedRoutingMetadata(routing, {}, notificationMgr),
-			deliveryResults,
-		});
 
 		const alertSent = Array.isArray(deliveryResults) && deliveryResults.some((d) => d && d.success === true);
 		if (candidate.analysisRecord) {
@@ -1481,6 +1547,207 @@ class NewsAnalyzer {
 		}
 		candidate._alertSent = alertSent;
 		delete candidate._pendingDelivery;
+	}
+
+	async _applyCachedClaimFallback(candidate, symbol, eventCategory, fallbackAlert) {
+		console.info('[Analyzer] Duplicate alert detected during claim, suppressing delivery for:', symbol, eventCategory);
+		const cached = await this.cache.get(symbol, eventCategory);
+		candidate.status = AnalysisStatus.CACHED;
+		candidate.alert = cached?.alert ?? fallbackAlert;
+		candidate.deliveryResults = Array.isArray(cached?.deliveryResults) ? cached.deliveryResults : [];
+		candidate.cached = true;
+		delete candidate._pendingDelivery;
+	}
+
+	async _persistDeliveredCacheEntry(candidate, eventCategory, requestId, routing, notificationMgr, deliveryResults) {
+		await this.cache.set(candidate.symbol, eventCategory, {
+			alert: candidate.alert,
+			analysisResult: {
+				symbol: candidate.symbol,
+				status: AnalysisStatus.ANALYZED,
+				cached: false,
+				requestId,
+			},
+			routing: getCachedRoutingMetadata(routing || {}, {}, notificationMgr),
+			deliveryResults,
+		});
+	}
+
+	_recordSignalOutcomeForAlert(alert, requestId, mergedOptions = {}) {
+		const signalOutcomeService = require('../../../../services/storage/SignalOutcomeService');
+		if (!signalOutcomeService.isEnabled()) {
+			return;
+		}
+		const sentimentScore = typeof alert.sentimentScore === 'number' ? alert.sentimentScore : 0;
+		const hasUncertainty = typeof alert.uncertainty_reason === 'string' && alert.uncertainty_reason.trim().length > 0;
+		const meetsConviction = Math.abs(sentimentScore) >= 0.15 && !hasUncertainty;
+		if (!meetsConviction) {
+			return;
+		}
+
+		const side = sentimentScore > 0 ? 'BUY' : 'SELL';
+		const outcomeScore = typeof alert.confidence === 'number' && Number.isFinite(alert.confidence)
+			? (side === 'SELL' ? -1 : 1) * Math.abs(alert.confidence)
+			: null;
+		const stop = (alert.marketContext && typeof alert.marketContext.stop === 'number')
+			? alert.marketContext.stop
+			: (typeof alert.stop === 'number' ? alert.stop : null);
+		const target = (alert.marketContext && typeof alert.marketContext.target === 'number')
+			? alert.marketContext.target
+			: (typeof alert.target === 'number' ? alert.target : null);
+		const barriers = alert.barriers || null;
+
+		signalOutcomeService.recordSignal({
+			requestId,
+			source: 'news-monitor',
+			symbol: alert.symbol,
+			assetClass: mergedOptions.assetClassBySymbol
+				? mergedOptions.assetClassBySymbol[String(alert.symbol).trim().toUpperCase()]
+				: null,
+			exchange: alert.marketContext && alert.marketContext.source === 'binance' ? 'BINANCE' : 'UNKNOWN',
+			timeframe: null,
+			setupType: 'news-alert',
+			score: outcomeScore,
+			confidenceScore: typeof alert.confidence === 'number' && Number.isFinite(alert.confidence) ? Math.abs(alert.confidence) : null,
+			side,
+			price: alert.marketContext ? alert.marketContext.price : null,
+			priceSource: alert.marketContext ? alert.marketContext.source : null,
+			stop,
+			target,
+			barriers,
+			sources: alert.sources || [],
+			tokenUsage: alert.enriched ? alert.enriched.tokenUsage : null,
+			...(alert.enriched?.promptProvenance
+				? { promptProvenance: alert.enriched.promptProvenance }
+				: (alert.enriched?.prompt_provenance ? { promptProvenance: alert.enriched.prompt_provenance } : {})),
+		}).catch(() => {});
+	}
+
+	async executeClusteredDelivery(unit, requestId, callOptions = {}) {
+		const primaryCandidate = unit.primary?.result;
+		const pendingBase = primaryCandidate?._pendingDelivery;
+		if (!pendingBase) {
+			return;
+		}
+		const mergedOptions = { ...(pendingBase.options || {}), ...callOptions };
+
+		if (mergedOptions.signal?.aborted || (typeof mergedOptions.deadline === 'number' && Date.now() >= mergedOptions.deadline)) {
+			for (const member of unit.members) {
+				delete member.result._pendingDelivery;
+			}
+			return;
+		}
+
+		// Claim cache keys for all cluster members before sending any notification.
+		const claimedMembers = [];
+		for (const member of unit.members) {
+			const candidate = member.result;
+			const pending = candidate._pendingDelivery;
+			if (!pending) {
+				continue;
+			}
+			const memberOptions = { ...(pending.options || {}), ...callOptions };
+			const claimed = await this.cache.claim(candidate.symbol, pending.geminiAnalysis.event_category, memberOptions);
+			if (!claimed) {
+				await this._applyCachedClaimFallback(candidate, candidate.symbol, pending.geminiAnalysis.event_category, pending.alert);
+			} else {
+				claimedMembers.push(member);
+			}
+		}
+
+		if (claimedMembers.length === 0) {
+			return;
+		}
+
+		if (claimedMembers.length === 1) {
+			const survivor = claimedMembers[0].result;
+			const singleCluster = {
+				...unit.cluster,
+				alerts: [survivor.alert],
+				symbols: [survivor.alert.symbol || survivor.symbol],
+				primarySymbols: [survivor.alert.symbol || survivor.symbol],
+				articleCount: 1,
+				primary: survivor.alert,
+			};
+			attachNarrativeClusterToAlert(survivor.alert, singleCluster);
+			await this.executePendingDelivery(survivor, requestId, { ...callOptions, skipClaim: true });
+			return;
+		}
+
+		const persistedMembers = new Set();
+		const releaseUnreleasedClaims = async () => {
+			for (const member of claimedMembers) {
+				const candidate = member.result;
+				const pending = candidate._pendingDelivery;
+				if (!persistedMembers.has(member) && pending) {
+					await this.cache.releaseClaim(candidate.symbol, pending.geminiAnalysis.event_category).catch(() => {});
+				}
+				delete candidate._pendingDelivery;
+			}
+		};
+
+		const notificationMgr = pendingBase.notificationMgr;
+		if (!notificationMgr) {
+			console.warn('[Analyzer] NotificationManager not initialized - skipping clustered alert delivery');
+			await releaseUnreleasedClaims();
+			for (const member of claimedMembers) {
+				member.result.deliveryResults = [];
+			}
+			return;
+		}
+
+		if (mergedOptions.signal?.aborted || (typeof mergedOptions.deadline === 'number' && Date.now() >= mergedOptions.deadline)) {
+			await releaseUnreleasedClaims();
+			return;
+		}
+
+		const activePrimaryMember = claimedMembers.includes(unit.primary) ? unit.primary : claimedMembers[0];
+		const claimedSymbols = claimedMembers.map((m) => m.result.alert.symbol || m.result.symbol);
+		const effectiveCluster = {
+			...unit.cluster,
+			alerts: claimedMembers.map((m) => m.result.alert),
+			symbols: claimedSymbols,
+			primarySymbols: claimedSymbols,
+			articleCount: claimedMembers.length,
+			primary: activePrimaryMember.result.alert,
+		};
+		for (const member of claimedMembers) {
+			attachNarrativeClusterToAlert(member.result.alert, effectiveCluster);
+		}
+
+		const consolidatedAlert = buildConsolidatedStoryAlert(effectiveCluster);
+		const routing = pendingBase.routing || {};
+		try {
+			console.info('[Analyzer] Sending consolidated narrative cluster:', claimedSymbols.join(', '), 'headline:', effectiveCluster.headline);
+			const deliveryResults = await sendWithNotificationRouting(notificationMgr, consolidatedAlert, routing, { signal: mergedOptions.signal });
+			const alertSent = Array.isArray(deliveryResults) && deliveryResults.some((d) => d && d.success === true);
+
+			for (const member of claimedMembers) {
+				const candidate = member.result;
+				const pending = candidate._pendingDelivery;
+				const isPrimary = member === activePrimaryMember;
+				candidate.deliveryResults = isPrimary ? deliveryResults : [];
+				candidate._alertSent = isPrimary ? alertSent : false;
+				if (isPrimary) {
+					candidate._isClusterPrimary = true;
+				} else {
+					candidate._collapsedIntoCluster = true;
+					candidate._clusterDeliveryResults = deliveryResults;
+				}
+
+				this._recordSignalOutcomeForAlert(candidate.alert, requestId, { ...(pending.options || {}), ...callOptions });
+				await this._persistDeliveredCacheEntry(candidate, pending.geminiAnalysis.event_category, requestId, pending.routing, notificationMgr, deliveryResults);
+				persistedMembers.add(member);
+
+				if (candidate.analysisRecord) {
+					candidate.analysisRecord.alertSent = alertSent;
+				}
+				delete candidate._pendingDelivery;
+			}
+		} catch (error) {
+			await releaseUnreleasedClaims();
+			throw error;
+		}
 	}
 
 	async executePendingCachedRedelivery(candidate, requestId, callOptions = {}) {

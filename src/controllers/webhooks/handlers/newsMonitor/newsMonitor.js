@@ -124,7 +124,7 @@ class NewsMonitorHandler {
 					estimatedTotalTokens: costEstimate.estimatedTotalTokens,
 					estimatedCostUsd: costEstimate.estimatedCostUsd,
 					results: [],
-					summary: { total: symbolsToAnalyze.length, analyzed: 0, cached: 0, throttled: 0, timeout: 0, error: 0, quota_exhausted: 0, alerts_sent: 0 },
+					summary: { total: symbolsToAnalyze.length, analyzed: 0, cached: 0, throttled: 0, timeout: 0, error: 0, quota_exhausted: 0, alerts_sent: 0, narrativeClustered: 0 },
 					requestedChannels: [],
 					deliveredChannels: [],
 					requestId,
@@ -232,7 +232,16 @@ class NewsMonitorHandler {
 			// the public contract.
 			const analysisResults = results;
 			const responseResults = (results || []).map(
-				({ attemptedDeliveryResults, originalPersistedState, analysisRecord, ...publicResult }) => publicResult,
+				({
+					attemptedDeliveryResults,
+					originalPersistedState,
+					analysisRecord,
+					_collapsedIntoCluster,
+					_clusterDeliveryResults,
+					_alertSent,
+					_isClusterPrimary,
+					...publicResult
+				}) => publicResult,
 			);
 			const tracker = this.volumeTracker || getVolumeTracker();
 			const response = {
@@ -286,7 +295,9 @@ class NewsMonitorHandler {
 							&& result.attemptedDeliveryResults.some((delivery) => delivery && delivery.success === true);
 						const currentDeliveryResults = isCachedRedelivery
 							? result.attemptedDeliveryResults
-							: (result.deliveryResults || []);
+							: (result._collapsedIntoCluster && Array.isArray(result._clusterDeliveryResults)
+								? result._clusterDeliveryResults
+								: (result.deliveryResults || []));
 						if (result.status !== AnalysisStatus.ANALYZED && !isCachedRedelivery) {
 							continue;
 						}
@@ -609,16 +620,21 @@ class NewsMonitorHandler {
 			error: 0,
 			quota_exhausted: 0,
 			alerts_sent: 0,
+			narrativeClustered: 0,
 		};
 
 		let derivedAlertsCount = 0;
 		let marketContextAlertsCount = 0;
+		let collapsedCount = 0;
 
 		for (const result of results) {
 			if (result.status === AnalysisStatus.ANALYZED) {
 				summary.analyzed++;
-				if (result.alert) {
+				if (result.alert && !result._collapsedIntoCluster) {
 					summary.alerts_sent++;
+				}
+				if (result._collapsedIntoCluster) {
+					collapsedCount++;
 				}
 			} else if (result.status === AnalysisStatus.CACHED) {
 				summary.cached++;
@@ -648,6 +664,8 @@ class NewsMonitorHandler {
 				marketContextAlertsCount++;
 			}
 		}
+
+		summary.narrativeClustered = collapsedCount;
 
 		const totalAlertsWithBarriers = derivedAlertsCount + marketContextAlertsCount;
 		if (totalAlertsWithBarriers > 0) {

@@ -21908,6 +21908,10 @@
               "alerts_sent": {
                 "type": "integer"
               },
+              "narrativeClustered": {
+                "type": "integer",
+                "description": "Number of alerts collapsed into consolidated narrative clusters before dispatch by the in-process narrative clustering pass. Populated when ENABLE_NEWS_NARRATIVE_CLUSTERING=true; otherwise 0."
+              },
               "barrierProvenance": {
                 "type": "object",
                 "description": "Counts of alerts grouped by the source of their stop/target. derived alerts used the NewsAnalyzer.deriveBarriers() heuristic; marketContext alerts carried provider-supplied levels. Reported when at least one alert with a barrier was generated.",
@@ -22233,6 +22237,25 @@
           "target": {
             "type": "number",
             "description": "Optional numeric target barrier in the same units as `marketContext.price`. Populated when market context supplies a target or `deriveBarriers()` produces a finite, on-side-of-entry value; omitted otherwise."
+          },
+          "enriched": {
+            "type": "object",
+            "properties": {
+              "narrativeCluster": {
+                "type": "object",
+                "description": "Present when ENABLE_NEWS_NARRATIVE_CLUSTERING=true and clustering succeeded.",
+                "properties": {
+                  "id": { "type": "string" },
+                  "headline": { "type": "string", "nullable": true },
+                  "articleCount": { "type": "integer", "minimum": 1 },
+                  "primarySymbols": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  },
+                  "firstSeenAt": { "type": "integer", "nullable": true }
+                }
+              }
+            }
           }
         }
       },
@@ -24205,6 +24228,14 @@
               },
               "alertBurstAggregation": {
                 "$ref": "#/components/schemas/AlertBurstAggregationDependency"
+              },
+              "narrativeClustering": {
+                "type": "object",
+                "description": "Opt-in intra-batch narrative clustering status for /api/news-monitor.",
+                "properties": {
+                  "enabled": { "type": "boolean" },
+                  "windowMs": { "type": "integer" }
+                }
               },
               "langfusePrompts": {
                 "$ref": "#/components/schemas/LangfusePromptsDependency"
@@ -28211,6 +28242,10 @@
           },
           "httpConditionalGet": {
             "type": "boolean"
+          },
+          "newsNarrativeClustering": {
+            "type": "boolean",
+            "description": "Whether opt-in intra-batch narrative clustering is enabled via ENABLE_NEWS_NARRATIVE_CLUSTERING."
           }
         }
       },

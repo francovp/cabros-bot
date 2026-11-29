@@ -254,6 +254,8 @@ Telegram chats can use `/watchlist add BTCUSDT,ETHUSDT,NASDAQ:NVDA`, `/watchlist
 | `GENERIC_MESSAGE_MAX_LENGTH` | Integer | `4000` | `1`-`20000` | Maximum inbound characters before generic message webhook truncation. Fresh valid Remote Config overrides the environment value; invalid Remote Config is ignored, leaving the environment/default effective. |
 | `TRADE_LEDGER_MAX_SCAN` | Integer | `5000` | `1`-`20000` | Maximum durable trade fills scanned per positions or P&L summary calculation. Fresh valid Remote Config overrides the environment value; invalid Remote Config is ignored, leaving the environment/default effective. |
 | `ENABLE_HTTP_CONDITIONAL_GET` | Boolean | `true` | `true`/`false` | Enables SHA-1 weak `ETag`, `Cache-Control: private, max-age=0, must-revalidate`, and `304 Not Modified` short-circuiting on wrapped read endpoints (bandwidth optimization only; backend queries still execute). Fresh valid Firebase Remote Config overrides the environment value (`ENABLE_HTTP_CONDITIONAL_GET` env fallback, default `true`); invalid Remote Config is ignored. Set `false` to preserve native Express ETag semantics globally. |
+| `ENABLE_NEWS_NARRATIVE_CLUSTERING` | Boolean | `false` | `true`/`false` | Opt-in intra-batch narrative clustering before dispatch on `/api/news-monitor`; consolidates same-story multi-symbol bursts into one notification and tags `alert.enriched.narrativeCluster` (cross-request clustering deferred to v2). |
+| `NEWS_NARRATIVE_CLUSTER_WINDOW_MS` | Integer | `600000` | `60000`-`3600000` | Bounded narrative clustering window in milliseconds (default 10 minutes). |
 
 ---
 

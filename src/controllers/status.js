@@ -731,6 +731,7 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			jobExecutionWorker: jobExecutionQueueStatus.enabled || process.env.JOB_EXECUTION_MODE === 'firestore-poller',
 			notificationRedrive: notificationRedriveService.isEnabled(),
 			alertSignalRepeatSuppression: signalRepeatCooldown.isEnabled(),
+			newsNarrativeClustering: runtimeConfig.ENABLE_NEWS_NARRATIVE_CLUSTERING === true,
 			priceQuoteCache: priceQuoteCache.isEnabled(),
 			outcomeInformedDelivery: outcomeAnnotationService.isEnabled(),
 			alertCrossTimeframeSuppression: crossTimeframeCooldown.isEnabled(),
@@ -920,6 +921,10 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			alertSignalRepeatSuppression: {
 				enabled: signalRepeatCooldown.isEnabled(),
 				...signalRepeatCooldown.getStats(),
+			},
+			narrativeClustering: {
+				enabled: runtimeConfig.ENABLE_NEWS_NARRATIVE_CLUSTERING === true,
+				windowMs: runtimeConfig.NEWS_NARRATIVE_CLUSTER_WINDOW_MS,
 			},
 			globalAlertBudget: globalAlertBudget.getStatus(),
 			telegramAdminPaging: adminPagingDeduplicator.getStatus(),

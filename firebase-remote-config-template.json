@@ -686,6 +686,20 @@
       "description": "Cooldown length in alert-timeframe bars for same-signal repeat suppression",
       "valueType": "NUMBER"
     },
+    "ENABLE_NEWS_NARRATIVE_CLUSTERING": {
+      "defaultValue": {
+        "value": "false"
+      },
+      "description": "Enable opt-in intra-batch narrative clustering before dispatch for news-monitor alerts (multi-symbol bursts about the same story consolidate into one notification and tag alert.enriched.narrativeCluster; fail-open)",
+      "valueType": "BOOLEAN"
+    },
+    "NEWS_NARRATIVE_CLUSTER_WINDOW_MS": {
+      "defaultValue": {
+        "value": "600000"
+      },
+      "description": "Bounded cluster window in milliseconds (60000-3600000) for news-monitor narrative clustering; out-of-window stories split into independent clusters",
+      "valueType": "NUMBER"
+    },
     "GLOBAL_ALERT_BUDGET_PER_24H": {
       "defaultValue": {
         "value": "500"

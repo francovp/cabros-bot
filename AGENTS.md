@@ -1929,6 +1929,37 @@ This feature introduces an optional persistent/shared backend (Firestore) for th
 - `tests/unit/news-monitor-persistent-dedup.test.js` for unit coverage of the persistent cache.
 - `tests/integration/status-endpoint.test.js` for integration status tests.
 
+## News Monitor Narrative Clustering (GH-847 / Issue #255)
+
+The news-monitor endpoint now supports opt-in in-process narrative clustering. A single news event (one SEC filing, one exchange delisting) usually produces 5–20 near-duplicate articles that classify as the same event for related symbols. Today the per-symbol cache only dedupes `(symbol, event_category)`, so the same story across `BNB` and `BUSD` (or `BINANCE:BNBUSDT` and `BINANCE:BUSDUSDT`) fires two separate alerts. The clustering pass groups those alerts into a single "story" tagged with a deterministic `narrativeCluster.id` so downstream consumers (chat, replay, audit) can correlate the burst.
+
+**Core Components**:
+- `src/services/newsMonitor/narrativeClustering.js` — In-process clustering pass. Exposes `extractEntities`, `computeShingleOverlap` (2-shingle Jaccard), `buildClusterKey` (SHA-256 of the normalized headline), `clusterAlerts`, `summarizeClusters`, `attachNarrativeClusterToAlert`, `buildConsolidatedStoryAlert`, and `isEnabled`. Fails open: any internal error emits one cluster per alert so the existing per-symbol dedup flow is unchanged.
+- `src/controllers/webhooks/handlers/newsMonitor/analyzer.js` — Runs `buildNarrativeDeliveryUnits` and `executeClusteredDelivery` inside `applyVolumeThrottling` after Gemini analysis and before notification dispatch (`deferDelivery: true`), consolidating multi-symbol same-story batches into one notification (`🗞 Story: ...`) while caching each symbol and leaving singletons on the normal per-symbol flow. Cross-request clustering is deferred to v2.
+- `src/controllers/webhooks/handlers/newsMonitor/newsMonitor.js` — Reports `summary.narrativeClustered` (alerts collapsed into consolidated clusters) and strips internal clustering flags from public response payloads.
+- `src/services/remoteConfig/RemoteConfigService.js` — Adds the bounded `ENABLE_NEWS_NARRATIVE_CLUSTERING` (default `false`) and `NEWS_NARRATIVE_CLUSTER_WINDOW_MS` (default `600000` ms = 10 minutes, range `60000`-`3600000`) to the schema.
+- `src/controllers/status.js` — Adds `featureFlags.newsNarrativeClustering` and `dependencies.narrativeClustering` (with `enabled` + bounded `windowMs`).
+
+**Configuration**:
+- `ENABLE_NEWS_NARRATIVE_CLUSTERING` — Set to `'true'` to enable intra-batch narrative clustering before dispatch. Defaults to `'false'` (preserves the existing per-symbol delivery behavior).
+- `NEWS_NARRATIVE_CLUSTER_WINDOW_MS` — Bounded cluster window in milliseconds (default `600000` ms = 10 minutes, range `60000`-`3600000`). Out-of-window stories split into independent clusters.
+
+**Behavior & Fail-Open**:
+- Cluster keys are deterministic SHA-256 hashes of the normalized headline so the same story across two requests receives the same id.
+- Stories are grouped within a batch by shared entity overlap (`ticker`, `regulator`, or `organization`) AND `>=0.6` 2-shingle Jaccard similarity (or multi-token identical normalized headlines with `>=3` tokens) within the cluster window; generic 2-word phrases like `Market Update` and distinct events sharing only entities do not falsely merge.
+- When ≥2 alerts in a batch share a story, `NewsAnalyzer` dispatches one consolidated story alert (omitting any alert-detail URL when no authorized detail route exists), marks collapsed members so `summary.alerts_sent` counts the single consolidated delivery, and caches all member symbols.
+- Requests with per-symbol `symbolRoutes`, singletons (`articleCount: 1`), disabled mode, and clustering errors fall back to the existing per-symbol flow. Cross-request clustering is deferred to v2.
+
+**Coverage**:
+- `tests/unit/news-monitor-narrative-clustering.test.js` — Entity extraction, shingle overlap, deterministic cluster keys, cluster window enforcement, story-bucket overlap, fail-open on entity-extraction error, and summary counters.
+- `tests/unit/news-monitor-handler.test.js` — Existing tests confirm `generateSummary` accepts the optional `narrativeClustered` override and the new feature flag is wired without breaking the legacy summary.
+
+**Where to look first when extending or debugging**:
+- `src/services/newsMonitor/narrativeClustering.js` for clustering logic, fail-open behavior, and entity/ticker rules.
+- `src/controllers/webhooks/handlers/newsMonitor/newsMonitor.js` for the response-shape integration.
+- `src/services/remoteConfig/RemoteConfigService.js` for the bounded parameter schema.
+- `src/controllers/status.js` for the new feature flag and dependency reporting.
+
 ## OpenAI SDK using Cloudflare AI Gateway (CB-46 / Issue #137)
 
 This feature introduces integration of the official `openai` SDK to interact with LLMs routed through Cloudflare AI Gateway.

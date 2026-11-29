@@ -549,6 +549,8 @@ The endpoint tiers use separate per-endpoint buckets keyed by the existing API-k
 - `NEWS_CACHE_MAX_ENTRIES` - Maximum in-memory news-cache entries before LRU eviction (default: `5000`, range `1`-`1000000`; Remote Config supported)
 - `NEWS_DELIVERY_LOCK_MAX_ENTRIES` - Maximum in-memory channel delivery leases (default: `1000`, range `1`-`100000`; active leases are preserved)
 - `ENABLE_NEWS_MONITOR_PERSISTENT_DEDUP` - Enable Firestore-backed news deduplication (`true` or `false`, default: `false`; failures fall back to memory)
+- `ENABLE_NEWS_NARRATIVE_CLUSTERING` - Enable opt-in intra-batch narrative clustering before dispatch for `/api/news-monitor` (`true` or `false`, default: `false`; Remote Config supported, fail-open). Consolidates multi-symbol bursts about the same underlying story within a batch into one story notification, tags each member's `alert.enriched.narrativeCluster`, and reports `summary.narrativeClustered`. Cross-request clustering is deferred to v2.
+- `NEWS_NARRATIVE_CLUSTER_WINDOW_MS` - Bounded narrative clustering window in milliseconds (default: `600000` ms / 10 minutes, range: `60000`-`3600000`; Remote Config supported). Out-of-window stories split into independent clusters.
 - `NEWS_TIMEOUT_MS` - Per-symbol analysis timeout (default: `30000` ms)
 - `NEWS_GEMINI_CONCURRENCY` - Max concurrent Gemini-backed symbol analyses. Production policy is `3`; unset keeps legacy parallel fan-out for backward compatibility.
 - `NEWS_GEMINI_QUOTA_MAX_RETRIES` - Max per-symbol retries for Gemini `429 RESOURCE_EXHAUSTED` errors (default: `2`)
