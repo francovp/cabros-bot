@@ -52,6 +52,7 @@ describe('CORS configuration', () => {
 
 		it('allows Firebase Hosting preview channel subdomains', () => {
 			expect(isOriginAllowed('https://cabros-bot--preview-123.web.app')).toBe(true);
+			expect(isOriginAllowed('https://cabros-bot--pr-1211-abcdef.web.app')).toBe(true);
 			expect(isOriginAllowed('https://cabros-bot--pr-456.firebaseapp.com')).toBe(true);
 			expect(isOriginAllowed('https://other-bot--preview.web.app')).toBe(false);
 		});
@@ -96,11 +97,12 @@ describe('CORS configuration', () => {
 					'idempotency-key',
 					'x-idempotency-key',
 					'If-Match',
+					'If-None-Match',
 					'x-request-id',
-				])
+				]),
 			);
 			expect(options.exposedHeaders).toEqual(
-				expect.arrayContaining(['ETag', 'Idempotency-Replay', 'x-request-id', 'Location'])
+				expect.arrayContaining(['ETag', 'X-Conditional-Get', 'Idempotency-Replay', 'x-request-id', 'Location']),
 			);
 		});
 

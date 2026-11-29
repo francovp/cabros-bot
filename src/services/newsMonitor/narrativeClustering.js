@@ -17,6 +17,7 @@
 
 const { createHash } = require('node:crypto');
 const { getRuntimeConfig } = require('../remoteConfig/RemoteConfigService');
+const { smartEscapeMarkdownV2 } = require('../notification/formatters/markdownV2Formatter');
 
 const DEFAULT_CLUSTER_WINDOW_MS = 10 * 60 * 1000;
 const MIN_CLUSTER_WINDOW_MS = 60 * 1000;
@@ -70,20 +71,23 @@ function defaultExtractEntities(text) {
 		}
 	}
 
-	// Capitalized words: capture named organizations and projects like
-	// Binance, Coinbase, Tether, BlackRock. Filter out common English words.
+	// Capitalized multi-case words: capture named organizations and projects like
+	// Binance, Coinbase, Tether, BlackRock (require at least one lowercase letter so
+	// ALL-CAPS tickers/acronyms like BTC, ETH, ETF are never double-counted as orgs).
 	const stopWords = new Set([
 		'The', 'And', 'For', 'With', 'From', 'This', 'That', 'After', 'Before',
 		'Today', 'Yesterday', 'New', 'Old', 'First', 'Last', 'Over', 'Under',
-		'After', 'Before', 'Says', 'Told', 'Has', 'Have', 'Had', 'Will', 'Would',
+		'Says', 'Told', 'Has', 'Have', 'Had', 'Will', 'Would',
 		'Could', 'Should', 'Into', 'Out', 'Via', 'Per', 'Why', 'How', 'What',
 		'When', 'Where', 'Which', 'Who', 'Whose',
+		'Market', 'Update', 'News', 'Alert', 'Report',
 	]);
-	const orgRe = /\b[A-Z][a-zA-Z]{2,}\b/g;
+	const orgRe = /\b[A-Z][a-z][a-zA-Z]+\b/g;
 	while ((match = orgRe.exec(cleaned)) !== null) {
 		const word = match[0];
 		if (stopWords.has(word)) continue;
 		if (REGULATOR_TOKENS.includes(word.toUpperCase())) continue;
+		if (tickers.has(word.toUpperCase())) continue;
 		organizations.add(word);
 	}
 
@@ -103,14 +107,23 @@ function extractEntities(text) {
 }
 
 function __setExtractEntitiesForTest(impl) {
+	const previous = _extractEntitiesImpl;
 	_extractEntitiesImpl = typeof impl === 'function' ? impl : defaultExtractEntities;
+	return previous;
+}
+
+function normalizeHeadline(headline) {
+	if (typeof headline !== 'string') return '';
+	return headline
+		.replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+		.replace(/\s+/g, ' ')
+		.trim()
+		.toLowerCase();
 }
 
 function tokenize(text) {
-	if (typeof text !== 'string') return [];
-	const lower = text.toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/g, ' ').trim();
-	if (lower === '') return [];
-	return lower.split(' ');
+	const normalized = normalizeHeadline(text);
+	return normalized ? normalized.split(' ') : [];
 }
 
 function buildShingles(tokens, size = SHINGLE_SIZE) {
@@ -158,15 +171,6 @@ function tickerOverlap(a, b) {
 	return count;
 }
 
-function normalizeHeadline(headline) {
-	if (typeof headline !== 'string') return '';
-	return headline
-		.replace(/[^\p{L}\p{N}\s]+/gu, ' ')
-		.replace(/\s+/g, ' ')
-		.trim()
-		.toLowerCase();
-}
-
 function buildClusterKey(alert = {}) {
 	const headline = typeof alert.headline === 'string' ? alert.headline.trim() : '';
 	if (!headline) return null;
@@ -182,28 +186,32 @@ function resolveClusterWindowMs() {
 function pickPrimary(alerts) {
 	return alerts.reduce((best, current) => {
 		if (!best) return current;
-		const bestScore = (Number(best.confidence) || 0) + (Number(best.sentimentScore) || 0) * 0.1;
-		const currentScore = (Number(current.confidence) || 0) + (Number(current.sentimentScore) || 0) * 0.1;
+		const bestScore = (Number(best.confidence) || 0) + Math.abs(Number(best.sentimentScore) || 0) * 0.1;
+		const currentScore = (Number(current.confidence) || 0) + Math.abs(Number(current.sentimentScore) || 0) * 0.1;
 		return currentScore > bestScore ? current : best;
 	}, null);
 }
 
-function shouldCluster(alerts, now, windowMs) {
-	if (alerts.length < 2) return false;
-	const first = alerts[0];
-	const last = alerts[alerts.length - 1];
-	const withinWindow = (now - Number(first.timestamp || now)) <= windowMs
-		&& (now - Number(last.timestamp || now)) <= windowMs;
-	return withinWindow;
+function isAlertWithinWindow(anchor, candidate, now, windowMs) {
+	const anchorTs = Number(anchor.timestamp);
+	const candidateTs = Number(candidate.timestamp);
+	if (!Number.isFinite(anchorTs) || !Number.isFinite(candidateTs)) {
+		return false;
+	}
+	return (now - anchorTs) <= windowMs
+		&& (now - candidateTs) <= windowMs
+		&& Math.abs(candidateTs - anchorTs) <= windowMs;
 }
 
 function sameStory(a, b) {
-	const entitiesA = extractEntities(a.headline);
-	const entitiesB = extractEntities(b.headline);
+	const entitiesA = a.__entities || extractEntities(a.headline);
+	const entitiesB = b.__entities || extractEntities(b.headline);
 	const tickersShared = tickerOverlap(entitiesA.tickers, entitiesB.tickers);
 	const regulatorsShared = tickerOverlap(entitiesA.regulators, entitiesB.regulators);
 	const organizationsShared = tickerOverlap(entitiesA.organizations, entitiesB.organizations);
-	const overlap = computeShingleOverlap(a.headline, b.headline);
+	const overlap = (a.__shingles && b.__shingles)
+		? jaccard(a.__shingles, b.__shingles)
+		: computeShingleOverlap(a.headline, b.headline);
 	const matches = [
 		tickersShared >= MIN_TICKER_OVERLAP,
 		regulatorsShared >= 1,
@@ -211,7 +219,25 @@ function sameStory(a, b) {
 		overlap >= MIN_SHINGLE_OVERLAP,
 	];
 	const matchCount = matches.filter(Boolean).length;
-	return matchCount >= 2;
+	if (matchCount >= 2) {
+		return true;
+	}
+	const tokensA = a.__tokens || tokenize(a.headline);
+	const keyA = a.__clusterKey || buildClusterKey(a);
+	const keyB = b.__clusterKey || buildClusterKey(b);
+	return Boolean(keyA && keyA === keyB && tokensA.length >= 3);
+}
+
+function stripInternalClusterFields(alert) {
+	if (!alert || typeof alert !== 'object') return alert;
+	const {
+		__clusterKey,
+		__entities,
+		__shingles,
+		__tokens,
+		...cleanAlert
+	} = alert;
+	return cleanAlert;
 }
 
 function clusterAlerts(alerts, options = {}) {
@@ -220,61 +246,53 @@ function clusterAlerts(alerts, options = {}) {
 	const windowMs = resolveClusterWindowMs();
 
 	try {
-		// Filter alerts that are eligible for clustering (have a cluster key + timestamp).
+		// Filter alerts that are eligible for clustering (have a cluster key + timestamp)
+		// and precompute entities/shingles once per alert. Call `_extractEntitiesImpl`
+		// directly inside this try block so an unexpected extractor failure triggers fail-open.
 		const eligible = alerts
 			.filter((alert) => alert && typeof alert === 'object')
-			.map((alert) => ({
-				...alert,
-				__clusterKey: buildClusterKey(alert),
-			}))
-			.filter((alert) => alert.__clusterKey && Number.isFinite(Number(alert.timestamp)));
+			.map((alert) => {
+				const clusterKey = buildClusterKey(alert);
+				if (!clusterKey || !Number.isFinite(Number(alert.timestamp))) {
+					return null;
+				}
+				const tokens = tokenize(alert.headline);
+				return {
+					...alert,
+					__clusterKey: clusterKey,
+					__tokens: tokens,
+					__shingles: buildShingles(tokens),
+					__entities: _extractEntitiesImpl(alert.headline),
+				};
+			})
+			.filter(Boolean);
 
 		if (eligible.length === 0) return [];
 
-		// Sort by timestamp so the window comparison is straightforward.
+		// Sort by timestamp so the window comparison is deterministic.
 		eligible.sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
 
-		// Group alerts by cluster key.
-		const groupsByKey = new Map();
+		// Group eligible alerts by story similarity inside the bounded cluster window.
+		const stories = [];
 		for (const alert of eligible) {
-			const list = groupsByKey.get(alert.__clusterKey) || [];
-			list.push(alert);
-			groupsByKey.set(alert.__clusterKey, list);
-		}
-
-		const clusters = [];
-		for (const [, group] of groupsByKey.entries()) {
-			if (group.length === 0) continue;
-			if (!shouldCluster(group, now, windowMs)) {
-				// Out of window: emit each alert as its own single-article cluster.
-				for (const alert of group) {
-					clusters.push(buildClusterFromAlerts([alert]));
-				}
-				continue;
-			}
-
-			// Bucket the group into stories by entity/shingle overlap (within the same headline).
-			const stories = [];
-			for (const alert of group) {
-				let placed = false;
-				for (const story of stories) {
-					if (sameStory(story[0], alert)) {
-						story.push(alert);
-						placed = true;
-						break;
-					}
-				}
-				if (!placed) {
-					stories.push([alert]);
-				}
-			}
-
+			let placed = false;
 			for (const story of stories) {
-				clusters.push(buildClusterFromAlerts(story));
+				const anchor = story[0];
+				if (!isAlertWithinWindow(anchor, alert, now, windowMs)) {
+					continue;
+				}
+				if (sameStory(anchor, alert)) {
+					story.push(alert);
+					placed = true;
+					break;
+				}
+			}
+			if (!placed) {
+				stories.push([alert]);
 			}
 		}
 
-		return clusters;
+		return stories.map((story) => buildClusterFromAlerts(story));
 	} catch (_error) {
 		// Fail open: emit one cluster per alert so the existing flow is unchanged.
 		return alerts
@@ -284,34 +302,28 @@ function clusterAlerts(alerts, options = {}) {
 }
 
 function buildClusterFromAlerts(alerts) {
-	const primary = pickPrimary(alerts) || alerts[0];
+	const primaryWithMeta = pickPrimary(alerts) || alerts[0];
+	const clusterId = (primaryWithMeta && primaryWithMeta.__clusterKey) || buildClusterKey(primaryWithMeta) || null;
+	const cleanAlerts = alerts.map(stripInternalClusterFields);
+	const primary = stripInternalClusterFields(primaryWithMeta);
 	const symbols = Array.from(new Set(
-		alerts
+		cleanAlerts
 			.map((alert) => (typeof alert.symbol === 'string' ? alert.symbol : null))
 			.filter(Boolean),
 	));
-	const deliveryChannels = new Set();
-	for (const alert of alerts) {
-		if (Array.isArray(alert.deliveryResults)) {
-			for (const result of alert.deliveryResults) {
-				if (result && result.channel) deliveryChannels.add(result.channel);
-			}
-		}
-	}
-	const firstSeenAt = alerts.reduce((min, alert) => {
+	const firstSeenAt = cleanAlerts.reduce((min, alert) => {
 		const ts = Number(alert.timestamp);
 		if (!Number.isFinite(ts)) return min;
 		return min === null || ts < min ? ts : min;
 	}, null);
 	return {
-		id: primary && primary.__clusterKey ? primary.__clusterKey : null,
+		id: clusterId,
 		headline: primary && typeof primary.headline === 'string' ? primary.headline : null,
-		articleCount: alerts.length,
+		articleCount: cleanAlerts.length,
 		primarySymbols: symbols,
 		symbols,
-		deliveryChannels: Array.from(deliveryChannels),
 		firstSeenAt,
-		alerts,
+		alerts: cleanAlerts,
 		primary,
 	};
 }
@@ -332,6 +344,102 @@ function isEnabled() {
 	return getRuntimeConfig().ENABLE_NEWS_NARRATIVE_CLUSTERING === true;
 }
 
+function buildNarrativeClusterMetadata(cluster) {
+	if (!cluster || !cluster.id) {
+		return null;
+	}
+	return {
+		id: cluster.id,
+		headline: cluster.headline,
+		articleCount: cluster.articleCount,
+		primarySymbols: cluster.primarySymbols,
+		firstSeenAt: cluster.firstSeenAt,
+	};
+}
+
+function attachNarrativeClusterToAlert(alert, cluster) {
+	const metadata = buildNarrativeClusterMetadata(cluster);
+	if (!alert || !metadata) {
+		return alert;
+	}
+	alert.enriched = {
+		...(alert.enriched || {}),
+		narrativeCluster: metadata,
+	};
+	return alert;
+}
+
+/**
+ * Build a single consolidated story alert for a multi-symbol narrative cluster.
+ * Omits any alert-detail URL because no authorized alert-detail web link exists
+ * for news-monitor batches.
+ *
+ * @param {Object} cluster - Cluster produced by clusterAlerts()
+ * @returns {Object} Alert payload ready for sendWithNotificationRouting()
+ */
+function buildConsolidatedStoryAlert(cluster) {
+	const primary = (cluster && cluster.primary) || (cluster && Array.isArray(cluster.alerts) && cluster.alerts[0]) || {};
+	const symbols = Array.isArray(cluster && cluster.symbols) && cluster.symbols.length > 0
+		? cluster.symbols
+		: (primary.symbol ? [primary.symbol] : []);
+	const headline = (cluster && cluster.headline) || primary.headline || 'Market story detected';
+	const storyTitle = `🗞 Story: ${headline} — affects ${symbols.length} symbols (${symbols.join(', ')})`;
+
+	const dedupedSources = [];
+	const seenSourceKeys = new Set();
+	const dedupedCitations = [];
+	const seenCitationUrls = new Set();
+	for (const alert of (cluster && cluster.alerts) || []) {
+		if (Array.isArray(alert && alert.sources)) {
+			for (const src of alert.sources) {
+				const key = typeof src === 'string' ? src : (src && src.url) || JSON.stringify(src);
+				if (key && !seenSourceKeys.has(key)) {
+					seenSourceKeys.add(key);
+					dedupedSources.push(src);
+				}
+			}
+		}
+		const citations = alert && alert.enriched && Array.isArray(alert.enriched.citations)
+			? alert.enriched.citations
+			: [];
+		for (const citation of citations) {
+			if (citation && citation.url && !seenCitationUrls.has(citation.url)) {
+				seenCitationUrls.add(citation.url);
+				dedupedCitations.push(citation);
+			}
+		}
+	}
+
+	const primaryExtraText = primary.enriched && typeof primary.enriched.extraText === 'string'
+		? primary.enriched.extraText
+		: '';
+	const escapeExtraValue = (value) => smartEscapeMarkdownV2(String(value))
+		.replaceAll('_', '\\_')
+		.replaceAll('*', '\\*');
+	const articleCount = cluster.articleCount || symbols.length;
+	const clusterLine = `_Narrative Cluster: ${escapeExtraValue(articleCount)} alerts across ${escapeExtraValue(symbols.length)} symbols \\(${escapeExtraValue(symbols.join(', '))}\\)_`;
+	const extraText = [primaryExtraText, clusterLine].filter(Boolean).join('\n');
+	const metadata = buildNarrativeClusterMetadata(cluster);
+	const cleanPrimary = stripInternalClusterFields(primary);
+
+	return {
+		...cleanPrimary,
+		symbol: cleanPrimary.symbol || symbols[0],
+		symbols,
+		source: 'news-monitor',
+		headline,
+		sources: dedupedSources.slice(0, 3),
+		text: storyTitle,
+		enriched: {
+			...(cleanPrimary.enriched || {}),
+			originalText: storyTitle,
+			citations: dedupedCitations.slice(0, 3),
+			extraText,
+			...(metadata ? { narrativeCluster: metadata } : {}),
+		},
+	};
+}
+
 module.exports = {
 	DEFAULT_CLUSTER_WINDOW_MS,
 	MIN_CLUSTER_WINDOW_MS,
@@ -342,5 +450,8 @@ module.exports = {
 	clusterAlerts,
 	summarizeClusters,
 	isEnabled,
+	buildNarrativeClusterMetadata,
+	attachNarrativeClusterToAlert,
+	buildConsolidatedStoryAlert,
 	__setExtractEntitiesForTest,
 };
