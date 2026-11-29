@@ -74,6 +74,7 @@ describe('ChatSubscriptionSchedulerService', () => {
 		expect(mockJobService.createJob).toHaveBeenCalledTimes(1);
 		const [type, payload] = mockJobService.createJob.mock.calls[0];
 		expect(type).toBe('market-scanner');
+		expect(payload.channels).toEqual(['telegram']);
 		expect(payload.telegramChatId).toBe('chat-1');
 		expect(payload.scans).toEqual(['top_gainers', 'top_losers']);
 		expect(mockSubscriptionService.markRunResult).toHaveBeenCalledWith(expect.objectContaining({
@@ -116,7 +117,7 @@ describe('ChatSubscriptionSchedulerService', () => {
 		expect(mockJobService.createJob).not.toHaveBeenCalled();
 	});
 
-	it('counts failed executions without throwing', async () => {
+	it('counts failed executions without throwing and advances nextRunAt', async () => {
 		mockSubscriptionService.listSubscriptions.mockResolvedValueOnce([
 			{
 				subscriptionId: 'sub-fail',
@@ -130,5 +131,24 @@ describe('ChatSubscriptionSchedulerService', () => {
 		await service._runSweep();
 		expect(service.lastRunErrorCount).toBe(1);
 		expect(service.lastRunExecutedCount).toBe(0);
+		expect(mockSubscriptionService.markRunResult).toHaveBeenCalledWith(expect.objectContaining({
+			chatId: 'chat-x',
+			subscriptionId: 'sub-fail',
+			jobId: null,
+		}));
+	});
+
+	it('gates startWorker by source against CHAT_SUBSCRIPTION_SCHEDULER_ROLE', async () => {
+		process.env.CHAT_SUBSCRIPTION_SCHEDULER_ROLE = 'worker';
+		expect(await service.startWorker({ source: 'web' })).toBe(false);
+		expect(service.running).toBe(false);
+
+		expect(await service.startWorker({ source: 'worker' })).toBe(true);
+		expect(service.running).toBe(true);
+		await service.stopWorker();
+
+		process.env.CHAT_SUBSCRIPTION_SCHEDULER_ROLE = 'web';
+		expect(await service.startWorker({ source: 'worker' })).toBe(false);
+		expect(service.running).toBe(false);
 	});
 });

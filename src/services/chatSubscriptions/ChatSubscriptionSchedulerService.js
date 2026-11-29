@@ -5,7 +5,8 @@ const alertStorageService = require('../storage/AlertStorageService');
 const { isFirestoreConfigured } = require('../storage/firestoreConfig');
 const {
 	chatSubscriptionService,
-	COLLECTION_NAME,
+	parseEnvInt,
+	stripUndefinedFieldsDeep,
 } = require('./ChatSubscriptionService');
 const { jobService } = require('../jobs/JobService');
 const sentryService = require('../monitoring/SentryService');
@@ -19,21 +20,8 @@ const MIN_BATCH_LIMIT = 1;
 const MAX_BATCH_LIMIT = 100;
 const DEFAULT_LEASE_MS = 120000;
 const HEARTBEAT_DOC = 'workerHeartbeats/chat-subscription';
-const HEARTBEAT_KEYS = [
-	'lastRunAt', 'lastRunDurationMs', 'lastRunScannedCount',
-	'lastRunExecutedCount', 'lastRunErrorCount', 'ready', 'status', 'role',
-];
-
-function parseEnvInt(value, fallback, min = 1, max = Number.MAX_SAFE_INTEGER) {
-	if (value === undefined || value === null || value === '') {
-		return fallback;
-	}
-	const parsed = Number(value);
-	if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
-		return fallback;
-	}
-	return Math.max(min, Math.min(parsed, max));
-}
+const LOCK_COLLECTION = 'chatSubscriptionSchedulerLocks';
+const LOCK_DOC_ID = 'sweep';
 
 function resolveBot(botOrGetter) {
 	if (typeof botOrGetter === 'function') {
@@ -58,6 +46,8 @@ class ChatSubscriptionSchedulerService {
 		this.lastRunScannedCount = 0;
 		this.lastRunExecutedCount = 0;
 		this.lastRunErrorCount = 0;
+		this.nextSweepAt = null;
+		this.leaseHeldSkipCount = 0;
 	}
 
 	isEnabled() {
@@ -89,46 +79,77 @@ class ChatSubscriptionSchedulerService {
 	}
 
 	getLeaseMs() {
-		return parseEnvInt(process.env.CHAT_SUBSCRIPTION_SCHEDULER_LEASE_MS, DEFAULT_LEASE_MS, 10000, 600000);
+		const runtime = getRuntimeConfig();
+		const raw = runtime.CHAT_SUBSCRIPTION_SCHEDULER_LEASE_MS !== undefined
+			? runtime.CHAT_SUBSCRIPTION_SCHEDULER_LEASE_MS
+			: process.env.CHAT_SUBSCRIPTION_SCHEDULER_LEASE_MS;
+		return parseEnvInt(raw, DEFAULT_LEASE_MS, 10000, 600000);
 	}
 
 	getStatus() {
+		const enabled = this.isEnabled();
 		const role = this.getWorkerRole();
-		if (role === 'disabled' || !this.isEnabled()) {
-			return {
-				enabled: this.isEnabled(),
-				ready: false,
-				status: this.isEnabled() ? 'disabled' : 'misconfigured',
-				role,
-			};
-		}
-		if (!this.running) {
-			return {
-				enabled: true,
-				ready: false,
-				status: 'idle',
-				role,
-			};
-		}
-		return {
-			enabled: true,
-			ready: true,
-			status: this.activeSweepPromise ? 'sweeping' : 'running',
-			role,
+		const baseMetrics = {
 			lastRunAt: this.lastRunAt ? this.lastRunAt.toISOString() : null,
 			lastRunDurationMs: this.lastRunDurationMs,
 			lastRunScannedCount: this.lastRunScannedCount,
 			lastRunExecutedCount: this.lastRunExecutedCount,
 			lastRunErrorCount: this.lastRunErrorCount,
 			nextSweepAt: this.nextSweepAt ? this.nextSweepAt.toISOString() : null,
+			leaseHeldSkipCount: this.leaseHeldSkipCount,
+		};
+
+		if (role === 'disabled' || !enabled) {
+			return {
+				enabled,
+				configured: true,
+				ready: false,
+				status: enabled ? 'disabled' : 'misconfigured',
+				role,
+				running: false,
+				intervalMs: this.getIntervalMs(),
+				batchLimit: this.getBatchLimit(),
+				...baseMetrics,
+			};
+		}
+		if (!this.running) {
+			return {
+				enabled: true,
+				configured: true,
+				ready: false,
+				status: 'idle',
+				role,
+				running: false,
+				intervalMs: this.getIntervalMs(),
+				batchLimit: this.getBatchLimit(),
+				...baseMetrics,
+			};
+		}
+		return {
+			enabled: true,
+			configured: true,
+			ready: true,
+			status: this.activeSweepPromise ? 'sweeping' : 'running',
+			role,
+			running: true,
+			intervalMs: this.getIntervalMs(),
+			batchLimit: this.getBatchLimit(),
+			...baseMetrics,
 		};
 	}
 
-	async startWorker() {
+	async startWorker(options = {}) {
 		if (this.running) {
 			return false;
 		}
-		if (!this.isEnabled() || this.getWorkerRole() === 'disabled') {
+		const role = this.getWorkerRole();
+		if (!this.isEnabled() || role === 'disabled') {
+			return false;
+		}
+		if (options.source === 'web' && role === 'worker') {
+			return false;
+		}
+		if (options.source === 'worker' && role === 'web') {
 			return false;
 		}
 		this.running = true;
@@ -138,23 +159,36 @@ class ChatSubscriptionSchedulerService {
 		return true;
 	}
 
-	async stopWorker() {
-		if (!this.running) {
+	async stopWorker(options = {}) {
+		const { drain = true, timeoutMs = 10000 } = options;
+		if (!this.running && !this.activeSweepPromise) {
 			return;
 		}
 		this.shutdownRequested = true;
+		this.running = false;
 		if (this.timer) {
 			clearTimeout(this.timer);
 			this.timer = null;
 		}
-		if (this.activeSweepPromise) {
+		if (drain && this.activeSweepPromise) {
+			const boundedMs = Math.max(100, Number(timeoutMs) || 10000);
+			let drainTimer;
 			try {
-				await this.activeSweepPromise;
+				await Promise.race([
+					this.activeSweepPromise,
+					new Promise((resolve) => {
+						drainTimer = setTimeout(resolve, boundedMs);
+						if (typeof drainTimer.unref === 'function') {
+							drainTimer.unref();
+						}
+					}),
+				]);
 			} catch (_) {
 				// ignore — the active sweep already logged its own error
+			} finally {
+				if (drainTimer) clearTimeout(drainTimer);
 			}
 		}
-		this.running = false;
 		await this._persistHeartbeat();
 	}
 
@@ -175,16 +209,91 @@ class ChatSubscriptionSchedulerService {
 		}
 	}
 
+	async _acquireSweepLease() {
+		if (!isFirestoreConfigured()) {
+			return { acquired: true, reason: 'no-firestore' };
+		}
+		try {
+			const db = alertStorageService.getFirestore();
+			if (!db || typeof db.runTransaction !== 'function') {
+				return { acquired: true, reason: 'no-transaction' };
+			}
+			const lockRef = db.collection(LOCK_COLLECTION).doc(LOCK_DOC_ID);
+			const nowMs = Date.now();
+			const leaseMs = this.getLeaseMs();
+			const acquired = await db.runTransaction(async (tx) => {
+				const snap = await tx.get(lockRef);
+				const data = snap.exists ? (snap.data() || {}) : null;
+				const lockedUntilMs = data && data.lockedUntil && typeof data.lockedUntil.toDate === 'function'
+					? data.lockedUntil.toDate().getTime()
+					: (data && data.lockedUntil ? new Date(data.lockedUntil).getTime() : 0);
+				if (data && data.ownerId !== this.workerId && lockedUntilMs > nowMs) {
+					return false;
+				}
+				tx.set(lockRef, {
+					ownerId: this.workerId,
+					lockedUntil: new Date(nowMs + leaseMs),
+					updatedAt: new Date(nowMs),
+				}, { merge: true });
+				return true;
+			});
+			return { acquired, reason: acquired ? 'acquired' : 'lease-held' };
+		} catch (error) {
+			// Fail-open so a transient Firestore lock error never halts subscriptions.
+			console.warn('[ChatSubscriptionScheduler] Lease acquisition failed-open:', error.message);
+			return { acquired: true, reason: 'fail-open' };
+		}
+	}
+
+	async _releaseSweepLease() {
+		if (!isFirestoreConfigured()) {
+			return;
+		}
+		try {
+			const db = alertStorageService.getFirestore();
+			if (!db || typeof db.runTransaction !== 'function') {
+				return;
+			}
+			const lockRef = db.collection(LOCK_COLLECTION).doc(LOCK_DOC_ID);
+			await db.runTransaction(async (tx) => {
+				const snap = await tx.get(lockRef);
+				if (!snap.exists) return;
+				const data = snap.data() || {};
+				if (data.ownerId === this.workerId) {
+					tx.set(lockRef, { lockedUntil: new Date(0), updatedAt: new Date() }, { merge: true });
+				}
+			});
+		} catch (error) {
+			console.warn('[ChatSubscriptionScheduler] Lease release failed:', error.message);
+		}
+	}
+
+	async sweep() {
+		return this._runSweep();
+	}
+
 	async _runSweep() {
 		if (this.shutdownRequested) {
 			return;
 		}
+		if (this.activeSweepPromise) {
+			return this.activeSweepPromise;
+		}
+
 		const startedAt = Date.now();
 		let scanned = 0;
 		let executed = 0;
 		let errors = 0;
+		let heldLease = false;
 
 		const promise = (async () => {
+			const lease = await this._acquireSweepLease();
+			if (!lease.acquired) {
+				this.leaseHeldSkipCount += 1;
+				return;
+			}
+			heldLease = lease.reason === 'acquired';
+
 			const candidates = await this._collectDueCandidates();
 			scanned = candidates.length;
 			for (const sub of candidates) {
@@ -197,6 +306,27 @@ class ChatSubscriptionSchedulerService {
 				} catch (error) {
 					errors += 1;
 					console.warn('[ChatSubscriptionScheduler] subscription execution failed:', error.message);
+					try {
+						sentryService.captureRuntimeError({
+							channel: 'chat-subscription-scheduler',
+							error,
+							extra: { subscriptionId: sub.subscriptionId, chatId: sub.chatId, type: sub.type },
+						});
+					} catch (_) {
+						// fail-open
+					}
+					// Advance nextRunAt on execution failure so a failing subscription
+					// does not remain permanently pinned at the head of the batch.
+					try {
+						await this.subscriptionService.markRunResult({
+							chatId: sub.chatId,
+							subscriptionId: sub.subscriptionId,
+							jobId: null,
+							summary: `Error: ${error.message || 'execution failed'}`,
+						});
+					} catch (_) {
+						// fail-open
+					}
 				}
 			}
 		})();
@@ -205,6 +335,9 @@ class ChatSubscriptionSchedulerService {
 		try {
 			await promise;
 		} finally {
+			if (heldLease) {
+				await this._releaseSweepLease();
+			}
 			this.activeSweepPromise = null;
 			this.lastRunAt = new Date();
 			this.lastRunDurationMs = Date.now() - startedAt;
@@ -228,7 +361,7 @@ class ChatSubscriptionSchedulerService {
 			.filter((sub) => {
 				if (!sub || !sub.nextRunAt) return false;
 				const next = new Date(sub.nextRunAt).getTime();
-				return next <= now;
+				return Number.isFinite(next) && next <= now;
 			})
 			.slice(0, limit);
 	}
@@ -257,6 +390,7 @@ class ChatSubscriptionSchedulerService {
 
 		const result = await this.jobService.createJob(jobType, {
 			...basePayload,
+			channels: ['telegram'],
 			telegramChatId: sub.chatId,
 			requestedBy: 'chat-subscription',
 			subscriptionId: sub.subscriptionId,
@@ -277,7 +411,7 @@ class ChatSubscriptionSchedulerService {
 		}
 		const role = this.getWorkerRole();
 		const status = this.getStatus();
-		const payload = {
+		const payload = stripUndefinedFieldsDeep({
 			lastRunAt: this.lastRunAt || null,
 			lastRunDurationMs: this.lastRunDurationMs,
 			lastRunScannedCount: this.lastRunScannedCount,
@@ -288,11 +422,10 @@ class ChatSubscriptionSchedulerService {
 			role,
 			workerId: this.workerId,
 			updatedAt: new Date(),
-		};
+		});
 		try {
 			const doc = alertStorageService.getFirestore().doc(HEARTBEAT_DOC);
-			const sanitized = JSON.parse(JSON.stringify(payload, (k, v) => (v === undefined ? null : v)));
-			await doc.set(sanitized, { merge: true });
+			await doc.set(payload, { merge: true });
 		} catch (error) {
 			console.warn('[ChatSubscriptionScheduler] heartbeat persist failed:', error.message);
 		}
@@ -305,5 +438,6 @@ module.exports = {
 	ChatSubscriptionSchedulerService,
 	chatSubscriptionSchedulerService,
 	HEARTBEAT_DOC,
-	HEARTBEAT_KEYS,
+	LOCK_COLLECTION,
+	LOCK_DOC_ID,
 };

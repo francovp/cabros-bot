@@ -129,6 +129,8 @@ describe('chat subscription endpoints', () => {
 				interval: '4h',
 			});
 		expect(res.status).toBe(400);
+		expect(res.body.success).toBe(false);
+		expect(res.body.code).toBe('INVALID_REQUEST');
 	});
 
 	it('rejects chatId mismatch on delete', async () => {
@@ -147,5 +149,17 @@ describe('chat subscription endpoints', () => {
 			.set('x-api-key', 'test-api-key')
 			.send({ chatId: 'chat-B' });
 		expect(del.body.deleted).toBe(0);
+	});
+
+	it('exposes scheduler status at GET /api/chat-subscriptions/status', async () => {
+		const res = await request(app)
+			.get('/api/chat-subscriptions/status')
+			.set('x-api-key', 'test-api-key');
+		expect(res.status).toBe(200);
+		expect(res.body).toEqual(expect.objectContaining({
+			configured: true,
+			role: expect.any(String),
+			status: expect.any(String),
+		}));
 	});
 });

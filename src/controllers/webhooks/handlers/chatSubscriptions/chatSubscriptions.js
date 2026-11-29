@@ -4,32 +4,50 @@ const {
 	chatSubscriptionService,
 	ChatSubscriptionValidationError,
 } = require('../../../../services/chatSubscriptions/ChatSubscriptionService');
+const {
+	chatSubscriptionSchedulerService,
+} = require('../../../../services/chatSubscriptions/ChatSubscriptionSchedulerService');
+const { sendErrorFrom } = require('../../../../lib/errorEnvelope');
+const sentryService = require('../../../../services/monitoring/SentryService');
 
-function handleError(res, error, fallbackStatus = 500) {
-	if (error && error.name === 'ChatSubscriptionValidationError') {
-		return res.status(error.statusCode || 400).json({
+function handleError(res, error) {
+	if (error && (error instanceof ChatSubscriptionValidationError || error.name === 'ChatSubscriptionValidationError')) {
+		return sendErrorFrom(res, error.statusCode || 400, {
 			error: error.message,
 			code: error.code || 'INVALID_REQUEST',
 		});
 	}
 	console.error('[chatSubscriptionsController] failed:', error && error.message);
-	return res.status(fallbackStatus).json({
+	try {
+		sentryService.captureRuntimeError({
+			channel: 'api',
+			feature: 'chat-subscriptions',
+			error,
+		});
+	} catch (_) {
+		// Fail-safe: Sentry reporting must never block HTTP error response
+	}
+	return sendErrorFrom(res, 500, {
 		error: 'Internal server error',
 		code: 'INTERNAL_ERROR',
 	});
 }
 
+function isMissingChatId(chatId) {
+	return chatId === undefined || chatId === null || (typeof chatId === 'string' && chatId.trim() === '');
+}
+
 function listChatSubscriptions(req, res) {
 	const { chatId, limit } = req.query;
-	if (!chatId) {
-		return res.status(400).json({
+	if (isMissingChatId(chatId)) {
+		return sendErrorFrom(res, 400, {
 			error: 'chatId query parameter is required',
 			code: 'INVALID_REQUEST',
 		});
 	}
 	const parsedLimit = limit === undefined ? 50 : Number(limit);
 	if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 50) {
-		return res.status(400).json({
+		return sendErrorFrom(res, 400, {
 			error: 'Invalid limit. Use an integer between 1 and 50.',
 			code: 'INVALID_REQUEST',
 		});
@@ -42,15 +60,15 @@ function listChatSubscriptions(req, res) {
 
 function createChatSubscription(req, res) {
 	const { chatId, type, params, interval } = req.body || {};
-	if (!chatId) {
-		return res.status(400).json({
+	if (isMissingChatId(chatId)) {
+		return sendErrorFrom(res, 400, {
 			error: 'chatId is required',
 			code: 'INVALID_REQUEST',
 		});
 	}
 	chatSubscriptionService
 		.createSubscription({
-			chatId: String(chatId),
+			chatId,
 			type,
 			params: params || {},
 			intervalMs: interval,
@@ -63,32 +81,30 @@ function createChatSubscription(req, res) {
 				clamped: result.clamped,
 			});
 		})
-		.catch((error) => {
-			if (error instanceof ChatSubscriptionValidationError) {
-				return handleError(res, error);
-			}
-			return handleError(res, error);
-		});
+		.catch((error) => handleError(res, error));
 }
 
+/**
+ * Requires `chatId` in the request body to scope cancellation to the owning chat.
+ */
 function deleteChatSubscription(req, res) {
 	const { chatId } = req.body || {};
 	const { subscriptionId } = req.params || {};
-	if (!chatId) {
-		return res.status(400).json({
+	if (isMissingChatId(chatId)) {
+		return sendErrorFrom(res, 400, {
 			error: 'chatId is required',
 			code: 'INVALID_REQUEST',
 		});
 	}
 	const all = !subscriptionId || subscriptionId === 'all';
 	chatSubscriptionService
-		.deleteSubscription({ chatId: String(chatId), subscriptionId, all })
+		.deleteSubscription({ chatId, subscriptionId, all })
 		.then((result) => res.json(result))
 		.catch((error) => handleError(res, error));
 }
 
 function getChatSubscriptionStatus(_req, res) {
-	return res.json({ enabled: true, ready: true, status: 'available' });
+	return res.json(chatSubscriptionSchedulerService.getStatus());
 }
 
 module.exports = {

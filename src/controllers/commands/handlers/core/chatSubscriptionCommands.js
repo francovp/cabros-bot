@@ -5,11 +5,29 @@ const {
 	ChatSubscriptionValidationError,
 	MAX_LIST_ENTRIES,
 } = require('../../../../services/chatSubscriptions/ChatSubscriptionService');
+const { isMaintenanceModeEnabled } = require('../../../../lib/maintenanceMode');
 const sentryService = require('../../../../services/monitoring/SentryService');
 
 function getChatId(context) {
 	if (!context || !context.chat) return null;
 	return context.chat.id;
+}
+
+/**
+ * Escapes all Telegram MarkdownV2 reserved characters including `_` and `*` so
+ * scan identifiers like `top_gainers` and error messages render reliably.
+ */
+function escapeMarkdownV2Text(text) {
+	return String(text || '').replace(/([\\_*[\]()~`>#+\-=|{}.!])/g, '\\$1');
+}
+
+async function replyMarkdownV2(context, rawText) {
+	const escaped = escapeMarkdownV2Text(rawText);
+	try {
+		await context.reply(escaped, { parse_mode: 'MarkdownV2' });
+	} catch (_) {
+		await context.reply(rawText);
+	}
 }
 
 function formatListEntry(entry) {
@@ -21,7 +39,7 @@ function formatListEntry(entry) {
 	const next = entry.nextRunAt ? new Date(entry.nextRunAt).toLocaleString('es-CL') : 'pendiente';
 	const shortId = entry.subscriptionId.split('-')[0];
 	return [
-		`/${shortId} ${typeLabel} cada ${intervalHours}h`,
+		`#${shortId} ${typeLabel} cada ${intervalHours}h`,
 		`  params: ${paramsSummary || '(default)'}`,
 		`  próximo: ${next}`,
 		entry.lastResultSummary ? `  último: ${entry.lastResultSummary}` : null,
@@ -29,15 +47,20 @@ function formatListEntry(entry) {
 }
 
 async function handleSubscribeCommand(context) {
+	if (isMaintenanceModeEnabled()) {
+		await replyMarkdownV2(context, 'Bot en modo mantenimiento. Intenta nuevamente más tarde.');
+		return;
+	}
 	const chatId = getChatId(context);
 	if (!chatId) {
-		await context.reply('No pude identificar el chat para esta suscripción.');
+		await replyMarkdownV2(context, 'No pude identificar el chat para esta suscripción.');
 		return;
 	}
 	const text = (context.message && context.message.text) || '';
 	const args = text.replace(/^\/subscribe\b/i, '').trim();
 	if (!args) {
-		await context.reply(
+		await replyMarkdownV2(
+			context,
 			'Uso: /subscribe <scanner|analysis> key=value ...\n' +
 			'Ejemplos:\n' +
 			'  /subscribe scanner scans=top_gainers,top_losers exchange=BINANCE timeframe=4h interval=4h\n' +
@@ -48,7 +71,7 @@ async function handleSubscribeCommand(context) {
 	const tokens = args.split(/\s+/);
 	const type = tokens.shift();
 	if (!type || !['scanner', 'analysis'].includes(type.toLowerCase())) {
-		await context.reply('Tipo inválido. Usa `scanner` o `analysis`.');
+		await replyMarkdownV2(context, 'Tipo inválido. Usa scanner o analysis.');
 		return;
 	}
 	const params = {};
@@ -86,17 +109,17 @@ async function handleSubscribeCommand(context) {
 		const message = result.created
 			? `Suscripción creada: ${result.subscription.subscriptionId.split('-')[0]} (${result.subscription.type} cada ${(result.subscription.intervalMs / 3600000).toFixed(2)}h).${result.clamped ? ' Intervalo elevado al mínimo permitido.' : ''}`
 			: `Ya tenías esa suscripción activa: ${result.subscription.subscriptionId.split('-')[0]}.`;
-		await context.reply(message);
+		await replyMarkdownV2(context, message);
 	} catch (error) {
 		if (error instanceof ChatSubscriptionValidationError) {
-			await context.reply(`Error: ${error.message}`);
+			await replyMarkdownV2(context, `Error: ${error.message}`);
 		} else {
 			sentryService.captureRuntimeError({
 				channel: 'telegram',
 				error,
 				extra: { command: '/subscribe', chatId, type },
 			});
-			await context.reply('No pude crear la suscripción. Intenta nuevamente.');
+			await replyMarkdownV2(context, 'No pude crear la suscripción. Intenta nuevamente.');
 		}
 	} finally {
 		sentryService.endSpan(span);
@@ -104,39 +127,51 @@ async function handleSubscribeCommand(context) {
 }
 
 async function handleListSubscriptionsCommand(context) {
+	if (isMaintenanceModeEnabled()) {
+		await replyMarkdownV2(context, 'Bot en modo mantenimiento. Intenta nuevamente más tarde.');
+		return;
+	}
 	const chatId = getChatId(context);
 	if (!chatId) {
-		await context.reply('No pude identificar el chat.');
+		await replyMarkdownV2(context, 'No pude identificar el chat.');
 		return;
 	}
 	try {
 		const list = await chatSubscriptionService.listSubscriptions({ chatId: String(chatId), limit: MAX_LIST_ENTRIES });
 		if (!list || list.length === 0) {
-			await context.reply('No tienes suscripciones activas. Usa `/subscribe scanner ...` o `/subscribe analysis ...` para empezar.');
+			await replyMarkdownV2(context, 'No tienes suscripciones activas. Usa /subscribe scanner ... o /subscribe analysis ... para empezar.');
 			return;
 		}
 		const header = `Tienes ${list.length} suscripción(es) activa(s):`;
 		const body = list.map(formatListEntry).join('\n\n');
-		await context.reply(`${header}\n\n${body}`);
+		await replyMarkdownV2(context, `${header}\n\n${body}`);
 	} catch (error) {
 		sentryService.captureRuntimeError({
 			channel: 'telegram',
 			error,
 			extra: { command: '/subscriptions', chatId },
 		});
-		await context.reply('No pude listar las suscripciones. Intenta nuevamente.');
+		await replyMarkdownV2(context, 'No pude listar las suscripciones. Intenta nuevamente.');
 	}
 }
 
 async function handleUnsubscribeCommand(context) {
+	if (isMaintenanceModeEnabled()) {
+		await replyMarkdownV2(context, 'Bot en modo mantenimiento. Intenta nuevamente más tarde.');
+		return;
+	}
 	const chatId = getChatId(context);
 	if (!chatId) {
-		await context.reply('No pude identificar el chat.');
+		await replyMarkdownV2(context, 'No pude identificar el chat.');
 		return;
 	}
 	const text = (context.message && context.message.text) || '';
 	const args = text.replace(/^\/unsubscribe\b/i, '').trim();
-	const all = args === '--all' || args === 'all' || args === '';
+	if (!args) {
+		await replyMarkdownV2(context, 'Uso: /unsubscribe <id> o /unsubscribe --all');
+		return;
+	}
+	const all = args === '--all' || args === 'all';
 	let subscriptionId = null;
 	if (!all) {
 		subscriptionId = args.split(/\s+/)[0];
@@ -148,9 +183,9 @@ async function handleUnsubscribeCommand(context) {
 			all,
 		});
 		if (result.deleted === 0) {
-			await context.reply('No se encontró ninguna suscripción para cancelar.');
+			await replyMarkdownV2(context, 'No se encontró ninguna suscripción para cancelar.');
 		} else {
-			await context.reply(`Canceladas ${result.deleted} suscripción(es).`);
+			await replyMarkdownV2(context, `Canceladas ${result.deleted} suscripción(es).`);
 		}
 	} catch (error) {
 		sentryService.captureRuntimeError({
@@ -158,7 +193,7 @@ async function handleUnsubscribeCommand(context) {
 			error,
 			extra: { command: '/unsubscribe', chatId, subscriptionId, all },
 		});
-		await context.reply('No pude cancelar la suscripción.');
+		await replyMarkdownV2(context, 'No pude cancelar la suscripción.');
 	}
 }
 
@@ -167,4 +202,5 @@ module.exports = {
 	handleListSubscriptionsCommand,
 	handleUnsubscribeCommand,
 	formatListEntry,
+	escapeMarkdownV2Text,
 };

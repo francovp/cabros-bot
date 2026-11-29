@@ -41,9 +41,9 @@ describe('ChatSubscriptionService', () => {
 			expect(() => service.validateParams('scanner', { scans: [] })).toThrow(/scans must contain/);
 		});
 
-		it('normalizes analysis symbols to upper case and dedupes', () => {
-			const out = service.validateParams('analysis', { symbols: ['btcusdt', 'BTCUSDT', 'ethusdt'] });
-			expect(out.symbols).toEqual(['BTCUSDT', 'ETHUSDT']);
+		it('normalizes analysis symbols to upper case, qualifies bare tickers, and dedupes', () => {
+			const out = service.validateParams('analysis', { exchange: 'BINANCE', symbols: ['btcusdt', 'BINANCE:BTCUSDT', 'ethusdt'] });
+			expect(out.symbols).toEqual(['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT']);
 		});
 
 		it('rejects malformed symbols', () => {
@@ -184,6 +184,26 @@ describe('ChatSubscriptionService', () => {
 			}
 			const result = await service.deleteSubscription({ chatId: 'chat-2', all: true });
 			expect(result.deleted).toBe(3);
+			expect(await service.listSubscriptions({ chatId: 'chat-2' })).toHaveLength(0);
+		});
+
+		it('supports deleting by unique short prefix and clears dedupe key', async () => {
+			const { subscription } = await service.createSubscription({
+				chatId: 'chat-prefix',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+			const shortId = subscription.subscriptionId.split('-')[0];
+			const result = await service.deleteSubscription({ chatId: 'chat-prefix', subscriptionId: shortId });
+			expect(result.deleted).toBe(1);
+			const recreated = await service.createSubscription({
+				chatId: 'chat-prefix',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+			expect(recreated.created).toBe(true);
 		});
 	});
 
@@ -204,6 +224,69 @@ describe('ChatSubscriptionService', () => {
 			const list = await service.listSubscriptions({ chatId: 'chat-1' });
 			expect(list[0].lastJobId).toBe('job-42');
 			expect(list[0].lastResultSummary).toHaveLength(100);
+		});
+	});
+
+	describe('Firestore Date preservation and Timestamp rehydration', () => {
+		it('preserves Date objects and rehydrates Firestore Timestamps without crashing', async () => {
+			const storedDocs = new Map();
+			const fakeTimestamp = (date) => ({ toDate: () => date });
+			const fsService = new ChatSubscriptionService({
+				minIntervalMs: 60 * 60 * 1000,
+				isFirestoreConfigured: () => true,
+				getFirestore: () => ({
+					collection: () => ({
+						where: () => ({
+							get: async () => ({
+								forEach: (cb) => {
+									for (const [id, data] of storedDocs.entries()) {
+										cb({ id, data: () => data, ref: { delete: async () => storedDocs.delete(id) } });
+									}
+								},
+							}),
+						}),
+						doc: (id) => ({
+							set: async (data) => {
+								expect(data.createdAt).toBeInstanceOf(Date);
+								expect(data.nextRunAt).toBeInstanceOf(Date);
+								expect(data.expiresAt).toBeInstanceOf(Date);
+								storedDocs.set(id, {
+									...data,
+									createdAt: fakeTimestamp(data.createdAt),
+									nextRunAt: fakeTimestamp(data.nextRunAt),
+									updatedAt: fakeTimestamp(data.updatedAt),
+									expiresAt: fakeTimestamp(data.expiresAt),
+								});
+							},
+							update: async (data) => {
+								const existing = storedDocs.get(id) || {};
+								storedDocs.set(id, { ...existing, ...data });
+							},
+							get: async () => ({ exists: storedDocs.has(id), data: () => storedDocs.get(id) }),
+						}),
+					}),
+				}),
+			});
+
+			const created = await fsService.createSubscription({
+				chatId: 'chat-fs',
+				type: 'analysis',
+				params: { symbols: 'BTCUSDT', exchange: 'BINANCE' },
+				intervalMs: '4h',
+			});
+			expect(created.created).toBe(true);
+			expect(created.subscription.params.symbols).toEqual(['BINANCE:BTCUSDT']);
+
+			fsService.resetForTests();
+			const listed = await fsService.listSubscriptions({ chatId: 'chat-fs' });
+			expect(listed).toHaveLength(1);
+			expect(listed[0].createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+			// Simulate deletion on another replica: Firestore returns 0 docs and must not
+			// resurrect stale in-memory cache entries.
+			storedDocs.clear();
+			const afterRemoteDelete = await fsService.listSubscriptions({ chatId: 'chat-fs' });
+			expect(afterRemoteDelete).toHaveLength(0);
 		});
 	});
 });

@@ -11,6 +11,7 @@ const { SUPPORTED_SCAN_TYPES } = require('../tradingview/marketScannerReport');
 
 const COLLECTION_NAME = 'chatSubscriptions';
 const DEFAULT_MIN_INTERVAL_MS = 3600000;
+const MAX_SUBSCRIPTION_INTERVAL_MS = 365 * 24 * 3600 * 1000;
 const MAX_SUBSCRIPTIONS_PER_CHAT = 10;
 const MAX_LIST_ENTRIES = 50;
 const MAX_RESULT_SUMMARY_LENGTH = 100;
@@ -31,7 +32,7 @@ class ChatSubscriptionValidationError extends Error {
 }
 
 function stripUndefinedFieldsDeep(value) {
-	if (value === null || typeof value !== 'object') {
+	if (value === null || typeof value !== 'object' || value instanceof Date) {
 		return value;
 	}
 	if (Array.isArray(value)) {
@@ -48,6 +49,29 @@ function stripUndefinedFieldsDeep(value) {
 	return result;
 }
 
+function toDateValue(value) {
+	if (value === undefined || value === null || value === '') {
+		return null;
+	}
+	if (value instanceof Date) {
+		return Number.isNaN(value.getTime()) ? null : value;
+	}
+	if (typeof value.toDate === 'function') {
+		const converted = value.toDate();
+		return converted instanceof Date && !Number.isNaN(converted.getTime()) ? converted : null;
+	}
+	if (typeof value === 'string' || typeof value === 'number') {
+		const parsed = new Date(value);
+		return Number.isNaN(parsed.getTime()) ? null : parsed;
+	}
+	return null;
+}
+
+function isRecordExpired(record, nowMs = Date.now()) {
+	const expiresAt = toDateValue(record && record.expiresAt);
+	return expiresAt !== null && expiresAt.getTime() <= nowMs;
+}
+
 function parseEnvInt(value, fallback, min = 1, max = Number.MAX_SAFE_INTEGER) {
 	if (value === undefined || value === null || value === '') {
 		return fallback;
@@ -59,6 +83,10 @@ function parseEnvInt(value, fallback, min = 1, max = Number.MAX_SAFE_INTEGER) {
 	return Math.max(min, Math.min(parsed, max));
 }
 
+/**
+ * Environment-only burst-abuse guardrail (excluded from Remote Config so remote
+ * overrides cannot bypass the MCP/Gemini rate floor).
+ */
 function getMinIntervalMs() {
 	const raw = process.env.CHAT_SUBSCRIPTION_MIN_INTERVAL_MS;
 	return parseEnvInt(raw, DEFAULT_MIN_INTERVAL_MS, 60000, 24 * 3600 * 1000);
@@ -114,7 +142,7 @@ function normalizeScans(scans) {
 	return Array.from(new Set(normalized));
 }
 
-function normalizeSymbols(symbols) {
+function normalizeSymbols(symbols, defaultExchange = 'BINANCE') {
 	if (symbols === undefined || symbols === null) {
 		throw new ChatSubscriptionValidationError('analysis subscriptions require symbols');
 	}
@@ -143,7 +171,10 @@ function normalizeSymbols(symbols) {
 				`Invalid symbol '${sym}'. Use exchange-qualified tickers such as BINANCE:BTCUSDT`,
 			);
 		}
-		normalized.push(upper);
+		// Qualify bare tickers with the subscription exchange because JobService
+		// expanded-analysis expects EXCHANGE:SYMBOL identifiers.
+		const qualified = upper.includes(':') ? upper : `${defaultExchange}:${upper}`;
+		normalized.push(qualified);
 	}
 	return Array.from(new Set(normalized));
 }
@@ -152,48 +183,57 @@ function parseIntervalMs(raw) {
 	if (raw === undefined || raw === null || raw === '') {
 		return null;
 	}
+	let parsedMs;
 	if (typeof raw === 'number') {
-		if (!Number.isFinite(raw) || !Number.isInteger(raw)) {
-			throw new ChatSubscriptionValidationError('interval must be an integer number of ms');
+		if (!Number.isFinite(raw) || !Number.isInteger(raw) || raw <= 0) {
+			throw new ChatSubscriptionValidationError('interval must be a positive integer number of ms');
 		}
-		return raw;
-	}
-	if (typeof raw !== 'string') {
+		parsedMs = raw;
+	} else if (typeof raw !== 'string') {
 		throw new ChatSubscriptionValidationError('interval must be a string like "4h" or a number');
-	}
-	const trimmed = raw.trim().toLowerCase();
-	if (!trimmed) {
-		return null;
-	}
-	const match = trimmed.match(/^(\d+)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|week|weeks)$/);
-	if (!match) {
-		if (/^\d+$/.test(trimmed)) {
-			return parseInt(trimmed, 10);
+	} else {
+		const trimmed = raw.trim().toLowerCase();
+		if (!trimmed) {
+			return null;
 		}
+		const match = trimmed.match(/^(\d+)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|week|weeks)$/);
+		if (!match) {
+			if (/^\d+$/.test(trimmed)) {
+				parsedMs = parseInt(trimmed, 10);
+			} else {
+				throw new ChatSubscriptionValidationError(
+					'interval must match "<n>m|<n>h|<n>d|<n>w" (e.g. 4h, 24h) or be a millisecond integer',
+				);
+			}
+		} else {
+			const val = parseInt(match[1], 10);
+			const unit = match[2];
+			if (unit.startsWith('m')) {
+				parsedMs = val * 60 * 1000;
+			} else if (unit.startsWith('h')) {
+				parsedMs = val * 3600 * 1000;
+			} else if (unit.startsWith('d')) {
+				parsedMs = val * 86400 * 1000;
+			} else if (unit.startsWith('w')) {
+				parsedMs = val * 7 * 86400 * 1000;
+			} else {
+				throw new ChatSubscriptionValidationError('unsupported interval unit');
+			}
+		}
+	}
+
+	if (!Number.isSafeInteger(parsedMs) || parsedMs <= 0 || parsedMs > MAX_SUBSCRIPTION_INTERVAL_MS) {
 		throw new ChatSubscriptionValidationError(
-			'interval must match "<n>m|<n>h|<n>d|<n>w" (e.g. 4h, 24h) or be a millisecond integer',
+			`interval must be between 1ms and ${MAX_SUBSCRIPTION_INTERVAL_MS}ms (365 days)`,
 		);
 	}
-	const val = parseInt(match[1], 10);
-	const unit = match[2];
-	if (unit.startsWith('m')) {
-		return val * 60 * 1000;
-	}
-	if (unit.startsWith('h')) {
-		return val * 3600 * 1000;
-	}
-	if (unit.startsWith('d')) {
-		return val * 86400 * 1000;
-	}
-	if (unit.startsWith('w')) {
-		return val * 7 * 86400 * 1000;
-	}
-	throw new ChatSubscriptionValidationError('unsupported interval unit');
+	return parsedMs;
 }
 
-function clampIntervalMs(requested) {
-	const min = getMinIntervalMs();
+function clampIntervalMs(requested, minOverride) {
+	const min = minOverride !== undefined ? minOverride : getMinIntervalMs();
 	if (requested < min) {
+		console.warn(`[ChatSubscriptionService] Requested interval ${requested}ms is below minimum ${min}ms; clamping up.`);
 		return { value: min, clamped: true };
 	}
 	return { value: requested, clamped: false };
@@ -213,19 +253,53 @@ function normalizeExchange(raw) {
 	return trimmed;
 }
 
+function canonicalizeValue(value) {
+	if (value === null || typeof value !== 'object' || value instanceof Date) {
+		return value;
+	}
+	if (Array.isArray(value)) {
+		return value.map((item) => canonicalizeValue(item));
+	}
+	const sorted = {};
+	for (const key of Object.keys(value).sort()) {
+		if (value[key] !== undefined) {
+			sorted[key] = canonicalizeValue(value[key]);
+		}
+	}
+	return sorted;
+}
+
 function buildSubscriptionKey(chatId, type, params, intervalMs) {
 	return JSON.stringify({
 		chatId: String(chatId),
 		type,
-		params: stripUndefinedFieldsDeep(params),
+		params: canonicalizeValue(stripUndefinedFieldsDeep(params || {})),
 		intervalMs,
 	});
+}
+
+function normalizeChatId(chatId) {
+	if (typeof chatId !== 'string' && typeof chatId !== 'number') {
+		throw new ChatSubscriptionValidationError('chatId must be a non-empty string or number');
+	}
+	if (typeof chatId === 'number' && !Number.isFinite(chatId)) {
+		throw new ChatSubscriptionValidationError('chatId must be a finite number');
+	}
+	const safeChatId = String(chatId).trim();
+	if (!safeChatId || safeChatId === '[object Object]') {
+		throw new ChatSubscriptionValidationError('chatId is required');
+	}
+	return safeChatId;
 }
 
 function retentionDays() {
 	return parseEnvInt(process.env.ALERT_STORAGE_RETENTION_DAYS, 90, 1, 3650);
 }
 
+/**
+ * Computes Firestore TTL expiration (`expiresAt`). In-memory reads also filter
+ * expired entries via `isRecordExpired` when Firestore TTL is absent.
+ */
 function computeExpiresAt(createdAt) {
 	const days = retentionDays();
 	const ms = days * 86400 * 1000;
@@ -236,10 +310,10 @@ function serializeSubscription(record) {
 	if (!record) {
 		return null;
 	}
-	const createdAt = record.createdAt instanceof Date ? record.createdAt : new Date(record.createdAt);
-	const nextRunAt = record.nextRunAt instanceof Date ? record.nextRunAt : (record.nextRunAt ? new Date(record.nextRunAt) : null);
-	const updatedAt = record.updatedAt instanceof Date ? record.updatedAt : (record.updatedAt ? new Date(record.updatedAt) : null);
-	const expiresAt = record.expiresAt instanceof Date ? record.expiresAt : (record.expiresAt ? new Date(record.expiresAt) : null);
+	const createdAt = toDateValue(record.createdAt);
+	const nextRunAt = toDateValue(record.nextRunAt);
+	const updatedAt = toDateValue(record.updatedAt);
+	const expiresAt = toDateValue(record.expiresAt);
 	return {
 		subscriptionId: record.subscriptionId,
 		chatId: record.chatId,
@@ -249,7 +323,7 @@ function serializeSubscription(record) {
 		nextRunAt: nextRunAt ? nextRunAt.toISOString() : null,
 		lastJobId: record.lastJobId || null,
 		lastResultSummary: record.lastResultSummary || null,
-		createdAt: createdAt.toISOString(),
+		createdAt: createdAt ? createdAt.toISOString() : null,
 		updatedAt: updatedAt ? updatedAt.toISOString() : null,
 		expiresAt: expiresAt ? expiresAt.toISOString() : null,
 	};
@@ -257,9 +331,35 @@ function serializeSubscription(record) {
 
 class ChatSubscriptionService {
 	constructor(options = {}) {
+		this._explicitMinIntervalMs = options.minIntervalMs;
 		this.minIntervalMs = options.minIntervalMs !== undefined ? options.minIntervalMs : getMinIntervalMs();
-		this._memory = new Map();
-		this._inFlight = new Map();
+		this._isFirestoreConfigured = options.isFirestoreConfigured || isFirestoreConfigured;
+		this._getFirestore = options.getFirestore || (() => alertStorageService.getFirestore());
+		this._byId = new Map();
+		this._keyToId = new Map();
+		this._inFlightCreates = new Map();
+	}
+
+	getEffectiveMinIntervalMs() {
+		return this._explicitMinIntervalMs !== undefined ? this._explicitMinIntervalMs : getMinIntervalMs();
+	}
+
+	_storeInMemory(record) {
+		if (!record || !record.subscriptionId) return;
+		const key = buildSubscriptionKey(record.chatId, record.type, record.params, record.intervalMs);
+		this._byId.set(record.subscriptionId, record);
+		this._keyToId.set(key, record.subscriptionId);
+	}
+
+	_deleteFromMemory(subscriptionId) {
+		const existing = this._byId.get(subscriptionId);
+		if (!existing) return false;
+		this._byId.delete(subscriptionId);
+		const key = buildSubscriptionKey(existing.chatId, existing.type, existing.params, existing.intervalMs);
+		if (this._keyToId.get(key) === subscriptionId) {
+			this._keyToId.delete(key);
+		}
+		return true;
 	}
 
 	validateParams(type, params) {
@@ -270,34 +370,31 @@ class ChatSubscriptionService {
 		}
 		const safeParams = params && typeof params === 'object' ? params : {};
 		const out = {};
+		const exchange = normalizeExchange(safeParams.exchange);
+		out.exchange = exchange;
+		out.timeframe = normalizeTimeframe(safeParams.timeframe);
 		if (type === 'scanner') {
-			out.exchange = normalizeExchange(safeParams.exchange);
-			out.timeframe = normalizeTimeframe(safeParams.timeframe);
 			out.scans = normalizeScans(safeParams.scans);
 		} else {
-			out.exchange = normalizeExchange(safeParams.exchange);
-			out.timeframe = normalizeTimeframe(safeParams.timeframe);
-			out.symbols = normalizeSymbols(safeParams.symbols);
+			out.symbols = normalizeSymbols(safeParams.symbols, exchange);
 		}
 		return out;
 	}
 
 	validateInterval(rawInterval) {
+		const effectiveMin = this.getEffectiveMinIntervalMs();
 		const parsed = parseIntervalMs(rawInterval);
 		if (parsed === null) {
 			throw new ChatSubscriptionValidationError(
-				`interval is required. Use "<n>h" or "<n>m" with a minimum of ${this.minIntervalMs / 60000} minutes`,
+				`interval is required. Use "<n>h" or "<n>m" with a minimum of ${effectiveMin / 60000} minutes`,
 			);
 		}
-		const { value, clamped } = clampIntervalMs(parsed);
+		const { value, clamped } = clampIntervalMs(parsed, effectiveMin);
 		return { intervalMs: value, clamped };
 	}
 
 	buildRequestPayload(chatId, type, params, intervalMs) {
-		const safeChatId = String(chatId || '').trim();
-		if (!safeChatId) {
-			throw new ChatSubscriptionValidationError('chatId is required');
-		}
+		const safeChatId = normalizeChatId(chatId);
 		const cleanParams = this.validateParams(type, params);
 		const { intervalMs: cleanInterval, clamped } = this.validateInterval(intervalMs);
 		return {
@@ -313,23 +410,43 @@ class ChatSubscriptionService {
 		const payload = this.buildRequestPayload(chatId, type, params, intervalMs);
 		const key = buildSubscriptionKey(payload.chatId, payload.type, payload.params, payload.intervalMs);
 
-		const existing = this._memory.get(key);
-		if (existing) {
-			return { subscription: serializeSubscription(existing), created: false, clamped: payload.clamped };
+		if (this._inFlightCreates.has(key)) {
+			return this._inFlightCreates.get(key);
 		}
 
-		const firestoreReady = isFirestoreConfigured();
+		const createPromise = this._createSubscriptionInternal(payload, key).finally(() => {
+			if (this._inFlightCreates.get(key) === createPromise) {
+				this._inFlightCreates.delete(key);
+			}
+		});
+		this._inFlightCreates.set(key, createPromise);
+		return createPromise;
+	}
+
+	async _createSubscriptionInternal(payload, key) {
+		const nowMs = Date.now();
+		const existingId = this._keyToId.get(key);
+		const existing = existingId ? this._byId.get(existingId) : null;
+		if (existing && !isRecordExpired(existing, nowMs)) {
+			return { subscription: serializeSubscription(existing), created: false, clamped: payload.clamped };
+		}
+		if (existing) {
+			this._deleteFromMemory(existing.subscriptionId);
+		}
+
+		const firestoreReady = this._isFirestoreConfigured();
 		if (firestoreReady) {
 			try {
-				const collection = alertStorageService.getFirestore().collection(COLLECTION_NAME);
-				const existingSnap = await collection.where('chatId', '==', payload.chatId)
-					.where('type', '==', payload.type)
-					.where('intervalMs', '==', payload.intervalMs)
-					.get();
+				const collection = this._getFirestore().collection(COLLECTION_NAME);
+				// Query by single-field chatId (auto-indexed) to avoid composite index failures.
+				const existingSnap = await collection.where('chatId', '==', payload.chatId).get();
 				let reused = null;
 				existingSnap.forEach((doc) => {
 					const data = doc.data() || {};
-					if (!reused && buildSubscriptionKey(payload.chatId, payload.type, data.params || {}, data.intervalMs) === key) {
+					if (isRecordExpired(data, nowMs)) {
+						return;
+					}
+					if (!reused && buildSubscriptionKey(payload.chatId, data.type, data.params || {}, data.intervalMs) === key) {
 						reused = { id: doc.id, data };
 					}
 				});
@@ -347,8 +464,7 @@ class ChatSubscriptionService {
 						updatedAt: reused.data.updatedAt,
 						expiresAt: reused.data.expiresAt,
 					};
-					this._memory.set(key, restored);
-					this._memory.set(`${restored.chatId}::${restored.subscriptionId}`, restored);
+					this._storeInMemory(restored);
 					return {
 						subscription: serializeSubscription(restored),
 						created: false,
@@ -382,12 +498,9 @@ class ChatSubscriptionService {
 			expiresAt: computeExpiresAt(now),
 		};
 
-		this._memory.set(key, record);
-		this._memory.set(`${record.chatId}::${record.subscriptionId}`, record);
-
 		if (firestoreReady) {
 			try {
-				const collection = alertStorageService.getFirestore().collection(COLLECTION_NAME);
+				const collection = this._getFirestore().collection(COLLECTION_NAME);
 				await collection.doc(record.subscriptionId).set(stripUndefinedFieldsDeep({
 					chatId: record.chatId,
 					type: record.type,
@@ -405,46 +518,63 @@ class ChatSubscriptionService {
 			}
 		}
 
+		this._storeInMemory(record);
 		return { subscription: serializeSubscription(record), created: true, clamped: payload.clamped };
 	}
 
 	async listSubscriptions({ chatId, limit = MAX_LIST_ENTRIES } = {}) {
-		const records = [];
-		const seen = new Set();
-		for (const [, rec] of this._memory) {
-			if (chatId && rec.chatId !== String(chatId)) {
-				continue;
-			}
-			if (seen.has(rec.subscriptionId)) {
-				continue;
-			}
-			seen.add(rec.subscriptionId);
-			records.push(rec);
-		}
+		const nowMs = Date.now();
+		const safeChatId = chatId !== undefined && chatId !== null ? String(chatId) : null;
+		const byId = new Map();
+		let firestoreLoaded = false;
 
-		if (isFirestoreConfigured()) {
+		if (this._isFirestoreConfigured()) {
 			try {
-				const collection = alertStorageService.getFirestore().collection(COLLECTION_NAME);
+				const collection = this._getFirestore().collection(COLLECTION_NAME);
 				let query = collection;
-				if (chatId) {
-					query = query.where('chatId', '==', String(chatId));
+				if (safeChatId) {
+					query = query.where('chatId', '==', safeChatId);
 				}
 				const snap = await query.get();
+				firestoreLoaded = true;
 				snap.forEach((doc) => {
 					const data = doc.data() || {};
-					if (!seen.has(doc.id)) {
-						records.push({ subscriptionId: doc.id, ...data });
-						seen.add(doc.id);
+					const rec = { subscriptionId: doc.id, ...data };
+					if (!isRecordExpired(rec, nowMs)) {
+						byId.set(doc.id, rec);
+						this._storeInMemory(rec);
 					}
 				});
+				// Prune local cache entries removed from Firestore by other replicas.
+				for (const [cachedId, cachedRec] of Array.from(this._byId.entries())) {
+					if ((!safeChatId || cachedRec.chatId === safeChatId) && !byId.has(cachedId)) {
+						this._deleteFromMemory(cachedId);
+					}
+				}
 			} catch (error) {
-				console.warn('[ChatSubscriptionService] Firestore list failed; using memory only:', error.message);
+				console.warn('[ChatSubscriptionService] Firestore list failed; falling back to memory:', error.message);
 			}
 		}
 
+		if (!firestoreLoaded) {
+			for (const rec of this._byId.values()) {
+				if (safeChatId && rec.chatId !== safeChatId) {
+					continue;
+				}
+				if (isRecordExpired(rec, nowMs)) {
+					this._deleteFromMemory(rec.subscriptionId);
+					continue;
+				}
+				byId.set(rec.subscriptionId, rec);
+			}
+		}
+
+		const records = Array.from(byId.values());
 		records.sort((a, b) => {
-			const aNext = a.nextRunAt instanceof Date ? a.nextRunAt.getTime() : (a.nextRunAt ? new Date(a.nextRunAt).getTime() : 0);
-			const bNext = b.nextRunAt instanceof Date ? b.nextRunAt.getTime() : (b.nextRunAt ? new Date(b.nextRunAt).getTime() : 0);
+			const aDate = toDateValue(a.nextRunAt);
+			const bDate = toDateValue(b.nextRunAt);
+			const aNext = aDate ? aDate.getTime() : 0;
+			const bNext = bDate ? bDate.getTime() : 0;
 			return aNext - bNext;
 		});
 
@@ -452,45 +582,62 @@ class ChatSubscriptionService {
 	}
 
 	async deleteSubscription({ chatId, subscriptionId, all = false }) {
-		const safeChatId = String(chatId || '').trim();
-		if (!safeChatId) {
-			throw new ChatSubscriptionValidationError('chatId is required');
-		}
-		let deleted = 0;
+		const safeChatId = normalizeChatId(chatId);
+		const targetId = subscriptionId ? String(subscriptionId).trim() : null;
+		const deletedIds = new Set();
 
-		const memoryKeys = Array.from(this._memory.keys());
-		for (const k of memoryKeys) {
-			const rec = this._memory.get(k);
-			if (!rec) continue;
-			if (rec.chatId !== safeChatId) continue;
-			if (all || rec.subscriptionId === subscriptionId) {
-				this._memory.delete(k);
-				this._memory.delete(`${rec.chatId}::${rec.subscriptionId}`);
-				deleted += 1;
-				if (!all) break;
+		const findTargetIds = (candidates) => {
+			if (all) {
+				return candidates.map((rec) => rec.subscriptionId);
 			}
-		}
-
-		if (isFirestoreConfigured()) {
-			try {
-				const collection = alertStorageService.getFirestore().collection(COLLECTION_NAME);
-				let query = collection.where('chatId', '==', safeChatId);
-				if (!all && subscriptionId) {
-					query = query.where('__name__', '==', subscriptionId);
+			if (!targetId) return [];
+			const exact = candidates.filter((rec) => rec.subscriptionId === targetId);
+			if (exact.length > 0) {
+				return exact.map((rec) => rec.subscriptionId);
+			}
+			if (targetId.length >= 4) {
+				const prefixMatches = candidates.filter((rec) => rec.subscriptionId.startsWith(targetId));
+				if (prefixMatches.length === 1) {
+					return [prefixMatches[0].subscriptionId];
 				}
-				const snap = await query.get();
-				const deletes = [];
+			}
+			return [];
+		};
+
+		if (this._isFirestoreConfigured()) {
+			try {
+				const collection = this._getFirestore().collection(COLLECTION_NAME);
+				const snap = await collection.where('chatId', '==', safeChatId).get();
+				const fsCandidates = [];
 				snap.forEach((doc) => {
-					deletes.push(doc.ref.delete());
-					deleted += 1;
+					fsCandidates.push({ subscriptionId: doc.id, ref: doc.ref });
 				});
+				const idsToDelete = new Set(findTargetIds(fsCandidates));
+				const deletes = [];
+				for (const candidate of fsCandidates) {
+					if (idsToDelete.has(candidate.subscriptionId)) {
+						deletes.push(
+							candidate.ref.delete().then(() => {
+								deletedIds.add(candidate.subscriptionId);
+								this._deleteFromMemory(candidate.subscriptionId);
+							}),
+						);
+					}
+				}
 				await Promise.all(deletes);
 			} catch (error) {
 				console.warn('[ChatSubscriptionService] Firestore delete failed:', error.message);
 			}
 		}
 
-		return { deleted, requested: all ? 'all' : subscriptionId };
+		const memCandidates = Array.from(this._byId.values()).filter((rec) => rec.chatId === safeChatId);
+		for (const idToDelete of findTargetIds(memCandidates)) {
+			if (this._deleteFromMemory(idToDelete)) {
+				deletedIds.add(idToDelete);
+			}
+		}
+
+		return { deleted: deletedIds.size, requested: all ? 'all' : subscriptionId };
 	}
 
 	async markRunResult({ chatId, subscriptionId, jobId, summary }) {
@@ -498,7 +645,7 @@ class ChatSubscriptionService {
 			return false;
 		}
 		const intervalMs = await this.getIntervalFor(chatId, subscriptionId);
-		const nextRunAt = new Date(Date.now() + (intervalMs || this.minIntervalMs));
+		const nextRunAt = new Date(Date.now() + (intervalMs || this.getEffectiveMinIntervalMs()));
 		const truncatedSummary = typeof summary === 'string'
 			? summary.slice(0, MAX_RESULT_SUMMARY_LENGTH)
 			: null;
@@ -508,13 +655,13 @@ class ChatSubscriptionService {
 			nextRunAt,
 			updatedAt: new Date(),
 		};
-		const memoryRec = this._memory.get(`${chatId}::${subscriptionId}`);
-		if (memoryRec) {
+		const memoryRec = this._byId.get(subscriptionId);
+		if (memoryRec && memoryRec.chatId === String(chatId)) {
 			Object.assign(memoryRec, update);
 		}
-		if (isFirestoreConfigured()) {
+		if (this._isFirestoreConfigured()) {
 			try {
-				const collection = alertStorageService.getFirestore().collection(COLLECTION_NAME);
+				const collection = this._getFirestore().collection(COLLECTION_NAME);
 				await collection.doc(subscriptionId).update(stripUndefinedFieldsDeep(update));
 			} catch (error) {
 				console.warn('[ChatSubscriptionService] Firestore update failed:', error.message);
@@ -524,13 +671,13 @@ class ChatSubscriptionService {
 	}
 
 	async getIntervalFor(chatId, subscriptionId) {
-		const rec = this._memory.get(`${chatId}::${subscriptionId}`);
-		if (rec) {
+		const rec = this._byId.get(subscriptionId);
+		if (rec && rec.chatId === String(chatId)) {
 			return rec.intervalMs;
 		}
-		if (isFirestoreConfigured()) {
+		if (this._isFirestoreConfigured()) {
 			try {
-				const collection = alertStorageService.getFirestore().collection(COLLECTION_NAME);
+				const collection = this._getFirestore().collection(COLLECTION_NAME);
 				const doc = await collection.doc(subscriptionId).get();
 				if (doc.exists) {
 					const data = doc.data() || {};
@@ -540,12 +687,13 @@ class ChatSubscriptionService {
 				console.warn('[ChatSubscriptionService] Firestore interval read failed:', error.message);
 			}
 		}
-		return this.minIntervalMs;
+		return this.getEffectiveMinIntervalMs();
 	}
 
 	resetForTests() {
-		this._memory.clear();
-		this._inFlight.clear();
+		this._byId.clear();
+		this._keyToId.clear();
+		this._inFlightCreates.clear();
 	}
 }
 
@@ -560,4 +708,6 @@ module.exports = {
 	MAX_LIST_ENTRIES,
 	SUPPORTED_TYPES,
 	getMinIntervalMs,
+	parseEnvInt,
+	stripUndefinedFieldsDeep,
 };
