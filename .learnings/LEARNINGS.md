@@ -1,3 +1,57 @@
+## [LRN-20261129-234500-001] correction
+
+**Logged**: 2026-11-29T23:45:00Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+PR branch significantly behind master with conflicting file changes — rebase required before merge.
+
+### Details
+On PR #1266, @francovp flagged that the branch is **43 commits behind `master`**, and **7 of the 10 files it touches have also changed on `master` since the merge base**. This creates a high risk of merge conflicts and potential semantic conflicts that neither branch resolves alone.
+
+### Suggested Action
+When a PR branch falls significantly behind master with overlapping file changes, rebase early and coordinate with any parallel work on the same files before requesting review.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1266
+- Tags: correction, feedback, trainee, engagement, francovp, rebase, merge-conflicts, parallel-work
+- Pattern-Key: simplify.parallel_pr_coordination
+- Recurrence-Count: 1
+- First-Seen: 2026-11-29
+- Last-Seen: 2026-11-29
+
+---
+
+## [LRN-20261129-234500-002] correction
+
+**Logged**: 2026-11-29T23:45:00Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+PR branch predates master's MCP error taxonomy and touches the same file that changed on master.
+
+### Details
+On PR #1264, @francovp noted that this branch predates master's MCP error taxonomy. The `TradingViewMCPError` enum/class has evolved on master, and the same file has changed, creating a semantic conflict risk beyond just textual merge conflicts.
+
+### Suggested Action
+When working on files that have active parallel evolution on master, sync with the latest master implementation before completing the PR to avoid semantic drift.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1264
+- Tags: correction, feedback, trainee, engagement, francovp, mcp, error-taxonomy, semantic-conflict
+- Pattern-Key: harden.semantic_conflict_detection
+- Recurrence-Count: 1
+- First-Seen: 2026-11-29
+- Last-Seen: 2026-11-29
+
+---
+
 ## [LRN-20261129-094500-001] correction
 
 **Logged**: 2026-11-29T09:45:00Z
