@@ -33,6 +33,6 @@ No drift detected. All curated entries are backed by source code.
 
 ## Source coverage
 
-- **Environment variables referenced in source**: 348
+- **Environment variables referenced in source**: 350
 - **OpenAPI paths declared**: 87
-- **Status endpoint keys surfaced**: 214
+- **Status endpoint keys surfaced**: 217
