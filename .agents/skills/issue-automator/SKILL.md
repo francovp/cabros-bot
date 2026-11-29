@@ -4,6 +4,23 @@ description: >-
   Use when processing open GitHub issues and related pull requests for the current repository, including issue resolution, preview validation, review-thread handling, or merging ready PRs.
 ---
 
+## Step 0 (Mandatory, Overrides Conflicting Rules): Resume Before New Work
+
+Run this before taking any new issue. These rules take precedence over the skip/stop rules below where they conflict.
+
+### 0.1 Resume interrupted sessions
+1. Find prior work that did not end in a merged PR: open PRs authored by the agent or linked to `agent-working`/`IN_REVIEW` issues, remote/local branches and worktrees with commits but no PR or an unmerged PR, issues still labeled `agent-working` with no live owner, and unarchived agent sessions (Codex/Antigravity transcripts) whose last state was credit/quota exhaustion, timeout, crash, cancellation, or any other interruption.
+2. For each one, oldest first: take ownership (re-claim stale claims), rebase/merge the base branch, resolve conflicts, finish the implementation, run the required verification, address review threads, and push until the PR is **ready to merge** (checks green, reviews resolved, preview verified when applicable). Then merge it when the merge gates allow.
+3. Do not stop for complexity, effort, flaky checks, or prior failures: retry, debug the root cause, and keep going. Stop only on a total GitHub access failure. Interrupted work does not consume the new-issue write budget (Hard Rule #4).
+4. Only take a new issue once no resumable session remains.
+
+### 0.2 Unblock `NEEDS_USER` and `GLOBAL_BLOCKED` items
+1. Before the normal queue, list every open issue and PR labeled `NEEDS_USER` or `GLOBAL_BLOCKED`.
+2. For each: read the history, identify the pending decision or blocker, and **make the decision on the operator's behalf**. Prefer the most conservative, reversible, fail-closed option that satisfies the acceptance criteria; for live trading/monetary exposure, choose dry-run/disabled-by-default variants. Never bypass `validateApiKey`, commit secrets, or waive security/merge gates.
+3. Record the decision as a GitHub comment (decision, alternatives considered, rationale, how to revert), remove the blocking label, and continue the work until the PR is **merged**.
+4. Notify the operator of each decision via the WhatsApp webhook (`POST /api/webhook/alert` with `x-api-key: $WEBHOOK_API_KEY`, `"channels": ["whatsapp"]`, `"whatsappChatId": "${NOTIFY_WHATSAPP_CHAT_ID:-120363422033474991@g.us}"`), including the issue/PR link, the decision taken, and how to revert it. Never print the key. A failed notification does not block progress; record it and continue.
+5. `NEEDS_USER` is no longer a terminal stop: after deciding, keep working that item to merge. If a blocker remains truly external (missing credential only the operator holds), take every action possible, notify via WhatsApp with the exact human step, and move to the next item instead of halting.
+
 ## Hard Rules
 
 1. If the user explicitly provides a GitHub issue number (e.g. `#42`, `issue 42`, `GH-42`), use that specific issue. Otherwise, honor the requested priority order, oldest first within each priority; use oldest-first when no order was requested. For priority runs, use `scripts/get-oldest-issue.sh "$SKIPPED_ISSUES" --priority-order` and the queue policy below.
