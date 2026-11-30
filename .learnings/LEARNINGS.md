@@ -5360,3 +5360,36 @@ Review the feedback and implement necessary changes.
 - Pattern-Key: harden.feedback_response
 
 ---
+
+---
+
+## [LRN-20261130-134500-001] correction
+
+**Logged**: 2026-11-30T13:45:00Z
+**Priority**: high
+**Status**: pending
+**Area**: ci/security
+
+### Summary
+PR #1445 title claims "fix: prevent documentation-only PRs from skipping secret scanning" but the actual diff implements a completely different feature (managed shutdown draining for background timers - spec 766). The security hardening for `paths-ignore` patterns was never implemented.
+
+### Details
+On PR #1445, @gigachad-senior-dev[bot] provided detailed follow-up reviews on 2026-10-31 and 2026-11-29 explicitly stating:
+1. **Missing doc patterns (`CHANGELOG*`, `*.rst`, `*.adoc`, `packages/*/docs/**`)**: **Not implemented.** The `paths-ignore` list in `.github/workflows/node.js.yml` still only contains the original 12 patterns. None of the four additional patterns are present. The bypass vector for those formats remains open.
+2. **`.learnings/**` in `paths-ignore`**: **Not implemented.** Automation-generated learning runs would still trigger CI and pollute diff scope.
+3. **YAML anchor deduplication**: Not implemented for the `push`/`pull_request` ignore patterns.
+
+The PR diff shows implementation of spec 766-background-timer-drain (managed timer registry, process lifecycle integration, status endpoint backgroundTimers field, token usage source attribution) — a completely unrelated feature. The workflow file `.github/workflows/node.js.yml` has no `paths-ignore` configuration at all.
+
+### Suggested Action
+When a PR title and description claim a specific fix, verify the actual diff matches before engaging. If the PR has drifted to a different feature, either retitle/split or implement the originally promised fix. Security hardening (secret scanning bypass patterns) must not be left unaddressed after explicit review feedback.
+
+### Metadata
+- Source: github_review
+- Related Files: .github/workflows/node.js.yml, .github/workflows/secret-scan.yml, PR #1445
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], ci, security, secret-scanning, paths-ignore, documentation-bypass, pr-drift
+- Pattern-Key: harden.ci_doc_bypass_patterns
+- Recurrence-Count: 1
+- First-Seen: 2026-11-29
+- Last-Seen: 2026-11-30
+
