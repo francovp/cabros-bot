@@ -16638,6 +16638,7 @@
           },
           "outcomes": {
             "type": "object",
+            "description": "Binance windows may include firstBarPartial: true when entry falls between candle boundaries; older records may omit it. Candles opened before entry are excluded.",
             "additionalProperties": true
           },
           "sources": {

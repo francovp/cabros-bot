@@ -1325,6 +1325,49 @@ describe('SignalOutcomeService', () => {
 	});
 
 	describe('evaluatePendingOutcomes()', () => {
+		it.each([['1h', 300000, 3600000], ['1D', 3600000, 86400000]])('excludes a Binance candle opened before entry in %s', async (window, intervalMs, durationMs) => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+			process.env.SIGNAL_OUTCOME_WINDOWS = window;
+			const entry = Math.floor((Date.now() - durationMs - 3600000) / intervalMs) * intervalMs + 60000;
+			const id = 'partial-entry';
+			global.__firebaseAdminMockState.collections.set(SignalOutcomeService.COLLECTION_NAME, new Map([[id, {
+				receivedAt: admin.firestore.Timestamp.fromDate(new Date(entry)), symbol: 'BTCUSDT',
+				exchange: 'BINANCE', side: 'BUY', price: 100, target: 110, stop: 90,
+				outcomeEvaluated: false, outcomes: { [window]: { status: 'pending', targetTime: new Date(entry + durationMs).toISOString() } },
+			}]]));
+			mockGetKlines.mockResolvedValue([
+				[entry - 60000, '100', '115', '95', '101'],
+				[entry + intervalMs - 60000, '101', '105', '99.6', '102'],
+			]);
+			await SignalOutcomeService.evaluatePendingOutcomes();
+			const result = global.__firebaseAdminMockState.collections.get(SignalOutcomeService.COLLECTION_NAME).get(id).outcomes[window];
+			expect(result).toMatchObject({ status: 'evaluated', targetHit: false, stopHit: false, firstHitTime: null, firstBarPartial: true, maxAdverseExcursion: -0.4 });
+		});
+
+		it.each([
+			['boundary', 0, true, false],
+			['no eligible candles', 60000, false, true],
+		])('handles %s when filtering Binance candles', async (_name, offset, eligible, partial) => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+			process.env.SIGNAL_OUTCOME_WINDOWS = '1h';
+			const open = Math.floor((Date.now() - 7200000) / 300000) * 300000;
+			const entry = open + offset;
+			const id = 'boundary-case';
+			global.__firebaseAdminMockState.collections.set(SignalOutcomeService.COLLECTION_NAME, new Map([[id, {
+				receivedAt: admin.firestore.Timestamp.fromDate(new Date(entry)), symbol: 'BTCUSDT',
+				exchange: 'BINANCE', side: 'BUY', price: 100, target: 110,
+				outcomeEvaluated: false, outcomes: { '1h': { status: 'pending', targetTime: new Date(entry + 3600000).toISOString() } },
+			}]]));
+			mockGetKlines.mockResolvedValue([[open, '100', '115', '99', '102']]);
+			await SignalOutcomeService.evaluatePendingOutcomes();
+			const result = global.__firebaseAdminMockState.collections.get(SignalOutcomeService.COLLECTION_NAME).get(id).outcomes['1h'];
+			expect(result.firstBarPartial).toBe(partial);
+			if (eligible) expect(result).toMatchObject({ status: 'evaluated', targetHit: true, firstHitTime: new Date(open).toISOString() });
+			else expect(result).toMatchObject({ status: 'pending', lastError: 'no_data' });
+		});
+
 		it('evaluates a configured short window using its matching market-data interval', async () => {
 			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
 			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';

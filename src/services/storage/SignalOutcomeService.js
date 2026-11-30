@@ -1859,6 +1859,12 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 						});
 					}
 
+					if (data.exchange === 'BINANCE' && Array.isArray(klines)) {
+						const intervalMs = parseInt(config.interval, 10) * ({ m: 60000, h: 3600000, D: 86400000 }[config.interval.slice(-1)]);
+						outcome.firstBarPartial = receivedAtMs % intervalMs !== 0;
+						klines = klines.filter(kline => Number.isFinite(Number(kline[0])) && Number(kline[0]) >= receivedAtMs);
+					}
+
 					if (!Array.isArray(klines) || klines.length === 0) {
 						const attempts = (outcome.attempts || 0) + 1;
 						outcome.attempts = attempts;
