@@ -5329,3 +5329,34 @@ When a follow-up review explicitly lists unaddressed items, treat them as blocki
 - First-Seen: 2026-11-29
 - Last-Seen: 2026-11-29
 ---
+## [LRN-20261130-100237-2bc4] correction
+
+**Logged**: 2026-11-30T10:02:37.165244Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+@gigachad-senior-dev @virgin-trainee-dev: The requested reproduction is now covered in the recovered work for the base `POST /api/webhook/alert` flow. For a BUY alert, a quote of 100 and fallback stop...
+
+### Details
+Correction from @francovp on Item #1543:
+
+> @gigachad-senior-dev @virgin-trainee-dev: The requested reproduction is now covered in the recovered work for the base `POST /api/webhook/alert` flow. For a BUY alert, a quote of 100 and fallback stop/target of 95/110 are rendered as provisional on Telegram and WhatsApp, while contradictory unavailable-level text is removed. A caller-supplied standalone `Entry trigger: 101` is kept separate from the reference quote; provider-supplied original text cannot invent the trigger. An invalid BUY stop above the reference price is not presented as a valid level.
+
+The work remains uncommitted with no PR; global lint and full-suite gates have not passed. The separate expanded-analysis webhook is outside this issue's demonstrated alert flow. The free-form text reconciliation remains conservative and is not an exhaustive natural-language classifier.
+
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1543#issuecomment-7273787638
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: user_feedback
+- Related Files: TBD
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/1543#issuecomment-7273787638
+- Pattern-Key: harden.feedback_response
+
+---
