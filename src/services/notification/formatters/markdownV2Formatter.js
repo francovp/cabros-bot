@@ -32,6 +32,7 @@ const SPECIAL_CHARS = [
 
 const { formatHtfAlignment } = require('./htfAlignmentFormatter');
 const { formatSignalClassMarker } = require('./signalClassMarker');
+const { tradePlanPresentation } = require('./tradePlanPresentation');
 
 /**
  * Normalize backslashes to avoid double-escaping
@@ -98,24 +99,12 @@ function formatTokenUsageMarkdown(tokenUsage) {
 	return smartEscapeMarkdownV2(normalizeBackslashes(line));
 }
 
-function formatRiskValue(value) {
-	if (typeof value === 'number' && Number.isFinite(value)) {
-		return String(value);
-	}
-
-	if (typeof value === 'string' && value.trim()) {
-		return value.trim();
-	}
-
-	return '';
-}
-
 /**
  * Escape a raw data value (e.g. setup_type from the LLM) for Telegram MarkdownV2.
  * Unlike smartEscapeMarkdownV2, this also escapes underscores because raw values
  * like `mean_reversion` or `trend_continuation` must not trigger Telegram italic
  * parsing when used in plain text contexts.
- * @param {string} value - Raw string from LLM output (already normalised by formatRiskValue)
+ * @param {string} value - Raw string from LLM output
  * @returns {string} Fully escaped value safe for MarkdownV2 delivery
  */
 function escapeRiskFieldValue(value) {
@@ -194,14 +183,7 @@ class MarkdownV2Formatter {
 			original_text = '',
 			sentiment = 'NEUTRAL',
 			sentiment_score = 0,
-			insights = [],
 			technical_levels = { supports: [], resistances: [] },
-			invalidation_level,
-			target_level,
-			setup_type,
-			risk_reward_ratio,
-			current_price,
-			price_data,
 			sources = [],
 			truncated = false,
 			extraText = '',
@@ -225,10 +207,12 @@ class MarkdownV2Formatter {
 		}
 
 
+		const plan = tradePlanPresentation(enriched);
+
 		// Insights
-		if (insights.length > 0) {
+		if (plan.insights.length > 0) {
 			message += '\n\n*Key Insights*';
-			insights.forEach(insight => {
+			plan.insights.forEach(insight => {
 				message += `\n• ${smartEscapeMarkdownV2(normalizeBackslashes(insight))}`;
 			});
 		}
@@ -268,17 +252,7 @@ class MarkdownV2Formatter {
 			}
 		}
 
-		const entryPrice = current_price ?? (price_data && price_data.current_price);
-
-		const riskParameters = [
-			['Setup', setup_type],
-			['Entry', entryPrice],
-			['Invalidation', invalidation_level],
-			['Target', target_level],
-			['Risk/Reward', risk_reward_ratio],
-		]
-			.map(([label, value]) => [label, formatRiskValue(value)])
-			.filter(([, value]) => value);
+		const riskParameters = plan.fields.map(([label, value]) => [label, String(value)]);
 
 		if (riskParameters.length > 0) {
 			message += '\n\n*Risk Parameters*';

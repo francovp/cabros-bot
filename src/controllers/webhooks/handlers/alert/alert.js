@@ -255,6 +255,8 @@ async function processEnrichment(alert, options) {
 				parsedSignal: parsed,
 			});
 			if (enrichedAlert && typeof enrichedAlert === 'object') {
+				// Caller text is authoritative; provider output cannot supply a trigger.
+				enrichedAlert.original_text = alert.text;
 				if (alert.session && !enrichedAlert.session) {
 					enrichedAlert.session = alert.session;
 				}

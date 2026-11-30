@@ -6355,6 +6355,132 @@
           ]
         },
         {
+          "name": "POST Send Alert Dry Run (ambiguous entry trigger)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"BINANCE:BTCUSDT (1h) BUY\\nEntry trigger: 101\\nEntry trigger: invalid\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/webhook/alert?dryRun=true&useTradingViewData=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "webhook",
+                "alert"
+              ],
+              "query": [
+                {
+                  "key": "dryRun",
+                  "value": "true"
+                },
+                {
+                  "key": "useTradingViewData",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Multiple or malformed trigger lines remain plain text; alert delivery is not rejected."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Ambiguous trigger does not reject the alert\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Dry-run accepted",
+              "status": "OK",
+              "code": 200,
+              "body": "{\"success\":true,\"dryRun\":true,\"enriched\":false}"
+            }
+          ]
+        },
+        {
+          "name": "POST Send Alert Dry Run (explicit entry trigger)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"BINANCE:BTCUSDT (1h) BUY\\nEntry trigger: 101\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/webhook/alert?dryRun=true&useTradingViewData=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "webhook",
+                "alert"
+              ],
+              "query": [
+                {
+                  "key": "dryRun",
+                  "value": "true"
+                },
+                {
+                  "key": "useTradingViewData",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "The entry trigger is explicit caller text. Enrichment is optional and controlled by server settings."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Request accepted\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Dry-run accepted",
+              "status": "OK",
+              "code": 200,
+              "body": "{\"success\":true,\"dryRun\":true,\"enriched\":false}"
+            }
+          ]
+        },
+        {
           "name": "POST Send Alert Dry Run (risk metadata)",
           "request": {
             "method": "POST",

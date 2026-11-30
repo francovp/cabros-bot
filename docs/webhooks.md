@@ -262,6 +262,8 @@ Optional `requireWatchlistMatch: true` filters the resolved Telegram chat agains
 
 Send alert via webhook. Accepts either JSON or plain text.
 
+Enriched notifications can identify a caller-supplied entry with one standalone line, for example `Entry trigger: 101.5`. Only a single positive decimal line is interpreted; multiple or malformed lines remain plain alert text. The reference quote and the independent `traderIntent` plan are separate.
+
 Optional headers:
 - `x-request-id`: Optional client-supplied correlation ID (1-128 printable ASCII characters). If omitted or invalid, a UUIDv4 is generated. The value is attached to the request as `req.requestId`, echoed back as the `X-Request-Id` response header, persisted on stored alerts, and forwarded to Sentry tags when reporting errors.
 - `idempotency-key` / `x-idempotency-key`: Optional replay key for deduplicating retries.

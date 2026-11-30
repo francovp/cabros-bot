@@ -134,7 +134,8 @@ describe('Alert Min Context Integration (GH-581 / CB-269)', () => {
 
 		const telegramPayload = mockTelegramSendMessage.mock.calls[0][1];
 		// Should contain the provisional levels and provenance
-		expect(telegramPayload).toContain('Entry');
+		expect(telegramPayload).toContain('Reference quote: 100');
+		expect(telegramPayload).not.toContain('Entry trigger:');
 		expect(telegramPayload).toContain('100');
 		expect(telegramPayload).toContain('Invalidation');
 		expect(telegramPayload).toContain('Target');
