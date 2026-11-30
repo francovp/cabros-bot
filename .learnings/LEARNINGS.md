@@ -5296,3 +5296,36 @@ Review the feedback and adjust engagement strategy accordingly. If this is a tec
 - Last-Seen: 2026-11-29
 
 ---
+
+## [LRN-20261130-001] correction
+
+**Logged**: 2026-11-30T05:45:00Z
+**Priority**: high
+**Status**: pending
+**Area**: ci/security
+
+### Summary
+Follow-up review corrections on PR #1445 not implemented — four action items from 2026-10-31 review remain unaddressed as of 2026-11-29.
+
+### Details
+On PR #1445, @gigachad-senior-dev[bot] provided a follow-up review on 2026-11-29T08:37:14Z explicitly stating: "None of the four follow-up items from 2026-10-31 have been merged into this PR." The unaddressed items are:
+1. **Missing documentation patterns**: `CHANGELOG*`, `*.rst`, `*.adoc`, and `packages/*/docs/**` still absent from `paths-ignore` in `.github/workflows/node.js.yml`
+2. **`.learnings/**` not added to `paths-ignore`**: Automation-generated learning files still trigger Node.js CI
+3. **YAML anchor deduplication not implemented**: Identical `paths-ignore` blocks duplicated under `push:` and `pull_request:` triggers
+4. **`act`-based workflow test matrix not implemented**: No test workflow (e.g., `.github/workflows/test-ci-skip.yml`) added to validate `paths-ignore` semantics
+
+Additionally, a follow-up review on 2026-11-29T10:43:00Z clarified that the `act` test workflow was meant to run on-demand in CI via `workflow_dispatch`, not as a local-only tool.
+
+### Suggested Action
+When a follow-up review explicitly lists unaddressed items, treat them as blocking corrections that must be resolved before merge. Do not assume follow-up items will be handled in a separate PR unless explicitly agreed. Verify implementation of all review feedback before considering a PR complete.
+
+### Metadata
+- Source: github_review
+- Related Files: .github/workflows/node.js.yml, .github/workflows/secret-scanning.yml
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], ci, security, secret-scanning, paths-ignore, follow-up, unimplemented
+- See Also: LRN-20261129-094500-001, LRN-20261112-094500-002
+- Pattern-Key: harden.followup_implementation_verification
+- Recurrence-Count: 1
+- First-Seen: 2026-11-29
+- Last-Seen: 2026-11-29
+---
