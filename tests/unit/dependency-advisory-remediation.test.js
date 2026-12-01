@@ -95,11 +95,6 @@ describe('Dependency advisory remediation (issue #872)', () => {
 				reason: 'faye-websocket message corruption / DoS / memory exhaustion advisories',
 				floor: '0.8.1',
 			},
-			{
-				name: 'tar',
-				reason: 'node-tar UnpackSync PEND/UNPEND imbalance (GHSA-25mm-r35j-6hgm)',
-				floor: '8.0.0',
-			},
 		];
 
 		for (const { name, reason, floor } of CASES) {
@@ -130,6 +125,11 @@ describe('Dependency advisory remediation (issue #872)', () => {
 				expect(floors[major]).toBeDefined();
 				expect(version.localeCompare(floors[major], undefined, { numeric: true })).toBeGreaterThanOrEqual(0);
 			}
+		});
+
+		it('pins tar at 7.5.21 inside the consumers 7.x line to avoid GHSA-25mm-r35j-6hgm without a major bump', () => {
+			expect(readOverrides()).toMatch(/^\s+tar: 7\.5\.21$/m);
+			expect(resolvedVersions(lockfile, 'tar')).toEqual(['7.5.21']);
 		});
 	});
 
