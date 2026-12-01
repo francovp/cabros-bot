@@ -345,7 +345,7 @@ describe('sendStartupDeploymentNotification', () => {
 	});
 
 	describe('RELEASE_NOTES_TELEGRAM_NOTIFY', () => {
-		const { findPotentialInvalidLines } = require('../../src/services/notification/formatters/MarkdownV2Formatter');
+		const { findPotentialInvalidLines } = require('../../src/services/notification/formatters/markdownV2Formatter');
 
 		it('formats one-message MarkdownV2 release notes capped at 5 entries per type and redacts secrets', async () => {
 			const {
@@ -632,6 +632,43 @@ describe('sendStartupDeploymentNotification', () => {
 			expect(first.sent).toBe(true);
 			expect(db.runTransaction).toHaveBeenCalledTimes(1);
 			expect(stored.get('tx1234567890')?.status).toBe('sent');
+		});
+
+		it('keeps ambiguous or pending delivery claims blocking even after more than 5 minutes', async () => {
+			const {
+				sendStartupDeploymentNotification,
+				_resetNotifiedReleaseCommitsForTesting,
+			} = require('../../src/lib/telegramBootstrap');
+			process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID = '987654321';
+			process.env.RENDER = 'true';
+			process.env.RENDER_GIT_COMMIT = 'ambiguous123456';
+			process.env.RELEASE_NOTES_TELEGRAM_NOTIFY = 'true';
+
+			const staleCreatedAt = new Date(Date.now() - (15 * 60 * 1000)).toISOString();
+			const store = new Map([
+				['ambiguous123456', { commitSha: 'ambiguous123456', commitHash: 'ambig12', status: 'pending', createdAt: staleCreatedAt }],
+			]);
+			const db = {
+				collection: () => ({
+					doc: (id) => ({
+						id,
+						get: jest.fn(async () => ({ exists: store.has(id), data: () => store.get(id) })),
+						set: jest.fn(async (data) => { store.set(id, data); }),
+					}),
+				}),
+			};
+			const bot = { telegram: { sendMessage: jest.fn().mockResolvedValue({}) } };
+			_resetNotifiedReleaseCommitsForTesting();
+			const res = await sendStartupDeploymentNotification({
+				bot,
+				firestore: db,
+				isFirestoreConfiguredFn: () => true,
+				releaseNotesService: { listEntries: () => [] },
+				sentry: null,
+				logger: { log: jest.fn(), warn: jest.fn() },
+			});
+			expect(res).toEqual(expect.objectContaining({ sent: false, reason: 'already_notified' }));
+			expect(bot.telegram.sendMessage).not.toHaveBeenCalled();
 		});
 	});
 });

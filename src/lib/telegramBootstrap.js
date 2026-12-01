@@ -6,7 +6,7 @@ const DEFAULT_DEPLOYMENT_NOTIFICATION_TIMEOUT_MS = 10000;
 const FIRESTORE_DEDUP_TIMEOUT_MS = 2000;
 const MAX_RELEASE_NOTE_ENTRIES_PER_TYPE = 5;
 const MAX_TELEGRAM_RELEASE_MESSAGE_LENGTH = 3800;
-const PENDING_CLAIM_TTL_MS = 5 * 60 * 1000;
+const BLOCKING_CLAIM_STATUSES = new Set(['pending', 'attempted', 'ambiguous', 'sent']);
 const RELEASE_NOTE_TYPES_ORDER = ['feat', 'fix', 'perf'];
 const MARKDOWN_V2_SPECIAL_CHARS_RE = /([_*[\]()~`>#+\-=|{}.!\\])/g;
 const notifiedReleaseCommits = new Set();
@@ -49,11 +49,9 @@ function resolveDefaultFirestore(isFirestoreConfiguredFn) {
 	}
 }
 
-function isBlockingClaimRecord(existing, nowMs = Date.now()) {
+function isBlockingClaimRecord(existing) {
 	if (!existing || typeof existing !== 'object') return false;
-	if (existing.status === 'sent') return true;
-	const createdMs = existing.createdAt ? Date.parse(existing.createdAt) : 0;
-	return existing.status === 'pending' && Boolean(createdMs) && (nowMs - createdMs) < PENDING_CLAIM_TTL_MS;
+	return BLOCKING_CLAIM_STATUSES.has(existing.status);
 }
 
 async function claimReleaseNotification({
@@ -380,15 +378,30 @@ async function sendStartupDeploymentNotification({
 	} catch (error) {
 		const telegramErrorCode = error?.response?.error_code;
 		const definitivelyRejected = Number.isInteger(telegramErrorCode) && telegramErrorCode >= 400 && telegramErrorCode < 500;
-		if (shouldSendReleaseNotes && !controller.signal.aborted && definitivelyRejected && releaseClaim.docRef && typeof releaseClaim.docRef.delete === 'function') {
-			try {
-				await runWithBoundedTimeout(
-					releaseClaim.docRef.delete(),
-					FIRESTORE_DEDUP_TIMEOUT_MS,
-					'Release-note dedup cleanup timed out',
-				);
-			} catch (_) {
-				// Best-effort cleanup so a retry on next restart can succeed.
+		if (shouldSendReleaseNotes && releaseClaim.docRef) {
+			if (!controller.signal.aborted && definitivelyRejected && typeof releaseClaim.docRef.delete === 'function') {
+				try {
+					await runWithBoundedTimeout(
+						releaseClaim.docRef.delete(),
+						FIRESTORE_DEDUP_TIMEOUT_MS,
+						'Release-note dedup cleanup timed out',
+					);
+				} catch (_) {
+					// Best-effort cleanup so a retry on next restart can succeed.
+				}
+			} else if (typeof releaseClaim.docRef.set === 'function') {
+				try {
+					await runWithBoundedTimeout(
+						releaseClaim.docRef.set({
+							status: 'ambiguous',
+							updatedAt: new Date().toISOString(),
+						}, { merge: true }),
+						FIRESTORE_DEDUP_TIMEOUT_MS,
+						'Release-note dedup ambiguous update timed out',
+					);
+				} catch (_) {
+					// Pending claim remains blocking even if ambiguous update fails.
+				}
 			}
 		}
 		const durationMs = Date.now() - startedAt;
