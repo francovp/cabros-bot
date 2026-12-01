@@ -624,10 +624,16 @@ class ChatSubscriptionService {
 			}
 		}
 
+		const existingForChat = await this.listSubscriptions({ chatId: payload.chatId, limit: 1000 });
+		const matchedExisting = existingForChat.find(
+			(sub) => buildSubscriptionKey(payload.chatId, sub.type, sub.params || {}, sub.intervalMs) === key,
+		);
+		if (matchedExisting) {
+			return { subscription: matchedExisting, created: false, clamped: payload.clamped };
+		}
 		if (existing) {
 			this._deleteFromMemory(existing.subscriptionId);
 		}
-		const existingForChat = await this.listSubscriptions({ chatId: payload.chatId, limit: 1000 });
 		if (existingForChat.length >= MAX_SUBSCRIPTIONS_PER_CHAT) {
 			throw new ChatSubscriptionValidationError(
 				`Chat already has ${MAX_SUBSCRIPTIONS_PER_CHAT} subscriptions; unsubscribe before adding more.`,

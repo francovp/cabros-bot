@@ -883,5 +883,72 @@ describe('ChatSubscriptionService', () => {
 				summary: 'done',
 			})).resolves.toBe(false);
 		});
+
+		it('deduplicates refreshed durable subscription instead of creating a duplicate when transaction fails before list succeeds', async () => {
+			const persistedDocs = new Map();
+			let failTx = false;
+			const fsService = new ChatSubscriptionService({
+				minIntervalMs: 60 * 60 * 1000,
+				isFirestoreConfigured: () => true,
+				getFirestore: () => ({
+					runTransaction: async (fn) => {
+						if (failTx) {
+							throw new Error('transient transaction failure');
+						}
+						const tx = {
+							get: async () => ({
+								forEach: (cb) => {
+									for (const [id, data] of persistedDocs.entries()) {
+										cb({ id, data: () => data });
+									}
+								},
+							}),
+							set: (ref, data) => {
+								persistedDocs.set(ref.id, data);
+							},
+						};
+						return fn(tx);
+					},
+					collection: () => ({
+						where: () => ({
+							get: async () => ({
+								forEach: (cb) => {
+									for (const [id, data] of persistedDocs.entries()) {
+										cb({ id, data: () => data });
+									}
+								},
+							}),
+						}),
+						doc: (id) => ({ id }),
+					}),
+				}),
+			});
+
+			const initial = await fsService.createSubscription({
+				chatId: 'chat-tx-fallback',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+			expect(initial.created).toBe(true);
+
+			// Simulate cold replica or stale cache while transaction fails transiently
+			// and subsequent listSubscriptions() read succeeds.
+			fsService.resetForTests();
+			failTx = true;
+
+			const repeated = await fsService.createSubscription({
+				chatId: 'chat-tx-fallback',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+			expect(repeated.created).toBe(false);
+			expect(repeated.subscription.subscriptionId).toBe(initial.subscription.subscriptionId);
+			expect(fsService._pendingCreates.size).toBe(0);
+			const listed = await fsService.listSubscriptions({ chatId: 'chat-tx-fallback' });
+			expect(listed).toHaveLength(1);
+			expect(listed[0].subscriptionId).toBe(initial.subscription.subscriptionId);
+		});
 	});
 });
