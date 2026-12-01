@@ -7,6 +7,7 @@ const {
 	BRAVE_SEARCH_API_KEY,
 	BRAVE_SEARCH_ENDPOINT,
 	FORCE_BRAVE_SEARCH,
+	GROUNDING_TIMEOUT_MS,
 	AZURE_LLM_MODEL,
 	OPENROUTER_MODEL,
 	CF_AIG_MODEL,
@@ -19,6 +20,7 @@ const { normalizeUsageMetadata, tokenCostBudgetService } = require('../../lib/to
 const sentryService = require('../monitoring/SentryService');
 const geminiQuotaManager = require('./geminiQuotaManager');
 const llmConcurrencyGate = require('../llm/LlmConcurrencyGate');
+const { braveRateLimiter, parseRawBraveRetryDelayMs } = require('./braveRateLimiter');
 
 function isGeminiQuotaError(error) {
 	return geminiQuotaManager.isQuotaError(error);
@@ -49,38 +51,211 @@ class GenaiClient {
 	constructor() {
 		this.genAI = new GoogleGenAI({ apiKey: GEMINI_API_KEY });
 		this.llmConcurrencyGate = llmConcurrencyGate;
+		this.braveRateLimiter = braveRateLimiter;
 	}
 
-	async _searchBrave(query, count = 3, signal = null) {
+	_attachBraveFailure(results, failure) {
+		if (!failure) {
+			return results;
+		}
+		Object.defineProperty(results, '_searchFailure', {
+			value: failure,
+			enumerable: false,
+			configurable: true,
+		});
+		return results;
+	}
+
+	_createAttemptSignalContext(signal, deadline) {
+		if (!Number.isFinite(deadline)) {
+			return {
+				fetchSignal: signal || null,
+				cleanup: () => {},
+			};
+		}
+
+		const attemptController = new AbortController();
+		let onParentAbort = null;
+		if (signal) {
+			if (signal.aborted) {
+				attemptController.abort(signal.reason);
+			} else {
+				onParentAbort = () => attemptController.abort(signal.reason);
+				signal.addEventListener('abort', onParentAbort, { once: true });
+			}
+		}
+
+		const remainingMs = Math.max(1, deadline - Date.now());
+		const deadlineError = new Error('Brave search deadline exceeded');
+		deadlineError.code = 'BRAVE_DEADLINE_EXCEEDED';
+		deadlineError.status = 504;
+
+		const timer = setTimeout(() => {
+			attemptController.abort(deadlineError);
+		}, remainingMs);
+
+		return {
+			fetchSignal: attemptController.signal,
+			cleanup: () => {
+				clearTimeout(timer);
+				if (signal && onParentAbort) {
+					signal.removeEventListener('abort', onParentAbort);
+				}
+			},
+		};
+	}
+
+	_cancelResponseBody(res) {
+		if (res?.body && typeof res.body.cancel === 'function') {
+			Promise.resolve(res.body.cancel()).catch(() => {});
+		}
+	}
+
+	async _raceWithSignal(promise, fetchSignal) {
+		if (!fetchSignal) {
+			return promise;
+		}
+		// Prevent UnhandledPromiseRejection if fetchSignal aborts before or after race settles.
+		Promise.resolve(promise).catch(() => {});
+		if (fetchSignal.aborted) {
+			throw fetchSignal.reason || new Error('Grounding timeout');
+		}
+		let onAbort;
+		const abortPromise = new Promise((_, reject) => {
+			onAbort = () => reject(fetchSignal.reason || new Error('Grounding timeout'));
+			fetchSignal.addEventListener('abort', onAbort, { once: true });
+		});
+		try {
+			return await Promise.race([promise, abortPromise]);
+		} finally {
+			fetchSignal.removeEventListener('abort', onAbort);
+		}
+	}
+
+	async _searchBrave(query, count = 3, signal = null, searchOptions = {}) {
 		if (!BRAVE_SEARCH_API_KEY) {
 			console.warn('[genaiClient] BRAVE_SEARCH_API_KEY is not set. Returning empty results.');
+			if (searchOptions?.requireConfigured) {
+				return this._attachBraveFailure([], {
+					message: 'BRAVE_SEARCH_API_KEY is not set',
+					status: null,
+					code: 'BRAVE_NOT_CONFIGURED',
+					provider: 'brave-search',
+				});
+			}
 			return [];
 		}
+
+		const defaultTimeoutMs = Number.isFinite(GROUNDING_TIMEOUT_MS) && GROUNDING_TIMEOUT_MS > 0
+			? GROUNDING_TIMEOUT_MS
+			: 30000;
+		const deadline = Number.isFinite(searchOptions?.deadline)
+			? searchOptions.deadline
+			: (!signal ? Date.now() + defaultTimeoutMs : null);
+		const maxRetries = Number.isInteger(this.braveRateLimiter?.maxRetries)
+			? this.braveRateLimiter.maxRetries
+			: 0;
 
 		try {
 			const url = new URL(BRAVE_SEARCH_ENDPOINT);
 			url.searchParams.append('q', query);
 			url.searchParams.append('count', count);
 
-			const options = {
-				method: 'GET',
-				headers: {
-					'Accept': 'application/json',
-					'Accept-Encoding': 'gzip',
-					'X-Subscription-Token': BRAVE_SEARCH_API_KEY,
-				},
-			};
-			if (signal) {
-				options.signal = signal;
-			}
+			let response = null;
+			let parsedData = null;
 
-			const response = await fetch(url.toString(), options);
+			for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+				let retryDelayMs = null;
+				let exceededMaxCooldown = false;
+
+				const outcome = await this.braveRateLimiter.schedule(async () => {
+					const { fetchSignal, cleanup } = this._createAttemptSignalContext(signal, deadline);
+					try {
+						if (fetchSignal?.aborted) {
+							throw fetchSignal.reason || new Error('Grounding timeout');
+						}
+						const fetchOptions = {
+							method: 'GET',
+							headers: {
+								'Accept': 'application/json',
+								'Accept-Encoding': 'gzip',
+								'X-Subscription-Token': BRAVE_SEARCH_API_KEY,
+							},
+						};
+						if (fetchSignal) {
+							fetchOptions.signal = fetchSignal;
+						}
+
+						const res = await this._raceWithSignal(fetch(url.toString(), fetchOptions), fetchSignal);
+						if (res && res.status === 429) {
+							const requestedDelayMs = parseRawBraveRetryDelayMs(
+								res.headers,
+								this.braveRateLimiter.minIntervalMs,
+							);
+							const maxCooldownMs = this.braveRateLimiter.maxCooldownMs;
+							exceededMaxCooldown = Number.isFinite(maxCooldownMs) && requestedDelayMs > maxCooldownMs;
+							retryDelayMs = Number.isFinite(maxCooldownMs)
+								? Math.min(requestedDelayMs, maxCooldownMs)
+								: requestedDelayMs;
+							// Record inside the scheduled task before _pump advances to the next waiter.
+							this.braveRateLimiter.recordRateLimit(retryDelayMs);
+							this._cancelResponseBody(res);
+							return { res, data: null };
+						}
+						if (!res.ok) {
+							this._cancelResponseBody(res);
+							return { res, data: null };
+						}
+						if (fetchSignal?.aborted) {
+							this._cancelResponseBody(res);
+							throw fetchSignal.reason || new Error('Grounding timeout');
+						}
+						const data = await this._raceWithSignal(res.json(), fetchSignal);
+						return { res, data };
+					} finally {
+						cleanup();
+					}
+				}, { signal, deadline });
+
+				response = outcome.res;
+				parsedData = outcome.data;
+
+				if (response && response.status === 429) {
+					const nextAllowedAt = typeof this.braveRateLimiter.getNextAllowedAt === 'function'
+						? this.braveRateLimiter.getNextAllowedAt()
+						: Date.now() + retryDelayMs;
+					const canRetry = attempt < maxRetries
+						&& !signal?.aborted
+						&& !exceededMaxCooldown
+						&& (deadline === null || nextAllowedAt < deadline);
+					if (canRetry) {
+						console.warn(
+							`[genaiClient] Brave Search rate-limited (429); retrying after cooldown (${retryDelayMs}ms, attempt ${attempt + 1}/${maxRetries})`,
+						);
+						continue;
+					}
+
+					const rateLimitError = new Error(
+						`Brave Search API failed with status ${response.status}: ${response.statusText || 'Too Many Requests'}`,
+					);
+					rateLimitError.status = 429;
+					rateLimitError.code = 'BRAVE_RATE_LIMITED';
+					rateLimitError.provider = 'brave-search';
+					throw rateLimitError;
+				}
+
+				break;
+			}
 
 			if (!response.ok) {
-				throw new Error(`Brave Search API failed with status ${response.status}: ${response.statusText}`);
+				const httpError = new Error(`Brave Search API failed with status ${response.status}: ${response.statusText}`);
+				httpError.status = response.status;
+				httpError.code = 'BRAVE_HTTP_ERROR';
+				httpError.provider = 'brave-search';
+				throw httpError;
 			}
 
-			const data = await response.json();
+			const data = parsedData || {};
 
 			// Parse Brave results
 			// Brave structure: { web: { results: [ { title, url, description, profile: { name } } ] } }
@@ -108,19 +283,25 @@ class GenaiClient {
 
 			return results;
 		} catch (error) {
-			if (signal?.aborted || error.name === 'AbortError' || error.message === 'Grounding timeout') {
+			if (signal?.aborted || (error.code !== 'BRAVE_DEADLINE_EXCEEDED' && (error.name === 'AbortError' || error.message === 'Grounding timeout'))) {
 				throw error;
 			}
 			console.error('[genaiClient] Brave Search error:', error);
-			return [];
+			return this._attachBraveFailure([], {
+				message: error.message || 'Brave Search failed',
+				status: error.status ?? null,
+				code: error.code || 'BRAVE_SEARCH_ERROR',
+				provider: 'brave-search',
+			});
 		}
 	}
 
-	async _executeBraveSearch(query, maxResults, signal = null) {
+	async _executeBraveSearch(query, maxResults, signal = null, searchOptions = {}) {
 		console.debug(`[genaiClient] Performing search with query: "${query}" using Brave Search API`);
 
 		// 1. Get search results from Brave
-		const results = await this._searchBrave(query, maxResults, signal);
+		const results = await this._searchBrave(query, maxResults, signal, searchOptions);
+		const failure = results && results._searchFailure ? results._searchFailure : null;
 
 		// 2. Generate text grounded in these results using LLM
 		let searchResultText = '';
@@ -137,6 +318,13 @@ class GenaiClient {
 			results,
 			totalResults: results.length,
 			searchResultText: searchResultText,
+			...(failure ? {
+				searchFailed: true,
+				searchError: failure.message,
+				searchErrorStatus: failure.status,
+				searchErrorCode: failure.code,
+				searchErrorProvider: failure.provider || 'brave-search',
+			} : {}),
 		};
 	}
 
@@ -260,7 +448,7 @@ class GenaiClient {
 		};
 	}
 
-	async search({ query, model = getGroundingModelName(), maxResults = 3, textWithCitations = false, rethrowQuotaErrors = false, signal = null }) {
+	async search({ query, model = getGroundingModelName(), maxResults = 3, textWithCitations = false, rethrowQuotaErrors = false, signal = null, deadline = null }) {
 		if (ENABLE_NEWS_MONITOR_TEST_MODE) {
 			console.debug('[genaiClient] News Monitor Test Mode enabled - returning mock search results');
 			return {
@@ -289,13 +477,13 @@ class GenaiClient {
 
 		if (await tokenCostBudgetService.isBudgetExceededAsync()) {
 			console.warn('[genaiClient] Daily token cost budget exceeded. Falling back to Brave Search for grounding.');
-			return this._executeBraveSearch(query, maxResults, signal);
+			return this._executeBraveSearch(query, maxResults, signal, { deadline, requireConfigured: true });
 		}
 
 		// Logic: Force Brave -> Google -> Fallback Brave
 		// Access FORCE_BRAVE_SEARCH dynamically from config object
 		if (FORCE_BRAVE_SEARCH) {
-			return this._executeBraveSearch(query, maxResults, signal);
+			return this._executeBraveSearch(query, maxResults, signal, { deadline, requireConfigured: true });
 		}
 
 		if (geminiQuotaManager.isCooldownActive()) {
@@ -315,13 +503,14 @@ class GenaiClient {
 			}
 			geminiQuotaManager.recordBraveFallbackDuringCooldown();
 			console.warn('[genaiClient] Gemini process quota cooldown active. Falling back immediately to Brave Search.');
-			return this._executeBraveSearch(query, maxResults, signal);
+			return this._executeBraveSearch(query, maxResults, signal, { deadline, requireConfigured: true });
 		}
 
 		// Tracks whether quota exhaustion (rather than an empty result set or a
 		// non-quota error) is what actually selected the Brave fallback, so the
 		// first quota-triggered fallback is counted too (#718).
 		let braveFallbackCausedByQuota = false;
+		let googleSearchFailed = false;
 
 		try {
 			const googleResult = await this._executeGoogleSearch(query, model, maxResults, textWithCitations, signal);
@@ -330,6 +519,7 @@ class GenaiClient {
 			}
 			console.warn('[genaiClient] Google Search returned no results. Falling back to Brave Search.');
 		} catch (error) {
+			googleSearchFailed = true;
 			const isGateTimeout = error?.code === 'LLM_GATE_TIMEOUT';
 			if (!isGateTimeout && (signal?.aborted || error.name === 'AbortError' || error.message === 'Grounding timeout' || (typeof error.message === 'string' && error.message.includes('timeout')))) {
 				throw error;
@@ -357,7 +547,7 @@ class GenaiClient {
 		if (braveFallbackCausedByQuota) {
 			geminiQuotaManager.recordBraveFallbackDuringCooldown();
 		}
-		return this._executeBraveSearch(query, maxResults, signal);
+		return this._executeBraveSearch(query, maxResults, signal, { deadline, requireConfigured: googleSearchFailed });
 	}
 
 	/**

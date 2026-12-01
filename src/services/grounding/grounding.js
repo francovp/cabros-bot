@@ -26,6 +26,7 @@ function startSearch({ searchQuery, maxSources, signal, timeoutMs }) {
 		maxResults: maxSources,
 		signal,
 		timeoutMs,
+		...(Number.isFinite(timeoutMs) && timeoutMs > 0 ? { deadline: Date.now() + timeoutMs } : {}),
 	});
 }
 
@@ -226,8 +227,9 @@ async function groundAlert({ text, options = {} }) {
 			searchResponse = await Promise.race([coalescedSearch.promise, timeoutPromise]);
 		} catch (searchError) {
 			if (!coalescedSearch.shared || signal.aborted) throw searchError;
+			const remainingSearchMs = Math.max(1, timeoutMs - (Date.now() - startTime));
 			searchResponse = await Promise.race([
-				startSearch({ searchQuery, maxSources, signal, timeoutMs }),
+				startSearch({ searchQuery, maxSources, signal, timeoutMs: remainingSearchMs }),
 				timeoutPromise,
 			]);
 			ownsSearchUsage = true;

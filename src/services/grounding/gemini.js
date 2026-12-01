@@ -10,6 +10,7 @@ const { EventCategory } = require('../../controllers/webhooks/handlers/newsMonit
 const { getPromptService, PromptKeys } = require('../prompts');
 const { getRuntimeConfig } = require('../remoteConfig/RemoteConfigService');
 const { registerGlobalUsage, tokenCostBudgetService } = require('../../lib/tokenUsage');
+const { createGroundingSearchError } = require('./geminiQuotaManager');
 const { createSentimentScoreWindow } = require('./sentimentDistribution');
 
 const promptService = getPromptService();
@@ -455,7 +456,12 @@ async function analyzeNewsForSymbol(symbol, context, options = {}) {
 			query: searchQuery,
 			maxResults: 3,
 			rethrowQuotaErrors: true,
+			signal: options.signal ?? null,
+			deadline: options.deadline ?? null,
 		});
+		if (searchResult?.searchFailed) {
+			throw createGroundingSearchError(searchResult, 'Grounding search failed');
+		}
 		if (searchResult.usage) {
 			const searchModel = searchResult.modelUsed || getGroundingModelName() || 'gemini';
 			registerGlobalUsage(searchResult.usage, searchModel);
@@ -482,11 +488,12 @@ async function analyzeNewsForSymbol(symbol, context, options = {}) {
 		);
 
 		let response;
+		const llmSignalOpt = options.signal ? { signal: options.signal } : {};
 		try {
 			const result = await genaiClient.llmCallv2({
 				systemPrompt: prompt.systemPrompt,
 				userPrompt: prompt.userPrompt,
-				opts: { model: getGeminiModelName(), temperature: 0.3 },
+				opts: { model: getGeminiModelName(), temperature: 0.3, ...llmSignalOpt },
 			});
 			if (result.usage) {
 				const effectiveModel = result.modelUsed || getGeminiModelName() || 'gemini';
@@ -510,7 +517,7 @@ async function analyzeNewsForSymbol(symbol, context, options = {}) {
 					const fallbackResult = await genaiClient.llmCallv2({
 						systemPrompt: prompt.systemPrompt,
 						userPrompt: prompt.userPrompt,
-						opts: { model: fallbackModelName, temperature: 0.3 },
+						opts: { model: fallbackModelName, temperature: 0.3, ...llmSignalOpt },
 					});
 					if (fallbackResult.usage) {
 						const fallbackModel = fallbackResult.modelUsed || fallbackModelName || 'gemini';

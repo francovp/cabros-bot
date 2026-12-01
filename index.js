@@ -123,6 +123,7 @@ const lifecycle = createProcessLifecycle({
 	closeAllSseConnections: () => adminSseService.closeAll(),
 	stopTelegramHealthProbe: () => stopTelegramHealthProbe(),
 	shutdownNewsMonitor: () => getCacheInstance().shutdown(),
+	shutdownBraveRateLimiter: () => require('./src/services/grounding/braveRateLimiter').braveRateLimiter.shutdown(),
 	flushAlertBurstWindows: () => burstAggregator.flushAll('shutdown'),
 	flushSentry: (timeout) => sentryService.flush(timeout),
 	reportBackgroundTimerDrain: (stats) => sentryService.captureInfo({

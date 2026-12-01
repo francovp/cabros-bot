@@ -127,6 +127,7 @@ async function fetchGeminiPrice(symbol, options = {}) {
 	}
 
 	let timerId = null;
+	const searchDeadline = timeoutMs > 0 ? Date.now() + timeoutMs : null;
 	if (timeoutMs > 0) {
 		timerId = setTimeout(() => {
 			controller.abort(new Error(`Gemini price fetch timeout (${timeoutMs}ms)`));
@@ -161,6 +162,7 @@ async function fetchGeminiPrice(symbol, options = {}) {
 				maxResults: 3,
 				rethrowQuotaErrors: true,
 				signal: controller.signal,
+				...(searchDeadline !== null ? { deadline: searchDeadline } : {}),
 			}),
 			abortPromise,
 		]);
@@ -171,6 +173,10 @@ async function fetchGeminiPrice(symbol, options = {}) {
 			if (tokenUsage) {
 				tokenUsage.addUsage(priceSearchResult.usage, searchModel);
 			}
+		}
+
+		if (priceSearchResult?.searchFailed) {
+			throw geminiQuotaManager.createGroundingSearchError(priceSearchResult, 'Grounding price search failed');
 		}
 
 		const parsedJson = extractPriceJson(priceSearchResult?.searchResultText);

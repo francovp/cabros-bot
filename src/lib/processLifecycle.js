@@ -96,6 +96,7 @@ function createProcessLifecycle(options = {}) {
 		stopRemoteConfig = () => undefined,
 		stopTelegramHealthProbe = () => undefined,
 		shutdownNewsMonitor = () => undefined,
+		shutdownBraveRateLimiter = () => undefined,
 		flushAlertBurstWindows = () => undefined,
 		closeAllSseConnections = () => undefined,
 		flushSentry = () => undefined,
@@ -219,6 +220,7 @@ function createProcessLifecycle(options = {}) {
 					safelyRun(logger, 'remote config service', stopRemoteConfig),
 					safelyRun(logger, 'telegram health probe', stopTelegramHealthProbe),
 					safelyRun(logger, 'news monitor cache', shutdownNewsMonitor),
+					safelyRun(logger, 'brave rate limiter', shutdownBraveRateLimiter),
 				]);
 				await safelyRun(logger, 'background jobs', waitForBackgroundJobs);
 				await safelyRun(logger, 'background persistence tasks', waitForBackgroundTasks);
