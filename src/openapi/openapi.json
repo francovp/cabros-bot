@@ -22843,6 +22843,10 @@
                     ],
                     "additionalProperties": true
                   },
+                  "priceSource": {
+                    "type": "string",
+                    "description": "Origin of the reference quote (for example tradingview-mcp, binance, or gemini-grounding)."
+                  },
                   "invalidation_level": {
                     "type": [
                       "string",

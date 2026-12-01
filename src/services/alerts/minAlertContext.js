@@ -180,6 +180,9 @@ function applyMinAlertContext(enriched, ctx) {
 		}
 	}
 
+	const filledRiskLevels = !hasCompleteRiskMetadata(base)
+		&& (typeof ctx.invalidation_level === 'number' || typeof ctx.target_level === 'number');
+
 	if (!hasCompleteRiskMetadata(base) && typeof ctx.invalidation_level === 'number') {
 		base.invalidation_level = ctx.invalidation_level;
 	}
@@ -189,6 +192,9 @@ function applyMinAlertContext(enriched, ctx) {
 	if ((!hasCompleteRiskMetadata(base) || typeof base.risk_reward_ratio !== 'number')
 		&& typeof ctx.risk_reward_ratio === 'number') {
 		base.risk_reward_ratio = ctx.risk_reward_ratio;
+	}
+	if (filledRiskLevels) {
+		base.levelsSource = ctx.levelsSource || 'derived-quote';
 	}
 	if (!base.setup_type && ctx.setup_type) {
 		base.setup_type = ctx.setup_type;

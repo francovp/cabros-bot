@@ -266,11 +266,9 @@ class WhatsAppMarkdownFormatter {
 			}
 		}
 
-		const riskParameters = plan.fields.map(([label, value]) => [label, String(value)]);
-
-		if (riskParameters.length > 0) {
+		if (plan.fields.length > 0) {
 			message += '\n\n*Risk Parameters*';
-			riskParameters.forEach(([label, value]) => {
+			plan.fields.forEach(([label, value]) => {
 				const cleanValue = value.replace(/\\([_*[\]()~`>#+\-=|{}.!])/g, '$1');
 				message += `\n${label}: ${cleanValue}`;
 			});

@@ -6413,7 +6413,7 @@
               "name": "Dry-run accepted",
               "status": "OK",
               "code": 200,
-              "body": "{\"success\":true,\"dryRun\":true,\"enriched\":false}"
+              "body": "{\"success\":true,\"requestId\":\"req-1543-ambiguous\",\"dryRun\":true,\"enriched\":false,\"payload\":{\"text\":\"BINANCE:BTCUSDT (1h) BUY\\nEntry trigger: 101\\nEntry trigger: invalid\"}}"
             }
           ]
         },
@@ -6476,7 +6476,7 @@
               "name": "Dry-run accepted",
               "status": "OK",
               "code": 200,
-              "body": "{\"success\":true,\"dryRun\":true,\"enriched\":false}"
+              "body": "{\"success\":true,\"requestId\":\"req-1543-explicit\",\"dryRun\":true,\"enriched\":false,\"payload\":{\"text\":\"BINANCE:BTCUSDT (1h) BUY\\nEntry trigger: 101\"}}"
             }
           ]
         },

@@ -512,7 +512,7 @@ describe('News Alert Source Formatting', () => {
 			expect(formatted).toContain('*Invalidación:* Reversal below $82,000');
 		});
 
-		it('should render Entry, Invalidation, Target, and Risk/Reward in webhook alert for MarkdownV2Formatter', () => {
+		it('should render Reference quote, Invalidation, Target, and Risk/Reward in webhook alert for MarkdownV2Formatter', () => {
 			const enrichedAlert = {
 				original_text: 'BTCUSDT(60) pasó a señal de COMPRA',
 				sentiment: 'BULLISH',
@@ -534,7 +534,7 @@ describe('News Alert Source Formatting', () => {
 			expect(formatted).toContain('Risk/Reward: 2');
 		});
 
-		it('should render Entry, Invalidation, Target, and Risk/Reward in webhook alert for WhatsAppMarkdownFormatter', async () => {
+		it('should render Reference quote, Invalidation, Target, and Risk/Reward in webhook alert for WhatsAppMarkdownFormatter', async () => {
 			const enrichedAlert = {
 				original_text: 'BTCUSDT(60) pasó a señal de COMPRA',
 				sentiment: 'BULLISH',

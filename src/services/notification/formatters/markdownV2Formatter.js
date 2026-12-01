@@ -252,12 +252,10 @@ class MarkdownV2Formatter {
 			}
 		}
 
-		const riskParameters = plan.fields.map(([label, value]) => [label, String(value)]);
-
-		if (riskParameters.length > 0) {
+		if (plan.fields.length > 0) {
 			message += '\n\n*Risk Parameters*';
-			riskParameters.forEach(([label, value]) => {
-				message += `\n${label}: ${escapeRiskFieldValue(value)}`;
+			plan.fields.forEach(([label, value]) => {
+				message += `\n${escapeRiskFieldValue(label)}: ${escapeRiskFieldValue(value)}`;
 			});
 		}
 

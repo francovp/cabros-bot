@@ -66,7 +66,9 @@ describe.each(channels)('%s trade plan presentation', (_channel, render) => {
 	it.each(['Entry trigger: 101 USD', 'Entry trigger: 101\nEntry trigger: 102', 'Entry trigger: 101\nEntry trigger: invalid'])('does not infer an ambiguous trigger: %s', async line => {
 		const message = await render({ original_text: `BINANCE:BTCUSDT (1h) BUY\n${line}`, sentiment_score: 0,
 			current_price: 100, invalidation_level: 95, target_level: 110, levelsSource: 'tradingview-mcp' });
-		expect(message).toMatch(/Risk\/Reward: 2(?:\n|$)/);
+		const riskSection = message.slice(message.indexOf('*Risk Parameters*'));
+		expect(riskSection).not.toContain('Entry trigger:');
+		expect(riskSection).toMatch(/Risk\/Reward: 2(?:\n|$)/);
 	});
 
 	it('does not attribute a different quote timestamp or fabricate a source', async () => {
@@ -136,6 +138,52 @@ describe.each(channels)('%s trade plan presentation', (_channel, render) => {
 		expect(message).toContain('The Fed\'s inflation target is 2%.');
 	});
 
+	it('preserves Spanish inflation target commentary', async () => {
+		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) BUY', sentiment_score: 0,
+			insights: ['El banco central mantiene su objetivo de inflación del 2%.'], current_price: 100,
+			invalidation_level: 95, target_level: 110, levelsSource: 'tradingview-mcp' });
+		expect(message).toContain('El banco central mantiene su objetivo de inflación del 2%.');
+	});
+
+	it('preserves unrelated unemployment and emissions targets', async () => {
+		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) BUY', sentiment_score: 0,
+			insights: ['El objetivo de desempleo es 4%.', 'The government emissions target is 30%.', 'The company profit target is $2 billion.', 'The Fed price target is 2%.', 'The setup improved 5% while the Fed target stayed at 2%.', 'The Fed trade target is 2%.', 'The target is above the 50-day moving average.', 'The target is 2% inflation.', 'The target is 4% unemployment.', 'The target is 3% GDP growth.'], current_price: 100,
+			invalidation_level: 95, target_level: 110, levelsSource: 'tradingview-mcp' });
+		expect(message).toContain('El objetivo de desempleo es 4%.');
+		expect(message).toContain('The government emissions target is 30%.');
+		expect(message).toContain('The company profit target is $2 billion.');
+		expect(message).toContain('The Fed price target is 2%.');
+		expect(message).toContain('The setup improved 5% while the Fed target stayed at 2%.');
+		expect(message).toContain('The Fed trade target is 2%.');
+		expect(message).toContain('The target is above the 50-day moving average.');
+		expect(message).toContain('The target is 2% inflation.');
+		expect(message).toContain('The target is 4% unemployment.');
+		expect(message).toContain('The target is 3% GDP growth.');
+	});
+
+	it('omits provider risk reward claims when displaying a recalculated ratio', async () => {
+		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) BUY\nEntry trigger: 105', sentiment_score: 0,
+			insights: ['Risk/reward is 2:1.', 'Momentum is weak.'], current_price: 100,
+			invalidation_level: 95, target_level: 110, levelsSource: 'tradingview-mcp' });
+		expect(message).toContain('Risk/Reward: 0.5');
+		expect(message).not.toContain('Risk/reward is 2:1.');
+		expect(message).toContain('Momentum is weak.');
+	});
+
+	it.each(['The recommended target is 200.', 'BTC target is 200.', 'Target of $200.', 'The target price is 200.',
+		'The setup has a target of 200.', 'El objetivo recomendado es 200.', 'The risk to reward ratio is 2:1.',
+		'The R/R is 2:1.', 'The R:R is 2:1.', 'La relación riesgo beneficio es 2:1.', 'The risk reward ratio is 2:1.',
+		'BTCUSDT’s target is $200.', 'Expected target: $200.', 'Our BTC target is 200.', 'The trade has a target at 200.',
+		'Risk-to-reward ratio: 2:1.', 'For this trade, the target is $200.', 'The target is .75.',
+		'The target is $200 amid 2% inflation.', 'The target is $200 and the target is 2% inflation.',
+		'The target should be 200.', 'The target lies at 200.', 'The target is around $200.',
+		'The trade can reach 200 as its target.', 'Target is approximately $200.', 'The target is set at $200.',
+		'BTC has a target of $200.', 'El objetivo se ubica en $200.'])('omits conflicting trade claim: %s', async insight => {
+		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) BUY\nEntry trigger: 105', sentiment_score: 0,
+			insights: [insight], current_price: 100, invalidation_level: 95, target_level: 110, levelsSource: 'tradingview-mcp' });
+		expect(message).not.toContain(insight);
+	});
+
 	it('does not round a positive reward to zero', async () => {
 		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) BUY', sentiment_score: 0,
 			current_price: 100, invalidation_level: 1, target_level: 100.1, levelsSource: 'tradingview-mcp' });
@@ -180,4 +228,68 @@ describe.each(channels)('%s trade plan presentation', (_channel, render) => {
 		expect(message).toContain('Plan source: gemini-grounding');
 	});
 
+	it('preserves macro prepositional Spanish targets, word boundaries, and missing-field unavailability', async () => {
+		const message = await render({
+			original_text: 'BINANCE:BTCUSDT (1h) BUY', sentiment_score: 0,
+			current_price: 100,
+			insights: [
+				'El objetivo es 2% de inflación.',
+				'El objetivo es 4% de desempleo.',
+				'Liquidity backstop cannot be determined.',
+				'Price and target are unavailable.',
+			],
+		});
+		expect(message).toContain('El objetivo es 2% de inflación.');
+		expect(message).toContain('El objetivo es 4% de desempleo.');
+		expect(message).toContain('Liquidity backstop cannot be determined.');
+		expect(message).toContain('Price and target are unavailable.');
+	});
+
+	it('strips conflicting risk/reward prose when ratio is null and catches multi-target/adjective phrasings', async () => {
+		const message = await render({
+			original_text: 'BINANCE:BTCUSDT (1h) BUY\nEntry trigger: 115', sentiment_score: 0,
+			current_price: 100, invalidation_level: 95, target_level: 110, levelsSource: 'tradingview-mcp',
+			insights: [
+				'Risk/reward is 2:1.',
+				'$120 is the recommended target.',
+				'200 is the target.',
+				'Target level is 200.',
+				'Beyond the inflation target, BTC target is 200.',
+				'Trade can reach 200 as its target.',
+				'Momentum remains steady.',
+			],
+		});
+		expect(message).toContain('Plan: unavailable or unverified');
+		expect(message).not.toContain('Risk/reward is 2:1.');
+		expect(message).not.toContain('$120 is the recommended target.');
+		expect(message).not.toContain('200 is the target.');
+		expect(message).not.toContain('Target level is 200.');
+		expect(message).not.toContain('BTC target is 200.');
+		expect(message).not.toContain('Trade can reach 200 as its target.');
+		expect(message).toContain('Momentum remains steady.');
+	});
+
+});
+
+describe('Telegram raw MarkdownV2 escaping and null-safe presentation', () => {
+	it('produces valid MarkdownV2 output for new trade-plan fields', () => {
+		const raw = new Telegram().formatWebhookAlert({
+			original_text: 'BINANCE:BTCUSDT (1h) BUY\nEntry trigger: 101.5',
+			sentiment: 'BULLISH',
+			sentiment_score: 0.8,
+			current_price: 100.25,
+			priceSource: 'tradingview-mcp',
+			price_data: { current_price: 100.25, timestamp: '2026-11-30T12:00:00Z' },
+			invalidation_level: 95.5,
+			target_level: 110.5,
+			levelsSource: 'derived-quote',
+		});
+		expect(Telegram.findPotentialInvalidLines(raw.slice(raw.indexOf('*Risk Parameters*')))).toEqual([]);
+	});
+
+	it('handles null/undefined enriched payload safely without throwing', () => {
+		const { tradePlanPresentation } = require('../../src/services/notification/formatters/tradePlanPresentation');
+		expect(tradePlanPresentation(null)).toEqual({ fields: [['Plan', 'unavailable or unverified']], insights: [] });
+		expect(tradePlanPresentation(undefined)).toEqual({ fields: [['Plan', 'unavailable or unverified']], insights: [] });
+	});
 });
