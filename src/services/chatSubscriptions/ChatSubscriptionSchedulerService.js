@@ -6,6 +6,7 @@ const { isFirestoreConfigured } = require('../storage/firestoreConfig');
 const {
 	chatSubscriptionService,
 	parseEnvInt,
+	readWithMetrics,
 	stripUndefinedFieldsDeep,
 } = require('./ChatSubscriptionService');
 const { jobService } = require('../jobs/JobService');
@@ -228,7 +229,7 @@ class ChatSubscriptionSchedulerService {
 			const nowMs = Date.now();
 			const leaseMs = this.getLeaseMs();
 			const acquired = await db.runTransaction(async (tx) => {
-				const snap = await tx.get(lockRef);
+				const snap = await readWithMetrics(() => tx.get(lockRef));
 				const data = snap.exists ? (snap.data() || {}) : null;
 				const lockedUntilMs = data && data.lockedUntil && typeof data.lockedUntil.toDate === 'function'
 					? data.lockedUntil.toDate().getTime()
@@ -264,7 +265,7 @@ class ChatSubscriptionSchedulerService {
 			const nowMs = Date.now();
 			const leaseMs = this.getLeaseMs();
 			return await db.runTransaction(async (tx) => {
-				const snap = await tx.get(lockRef);
+				const snap = await readWithMetrics(() => tx.get(lockRef));
 				if (!snap.exists) {
 					return false;
 				}
@@ -297,7 +298,7 @@ class ChatSubscriptionSchedulerService {
 			}
 			const lockRef = db.collection(LOCK_COLLECTION).doc(LOCK_DOC_ID);
 			await db.runTransaction(async (tx) => {
-				const snap = await tx.get(lockRef);
+				const snap = await readWithMetrics(() => tx.get(lockRef));
 				if (!snap.exists) return;
 				const data = snap.data() || {};
 				if (data.ownerId === this.workerId) {

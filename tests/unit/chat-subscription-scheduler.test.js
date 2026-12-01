@@ -275,4 +275,59 @@ describe('ChatSubscriptionSchedulerService', () => {
 		expect(mockJobService.createJob.mock.calls[0][1].subscriptionId).toBe(first.subscription.subscriptionId);
 		expect(localScheduler.lastRunExecutedCount).toBe(1);
 	});
+
+	it('records read-health failures and recovery for sweep lease transactions', async () => {
+		let snapshotAfterFail = null;
+		let snapshotAfterRecover = null;
+		await jest.isolateModulesAsync(async () => {
+			const fc = require('../../src/services/storage/firestoreConfig');
+			jest.spyOn(fc, 'isFirestoreConfigured').mockReturnValue(true);
+			const storage = require('../../src/services/storage/AlertStorageService');
+			const { firestoreWriteMetricsService } = require('../../src/services/storage/FirestoreWriteMetricsService');
+			firestoreWriteMetricsService.resetForTesting();
+
+			let failRead = true;
+			jest.spyOn(storage, 'getFirestore').mockReturnValue({
+				collection: () => ({
+					doc: () => ({ id: 'sweep' }),
+				}),
+				runTransaction: async (fn) => fn({
+					get: async () => {
+						if (failRead) {
+							throw Object.assign(new Error('lease-secret-path PERMISSION_DENIED'), { code: 7 });
+						}
+						return { exists: false, data: () => null };
+					},
+					set: jest.fn(),
+				}),
+			});
+
+			const { ChatSubscriptionSchedulerService: IsolatedCls } = require('../../src/services/chatSubscriptions/ChatSubscriptionSchedulerService');
+			const isolated = new IsolatedCls({ workerId: 'worker-metrics' });
+			const lease1 = await isolated._acquireSweepLease();
+			expect(lease1).toEqual({ acquired: true, reason: 'fail-open' });
+			snapshotAfterFail = firestoreWriteMetricsService.getReadSnapshot();
+
+			failRead = false;
+			const lease2 = await isolated._acquireSweepLease();
+			expect(lease2).toEqual({ acquired: true, reason: 'acquired' });
+			snapshotAfterRecover = firestoreWriteMetricsService.getReadSnapshot();
+			firestoreWriteMetricsService.resetForTesting();
+		});
+
+		expect(snapshotAfterFail).toMatchObject({
+			readHealth: 'degraded',
+			readsFailed: 1,
+			lastErrorCategory: 'permission_denied',
+			byDomain: { chatSubscriptions: { failure: 1, success: 0 } },
+		});
+		expect(JSON.stringify(snapshotAfterFail)).not.toContain('lease-secret-path');
+		expect(snapshotAfterRecover).toMatchObject({
+			readHealth: 'healthy',
+			readsFailed: 1,
+			readsSucceeded: 1,
+			consecutiveReadFailures: 0,
+			byDomain: { chatSubscriptions: { failure: 1, success: 1 } },
+		});
+	});
 });

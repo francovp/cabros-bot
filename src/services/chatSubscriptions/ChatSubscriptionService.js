@@ -1056,5 +1056,6 @@ module.exports = {
 	SUPPORTED_TYPES,
 	getMinIntervalMs,
 	parseEnvInt,
+	readWithMetrics,
 	stripUndefinedFieldsDeep,
 };
