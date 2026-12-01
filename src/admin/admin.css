@@ -414,3 +414,19 @@ cabros-fields, cabros-result { display: block; min-width: 0; }
 .ticket-confirm-input { max-width: 16rem; }
 .positions-panel { display: grid; gap: 1rem; }
 .positions-ticket-host { margin-top: .75rem; }
+
+.release-controls { display: flex; flex-wrap: wrap; gap: .75rem; align-items: flex-end; }
+.release-chips { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+.filter-chip { border: 1px solid var(--border-bright); border-radius: 999px; background: var(--panel-soft); color: inherit; padding: .3rem .75rem; font-size: .78rem; font-weight: 700; cursor: pointer; }
+.filter-chip[aria-pressed="true"] { border-color: var(--accent); background: #e6f2ee; color: var(--accent); }
+.release-notes-report { display: grid; gap: 1rem; }
+.release-day-group { display: grid; gap: .55rem; }
+.release-day-header { display: flex; align-items: center; gap: .5rem; }
+.release-day-title { margin: 0; font-size: .95rem; font-family: var(--font-mono); }
+.release-entry-list { display: grid; gap: .5rem; }
+.release-note-card { display: grid; gap: .35rem; }
+.release-note-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .4rem; }
+.release-note-badges { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.release-note-scope { font-family: var(--font-mono); font-size: .74rem; color: var(--accent); }
+.release-note-meta { font-size: .74rem; color: var(--muted); }
+.release-note-summary { margin: 0; font-size: .88rem; overflow-wrap: anywhere; }

@@ -109,6 +109,12 @@ const SELFTEST_RUN_DEFINITION = {
 	requiredRole: 'admin.operator',
 	confirm: 'Run the self-test now? It makes real outbound checks against external providers.',
 };
+const RELEASE_NOTES_DEFINITION = {
+	method: 'GET', path: '/api/release-notes', label: 'Load release notes', requiredRole: 'admin.viewer',
+};
+const RELEASE_NOTES_VERSION_DEFINITION = {
+	method: 'GET', path: '/api/release-notes/{version}', label: 'Load release notes snapshot', requiredRole: 'admin.viewer',
+};
 const STATUS_LABELS = {
 	ready: 'Ready',
 	disabled: 'Disabled',
@@ -148,6 +154,7 @@ const VIEW_TITLES = {
 	orders: 'Orders',
 	analysis: 'Analysis',
 	newsMonitor: 'News monitor',
+	whatChanged: 'What changed',
 	playground: 'Playground',
 };
 const CONSOLE_TITLE_BASE = 'Cabros Bot Console';
@@ -266,6 +273,13 @@ const parseConsoleHash = (rawHash) => {
 		}
 		return {
 			view: 'trading',
+			raw: rawHash,
+		};
+	}
+
+	if (/^release[-_]?notes$/i.test(trimmed)) {
+		return {
+			view: 'whatChanged',
 			raw: rawHash,
 		};
 	}
@@ -2694,6 +2708,221 @@ const createDiagnosticsView = () => {
 
 	if (getElement('api-key')?.value || (authState.enabled && authState.user)) requestSelfTest(SELFTEST_DEFINITION, refreshButton).catch(() => {});
 	else reportHost.replaceChildren(createEmptyState('Enter an API key or sign in to load the self-test report.'));
+	return dashboard;
+};
+
+const getReleaseNotesApi = () => window.CabrosAdminReleaseNotes || null;
+
+const createWhatChangedView = () => {
+	const releaseNotesApi = getReleaseNotesApi();
+	const tr = (key, fallback, params) => (typeof i18n !== 'undefined'
+		? i18n.t(key, { ...(params || {}), default: fallback })
+		: fallback);
+	const dashboard = element('div', { className: 'dashboard' });
+	const hero = element('section', { className: 'dashboard-hero' });
+	const heroCopy = element('div');
+	const lastChecked = element('p', { className: 'request-state', text: 'Waiting for release notes…' });
+	heroCopy.append(
+		element('p', { className: 'eyebrow', text: tr('releaseNotes.eyebrow', 'Release notes') }),
+		element('h2', { text: tr('views.whatChanged', 'What changed') }),
+		element('p', { text: tr('releaseNotes.subtitle', 'Recent merged changes grouped by UTC day, with type and breaking-change filters.') }),
+		lastChecked,
+	);
+	const refreshButton = element('button', {
+		className: 'button-primary',
+		text: tr('actions.refresh', 'Refresh'),
+	});
+	refreshButton.type = 'button';
+	hero.append(heroCopy, refreshButton);
+
+	const controlsForm = element('form', { className: 'operation-card release-controls' });
+	const chipGroup = element('div', { className: 'release-chips', attributes: { role: 'group', 'aria-label': 'Release note filters' } });
+	const activeChips = new Set();
+	const chipNames = releaseNotesApi?.FILTER_CHIPS || ['feat', 'fix', 'perf', 'breaking'];
+	const chipButtons = chipNames.map((chip) => {
+		const btn = element('button', { className: 'filter-chip', text: chip });
+		btn.type = 'button';
+		btn.dataset.releaseChip = chip;
+		btn.setAttribute('aria-pressed', 'false');
+		chipGroup.append(btn);
+		return btn;
+	});
+
+	const sinceLabel = element('label', { text: tr('releaseNotes.sinceLabel', 'Since'), attributes: { for: 'release-notes-since' } });
+	const sinceInput = element('input', {
+		attributes: {
+			id: 'release-notes-since',
+			name: 'since',
+			type: 'text',
+			placeholder: 'YYYY-MM-DD',
+		},
+	});
+	const sinceField = element('div', { className: 'field' });
+	sinceField.append(sinceLabel, sinceInput);
+
+	const windowLabel = element('label', { text: tr('releaseNotes.windowLabel', 'Window'), attributes: { for: 'release-notes-window' } });
+	const windowSelect = element('select', { attributes: { id: 'release-notes-window', name: 'window' } });
+	[
+		['100', tr('releaseNotes.window100', '100 entries')],
+		['50', tr('releaseNotes.window50', '50 entries')],
+	].forEach(([value, label]) => {
+		const opt = element('option', { text: label, attributes: { value } });
+		opt.value = value;
+		windowSelect.append(opt);
+	});
+	windowSelect.value = '100';
+	const windowField = element('div', { className: 'field' });
+	windowField.append(windowLabel, windowSelect);
+
+	const applyButton = element('button', { className: 'button-ghost', text: tr('releaseNotes.apply', 'Apply') });
+	applyButton.type = 'submit';
+	const clearButton = element('button', {
+		className: 'button-ghost',
+		text: tr('actions.clearFilters', 'Clear filters'),
+	});
+	clearButton.type = 'button';
+
+	controlsForm.append(chipGroup, sinceField, windowField, applyButton, clearButton);
+
+	const reportHost = element('div', { className: 'release-notes-host' });
+	const requestOutput = element('div', { className: 'response-block', text: 'No release notes loaded yet.' });
+	dashboard.append(hero, controlsForm, reportHost, requestOutput);
+
+	if (!releaseNotesApi) {
+		lastChecked.textContent = 'Release notes module unavailable.';
+		reportHost.append(createEmptyState('Release notes renderer unavailable.'));
+		return dashboard;
+	}
+
+	let lastPayload = null;
+	let requestToken = 0;
+
+	const renderCurrent = (payload) => {
+		const windowLimit = Number.parseInt(windowSelect.value, 10) === 50 ? 50 : 100;
+		const chips = Array.from(activeChips);
+		const since = String(sinceInput.value || '').trim();
+		reportHost.replaceChildren(releaseNotesApi.renderReleaseNotes(payload, {
+			chips,
+			since,
+			limit: windowLimit,
+			t: typeof i18n !== 'undefined' ? (key, opts) => i18n.t(key, opts) : null,
+		}));
+	};
+
+	const loadReleaseNotes = async () => {
+		const token = ++requestToken;
+		const windowLimit = Number.parseInt(windowSelect.value, 10) === 50 ? 50 : 100;
+		const chips = Array.from(activeChips);
+		const typeChips = chips.filter((c) => c !== 'breaking');
+		const breakingSelected = chips.includes('breaking');
+		const since = String(sinceInput.value || '').trim();
+
+		const query = { limit: '50' };
+		if (since) query.since = since;
+		if (typeChips.length > 0 && !breakingSelected) {
+			query.type = typeChips.join(',');
+		}
+
+		let failure = null;
+		const summaryPayload = await sendRequest({
+			definition: RELEASE_NOTES_DEFINITION,
+			path: RELEASE_NOTES_DEFINITION.path,
+			query,
+			button: refreshButton,
+			output: requestOutput,
+			isCurrent: () => token === requestToken,
+			captureResponseData: (parsed) => {
+				if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) failure = parsed;
+			},
+		});
+
+		if (token !== requestToken) return;
+		if (!summaryPayload || typeof summaryPayload !== 'object') {
+			lastChecked.textContent = 'Release notes unavailable.';
+			const msg = failure && typeof failure.error === 'string' && failure.error.trim()
+				? failure.error.trim()
+				: 'Unable to load release notes.';
+			reportHost.replaceChildren(releaseNotesApi.renderUnavailable(msg));
+			return;
+		}
+
+		let effectivePayload = summaryPayload;
+		const summary = summaryPayload.summary;
+		// GET /api/release-notes is capped at 50 entries; expand via the version
+		// snapshot when a 100-entry window or breaking-change filter needs older entries.
+		if (
+			(windowLimit > 50 || breakingSelected)
+			&& summary
+			&& typeof summary.version === 'string'
+			&& summary.version
+			&& !summary.reason
+			&& Array.isArray(summary.entries)
+			&& summary.entries.length >= 50
+		) {
+			const snapshotPayload = await sendRequest({
+				definition: RELEASE_NOTES_VERSION_DEFINITION,
+				path: `/api/release-notes/${encodeURIComponent(summary.version)}`,
+				button: refreshButton,
+				output: requestOutput,
+				isCurrent: () => token === requestToken,
+			});
+			if (token !== requestToken) return;
+			if (snapshotPayload && typeof snapshotPayload === 'object' && snapshotPayload.snapshot) {
+				effectivePayload = snapshotPayload;
+			}
+		}
+
+		lastPayload = effectivePayload;
+		lastChecked.textContent = `Last checked ${new Date().toLocaleTimeString()}`;
+		renderCurrent(effectivePayload);
+	};
+
+	chipButtons.forEach((btn) => {
+		btn.addEventListener('click', () => {
+			const chip = btn.dataset.releaseChip;
+			if (activeChips.has(chip)) {
+				activeChips.delete(chip);
+				btn.setAttribute('aria-pressed', 'false');
+			} else {
+				activeChips.add(chip);
+				btn.setAttribute('aria-pressed', 'true');
+			}
+			if (lastPayload) renderCurrent(lastPayload);
+			loadReleaseNotes().catch(() => {});
+		});
+	});
+
+	controlsForm.addEventListener('submit', (event) => {
+		event.preventDefault();
+		loadReleaseNotes().catch(() => {});
+	});
+
+	windowSelect.addEventListener('change', () => {
+		if (lastPayload) renderCurrent(lastPayload);
+		loadReleaseNotes().catch(() => {});
+	});
+
+	clearButton.addEventListener('click', () => {
+		activeChips.clear();
+		chipButtons.forEach((btn) => btn.setAttribute('aria-pressed', 'false'));
+		sinceInput.value = '';
+		windowSelect.value = '100';
+		loadReleaseNotes().catch(() => {});
+	});
+
+	refreshButton.addEventListener('click', () => { loadReleaseNotes().catch(() => {}); });
+
+	if (getElement('api-key')?.value || (authState.enabled && authState.user)) {
+		reportHost.replaceChildren(element('p', { className: 'request-state', text: 'Loading release notes…' }));
+		loadReleaseNotes().catch(() => {});
+	} else {
+		reportHost.replaceChildren(createEmptyState('Enter an API key or sign in to load release notes.'));
+	}
+
+	detachActiveViewPoll = () => {
+		requestToken += 1;
+	};
+
 	return dashboard;
 };
 
@@ -9278,6 +9507,10 @@ const renderView = async (name) => {
 		}
 		if (name === 'newsMonitor') {
 			view.append(createNewsMonitorView());
+			return;
+		}
+		if (name === 'whatChanged') {
+			view.append(createWhatChangedView());
 			return;
 		}
 		const headingKey = `views.${name}`;

@@ -42,6 +42,7 @@
 		'nav.analysis': 'Analysis',
 		'nav.trading': 'Trading',
 		'nav.newsMonitor': 'News monitor',
+		'nav.whatChanged': 'What changed',
 		'nav.playground': 'Operations',
 
 		// Section View Titles
@@ -58,6 +59,7 @@
 		'views.orders': 'Orders',
 		'views.analysis': 'Analysis',
 		'views.newsMonitor': 'News monitor',
+		'views.whatChanged': 'What changed',
 		'views.playground': 'Playground',
 
 		// Auth card
@@ -246,6 +248,22 @@
 		'Unconfigured': 'Unconfigured',
 		'Needs attention': 'Needs attention',
 		'Unknown': 'Unknown',
+
+		// Release notes ("What changed")
+		'releaseNotes.eyebrow': 'Release notes',
+		'releaseNotes.subtitle': 'Recent merged changes grouped by UTC day, with type and breaking-change filters.',
+		'releaseNotes.sinceLabel': 'Since',
+		'releaseNotes.windowLabel': 'Window',
+		'releaseNotes.window100': '100 entries',
+		'releaseNotes.window50': '50 entries',
+		'releaseNotes.apply': 'Apply',
+		'releaseNotes.notGenerated': 'No changelog.json generated yet. Run pnpm run build:changelog to populate release notes.',
+		'releaseNotes.unavailableReason': 'Changelog unavailable ({reason}). Run pnpm run build:changelog to regenerate.',
+		'releaseNotes.versionLabel': 'Version',
+		'releaseNotes.entriesLabel': 'Entries shown',
+		'releaseNotes.breakingLabel': 'Breaking',
+		'releaseNotes.daysLabel': 'Days',
+		'releaseNotes.empty': 'No release-note entries match the current filters.',
 	};
 
 	const es = {
@@ -275,6 +293,7 @@
 		'nav.analysis': 'Análisis',
 		'nav.trading': 'Trading',
 		'nav.newsMonitor': 'Monitor de noticias',
+		'nav.whatChanged': 'Novedades',
 		'nav.playground': 'Operaciones',
 
 		// Section View Titles
@@ -291,6 +310,7 @@
 		'views.orders': 'Órdenes',
 		'views.analysis': 'Análisis',
 		'views.newsMonitor': 'Monitor de noticias',
+		'views.whatChanged': 'Novedades',
 		'views.playground': 'Área de pruebas',
 
 		// Auth card
@@ -479,6 +499,22 @@
 		'Unconfigured': 'No configurado',
 		'Needs attention': 'Requiere atención',
 		'Unknown': 'Desconocido',
+
+		// Release notes ("What changed")
+		'releaseNotes.eyebrow': 'Notas de versión',
+		'releaseNotes.subtitle': 'Cambios recientes agrupados por día UTC, con filtros por tipo y cambios incompatibles.',
+		'releaseNotes.sinceLabel': 'Desde',
+		'releaseNotes.windowLabel': 'Ventana',
+		'releaseNotes.window100': '100 entradas',
+		'releaseNotes.window50': '50 entradas',
+		'releaseNotes.apply': 'Aplicar',
+		'releaseNotes.notGenerated': 'Aún no se generó changelog.json. Ejecuta pnpm run build:changelog para poblar las notas de versión.',
+		'releaseNotes.unavailableReason': 'Registro de cambios no disponible ({reason}). Ejecuta pnpm run build:changelog para regenerarlo.',
+		'releaseNotes.versionLabel': 'Versión',
+		'releaseNotes.entriesLabel': 'Entradas mostradas',
+		'releaseNotes.breakingLabel': 'Incompatibles',
+		'releaseNotes.daysLabel': 'Días',
+		'releaseNotes.empty': 'Ninguna nota de versión coincide con los filtros actuales.',
 	};
 
 	const locales = { en, es };
