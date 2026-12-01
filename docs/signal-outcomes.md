@@ -70,6 +70,7 @@ Query durably recorded signal outcomes record-by-record with pagination and filt
           "targetHit": false,
           "stopHit": false,
           "firstHitTime": null,
+          "firstBarPartial": false,
           "rMultiple": 0.5
         }
       },
@@ -393,3 +394,7 @@ Check `GET /api/status` (or `/api/capabilities`) under `dependencies.signalOutco
 | `leaseHeldSkipCount` | Cumulative sweeps since start that did not run to completion as the lease holder. |
 
 A sweep halted by a lost lease can still report a non-zero `lastRunEvaluatedCount` for the documents it finished before ownership moved on — the abort is counted, not the individual documents. A replica whose `leaseHeldSkipCount` keeps climbing while its `lastRunEvaluatedCount` stays at `0` is not the evaluator — that is how you identify which process is actually doing the work. A `lastRunAt` that never advances, or counters stuck at zero, means the sweep is not running at all regardless of what `featureFlags.signalOutcomeTracking` reports.
+
+### Entry Candle Boundary & Partial Bar Flag
+
+Binance outcome windows skip any candle opened before the signal entry. `firstBarPartial` indicates an entry between candle boundaries; boundary-aligned entries remain eligible. Historical outcomes are not recalculated. The 1h window uses 5-minute candles.
