@@ -87,6 +87,13 @@ describe('Firebase Hosting Configuration', () => {
 		expect(workflowContent).toContain('channelId: live');
 	});
 
+	it('uses a stable preview channel per pull request', () => {
+		const workflowContent = fs.readFileSync(workflowPath, 'utf8');
+		const previewStep = workflowContent.split('- name: Deploy preview channel for PR')[1]
+			.split('- name: Deploy live channel on master')[0];
+		expect(previewStep).toContain('channelId: pr-${{ github.event.pull_request.number }}');
+	});
+
 	it('emits Content-Security-Policy headers on Firebase Hosting responses', () => {
 		const config = JSON.parse(fs.readFileSync(firebaseJsonPath, 'utf8'));
 		const csp = getHeader(config, 'Content-Security-Policy');
