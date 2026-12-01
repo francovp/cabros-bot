@@ -3,6 +3,7 @@
 const express = require('express');
 const request = require('supertest');
 const { getOpenApiDocsRouter } = require('../../src/openapi/docs');
+const { saveEnv, restoreEnv } = global;
 
 describe('Firebase admin browser configuration', () => {
 	let savedEnv;
@@ -24,7 +25,7 @@ describe('Firebase admin browser configuration', () => {
 			FIREBASE_DATABASE_URL: 'https://cabros.firebaseio.com',
 			FIREBASE_PROJECT_ID: 'cabros-project',
 			FIREBASE_APP_ID: '1:123:web:abc',
-			FIREBASE_SERVICE_ACCOUNT_JSON: '{"private_key":"must-not-leak"}',
+			FIREBASE_SERVICE_ACCOUNT_JSON: '{"private_key":"must-not-leak","client_secret":"must-not-leak-secret"}',
 		});
 
 		const response = await request(app).get('/admin/auth-config');
@@ -43,7 +44,10 @@ describe('Firebase admin browser configuration', () => {
 				appId: '1:123:web:abc',
 			},
 		});
+		expect(response.text).not.toContain('private_key');
+		expect(response.text).not.toContain('client_secret');
 		expect(response.text).not.toContain('must-not-leak');
+		expect(response.text).not.toContain('must-not-leak-secret');
 	});
 
 	it('keeps the legacy console mode explicit when Firebase auth is disabled', async () => {
