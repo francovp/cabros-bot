@@ -6,6 +6,7 @@ const AlertStorageService = require('../../src/services/storage/AlertStorageServ
 const remoteConfigService = require('../../src/services/remoteConfig/RemoteConfigService');
 
 const mockGetKlines = jest.fn();
+const buildRecentKline = () => [Math.floor((Date.now() - 1800000) / 300000) * 300000, '50000', '51000', '49500', '50500', '100'];
 jest.mock('binance', () => {
 	return {
 		MainClient: jest.fn().mockImplementation(() => {
@@ -115,7 +116,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 			);
 
 			mockGetKlines.mockResolvedValue([
-				[Math.floor((Date.now() - 1800000) / 300000) * 300000, '50000', '51000', '49500', '50500', '100'],
+				buildRecentKline(),
 			]);
 
 			const started = SignalOutcomeService.startWorker();
@@ -189,7 +190,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 			expect(secondSweepResult).toEqual({ scannedCount: 0, evaluatedCount: 0, skipped: true, reason: 'already_evaluating' });
 
 			// Complete the first sweep
-			resolveKlines([[Math.floor((Date.now() - 1800000) / 300000) * 300000, '50000', '51000', '49500', '50500', '100']]);
+			resolveKlines([buildRecentKline()]);
 			await jest.runOnlyPendingTimersAsync();
 
 			const statusAfter = SignalOutcomeService.getWorkerStatus();
@@ -219,7 +220,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 			);
 
 			mockGetKlines.mockResolvedValue([
-				[Math.floor((Date.now() - 1800000) / 300000) * 300000, '50000', '51000', '49500', '50500', '100'],
+				buildRecentKline(),
 			]);
 
 			// Evaluate with limit: 3
@@ -261,7 +262,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 			);
 
 			mockGetKlines.mockResolvedValue([
-				[Math.floor((Date.now() - 1800000) / 300000) * 300000, '50000', '51000', '49500', '50500', '100'],
+				buildRecentKline(),
 			]);
 
 			// Sweep 1 with limit 2: scans doc_1 and doc_2 (immature, 0 klines calls)
@@ -310,20 +311,20 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 			mockGetKlines.mockImplementation(() => {
 				callCount++;
 				if (callCount === 1) {
-					return Promise.resolve([[Math.floor((Date.now() - 1800000) / 300000) * 300000, '50000', '51000', '49500', '50500', '100']]);
+					return Promise.resolve([buildRecentKline()]);
 				} else if (callCount === 2) {
 					const err = new Error('Signal outcome sweep deadline exceeded (50ms)');
 					err.name = 'AbortError';
 					return Promise.reject(err);
 				}
-				return Promise.resolve([[Math.floor((Date.now() - 1800000) / 300000) * 300000, '50000', '51000', '49500', '50500', '100']]);
+				return Promise.resolve([buildRecentKline()]);
 			});
 
 			const sweep1 = await SignalOutcomeService.evaluatePendingOutcomes({ limit: 4, maxDurationMs: 50 });
 			expect(sweep1.scannedCount).toBe(2);
 
 			mockGetKlines.mockResolvedValue([
-				[Math.floor((Date.now() - 1800000) / 300000) * 300000, '50000', '51000', '49500', '50500', '100'],
+				buildRecentKline(),
 			]);
 			const sweep2 = await SignalOutcomeService.evaluatePendingOutcomes({ limit: 4 });
 			expect(sweep2.scannedCount).toBe(4);
@@ -406,7 +407,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 				running: false,
 			});
 
-			resolveKlines([[Math.floor((Date.now() - 1800000) / 300000) * 300000, '50000', '51000', '49500', '50500', '100']]);
+			resolveKlines([buildRecentKline()]);
 			await stopPromise;
 			expect(SignalOutcomeService.getWorkerStatus().isEvaluating).toBe(false);
 			const callsAfterDrain = mockGetKlines.mock.calls.length;
@@ -537,7 +538,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 				]]),
 			);
 			admin.__mockDocUpdate.mockImplementationOnce(() => new Promise(() => {}));
-			mockGetKlines.mockResolvedValue([[Math.floor((Date.now() - 1800000) / 300000) * 300000, '50000', '51000', '49500', '50500', '100']]);
+			mockGetKlines.mockResolvedValue([buildRecentKline()]);
 
 			SignalOutcomeService.startWorker({ source: 'worker', intervalMs: 300000, unref: false });
 			await jest.advanceTimersByTimeAsync(0);

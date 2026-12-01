@@ -1368,6 +1368,29 @@ describe('SignalOutcomeService', () => {
 			else expect(result).toMatchObject({ status: 'pending', lastError: 'no_data' });
 		});
 
+		it('does not apply Binance partial-bar filtering or set firstBarPartial for non-Binance exchanges', async () => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+			process.env.SIGNAL_OUTCOME_WINDOWS = '1h';
+			const open = Math.floor((Date.now() - 7200000) / 300000) * 300000;
+			const entry = open + 60000;
+			const id = 'equity-non-binance';
+			global.__firebaseAdminMockState.collections.set(SignalOutcomeService.COLLECTION_NAME, new Map([[id, {
+				receivedAt: admin.firestore.Timestamp.fromDate(new Date(entry)), symbol: 'AAPL',
+				exchange: 'NASDAQ', side: 'BUY', price: 100, target: 110,
+				outcomeEvaluated: false, outcomes: { '1h': { status: 'pending', targetTime: new Date(entry + 3600000).toISOString() } },
+			}]]));
+			const barsSpy = jest.spyOn(EquityMarketDataService, 'getHistoricalBars').mockResolvedValue([[open, '100', '115', '99', '102']]);
+			try {
+				await SignalOutcomeService.evaluatePendingOutcomes();
+			} finally {
+				barsSpy.mockRestore();
+			}
+			const result = global.__firebaseAdminMockState.collections.get(SignalOutcomeService.COLLECTION_NAME).get(id).outcomes['1h'];
+			expect(result.firstBarPartial).toBeUndefined();
+			expect(result).toMatchObject({ status: 'evaluated', targetHit: true });
+		});
+
 		it('evaluates a configured short window using its matching market-data interval', async () => {
 			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
 			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';

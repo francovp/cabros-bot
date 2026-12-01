@@ -36,8 +36,8 @@ allowBuilds:
 # Dev tooling only:
 #   '@babel/plugin-transform-modules-systemjs', '@grpc/grpc-js',
 #   '@modelcontextprotocol/sdk', '@opentelemetry/core', ajv, basic-ftp,
-#   brace-expansion, browserslist, fast-uri, firebase-tools>{ajv,body-parser,
-#   chokidar,js-yaml,morgan}, flatted, hono, uuid,
+#   brace-expansion, browserslist, cross-spawn (GHSA-ghv9-86vm-4v8m), fast-uri,
+#   firebase-tools>{ajv,body-parser,chokidar,js-yaml,morgan}, flatted, hono, uuid,
 #   ip-address, js-yaml@<4, minimatch, morgan, node-gyp>undici, nodemon>{chokidar,
 #   semver}, picomatch, semver
 #
@@ -88,6 +88,7 @@ overrides:
   binance>ws: ^7.5.11
   brace-expansion: ^5.0.12
   browserslist: ^4.29.3
+  cross-spawn: ^7.1.0
   express>body-parser: ^1.20.9
   express>path-to-regexp: 0.1.13
   fast-uri: ^3.1.8

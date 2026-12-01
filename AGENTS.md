@@ -3382,4 +3382,6 @@ Adds `GET /api/outcomes/leaderboard` (`adminRead`, mounted in `src/routes/index.
 
 **Coverage**: `tests/unit/outcomes-leaderboard.test.js` (worked Wilson/normal-CI checks, reliability rules, `promptSource: null` isolation, sorting/consistency, cache TTL/eviction/invalidation, coverage warnings, Remote Config toggle), `tests/unit/outcomes-controller.test.js`, `tests/integration/outcomes-endpoint.test.js`, `tests/integration/status-endpoint.test.js`, `tests/unit/telegram-commands.test.js`, `tests/unit/openapi-contract.test.js`, and `tests/unit/postman-collection.test.js` (success + runnable negative `[400]`/`[401]` requests).
 
+## Signal Outcome Entry-Candle Exclusion (Issue #1199)
+
 Binance outcome windows skip any candle opened before the signal entry. `firstBarPartial` indicates an entry between candle boundaries; boundary-aligned entries remain eligible. Historical outcomes are not recalculated. The 1h window uses 5-minute candles.
