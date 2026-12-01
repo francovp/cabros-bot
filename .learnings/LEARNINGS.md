@@ -8820,3 +8820,27 @@ Review the feedback and adjust engagement strategy accordingly. If this is a tec
 - Last-Seen: 2026-12-01
 
 ---
+## [LRN-20261201-100314-1548] correction
+
+**Logged**: 2026-12-01T10:03:14.351146Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction from @francovp on comment #846
+
+### Details
+Recovery handoff for #846: backend PR #1082 is merged. The admin/Telegram WIP is preserved, rebased by three-way application onto master 6dd92e07, in /private/tmp/cabros-846-master; the original worktree remains untouched. Two regression tests reproduced ambiguous Telegram timeout/transport failure deleting a pending claim; the local change retains the claim for ambiguous failures and releases it for explicit Telegram 4xx rejection (20/20 bootstrap tests pass). Five focused suites passed 421 tes
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/846#issuecomment-7306094746
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: github_review
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/846#issuecomment-7306094746
+
+---
