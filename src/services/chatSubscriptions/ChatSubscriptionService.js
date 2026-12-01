@@ -747,127 +747,183 @@ class ChatSubscriptionService {
 	async deleteSubscription({ chatId, subscriptionId, all = false }) {
 		const safeChatId = normalizeChatId(chatId);
 		const targetId = subscriptionId ? String(subscriptionId).trim() : null;
-		const deletedIds = new Set();
 
-		const findTargetIds = (candidates) => {
-			if (all) {
-				return candidates.map((rec) => rec.subscriptionId);
-			}
-			if (!targetId) return [];
-			const exact = candidates.filter((rec) => rec.subscriptionId === targetId);
-			if (exact.length > 0) {
-				return exact.map((rec) => rec.subscriptionId);
-			}
-			if (targetId.length >= 4) {
-				const prefixMatches = candidates.filter((rec) => rec.subscriptionId.startsWith(targetId));
-				if (prefixMatches.length === 1) {
-					return [prefixMatches[0].subscriptionId];
+		return this._withChatLock(safeChatId, async () => {
+			const deletedIds = new Set();
+
+			const findTargetIds = (candidates) => {
+				if (all) {
+					return candidates.map((rec) => rec.subscriptionId);
 				}
-			}
-			return [];
-		};
-
-		if (this._isFirestoreConfigured()) {
-			try {
-				const collection = this._getFirestore().collection(COLLECTION_NAME);
-				const snap = await collection.where('chatId', '==', safeChatId).get();
-				const fsCandidates = [];
-				snap.forEach((doc) => {
-					fsCandidates.push({ subscriptionId: doc.id, ref: doc.ref });
-				});
-				const idsToDelete = new Set(findTargetIds(fsCandidates));
-				const deletes = [];
-				for (const candidate of fsCandidates) {
-					if (idsToDelete.has(candidate.subscriptionId)) {
-						deletes.push(
-							candidate.ref.delete().then(() => {
-								deletedIds.add(candidate.subscriptionId);
-								this._deleteFromMemory(candidate.subscriptionId);
-								this._pendingScheduleUpdates.delete(candidate.subscriptionId);
-								this._pendingCreates.delete(candidate.subscriptionId);
-							}),
-						);
+				if (!targetId) return [];
+				const exact = candidates.filter((rec) => rec.subscriptionId === targetId);
+				if (exact.length > 0) {
+					return exact.map((rec) => rec.subscriptionId);
+				}
+				if (targetId.length >= 4) {
+					const prefixMatches = candidates.filter((rec) => rec.subscriptionId.startsWith(targetId));
+					if (prefixMatches.length === 1) {
+						return [prefixMatches[0].subscriptionId];
 					}
 				}
-				await Promise.all(deletes);
-				const pendingMemCandidates = Array.from(this._pendingCreates)
-					.map((id) => this._byId.get(id))
-					.filter((rec) => rec && rec.chatId === safeChatId && !deletedIds.has(rec.subscriptionId));
-				for (const idToDelete of findTargetIds(pendingMemCandidates)) {
-					if (this._deleteFromMemory(idToDelete)) {
-						deletedIds.add(idToDelete);
-						this._pendingScheduleUpdates.delete(idToDelete);
-						this._pendingCreates.delete(idToDelete);
+				return [];
+			};
+
+			if (this._isFirestoreConfigured()) {
+				try {
+					const collection = this._getFirestore().collection(COLLECTION_NAME);
+					const snap = await collection.where('chatId', '==', safeChatId).get();
+					const fsCandidates = [];
+					snap.forEach((doc) => {
+						fsCandidates.push({ subscriptionId: doc.id, ref: doc.ref });
+					});
+					const idsToDelete = new Set(findTargetIds(fsCandidates));
+					const deletes = [];
+					for (const candidate of fsCandidates) {
+						if (idsToDelete.has(candidate.subscriptionId)) {
+							deletes.push(
+								candidate.ref.delete().then(() => {
+									deletedIds.add(candidate.subscriptionId);
+									this._deleteFromMemory(candidate.subscriptionId);
+									this._pendingScheduleUpdates.delete(candidate.subscriptionId);
+									this._pendingCreates.delete(candidate.subscriptionId);
+								}),
+							);
+						}
 					}
+					await Promise.all(deletes);
+					const pendingMemCandidates = Array.from(this._pendingCreates)
+						.map((id) => this._byId.get(id))
+						.filter((rec) => rec && rec.chatId === safeChatId && !deletedIds.has(rec.subscriptionId));
+					for (const idToDelete of findTargetIds(pendingMemCandidates)) {
+						if (this._deleteFromMemory(idToDelete)) {
+							deletedIds.add(idToDelete);
+							this._pendingScheduleUpdates.delete(idToDelete);
+							this._pendingCreates.delete(idToDelete);
+						}
+					}
+				} catch (error) {
+					// Fail honestly rather than claiming durable deletion succeeded when
+					// Firestore failed; otherwise the subscription would reappear on next read.
+					const err = new ChatSubscriptionValidationError(
+						`Durable subscription cancellation failed: ${error.message}`,
+						'CHAT_SUBSCRIPTION_STORAGE_UNAVAILABLE',
+					);
+					err.statusCode = 503;
+					throw err;
 				}
-			} catch (error) {
-				// Fail honestly rather than claiming durable deletion succeeded when
-				// Firestore failed; otherwise the subscription would reappear on next read.
-				const err = new ChatSubscriptionValidationError(
-					`Durable subscription cancellation failed: ${error.message}`,
-					'CHAT_SUBSCRIPTION_STORAGE_UNAVAILABLE',
-				);
-				err.statusCode = 503;
-				throw err;
+				return { deleted: deletedIds.size, requested: all ? 'all' : subscriptionId };
 			}
+
+			const memCandidates = Array.from(this._byId.values()).filter((rec) => rec.chatId === safeChatId);
+			for (const idToDelete of findTargetIds(memCandidates)) {
+				if (this._deleteFromMemory(idToDelete)) {
+					deletedIds.add(idToDelete);
+					this._pendingScheduleUpdates.delete(idToDelete);
+				}
+			}
+
 			return { deleted: deletedIds.size, requested: all ? 'all' : subscriptionId };
-		}
-
-		const memCandidates = Array.from(this._byId.values()).filter((rec) => rec.chatId === safeChatId);
-		for (const idToDelete of findTargetIds(memCandidates)) {
-			if (this._deleteFromMemory(idToDelete)) {
-				deletedIds.add(idToDelete);
-				this._pendingScheduleUpdates.delete(idToDelete);
-			}
-		}
-
-		return { deleted: deletedIds.size, requested: all ? 'all' : subscriptionId };
+		});
 	}
 
 	async markRunResult({ chatId, subscriptionId, jobId, summary }) {
 		if (!chatId || !subscriptionId) {
 			return false;
 		}
-		const intervalMs = await this.getIntervalFor(chatId, subscriptionId);
-		const effectiveInterval = intervalMs || this.getEffectiveMinIntervalMs();
-		const now = new Date();
-		const nextRunAt = new Date(now.getTime() + effectiveInterval);
-		const truncatedSummary = typeof summary === 'string'
-			? summary.slice(0, MAX_RESULT_SUMMARY_LENGTH)
-			: null;
-		const update = {
-			lastJobId: jobId || null,
-			lastResultSummary: truncatedSummary,
-			nextRunAt,
-			updatedAt: now,
-			expiresAt: computeExpiresAt(now, effectiveInterval),
-		};
-		const memoryRec = this._byId.get(subscriptionId);
-		if (memoryRec && memoryRec.chatId === String(chatId)) {
-			Object.assign(memoryRec, update);
+		const safeChatId = String(chatId).trim();
+		if (!safeChatId) {
+			return false;
 		}
-		if (this._isFirestoreConfigured()) {
-			try {
-				const collection = this._getFirestore().collection(COLLECTION_NAME);
-				await collection.doc(subscriptionId).update(stripUndefinedFieldsDeep(update));
-				this._pendingScheduleUpdates.delete(subscriptionId);
-			} catch (error) {
-				const isNotFound = error && (
-					error.code === 5
-					|| error.code === 'not-found'
-					|| /\bnot[- ]?found\b/i.test(error.message || '')
-				);
-				if (isNotFound) {
-					this._deleteFromMemory(subscriptionId);
+
+		return this._withChatLock(safeChatId, async () => {
+			const memoryRec = this._byId.get(subscriptionId);
+			if (memoryRec && memoryRec.chatId !== safeChatId) {
+				return false;
+			}
+
+			const firestoreReady = this._isFirestoreConfigured();
+			if (!memoryRec && !firestoreReady) {
+				return false;
+			}
+
+			let intervalMs = memoryRec ? memoryRec.intervalMs : null;
+			if (!memoryRec && firestoreReady) {
+				try {
+					const docRef = this._getFirestore().collection(COLLECTION_NAME).doc(subscriptionId);
+					if (typeof docRef.get === 'function') {
+						const doc = await docRef.get();
+						if (!doc.exists) {
+							return false;
+						}
+						const data = doc.data() || {};
+						if (data.chatId !== safeChatId) {
+							return false;
+						}
+						intervalMs = data.intervalMs;
+					}
+				} catch (error) {
+					console.warn('[ChatSubscriptionService] Firestore ownership/interval read failed:', error.message);
+				}
+			}
+
+			const effectiveInterval = intervalMs || this.getEffectiveMinIntervalMs();
+			const now = new Date();
+			const nextRunAt = new Date(now.getTime() + effectiveInterval);
+			const truncatedSummary = typeof summary === 'string'
+				? summary.slice(0, MAX_RESULT_SUMMARY_LENGTH)
+				: null;
+			const update = {
+				lastJobId: jobId || null,
+				lastResultSummary: truncatedSummary,
+				nextRunAt,
+				updatedAt: now,
+				expiresAt: computeExpiresAt(now, effectiveInterval),
+			};
+
+			if (memoryRec) {
+				Object.assign(memoryRec, update);
+			}
+
+			if (firestoreReady) {
+				try {
+					const collection = this._getFirestore().collection(COLLECTION_NAME);
+					await collection.doc(subscriptionId).update(stripUndefinedFieldsDeep(update));
 					this._pendingScheduleUpdates.delete(subscriptionId);
 					this._pendingCreates.delete(subscriptionId);
-					return false;
+				} catch (error) {
+					const errorMessage = String(error && error.message ? error.message : '');
+					const isNotFound = Boolean(error && (
+						error.code === 5
+						|| error.code === 'not-found'
+						|| error.code === 'NOT_FOUND'
+						|| /\b(?:5\s+not_found|no entity to update)\b/i.test(errorMessage)
+						|| /^not[- ]?found$/i.test(errorMessage.trim())
+					));
+					if (isNotFound) {
+						if (memoryRec && memoryRec.chatId === safeChatId && this._pendingCreates.has(subscriptionId)) {
+							try {
+								const { subscriptionId: _omitId, ...durableRecord } = memoryRec;
+								const docRef = this._getFirestore().collection(COLLECTION_NAME).doc(subscriptionId);
+								await docRef.set(stripUndefinedFieldsDeep(durableRecord));
+								this._pendingCreates.delete(subscriptionId);
+								this._pendingScheduleUpdates.delete(subscriptionId);
+							} catch (reconcileError) {
+								console.warn('[ChatSubscriptionService] Firestore pending-create reconciliation failed; retaining in memory:', reconcileError.message);
+							}
+							return true;
+						}
+						this._deleteFromMemory(subscriptionId);
+						this._pendingScheduleUpdates.delete(subscriptionId);
+						this._pendingCreates.delete(subscriptionId);
+						return false;
+					}
+					console.warn('[ChatSubscriptionService] Firestore update failed; preserving schedule update in memory:', errorMessage);
+					this._pendingScheduleUpdates.set(subscriptionId, update);
 				}
-				console.warn('[ChatSubscriptionService] Firestore update failed; preserving schedule update in memory:', error.message);
-				this._pendingScheduleUpdates.set(subscriptionId, update);
 			}
-		}
-		return true;
+			return true;
+		});
 	}
 
 	async getIntervalFor(chatId, subscriptionId) {

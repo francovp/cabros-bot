@@ -637,6 +637,251 @@ describe('ChatSubscriptionService', () => {
 			});
 			expect(updated).toBe(false);
 			expect(fsService._pendingScheduleUpdates.has(subscription.subscriptionId)).toBe(false);
+			expect(fsService._byId.has(subscription.subscriptionId)).toBe(false);
+		});
+
+		it('reconciles a never-persisted pending create when markRunResult hits Firestore NOT_FOUND and storage has recovered', async () => {
+			let setAttempts = 0;
+			const persistedDocs = new Map();
+			const fsService = new ChatSubscriptionService({
+				minIntervalMs: 60 * 60 * 1000,
+				isFirestoreConfigured: () => true,
+				getFirestore: () => ({
+					collection: () => ({
+						where: () => ({
+							get: async () => ({
+								forEach: (cb) => {
+									for (const [id, data] of persistedDocs.entries()) {
+										cb({ id, data: () => data });
+									}
+								},
+							}),
+						}),
+						doc: (id) => ({
+							get: async () => ({ exists: persistedDocs.has(id), data: () => persistedDocs.get(id) }),
+							set: async (data) => {
+								setAttempts += 1;
+								if (setAttempts === 1) {
+									throw new Error('transient write outage');
+								}
+								persistedDocs.set(id, data);
+							},
+							update: async () => {
+								if (!persistedDocs.has(id)) {
+									const err = new Error('5 NOT_FOUND: no entity to update');
+									err.code = 5;
+									throw err;
+								}
+							},
+						}),
+					}),
+				}),
+			});
+
+			const { subscription, created } = await fsService.createSubscription({
+				chatId: 'chat-pending-reconcile',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+			expect(created).toBe(true);
+			expect(fsService._pendingCreates.has(subscription.subscriptionId)).toBe(true);
+
+			const beforeRunMs = Date.now();
+			const updated = await fsService.markRunResult({
+				chatId: 'chat-pending-reconcile',
+				subscriptionId: subscription.subscriptionId,
+				jobId: 'job-reconciled',
+				summary: 'ok',
+			});
+			expect(updated).toBe(true);
+			expect(setAttempts).toBe(2);
+			expect(fsService._pendingCreates.has(subscription.subscriptionId)).toBe(false);
+			expect(fsService._pendingScheduleUpdates.has(subscription.subscriptionId)).toBe(false);
+			expect(persistedDocs.has(subscription.subscriptionId)).toBe(true);
+			const saved = persistedDocs.get(subscription.subscriptionId);
+			expect(saved.subscriptionId).toBeUndefined();
+			expect(saved.lastJobId).toBe('job-reconciled');
+			expect(saved.lastResultSummary).toBe('ok');
+			expect(saved.nextRunAt.getTime()).toBeGreaterThan(beforeRunMs + (3 * 60 * 60 * 1000));
+			const listed = await fsService.listSubscriptions({ chatId: 'chat-pending-reconcile' });
+			expect(listed).toHaveLength(1);
+			expect(listed[0].subscriptionId).toBe(subscription.subscriptionId);
+			expect(listed[0].lastJobId).toBe('job-reconciled');
+		});
+
+		it('retains a pending create in memory when markRunResult hits NOT_FOUND and reconciliation write fails', async () => {
+			const fsService = new ChatSubscriptionService({
+				minIntervalMs: 60 * 60 * 1000,
+				isFirestoreConfigured: () => true,
+				getFirestore: () => ({
+					collection: () => ({
+						where: () => ({ get: async () => ({ forEach: () => {} }) }),
+						doc: () => ({
+							set: async () => {
+								throw new Error('still unavailable');
+							},
+							update: async () => {
+								const err = new Error('5 NOT_FOUND: no entity to update');
+								err.code = 5;
+								throw err;
+							},
+						}),
+					}),
+				}),
+			});
+
+			const { subscription } = await fsService.createSubscription({
+				chatId: 'chat-pending-retain',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+			expect(fsService._pendingCreates.has(subscription.subscriptionId)).toBe(true);
+
+			const beforeRunMs = Date.now();
+			const updated = await fsService.markRunResult({
+				chatId: 'chat-pending-retain',
+				subscriptionId: subscription.subscriptionId,
+				jobId: 'job-retained',
+				summary: 'ok',
+			});
+			expect(updated).toBe(true);
+			expect(fsService._pendingCreates.has(subscription.subscriptionId)).toBe(true);
+			expect(fsService._pendingScheduleUpdates.has(subscription.subscriptionId)).toBe(false);
+			const listed = await fsService.listSubscriptions({ chatId: 'chat-pending-retain' });
+			expect(listed).toHaveLength(1);
+			expect(listed[0].subscriptionId).toBe(subscription.subscriptionId);
+			expect(listed[0].lastJobId).toBe('job-retained');
+			expect(listed[0].lastResultSummary).toBe('ok');
+			expect(new Date(listed[0].nextRunAt).getTime()).toBeGreaterThan(beforeRunMs + (3 * 60 * 60 * 1000));
+		});
+
+		it('does not mutate or evict another chat pending create when markRunResult receives a mismatched chatId', async () => {
+			let updateCalled = false;
+			const fsService = new ChatSubscriptionService({
+				minIntervalMs: 60 * 60 * 1000,
+				isFirestoreConfigured: () => true,
+				getFirestore: () => ({
+					collection: () => ({
+						where: () => ({ get: async () => ({ forEach: () => {} }) }),
+						doc: () => ({
+							set: async () => {
+								throw new Error('transient outage');
+							},
+							update: async () => {
+								updateCalled = true;
+							},
+						}),
+					}),
+				}),
+			});
+
+			const { subscription } = await fsService.createSubscription({
+				chatId: 'chat-owner',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+			const updated = await fsService.markRunResult({
+				chatId: 'chat-other',
+				subscriptionId: subscription.subscriptionId,
+				jobId: 'job-wrong-chat',
+				summary: 'nope',
+			});
+			expect(updated).toBe(false);
+			expect(updateCalled).toBe(false);
+			expect(fsService._pendingCreates.has(subscription.subscriptionId)).toBe(true);
+			const ownerList = await fsService.listSubscriptions({ chatId: 'chat-owner' });
+			expect(ownerList).toHaveLength(1);
+			expect(ownerList[0].lastJobId).toBeNull();
+		});
+
+		it('serializes concurrent deleteSubscription and markRunResult so reconciliation never resurrects a cancelled subscription', async () => {
+			let setAttempts = 0;
+			const persistedDocs = new Map();
+			let releaseReconcileSet;
+			const reconcileStarted = new Promise((resolve) => {
+				releaseReconcileSet = resolve;
+			});
+			let resolveWriteGate;
+			const writeGate = new Promise((resolve) => {
+				resolveWriteGate = resolve;
+			});
+
+			const fsService = new ChatSubscriptionService({
+				minIntervalMs: 60 * 60 * 1000,
+				isFirestoreConfigured: () => true,
+				getFirestore: () => ({
+					collection: () => ({
+						where: () => ({
+							get: async () => ({
+								forEach: (cb) => {
+									for (const [id, data] of persistedDocs.entries()) {
+										cb({
+											id,
+											data: () => data,
+											ref: { delete: async () => persistedDocs.delete(id) },
+										});
+									}
+								},
+							}),
+						}),
+						doc: (id) => ({
+							set: async (data) => {
+								setAttempts += 1;
+								if (setAttempts === 1) {
+									throw new Error('initial create failed');
+								}
+								releaseReconcileSet();
+								await writeGate;
+								persistedDocs.set(id, data);
+							},
+							update: async () => {
+								const err = new Error('5 NOT_FOUND: no entity to update');
+								err.code = 5;
+								throw err;
+							},
+						}),
+					}),
+				}),
+			});
+
+			const { subscription } = await fsService.createSubscription({
+				chatId: 'chat-concurrent-del',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+
+			const markPromise = fsService.markRunResult({
+				chatId: 'chat-concurrent-del',
+				subscriptionId: subscription.subscriptionId,
+				jobId: 'job-race',
+				summary: 'done',
+			});
+			await reconcileStarted;
+			const deletePromise = fsService.deleteSubscription({
+				chatId: 'chat-concurrent-del',
+				subscriptionId: subscription.subscriptionId,
+			});
+			resolveWriteGate();
+
+			const [markRes, deleteRes] = await Promise.all([markPromise, deletePromise]);
+			expect(markRes).toBe(true);
+			expect(deleteRes.deleted).toBe(1);
+			expect(persistedDocs.size).toBe(0);
+			const finalList = await fsService.listSubscriptions({ chatId: 'chat-concurrent-del' });
+			expect(finalList).toHaveLength(0);
+		});
+
+		it('returns false from markRunResult in memory-only mode when subscription does not exist', async () => {
+			await expect(service.markRunResult({
+				chatId: 'chat-1',
+				subscriptionId: 'nonexistent-sub-id',
+				jobId: 'job-1',
+				summary: 'done',
+			})).resolves.toBe(false);
 		});
 	});
 });
