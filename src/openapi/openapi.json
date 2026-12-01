@@ -179,6 +179,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "description": "Invalid query limit: use one positive decimal integer string. Exponents, hex, fractions, whitespace and repeated values are rejected.",
             "content": {
@@ -279,9 +282,6 @@
                 "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -353,6 +353,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "408": {
             "$ref": "#/components/responses/RequestTimeout"
           },
@@ -373,9 +376,6 @@
                 "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "parameters": [
@@ -1473,6 +1473,9 @@
           "200": {
             "$ref": "#/components/responses/AlertList"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -1487,9 +1490,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -1544,6 +1544,9 @@
           "200": {
             "$ref": "#/components/responses/ReplayAttemptList"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -1558,9 +1561,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -1635,6 +1635,9 @@
           "200": {
             "$ref": "#/components/responses/AlertSummaryResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/AlertSummaryBadRequest"
           },
@@ -1649,9 +1652,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -1806,6 +1806,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -1817,9 +1820,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -1908,6 +1908,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -1922,9 +1925,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -2360,6 +2360,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -2377,9 +2380,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -2421,6 +2421,9 @@
           "200": {
             "$ref": "#/components/responses/AlertDetailResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "404": {
             "$ref": "#/components/responses/Error"
           },
@@ -2432,9 +2435,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -2563,6 +2563,9 @@
           "200": {
             "$ref": "#/components/responses/ChatPreferencesResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -2571,9 +2574,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -2709,6 +2709,9 @@
           "200": {
             "$ref": "#/components/responses/ScannerPresetResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "408": {
             "$ref": "#/components/responses/RequestTimeout"
           },
@@ -2717,9 +2720,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -2835,6 +2835,9 @@
           "200": {
             "$ref": "#/components/responses/ScannerPresetResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "404": {
             "$ref": "#/components/responses/Error"
           },
@@ -2843,9 +2846,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -3325,6 +3325,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "401": {
             "$ref": "#/components/responses/Error"
           },
@@ -3336,9 +3339,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -3458,6 +3458,9 @@
           "200": {
             "$ref": "#/components/responses/JobList"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -3466,9 +3469,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -3510,6 +3510,9 @@
           "200": {
             "$ref": "#/components/responses/JobResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "404": {
             "$ref": "#/components/responses/Error"
           },
@@ -3518,9 +3521,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -3852,6 +3852,9 @@
           "200": {
             "$ref": "#/components/responses/NewsAnalysisSummaryResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -3869,9 +3872,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -3929,6 +3929,9 @@
           "200": {
             "$ref": "#/components/responses/NewsAnalysisListResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -3946,9 +3949,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4086,6 +4086,9 @@
           "200": {
             "$ref": "#/components/responses/NewsMonitorStatusResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "401": {
             "$ref": "#/components/responses/Error"
           },
@@ -4097,9 +4100,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4171,6 +4171,9 @@
           "200": {
             "$ref": "#/components/responses/SymbolAnalysesList"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -4188,9 +4191,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4248,6 +4248,9 @@
           "200": {
             "$ref": "#/components/responses/SymbolAnalysesSummaryResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -4265,9 +4268,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4331,6 +4331,9 @@
           "200": {
             "$ref": "#/components/responses/OutcomeList"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -4348,9 +4351,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4408,6 +4408,9 @@
           "200": {
             "$ref": "#/components/responses/OutcomesCalibrationResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -4425,9 +4428,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4542,6 +4542,9 @@
           "200": {
             "$ref": "#/components/responses/OutcomesSummaryResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -4559,9 +4562,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4634,6 +4634,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -4648,9 +4651,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -4788,6 +4788,9 @@
           "200": {
             "$ref": "#/components/responses/OutcomesLeaderboardResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -4805,9 +4808,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -5024,6 +5024,9 @@
           "200": {
             "$ref": "#/components/responses/OutcomesTrendResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -5041,9 +5044,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -5133,6 +5133,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -5150,9 +5153,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -5226,6 +5226,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -5246,9 +5249,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -5328,6 +5328,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "description": "Invalid query parameters or disallowed asset/symbol requested",
             "content": {
@@ -5396,9 +5399,6 @@
                 "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -5758,6 +5758,9 @@
           "200": {
             "$ref": "#/components/responses/BinanceOrdersQueryResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "description": "Malformed symbol, identifier, or order-list query.",
             "content": {
@@ -5823,9 +5826,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -6282,6 +6282,9 @@
           "200": {
             "$ref": "#/components/responses/BinanceOrderAuditList"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -6296,9 +6299,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -6365,6 +6365,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -6382,9 +6385,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -6772,6 +6772,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "401": {
             "$ref": "#/components/responses/Error"
           },
@@ -6786,9 +6789,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -6852,6 +6852,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "401": {
             "$ref": "#/components/responses/Error"
           },
@@ -6866,9 +6869,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7029,6 +7029,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -7043,9 +7046,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7139,6 +7139,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -7153,9 +7156,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7246,6 +7246,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "$ref": "#/components/responses/Error"
           },
@@ -7260,9 +7263,6 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7293,6 +7293,9 @@
           "200": {
             "$ref": "#/components/responses/StatusResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "408": {
             "$ref": "#/components/responses/RequestTimeout"
           },
@@ -7301,9 +7304,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7344,6 +7344,9 @@
           "200": {
             "$ref": "#/components/responses/StatusResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "408": {
             "$ref": "#/components/responses/RequestTimeout"
           },
@@ -7352,9 +7355,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7430,6 +7430,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -7438,9 +7441,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7568,14 +7568,14 @@
           "200": {
             "$ref": "#/components/responses/AlertSubscriberResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "408": {
             "$ref": "#/components/responses/RequestTimeout"
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7684,6 +7684,9 @@
           "200": {
             "$ref": "#/components/responses/AlertSubscriberResult"
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "404": {
             "$ref": "#/components/responses/Error"
           },
@@ -7692,9 +7695,6 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -7967,6 +7967,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -8005,9 +8008,6 @@
                 "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -8060,6 +8060,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "408": {
             "$ref": "#/components/responses/RequestTimeout"
           },
@@ -8080,9 +8083,6 @@
                 "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "parameters": [
@@ -8457,6 +8457,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "401": {
             "$ref": "#/components/responses/Error"
           },
@@ -8495,9 +8498,6 @@
                 "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -9507,14 +9507,14 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "408": {
             "$ref": "#/components/responses/RequestTimeout"
           },
           "500": {
             "$ref": "#/components/responses/Error"
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           }
         },
         "security": [
@@ -9748,6 +9748,9 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
           "400": {
             "description": "Invalid request",
             "headers": {
@@ -9762,9 +9765,6 @@
                 }
               }
             }
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -9838,6 +9838,15 @@
               }
             }
           },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "description": "Version snapshot not found",
             "headers": {
@@ -9852,15 +9861,6 @@
                 }
               }
             }
-          },
-          "304": {
-            "$ref": "#/components/responses/NotModified"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
           },
           "408": {
             "$ref": "#/components/responses/RequestTimeout"
@@ -9884,6 +9884,481 @@
           }
         ],
         "x-admin-role": "admin.viewer"
+      }
+    },
+    "/api/chat-subscriptions": {
+      "get": {
+        "tags": [
+          "Chat subscriptions"
+        ],
+        "summary": "List per-chat recurring TradingView subscriptions",
+        "operationId": "listChatSubscriptions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "chatId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Telegram chat id whose subscriptions should be listed"
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            },
+            "description": "Maximum number of subscriptions to return (default 50, max 50)"
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of chat subscriptions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "subscriptions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ChatSubscription"
+                      }
+                    },
+                    "count": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
+      },
+      "post": {
+        "tags": [
+          "Chat subscriptions"
+        ],
+        "summary": "Create or replay a per-chat recurring subscription",
+        "operationId": "createChatSubscription",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatSubscriptionCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Idempotent replay of existing subscription",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "subscription": {
+                      "$ref": "#/components/schemas/ChatSubscription"
+                    },
+                    "replayed": {
+                      "type": "boolean"
+                    },
+                    "clamped": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "201": {
+            "description": "Subscription created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "subscription": {
+                      "$ref": "#/components/schemas/ChatSubscription"
+                    },
+                    "replayed": {
+                      "type": "boolean"
+                    },
+                    "clamped": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ExpressParserError"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.operator"
+      },
+      "delete": {
+        "tags": [
+          "Chat subscriptions"
+        ],
+        "summary": "Cancel every subscription for a chat (admin.operator)",
+        "operationId": "deleteAllChatSubscriptions",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "chatId"
+                ],
+                "properties": {
+                  "chatId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Subscriptions removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "integer"
+                    },
+                    "requested": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ExpressParserError"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.operator",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ]
+      }
+    },
+    "/api/chat-subscriptions/{subscriptionId}": {
+      "delete": {
+        "tags": [
+          "Chat subscriptions"
+        ],
+        "summary": "Cancel a single subscription",
+        "operationId": "deleteChatSubscription",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "subscriptionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "chatId"
+                ],
+                "properties": {
+                  "chatId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Subscription cancellation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "integer"
+                    },
+                    "requested": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ExpressParserError"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.operator"
+      }
+    },
+    "/api/chat-subscriptions/status": {
+      "get": {
+        "tags": [
+          "Chat subscriptions"
+        ],
+        "summary": "Readiness probe for the chat-subscription scheduler and surface",
+        "operationId": "chatSubscriptionStatus",
+        "responses": {
+          "200": {
+            "description": "Status snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "ready": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ]
       }
     }
   },
@@ -13168,7 +13643,8 @@
                 "apiOnlyMode": false,
                 "telegramCommandRateLimiting": true,
                 "marketCalendarGating": false,
-                "outcomesLeaderboard": true
+                "outcomesLeaderboard": true,
+                "chatSubscriptions": false
               },
               "dependencies": {
                 "watchlist": {
@@ -13790,6 +14266,16 @@
                     "ready": true,
                     "status": "ready"
                   }
+                },
+                "chatSubscriptionWorker": {
+                  "enabled": false,
+                  "configured": true,
+                  "ready": false,
+                  "status": "misconfigured",
+                  "role": "web",
+                  "running": false,
+                  "intervalMs": 60000,
+                  "batchLimit": 25
                 }
               }
             }
@@ -22677,14 +23163,27 @@
                 "type": "object",
                 "description": "Present when ENABLE_NEWS_NARRATIVE_CLUSTERING=true and clustering succeeded.",
                 "properties": {
-                  "id": { "type": "string" },
-                  "headline": { "type": "string", "nullable": true },
-                  "articleCount": { "type": "integer", "minimum": 1 },
+                  "id": {
+                    "type": "string"
+                  },
+                  "headline": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "articleCount": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
                   "primarySymbols": {
                     "type": "array",
-                    "items": { "type": "string" }
+                    "items": {
+                      "type": "string"
+                    }
                   },
-                  "firstSeenAt": { "type": "integer", "nullable": true }
+                  "firstSeenAt": {
+                    "type": "integer",
+                    "nullable": true
+                  }
                 }
               }
             }
@@ -24669,8 +25168,12 @@
                 "type": "object",
                 "description": "Opt-in intra-batch narrative clustering status for /api/news-monitor.",
                 "properties": {
-                  "enabled": { "type": "boolean" },
-                  "windowMs": { "type": "integer" }
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "windowMs": {
+                    "type": "integer"
+                  }
                 }
               },
               "langfusePrompts": {
@@ -24808,30 +25311,63 @@
                 "type": "object",
                 "description": "Webhook API-key authentication dependency and opt-in rotation status (no key values exposed).",
                 "properties": {
-                  "enabled": { "type": "boolean" },
-                  "configured": { "type": "boolean" },
-                  "ready": { "type": "boolean" },
-                  "status": { "type": "string" },
-                  "rotationEnabled": { "type": "boolean" },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "configured": {
+                    "type": "boolean"
+                  },
+                  "ready": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "rotationEnabled": {
+                    "type": "boolean"
+                  },
                   "slots": {
                     "type": "array",
-                    "items": { "type": "string", "enum": ["current", "previous", "next"] }
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "current",
+                        "previous",
+                        "next"
+                      ]
+                    }
                   },
-                  "previousExpiresAt": { "type": ["string", "null"] },
+                  "previousExpiresAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "metrics": {
                     "type": "object",
                     "properties": {
                       "requestsBySlot": {
                         "type": "object",
                         "properties": {
-                          "current": { "type": "integer", "minimum": 0 },
-                          "previous": { "type": "integer", "minimum": 0 },
-                          "next": { "type": "integer", "minimum": 0 }
+                          "current": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "previous": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "next": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
                         }
                       }
                     }
                   },
-                  "scope": { "type": "string" }
+                  "scope": {
+                    "type": "string"
+                  }
                 }
               }
             }
@@ -30358,6 +30894,87 @@
                 }
               }
             }
+          }
+        }
+      },
+      "ChatSubscription": {
+        "type": "object",
+        "properties": {
+          "subscriptionId": {
+            "type": "string"
+          },
+          "chatId": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "scanner",
+              "analysis"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "intervalMs": {
+            "type": "integer"
+          },
+          "nextRunAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "lastJobId": {
+            "type": "string",
+            "nullable": true
+          },
+          "lastResultSummary": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "ChatSubscriptionCreate": {
+        "type": "object",
+        "required": [
+          "chatId",
+          "type",
+          "interval"
+        ],
+        "properties": {
+          "chatId": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "scanner",
+              "analysis"
+            ]
+          },
+          "interval": {
+            "type": "string",
+            "description": "Human-readable interval like \"4h\" or \"24h\" (minimum 1h)"
+          },
+          "params": {
+            "type": "object",
+            "description": "Type-specific parameters (scans/exchange/timeframe for scanner; symbols/exchange/timeframe for analysis)",
+            "additionalProperties": true
           }
         }
       }

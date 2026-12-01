@@ -94,6 +94,9 @@ const DEFAULT_TELEGRAM_COMMAND_RATE_LIMITS = Object.freeze({
 	reactions: { max: 10, windowMs: 60_000 },
 	top: { max: 10, windowMs: 60_000 },
 	version: { max: 10, windowMs: 60_000 },
+	subscribe: { max: 10, windowMs: 60_000 },
+	subscriptions: { max: 20, windowMs: 60_000 },
+	unsubscribe: { max: 20, windowMs: 60_000 },
 });
 const TELEGRAM_COMMAND_ALIASES = Object.freeze({
 	analysis: 'analisis',
@@ -106,6 +109,7 @@ const TELEGRAM_COMMAND_ALIASES = Object.freeze({
 	alert: 'alerta',
 	alertas: 'history',
 	reacciones: 'reactions',
+	suscripciones: 'subscriptions',
 });
 const MAX_TELEGRAM_COMMAND_RATE_LIMIT = 1_000;
 const MAX_TELEGRAM_COMMAND_WINDOW_MS = 86_400_000;
@@ -1622,6 +1626,8 @@ function buildHelpMessage() {
 		'  _Opciones: `timeframe=1D`, `mtf=true`, `timeoutMs=300000`_',
 		'• `/scanner` — Escaneo de mercado en TradingView \\(top gainers, losers, breakouts\\)',
 		'  _Opciones: `scans=top_gainers,top_losers`, `exchange=BINANCE`, `timeframe=4h`, `limit=10`_',
+		'• `/subscribe <scanner|analysis> ...` — Programa reportes recurrentes para este chat',
+		'  _Gestiona con `/subscriptions` \\(`/suscripciones`\\) y `/unsubscribe <id|--all>`_ ',
 		'• `/noticias` — Monitor y análisis de noticias con IA \\(alias: `/news`\\)',
 		'  _Opciones: `crypto=BTCUSDT,ETHUSDT`, `stocks=NVDA`_',
 		'• `/outcomes <simbolo>` — Rendimiento reciente de señales evaluadas \\(alias: `/rendimiento`\\)',
@@ -1946,6 +1952,12 @@ async function replyValidationError(context, error) {
 	await context.reply(`Comando inválido: ${suffix}`);
 }
 
+const {
+	handleSubscribeCommand,
+	handleListSubscriptionsCommand,
+	handleUnsubscribeCommand,
+} = require('./commands/handlers/core/chatSubscriptionCommands');
+
 const reactionsCommand = async (context) => {
 	if (isMaintenanceModeEnabled()) {
 		await sendMaintenanceReply(context);
@@ -2094,6 +2106,9 @@ module.exports = {
 	buildHelpMessage,
 	getTelegramCommandMenu,
 	parseCommandArgs,
+	handleSubscribeCommand,
+	handleListSubscriptionsCommand,
+	handleUnsubscribeCommand,
 	getTradingViewReadinessWarning,
 	formatReadinessErrorLabel,
 	sendReadinessWarning,

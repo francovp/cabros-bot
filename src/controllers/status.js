@@ -7,6 +7,7 @@ const {
 } = require('../services/scannerPresets');
 const { MAX_DESTINATIONS_PER_CHANNEL } = require('../services/scannerPresets/scannerPresetRouting');
 const { newsMonitorSchedulerService } = require('../services/newsMonitorScheduler');
+const { chatSubscriptionSchedulerService } = require('../services/chatSubscriptions/ChatSubscriptionSchedulerService');
 const { alertSchedulerService } = require('../services/scheduler');
 const { dailyDigestService } = require('../services/digest');
 const { alertSubscriberService } = require('../services/subscribers/AlertSubscriberService');
@@ -707,6 +708,7 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			scannerPresetScheduler: scannerPresetSchedulerService.isEnabled(),
 			presetBoundDestinations: true,
 			newsMonitorScheduler: newsMonitorSchedulerService.isEnabled(),
+			chatSubscriptions: chatSubscriptionSchedulerService.isEnabled(),
 			alertScheduler: alertSchedulerService.isEnabled(),
 			dailyDigest: dailyDigestService.isEnabled(),
 			sentryMonitoring: sentryEnabled,
@@ -888,6 +890,7 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			chatEnrollments: chatEnrollmentsService.getStorageStatus(),
 			userPriceAlertWorker: userPriceAlertService.getStatus(),
 			newsMonitorScheduler: newsMonitorSchedulerService.getStatus(),
+			chatSubscriptionWorker: chatSubscriptionSchedulerService.getStatus(),
 			alertScheduler: alertSchedulerService.getStatus(),
 			dailyDigest: dailyDigestService.getStatus(),
 			equityMarketData: equityMarketDataStatus,

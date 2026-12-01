@@ -353,6 +353,13 @@ describe('Issue #721 — Firestore storage flags in Remote Config', () => {
 			expect(storage.canInitializeFirestore()).toBe(true);
 		});
 
+		it('canInitializeFirestore returns true when only ENABLE_CHAT_SUBSCRIPTION_SCHEDULER=true', () => {
+			process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'false';
+			process.env.ENABLE_CHAT_SUBSCRIPTION_SCHEDULER = 'true';
+			const storage = require('../../src/services/storage/AlertStorageService');
+			expect(storage.canInitializeFirestore()).toBe(true);
+		});
+
 		it('AlertStorageService.probeOrderedAlertRead is gated by the remote value', async () => {
 			// The observable effect of the gate on a real public path. With the
 			// environment on and a published remote `false`, the ordered-read probe

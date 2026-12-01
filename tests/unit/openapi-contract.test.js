@@ -238,6 +238,7 @@ describe('OpenAPI contract', () => {
 			'GET /api/selftest', 'POST /api/selftest/run',
 			'GET /api/ops/snooze', 'POST /api/ops/snooze', 'DELETE /api/ops/snooze',
 			'GET /api/release-notes', 'GET /api/release-notes/{version}',
+			'GET /api/chat-subscriptions', 'POST /api/chat-subscriptions', 'DELETE /api/chat-subscriptions', 'DELETE /api/chat-subscriptions/{subscriptionId}', 'GET /api/chat-subscriptions/status',
 		]);
 
 		const unauthenticatedOperations = new Set([
@@ -355,6 +356,11 @@ describe('OpenAPI contract', () => {
 			'DELETE /api/preferences/{channel}/{chatId}': 'admin.operator',
 			'GET /api/selftest': 'admin.viewer',
 			'POST /api/selftest/run': 'admin.operator',
+			'GET /api/chat-subscriptions': 'admin.viewer',
+			'POST /api/chat-subscriptions': 'admin.operator',
+			'DELETE /api/chat-subscriptions': 'admin.operator',
+			'DELETE /api/chat-subscriptions/{subscriptionId}': 'admin.operator',
+			'GET /api/chat-subscriptions/status': 'admin.viewer',
 		};
 
 		for (const [key, role] of Object.entries(expectedRoles)) {

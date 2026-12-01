@@ -18,6 +18,9 @@ const {
 	demoCmd,
 	startCmd,
 	outcomesCommand,
+	handleSubscribeCommand,
+	handleListSubscriptionsCommand,
+	handleUnsubscribeCommand,
 	topCommand,
 	pretradeCheckCommand,
 	resolveCmd,
@@ -61,6 +64,7 @@ const { scannerPresetSchedulerService } = require('./src/services/scannerPresets
 const { userPriceAlertService } = require('./src/services/alerts/UserPriceAlertService');
 const { burstAggregator } = require('./src/services/alerts/burstAggregator');
 const { newsMonitorSchedulerService } = require('./src/services/newsMonitorScheduler');
+const { chatSubscriptionSchedulerService } = require('./src/services/chatSubscriptions/ChatSubscriptionSchedulerService');
 const { alertSchedulerService } = require('./src/services/scheduler');
 const { dailyDigestService } = require('./src/services/digest');
 const { adminSseService } = require('./src/services/sse/AdminSseService');
@@ -111,6 +115,7 @@ const lifecycle = createProcessLifecycle({
 	stopJobBacklogMonitor: (options) => jobBacklogService.stop(options),
 	stopUserPriceAlertWorker: (options) => userPriceAlertService.stopWorker(options),
 	stopNewsMonitorScheduler: (options) => newsMonitorSchedulerService.stopWorker(options),
+	stopChatSubscriptionScheduler: (options) => chatSubscriptionSchedulerService.stopWorker(options),
 	stopAlertScheduler: (options) => alertSchedulerService.stopWorker(options),
 	stopDailyDigestScheduler: (options) => dailyDigestService.stopWorker(options),
 	stopTradingViewMcpWarmup: () => tradingViewMcpService.stopWarmupScheduler(),
@@ -181,6 +186,11 @@ async function bootstrapApplication() {
 			// Start background alert scheduler (JSON-defined news + scanner schedules) if enabled
 			alertSchedulerService.botGetter = () => bot;
 			alertSchedulerService.startWorker({ source: 'web' });
+			// Start background chat-subscription scheduler if enabled
+			chatSubscriptionSchedulerService.botGetter = () => bot;
+			void chatSubscriptionSchedulerService.startWorker({ source: 'web' }).catch((error) => {
+				console.warn('[index] Chat subscription scheduler failed to start:', error.message);
+			});
 			dailyDigestService.setBotGetter(() => bot);
 			dailyDigestService.startWorker();
 			// Start proactive TradingView MCP keepalive warm-up probe if enabled
@@ -225,6 +235,9 @@ async function bootstrapApplication() {
 		bot.command(['history', 'alertas'], alertHistoryCommand);
 		bot.command(['noticias', 'news'], newsMonitorCmd);
 		bot.command(['outcomes', 'rendimiento'], outcomesCommand);
+		bot.command(['subscribe'], handleSubscribeCommand);
+		bot.command(['subscriptions', 'suscripciones'], handleListSubscriptionsCommand);
+		bot.command(['unsubscribe'], handleUnsubscribeCommand);
 		bot.command(['top'], topCommand);
 		bot.command(['demo'], demoCmd);
 		bot.command(['check', 'pretrade', 'setup'], pretradeCheckCommand);

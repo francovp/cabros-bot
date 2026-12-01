@@ -722,6 +722,16 @@ Manual and scheduled runs resolve the same saved destinations. The manual `POST 
 - `ALERT_SCHEDULER_SCHEDULES` - JSON array defining recurring news and scanner schedules.
 - `dependencies.alertScheduler` in `/api/status` exposes `enabled`, `configured`, `ready`, `status`, `role`, `running`, `scheduleCount`, `lastRunAt`, `lastRunDurationMs`, `lastRunExecutedCount`, `lastRunErrorCount`, and `lastError` without secrets.
 
+#### Chat Subscription Scheduler
+
+- `ENABLE_CHAT_SUBSCRIPTION_SCHEDULER` - Enable recurring execution of per-chat `/subscribe` reports (default: `false`; environment-only process-startup gate).
+- `CHAT_SUBSCRIPTION_SCHEDULER_ROLE` - Scheduler worker role: `web` (default), `worker`, or `disabled` (environment-only process role gate).
+- `CHAT_SUBSCRIPTION_SCHEDULER_INTERVAL_MS` - Background sweep interval in milliseconds (default: `60000`, bounds `1000`-`3600000`, Remote Config eligible).
+- `CHAT_SUBSCRIPTION_SCHEDULER_BATCH_LIMIT` - Maximum due chat subscriptions processed per sweep (default: `25`, bounds `1`-`100`, Remote Config eligible).
+- `CHAT_SUBSCRIPTION_SCHEDULER_LEASE_MS` - Distributed concurrency lock lease duration in milliseconds (default: `120000`, bounds `10000`-`600000`, Remote Config eligible).
+- `CHAT_SUBSCRIPTION_MIN_INTERVAL_MS` - Minimum allowed interval in milliseconds for `/subscribe` and `POST /api/chat-subscriptions` (default: `3600000` = 60 minutes, bounds `60000`-`86400000`; environment-only burst-abuse guardrail).
+- `dependencies.chatSubscriptionWorker` in `/api/status` and `/api/capabilities` exposes `enabled`, `configured`, `ready`, `status`, `role`, `running`, `intervalMs`, `batchLimit`, `lastRunAt`, `lastRunDurationMs`, `lastRunScannedCount`, `lastRunExecutedCount`, `lastRunErrorCount`, and `nextSweepAt` without secrets.
+
 
 ---
 

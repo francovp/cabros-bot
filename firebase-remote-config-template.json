@@ -546,6 +546,27 @@
       "description": "Maximum default news-monitor symbols to process per scheduler sweep",
       "valueType": "NUMBER"
     },
+    "CHAT_SUBSCRIPTION_SCHEDULER_INTERVAL_MS": {
+      "defaultValue": {
+        "value": "60000"
+      },
+      "description": "Background sweep interval in milliseconds for per-chat recurring subscriptions",
+      "valueType": "NUMBER"
+    },
+    "CHAT_SUBSCRIPTION_SCHEDULER_BATCH_LIMIT": {
+      "defaultValue": {
+        "value": "25"
+      },
+      "description": "Maximum due chat subscriptions processed per scheduler sweep",
+      "valueType": "NUMBER"
+    },
+    "CHAT_SUBSCRIPTION_SCHEDULER_LEASE_MS": {
+      "defaultValue": {
+        "value": "120000"
+      },
+      "description": "Scheduler lease duration in milliseconds for per-chat recurring subscriptions",
+      "valueType": "NUMBER"
+    },
     "ALERT_SCHEDULER_INTERVAL_MS": {
       "defaultValue": {
         "value": "60000"
