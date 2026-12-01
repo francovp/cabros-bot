@@ -90,6 +90,16 @@ describe('Dependency advisory remediation (issue #872)', () => {
 				reason: 'missing buffer bounds check in v3/v5/v6',
 				floor: '11.1.1',
 			},
+			{
+				name: 'websocket-driver',
+				reason: 'faye-websocket message corruption / DoS / memory exhaustion advisories',
+				floor: '0.8.1',
+			},
+			{
+				name: 'tar',
+				reason: 'node-tar UnpackSync PEND/UNPEND imbalance (GHSA-25mm-r35j-6hgm)',
+				floor: '8.0.0',
+			},
 		];
 
 		for (const { name, reason, floor } of CASES) {
@@ -97,7 +107,7 @@ describe('Dependency advisory remediation (issue #872)', () => {
 				const versions = resolvedVersions(lockfile, name);
 				expect(versions.length).toBeGreaterThan(0);
 				const below = versions.filter(
-					(v) => /^\d/.test(v) && v.localeCompare(floor, undefined, { numeric: true }) < 0
+					(v) => /^\d/.test(v) && v.localeCompare(floor, undefined, { numeric: true }) < 0,
 				);
 				expect(below).toEqual([]);
 			});
@@ -108,6 +118,17 @@ describe('Dependency advisory remediation (issue #872)', () => {
 			for (const dep of ['webpack', 'ts-loader', 'source-map-loader', 'webpack-cli']) {
 				expect(overrides).toContain(`binance>${dep}: '-'`);
 				expect(resolvedVersions(lockfile, dep)).toEqual([]);
+			}
+		});
+
+		it('pins ws per major line past GHSA-37g9-w4hg-h9qr without cross-major drift', () => {
+			const resolved = resolvedVersions(lockfile, 'ws');
+			const floors = { 7: '7.5.14', 8: '8.23.0' };
+			expect(resolved.length).toBeGreaterThan(0);
+			for (const version of resolved) {
+				const major = version.split('.')[0];
+				expect(floors[major]).toBeDefined();
+				expect(version.localeCompare(floors[major], undefined, { numeric: true })).toBeGreaterThanOrEqual(0);
 			}
 		});
 	});

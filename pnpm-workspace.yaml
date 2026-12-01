@@ -26,8 +26,11 @@ allowBuilds:
 #                           consume the published package. It carried
 #                           serialize-javascript's RCE gadget and the unpatchable
 #                           braces advisory via ts-loader>micromatch.
-#   binance>{ws,nanoid}     tiny-fragment memory-exhaustion DoS; generator loop
-#   @google/genai>ws        same DoS on the 8.x line
+#   binance>{ws,nanoid} / openai>ws
+#                           tiny-fragment / unbounded-pong DoS on 7.x; generator loop
+#   @google/genai>ws / firebase-tools>ws
+#                           same DoS on the 8.x line (GHSA-37g9-w4hg-h9qr)
+#   websocket-driver        faye-websocket frame corruption / DoS / memory exhaustion
 #   @fastify/busboy         firebase-admin multipart parser DoS
 #   @protobufjs/utf8        overlong UTF-8 decoding
 #   proxy-addr / qs / uuid / source-map-js / follow-redirects
@@ -37,8 +40,8 @@ allowBuilds:
 #   '@babel/plugin-transform-modules-systemjs', '@grpc/grpc-js',
 #   '@modelcontextprotocol/sdk', '@opentelemetry/core', ajv, basic-ftp,
 #   brace-expansion, browserslist, cross-spawn (GHSA-ghv9-86vm-4v8m), fast-uri,
-#   firebase-tools>{ajv,body-parser,chokidar,js-yaml,morgan}, flatted, hono, uuid,
-#   ip-address, js-yaml@<4, minimatch, morgan, node-gyp>undici, nodemon>{chokidar,
+#   firebase-tools>{ajv,body-parser,chokidar,js-yaml,morgan}, flatted, hono, tar,
+#   uuid, ip-address, js-yaml@<4, minimatch, morgan, node-gyp>undici, nodemon>{chokidar,
 #   semver}, picomatch, semver
 #
 #   chokidar is pinned to 4.x under firebase-tools and nodemon because chokidar 3
@@ -73,7 +76,7 @@ allowBuilds:
 overrides:
   '@babel/plugin-transform-modules-systemjs': ^7.29.4
   '@fastify/busboy': ^3.2.2
-  '@google/genai>ws': ^8.21.0
+  '@google/genai>ws': ^8.23.0
   '@grpc/grpc-js': ^1.14.5
   '@modelcontextprotocol/sdk': ^1.31.0
   '@opentelemetry/core': ^2.8.0
@@ -85,7 +88,7 @@ overrides:
   binance>ts-loader: '-'
   binance>webpack: '-'
   binance>webpack-cli: '-'
-  binance>ws: ^7.5.11
+  binance>ws: ^7.5.14
   brace-expansion: ^5.0.12
   browserslist: ^4.29.3
   cross-spawn: ^7.1.0
@@ -98,6 +101,7 @@ overrides:
   firebase-tools>js-yaml: ^4.3.2
   firebase-tools>morgan: ^1.12.1
   firebase-tools>minimatch: ^3.1.4
+  firebase-tools>ws: ^8.23.0
   firebase-tools>zod: ^4.6.6
   flatted: ^3.4.4
   follow-redirects: ^1.16.2
@@ -108,6 +112,7 @@ overrides:
   'js-yaml@<4': ^3.15.2
   node-forge: ^1.4.1
   node-gyp>undici: ^8.12.2
+  openai>ws: ^7.5.14
   nodemon>chokidar: ^4.0.3
   nodemon>minimatch: ^3.1.4
   nodemon>semver: ^7.5.2
@@ -119,9 +124,11 @@ overrides:
   semver: ^7.5.2
   source-map-js: ^1.2.2
   superstatic>minimatch: ^6.2.2
+  tar: ^8.0.0
   'test-exclude@6>minimatch': ^3.1.4
   telegraf>@tootallnate/once: ^2.0.1
   uuid: ^11.1.1
+  websocket-driver: ^0.8.1
 
 auditConfig:
   ignoreGhsas:
