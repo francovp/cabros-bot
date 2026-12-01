@@ -2932,3 +2932,84 @@ describe('outcomes leaderboard Postman requests', () => {
 		}
 	});
 });
+
+describe('outcomes co-occurrence Postman requests', () => {
+	it('executes success, filtered, correlation-id, and runnable 400/401 scripts', () => {
+		const vm = require('vm');
+		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const folder = findItem(collection.item, 'Signal Outcomes');
+		expect(folder).toBeDefined();
+
+		const primary = findItem(folder.item, 'GET Signal Outcomes Co-occurrence');
+		const filtered = findItem(folder.item, 'GET Signal Outcomes Co-occurrence (Filtered & Paginated)');
+		const echo = findItem(folder.item, 'GET Signal Outcomes Co-occurrence (request ID echo)');
+		expect(primary).toBeDefined();
+		expect(filtered).toBeDefined();
+		expect(echo).toBeDefined();
+
+		const runCooccurrenceScript = (item, body, status, headerValue = 'gh829-sample-1') => {
+			const script = item.event
+				.filter((event) => event.listen === 'test')
+				.flatMap((event) => event.script.exec)
+				.join('\n');
+			return vm.runInNewContext(script, {
+				pm: {
+					test: (_name, work) => work(),
+					expect: (actual) => ({
+						to: {
+							eql: (expected) => expect(actual).toEqual(expected),
+							be: {
+								an: (type) => expect(Array.isArray(actual) ? 'array' : typeof actual).toBe(type),
+							},
+						},
+					}),
+					response: {
+						json: () => body,
+						headers: { get: () => headerValue },
+						to: { have: { status: (expected) => expect(status).toBe(expected) } },
+					},
+				},
+			});
+		};
+
+		const primary200 = JSON.parse(primary.response.find((r) => r.code === 200).body);
+		const filtered200 = JSON.parse(filtered.response.find((r) => r.code === 200).body);
+		runCooccurrenceScript(primary, primary200, 200);
+		expect(() => runCooccurrenceScript(primary, primary200, 500)).toThrow();
+		expect(() => runCooccurrenceScript(primary, { cooccurrence: 'bad', bucketMinutes: 5 }, 200)).toThrow();
+		runCooccurrenceScript(filtered, filtered200, 200);
+		expect(() => runCooccurrenceScript(filtered, { ...filtered200, bucketMinutes: 5 }, 200)).toThrow();
+		runCooccurrenceScript(echo, primary200, 200, 'gh829-echo-001');
+		expect(() => runCooccurrenceScript(echo, primary200, 200, 'wrong-id')).toThrow();
+
+		const negativeCases = [
+			{ name: 'GET Signal Outcomes Co-occurrence (Invalid window=2D)', status: 400, code: 'INVALID_REQUEST' },
+			{ name: 'GET Signal Outcomes Co-occurrence (Invalid limit=51)', status: 400, code: 'INVALID_REQUEST' },
+			{ name: 'GET Signal Outcomes Co-occurrence (Invalid offset=1001)', status: 400, code: 'INVALID_REQUEST' },
+			{ name: 'GET Signal Outcomes Co-occurrence (Invalid enriched=maybe)', status: 400, code: 'INVALID_REQUEST' },
+			{ name: 'GET Signal Outcomes Co-occurrence (Malformed timestamp)', status: 400, code: 'INVALID_REQUEST' },
+			{ name: 'GET Signal Outcomes Co-occurrence (Reversed date range)', status: 400, code: 'INVALID_REQUEST' },
+			{ name: 'GET Signal Outcomes Co-occurrence (Range exceeds 31 days)', status: 400, code: 'INVALID_REQUEST' },
+			{ name: 'GET Signal Outcomes Co-occurrence (Invalid minSamples=0)', status: 400, code: 'INVALID_REQUEST' },
+			{ name: 'GET Signal Outcomes Co-occurrence (Invalid bucketMinutes=61)', status: 400, code: 'INVALID_REQUEST' },
+			{ name: 'GET Signal Outcomes Co-occurrence (Unauthorized)', status: 401, code: 'UNAUTHORIZED', noauth: true },
+		];
+
+		for (const testCase of negativeCases) {
+			const item = findItem(folder.item, testCase.name);
+			expect(item).toBeDefined();
+			if (testCase.noauth) {
+				expect(item.request.auth).toEqual({ type: 'noauth' });
+				const headerKeys = (item.request.header || []).map((entry) => String(entry.key || '').toLowerCase());
+				expect(headerKeys).not.toContain('x-api-key');
+				expect(headerKeys).not.toContain('authorization');
+			}
+			const saved = (item.response || []).find((entry) => entry.code === testCase.status);
+			expect(saved).toBeDefined();
+			const savedBody = JSON.parse(saved.body);
+			runCooccurrenceScript(item, savedBody, testCase.status);
+			expect(() => runCooccurrenceScript(item, savedBody, 200)).toThrow();
+			expect(() => runCooccurrenceScript(item, { error: 'partial only', code: testCase.code }, testCase.status)).toThrow();
+		}
+	});
+});

@@ -99,9 +99,10 @@ Sentiment: BULLISH 🚀 (0.85)
 
 *Risk Parameters*
 Setup: breakout
+Reference quote: 83000
+Plan: unavailable or unverified
 Invalidation: $80,000
 Target: $90,000
-Risk/Reward: 2.5:1
 
 *Technical Levels*
 Supports: $80,000

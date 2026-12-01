@@ -1325,6 +1325,72 @@ describe('SignalOutcomeService', () => {
 	});
 
 	describe('evaluatePendingOutcomes()', () => {
+		it.each([['1h', 300000, 3600000], ['1D', 3600000, 86400000]])('excludes a Binance candle opened before entry in %s', async (window, intervalMs, durationMs) => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+			process.env.SIGNAL_OUTCOME_WINDOWS = window;
+			const entry = Math.floor((Date.now() - durationMs - 3600000) / intervalMs) * intervalMs + 60000;
+			const id = 'partial-entry';
+			global.__firebaseAdminMockState.collections.set(SignalOutcomeService.COLLECTION_NAME, new Map([[id, {
+				receivedAt: admin.firestore.Timestamp.fromDate(new Date(entry)), symbol: 'BTCUSDT',
+				exchange: 'BINANCE', side: 'BUY', price: 100, target: 110, stop: 90,
+				outcomeEvaluated: false, outcomes: { [window]: { status: 'pending', targetTime: new Date(entry + durationMs).toISOString() } },
+			}]]));
+			mockGetKlines.mockResolvedValue([
+				[entry - 60000, '100', '115', '95', '101'],
+				[entry + intervalMs - 60000, '101', '105', '99.6', '102'],
+			]);
+			await SignalOutcomeService.evaluatePendingOutcomes();
+			const result = global.__firebaseAdminMockState.collections.get(SignalOutcomeService.COLLECTION_NAME).get(id).outcomes[window];
+			expect(result).toMatchObject({ status: 'evaluated', targetHit: false, stopHit: false, firstHitTime: null, firstBarPartial: true, maxAdverseExcursion: -0.4 });
+		});
+
+		it.each([
+			['boundary', 0, true, false],
+			['no eligible candles', 60000, false, true],
+		])('handles %s when filtering Binance candles', async (_name, offset, eligible, partial) => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+			process.env.SIGNAL_OUTCOME_WINDOWS = '1h';
+			const open = Math.floor((Date.now() - 7200000) / 300000) * 300000;
+			const entry = open + offset;
+			const id = 'boundary-case';
+			global.__firebaseAdminMockState.collections.set(SignalOutcomeService.COLLECTION_NAME, new Map([[id, {
+				receivedAt: admin.firestore.Timestamp.fromDate(new Date(entry)), symbol: 'BTCUSDT',
+				exchange: 'BINANCE', side: 'BUY', price: 100, target: 110,
+				outcomeEvaluated: false, outcomes: { '1h': { status: 'pending', targetTime: new Date(entry + 3600000).toISOString() } },
+			}]]));
+			mockGetKlines.mockResolvedValue([[open, '100', '115', '99', '102']]);
+			await SignalOutcomeService.evaluatePendingOutcomes();
+			const result = global.__firebaseAdminMockState.collections.get(SignalOutcomeService.COLLECTION_NAME).get(id).outcomes['1h'];
+			expect(result.firstBarPartial).toBe(partial);
+			if (eligible) expect(result).toMatchObject({ status: 'evaluated', targetHit: true, firstHitTime: new Date(open).toISOString() });
+			else expect(result).toMatchObject({ status: 'pending', lastError: 'no_data' });
+		});
+
+		it('does not apply Binance partial-bar filtering or set firstBarPartial for non-Binance exchanges', async () => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+			process.env.SIGNAL_OUTCOME_WINDOWS = '1h';
+			const open = Math.floor((Date.now() - 7200000) / 300000) * 300000;
+			const entry = open + 60000;
+			const id = 'equity-non-binance';
+			global.__firebaseAdminMockState.collections.set(SignalOutcomeService.COLLECTION_NAME, new Map([[id, {
+				receivedAt: admin.firestore.Timestamp.fromDate(new Date(entry)), symbol: 'AAPL',
+				exchange: 'NASDAQ', side: 'BUY', price: 100, target: 110,
+				outcomeEvaluated: false, outcomes: { '1h': { status: 'pending', targetTime: new Date(entry + 3600000).toISOString() } },
+			}]]));
+			const barsSpy = jest.spyOn(EquityMarketDataService, 'getHistoricalBars').mockResolvedValue([[open, '100', '115', '99', '102']]);
+			try {
+				await SignalOutcomeService.evaluatePendingOutcomes();
+			} finally {
+				barsSpy.mockRestore();
+			}
+			const result = global.__firebaseAdminMockState.collections.get(SignalOutcomeService.COLLECTION_NAME).get(id).outcomes['1h'];
+			expect(result.firstBarPartial).toBeUndefined();
+			expect(result).toMatchObject({ status: 'evaluated', targetHit: true });
+		});
+
 		it('evaluates a configured short window using its matching market-data interval', async () => {
 			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
 			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
@@ -3294,6 +3360,13 @@ describe('SignalOutcomeService', () => {
 						},
 					},
 				},
+				cooccurrence: {
+					window: '1D',
+					bucketMinutes: 5,
+					minSamplesApplied: 20,
+					overallHitRate: null,
+					topPairs: [],
+				},
 			});
 		});
 
@@ -3320,6 +3393,9 @@ describe('SignalOutcomeService', () => {
 			const res = await SignalOutcomeService.summarizeOutcomes({ symbol: 'SOLUSDT' });
 			expect(res.available).toBe(false);
 			expect(res.totalSignalsReceived).toBe(0);
+
+			const res1h = await SignalOutcomeService.summarizeOutcomes({ symbol: 'SOLUSDT', window: '1h' });
+			expect(res1h.cooccurrence.window).toBe('1h');
 		});
 
 		it('filters outcomes by symbol, exchange, status, window, and date range', async () => {
@@ -3400,6 +3476,66 @@ describe('SignalOutcomeService', () => {
 			expect(allRes.bySession).toBeDefined();
 			expect(allRes.bySession.BTCUSDT).toEqual({ regular: 0, pre: 0, post: 0, closed: 0, total: 1 });
 			expect(allRes.bySession.ETHUSDT).toEqual({ regular: 0, pre: 0, post: 0, closed: 0, total: 1 });
+			expect(allRes.cooccurrence).toEqual(expect.objectContaining({
+				bucketMinutes: 5,
+				minSamplesApplied: 20,
+				topPairs: [],
+			}));
+		});
+
+		it('includes cooccurrence.topPairs capped at 5 pairs in summarizeOutcomes() and serves getOutcomesCooccurrence()', async () => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+
+			const baseMs = Date.now() - 2 * 60 * 60 * 1000;
+			const map = new Map();
+			// Create 6 distinct source pairs with 20 aligned buckets each so 6 pairs qualify and topPairs caps at 5.
+			const sources = ['src-a', 'src-b', 'src-c', 'src-d']; // C(4,2) = 6 pairs
+			for (let bucket = 0; bucket < 20; bucket += 1) {
+				const bucketTime = new Date(baseMs + bucket * 5 * 60 * 1000);
+				for (const src of sources) {
+					map.set(`cooc-${bucket}-${src}`, {
+						receivedAt: admin.firestore.Timestamp.fromDate(bucketTime),
+						requestId: `req-${bucket}-${src}`,
+						source: src,
+						symbol: 'BTCUSDT',
+						exchange: 'BINANCE',
+						side: 'BUY',
+						price: 50000,
+						outcomeEvaluated: true,
+						outcomes: {
+							'1D': { status: 'evaluated', return: 2.0, maxFavorableExcursion: 3.0, maxAdverseExcursion: -0.5 },
+						},
+					});
+				}
+			}
+			// Add 20 losing standalone signals so overallHitRate < 1 and lift > 1
+			for (let i = 0; i < 20; i += 1) {
+				map.set(`cooc-loss-${i}`, {
+					receivedAt: admin.firestore.Timestamp.fromDate(new Date(baseMs - (i + 1) * 10 * 60 * 1000)),
+					requestId: `req-loss-${i}`,
+					source: 'solo-loss',
+					symbol: `SOL${i}USDT`,
+					exchange: 'BINANCE',
+					side: 'SELL',
+					price: 100,
+					outcomeEvaluated: true,
+					outcomes: {
+						'1D': { status: 'evaluated', return: -2.0, maxFavorableExcursion: 0.1, maxAdverseExcursion: -2.0 },
+					},
+				});
+			}
+
+			global.__firebaseAdminMockState.collections.set(SignalOutcomeService.COLLECTION_NAME, map);
+
+			const summary = await SignalOutcomeService.summarizeOutcomes({ window: '1D' });
+			expect(summary.cooccurrence.topPairs).toHaveLength(5);
+			expect(summary.cooccurrence.minSamplesApplied).toBe(20);
+			expect(summary.cooccurrence.topPairs[0].sampleCount).toBe(20);
+			expect(summary.cooccurrence.topPairs[0].lift).toBeGreaterThan(1);
+
+			const full = await SignalOutcomeService.getOutcomesCooccurrence({ window: '1D', minSamples: 20, limit: 10 });
+			expect(full.cooccurrence).toHaveLength(6);
 		});
 
 		it('collects matching records beyond the initial slice when filters are applied (GH-715)', async () => {

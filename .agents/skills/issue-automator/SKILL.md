@@ -4,6 +4,23 @@ description: >-
   Use when processing open GitHub issues and related pull requests for the current repository, including issue resolution, preview validation, review-thread handling, or merging ready PRs.
 ---
 
+## Step 0 (Mandatory, Overrides Conflicting Rules): Resume Before New Work
+
+Run this before taking any new issue. These rules take precedence over the skip/stop rules below where they conflict.
+
+### 0.1 Resume interrupted sessions
+1. Find prior work that did not end in a merged PR: open PRs authored by the agent or linked to `agent-working`/`IN_REVIEW` issues, remote/local branches and worktrees with commits but no PR or an unmerged PR, issues still labeled `agent-working` with no live owner, and unarchived agent sessions (Codex/Antigravity transcripts) whose last state was credit/quota exhaustion, timeout, crash, cancellation, or any other interruption.
+2. For each one, oldest first: take ownership (re-claim stale claims), rebase/merge the base branch, resolve conflicts, finish the implementation, run the required verification, address review threads, and push until the PR is **ready to merge** (checks green, reviews resolved, preview verified when applicable). Then merge it when the merge gates allow.
+3. Do not stop for complexity, effort, flaky checks, or prior failures: retry, debug the root cause, and keep going. Stop only on a total GitHub access failure. Interrupted work does not consume the new-issue write budget (Hard Rule #4).
+4. Only take a new issue once no resumable session remains.
+
+### 0.2 Unblock `NEEDS_USER` and `GLOBAL_BLOCKED` items
+1. Before the normal queue, list every open issue and PR labeled `NEEDS_USER` or `GLOBAL_BLOCKED`.
+2. For each: read the history, identify the pending decision or blocker, and **make the decision on the operator's behalf**. Prefer the most conservative, reversible, fail-closed option that satisfies the acceptance criteria; for live trading/monetary exposure, choose dry-run/disabled-by-default variants. Never bypass `validateApiKey`, commit secrets, or waive security/merge gates.
+3. Record the decision as a GitHub comment (decision, alternatives considered, rationale, how to revert), remove the blocking label, and continue the work until the PR is **merged**.
+4. Notify the operator of each decision via the WhatsApp webhook (`POST /api/webhook/alert` with `x-api-key: $WEBHOOK_API_KEY`, `"channels": ["whatsapp"]`, `"whatsappChatId": "${NOTIFY_WHATSAPP_CHAT_ID:-120363422033474991@g.us}"`, which defaults to `120363422033474991@g.us`), including the issue/PR link, the decision taken, and how to revert it. Never print the key. A failed notification does not block progress; record it and continue.
+5. `NEEDS_USER` is no longer a terminal stop: after deciding, keep working that item to merge. If a blocker remains truly external (missing credential only the operator holds), take every action possible, notify via WhatsApp with the exact human step, and move to the next item instead of halting.
+
 ## Hard Rules
 
 1. If the user explicitly provides a GitHub issue number (e.g. `#42`, `issue 42`, `GH-42`), use that specific issue. Otherwise, honor the requested priority order, oldest first within each priority; use oldest-first when no order was requested. For priority runs, use `scripts/get-oldest-issue.sh "$SKIPPED_ISSUES" --priority-order` and the queue policy below.
@@ -41,6 +58,7 @@ Apply this section before routing a label to a terminal outcome. Labels and old 
 2. **Notification failure**: Attempt the configured WhatsApp route once with a bounded timeout only when credentials and endpoint are available. Record `delivered`, `failed`, or `not attempted` with the reason. Put the same actionable handoff in the GitHub issue/PR when GitHub writes work; continue the underlying workflow. Do not claim delivery from a request attempt or relabel the item `GLOBAL_BLOCKED` solely because notification failed.
 3. **Claim helper failure**: If no fresh foreign owner exists and authenticated GitHub read/write access works, continue in **unclaimed mode**, one issue at a time. Before each consequential write, re-read the issue, linked PRs, and fresh claim comments; stop as `CLAIMED` if another session acquired ownership. Never remove `agent-working` or claim another session's work, never claim that this session owns the item, and disclose the coordination gap at handoff. Total GitHub access failure remains `GLOBAL_BLOCKED`.
 4. **Preview-only failure**: Retry/recover once. If the PR is mergeable, exact-head local tests and smoke checks pass, required CI is green, acceptance criteria pass, and review threads/quiet-window gates are satisfied, treat unavailable or unhealthy preview as `unverified` and continue to merge when confident. Clear deployment-only `GLOBAL_BLOCKED` / `need manual PR deploy` labels. Never use this exception for failed CI, conflicts, unresolved actionable feedback, missing credentials needed for the changed behavior, or a branch-protection requirement; hand off the real blocker with exact evidence.
+5. **Pre-existing verification failures**: Follow [baseline-gate-recovery.md](references/baseline-gate-recovery.md). Compare failures with the actual base, fix regressions, and actively work the remaining prerequisite. This narrowly permits switching from the blocked issue to its prerequisite and resuming it after the prerequisite ships, within the two-issue write budget; all ownership and merge gates still apply. An unchanged failed gate and a plan to investigate it do not end a run or justify repeating the same diagnosis in the next run. Never claim a failed lint passed or waive `create-pr`, required CI, review, or branch protection.
 
 ## Before Starting
 
@@ -437,16 +455,7 @@ Apply this to every terminal path, including already-merged PRs and tooling fail
 
 ## Outcome Summary Contract
 
-Always include a final summary of execution containing:
-1. Primary issue processed and its outcome.
-2. Outcome of the first non-skip issue, if any (issues with skip outcomes `CLAIMED`, `LOCAL_DEADLOCK`, `GLOBAL_BLOCKED` with no agent writes, or `IN_REVIEW` no-writes are counted as skipped and listed). Write-producing `GLOBAL_BLOCKED` issues are non-skip outcomes and are listed as such. A `NEEDS_USER` outcome ends implementation on that item; decision reconciliation and independent queue recovery follow the scoped exception above.
-3. Tools utilized (`gh`, GitHub MCP, or scripts).
-4. Details of any global blockers, including each `GLOBAL_BLOCKED` issue skipped, the unblock attempt made, and the next issue advanced to. Include stale-deploy recovery attempts (with the resolved preview host and whether it was Railway) and `need manual PR deploy` label actions.
-5. Performed verification steps (CI, reviews, preview ping, and E2E). Note the URLs verified as resolved by `scripts/get-pr-deployment-url.sh` — the PR preview URL and, when applicable, the production URL (`https://cabros-crypto-bot-telegram.onrender.com`). Never report a host you did not resolve; if the resolver warned that it fell back to the Railway pattern, say so.
-   - Record both nested pre-PR reviews, the Codex review-request count/result, and screenshot evidence for UI changes.
-6. GitHub issue and PR status after processing, including whether the issue was closed or handed off for review.
-7. **Ownership lifecycle**: State whether the claim was acquired and released, or whether unclaimed mode was used; never report an unavailable claim as acquired or remove a foreign claim.
-8. **Persona feedback handling**: For each issue/PR where `gigachad-senior-dev` or `virgin-trainee-dev` contributed, record whether their feedback was adopted and whether the mandatory confirmation reply was posted (and to which personas).
+Follow [outcome-summary.md](references/outcome-summary.md) for every final execution summary.
 
 ## Error Handling & Troubleshooting
 

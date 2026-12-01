@@ -53,6 +53,7 @@ const {
 	listOutcomes,
 	summarizeOutcomes,
 	getOutcomesLeaderboard,
+	getOutcomesCooccurrence,
 	getOutcomesCalibration,
 	getOutcomesTrend,
 	getOutcomeById,
@@ -157,6 +158,7 @@ function getRoutes(botOrGetter) {
 	router.get('/outcomes', ...adminRead, conditionalGet(listOutcomes));
 	router.get('/outcomes/summary', ...adminRead, conditionalGet(summarizeOutcomes));
 	router.get('/outcomes/leaderboard', ...adminRead, conditionalGet(getOutcomesLeaderboard));
+	router.get('/outcomes/cooccurrence', ...adminRead, conditionalGet(getOutcomesCooccurrence));
 	router.get('/pretrade-check', ...adminRead, conditionalGet(getPretradeCheckHandler()));
 	router.get('/portfolio/snapshot', ...adminRead, conditionalGet(getPortfolioSnapshot));
 	router.get('/outcomes/trend', ...adminRead, conditionalGet(getOutcomesTrend));

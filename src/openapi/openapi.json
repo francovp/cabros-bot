@@ -4827,6 +4827,171 @@
         "x-admin-role": "admin.viewer"
       }
     },
+    "/api/outcomes/cooccurrence": {
+      "get": {
+        "tags": [
+          "Signal outcomes"
+        ],
+        "summary": "Analyze source-pair co-occurrence and agreement lift",
+        "description": "Buckets signal outcomes by `(symbol, exchange, windowBucket)` over a bounded date range (max 31 days / 1000 scanned documents) and computes per-pair alignment, contradiction, win rates, and agreement lift ordered by `lift desc`. Gated by `ENABLE_SIGNAL_OUTCOME_TRACKING=true`.",
+        "operationId": "getOutcomesCooccurrence",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/From"
+          },
+          {
+            "$ref": "#/components/parameters/To"
+          },
+          {
+            "name": "bucketMinutes",
+            "in": "query",
+            "required": false,
+            "description": "Time bucket size in minutes (1-60, default 5).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60,
+              "default": 5
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "description": "Evaluation horizon window (case-insensitive 1h, 4h, 1D, 1W). Defaults to 1D.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1h",
+                "4h",
+                "1D",
+                "1W"
+              ],
+              "default": "1D"
+            }
+          },
+          {
+            "name": "minSamples",
+            "in": "query",
+            "required": false,
+            "description": "Minimum co-occurrence observations (aligned + contradicted) required for a pair to be returned (1-1000, default 20).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 20
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum number of pairs to return (1-50, default 10).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 10
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Zero-based pagination offset into the ranked pair list (0-1000, default 0).",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 0
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "description": "Optional signal source filter (retains pairs involving this source).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "enriched",
+            "in": "query",
+            "required": false,
+            "description": "Optional enrichment filter (true or false).",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "description": "Optional symbol or EXCHANGE:SYMBOL filter.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exchange",
+            "in": "query",
+            "required": false,
+            "description": "Optional exchange filter.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/OutcomesCooccurrenceResult"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
+      }
+    },
     "/api/outcomes/trend": {
       "get": {
         "tags": [
@@ -13141,6 +13306,21 @@
           }
         }
       },
+      "OutcomesCooccurrenceResult": {
+        "description": "Source-pair co-occurrence and agreement lift analytics",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/OutcomesCooccurrenceResponse"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/XRequestIdResponseHeader"
+          }
+        }
+      },
       "OutcomesTrendResult": {
         "description": "Signal outcomes daily trend series",
         "content": {
@@ -16944,6 +17124,7 @@
           },
           "outcomes": {
             "type": "object",
+            "description": "Binance windows include firstBarPartial (boolean; true when entry falls between candle boundaries, false when boundary-aligned); older records may omit it. Candles opened before entry are excluded.",
             "additionalProperties": true
           },
           "sources": {
@@ -17367,6 +17548,256 @@
           },
           "delta": {
             "$ref": "#/components/schemas/OutcomesSummaryDelta"
+          },
+          "cooccurrence": {
+            "type": "object",
+            "description": "Summary of source-pair co-occurrence over the bounded window (top 5 pairs by lift, minSamples=20, 5m bucket).",
+            "properties": {
+              "window": {
+                "type": "string",
+                "example": "1D"
+              },
+              "bucketMinutes": {
+                "type": "integer",
+                "example": 5
+              },
+              "minSamplesApplied": {
+                "type": "integer",
+                "example": 20
+              },
+              "overallHitRate": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "example": 0.54
+              },
+              "topPairs": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "$ref": "#/components/schemas/OutcomesCooccurrencePair"
+                }
+              }
+            }
+          }
+        }
+      },
+      "OutcomesCooccurrencePair": {
+        "type": "object",
+        "required": [
+          "sourceA",
+          "sourceB",
+          "pair",
+          "alignedCount",
+          "contradictedCount",
+          "sampleCount",
+          "agreementRate",
+          "alignedEvaluatedCount",
+          "contradictedEvaluatedCount",
+          "hitRateWhenAligned",
+          "hitRateWhenContradicted",
+          "overallHitRate",
+          "lift"
+        ],
+        "properties": {
+          "sourceA": {
+            "type": "string",
+            "example": "market-scanner"
+          },
+          "sourceB": {
+            "type": "string",
+            "example": "webhook-alert"
+          },
+          "pair": {
+            "type": "string",
+            "example": "market-scanner + webhook-alert"
+          },
+          "alignedCount": {
+            "type": "integer",
+            "example": 18
+          },
+          "contradictedCount": {
+            "type": "integer",
+            "example": 4
+          },
+          "sampleCount": {
+            "type": "integer",
+            "example": 22
+          },
+          "agreementRate": {
+            "type": "number",
+            "example": 0.8182
+          },
+          "alignedEvaluatedCount": {
+            "type": "integer",
+            "example": 18
+          },
+          "contradictedEvaluatedCount": {
+            "type": "integer",
+            "example": 4
+          },
+          "hitRateWhenAligned": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "example": 0.7222
+          },
+          "hitRateWhenContradicted": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "example": 0.25
+          },
+          "overallHitRate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "example": 0.54
+          },
+          "lift": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "example": 1.3374
+          }
+        }
+      },
+      "OutcomesCooccurrenceResponse": {
+        "type": "object",
+        "required": [
+          "success",
+          "window",
+          "bucketMinutes",
+          "from",
+          "to",
+          "minSamplesApplied",
+          "overallHitRate",
+          "cooccurrence",
+          "excludedBelowThreshold",
+          "pagination",
+          "coverage",
+          "warnings"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "window": {
+            "type": "string",
+            "example": "1D"
+          },
+          "bucketMinutes": {
+            "type": "integer",
+            "example": 5
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "minSamplesApplied": {
+            "type": "integer",
+            "example": 20
+          },
+          "overallHitRate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "example": 0.54
+          },
+          "cooccurrence": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OutcomesCooccurrencePair"
+            }
+          },
+          "excludedBelowThreshold": {
+            "type": "integer",
+            "example": 1
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "example": 10
+              },
+              "offset": {
+                "type": "integer",
+                "example": 0
+              },
+              "totalPairs": {
+                "type": "integer",
+                "example": 1
+              },
+              "returnedPairs": {
+                "type": "integer",
+                "example": 1
+              },
+              "hasMore": {
+                "type": "boolean",
+                "example": false
+              },
+              "nextOffset": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "example": null
+              }
+            }
+          },
+          "coverage": {
+            "type": "object",
+            "properties": {
+              "scannedDocs": {
+                "type": "integer"
+              },
+              "filteredDocs": {
+                "type": "integer"
+              },
+              "docsParticipatingInBuckets": {
+                "type": "integer"
+              },
+              "bucketsEvaluated": {
+                "type": "integer"
+              },
+              "multiSourceBuckets": {
+                "type": "integer"
+              },
+              "overallEvaluated": {
+                "type": "integer"
+              },
+              "maxScanDocs": {
+                "type": "integer",
+                "example": 1000
+              },
+              "truncatedByScanLimit": {
+                "type": "boolean"
+              }
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "requestId": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -20139,7 +20570,8 @@
           },
           "text": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "For enriched notifications, one standalone line Entry trigger: <positive decimal> is an explicit caller trigger. Ambiguous or malformed trigger lines remain plain text. A reference quote is not a trigger."
           },
           "dryRun": {
             "type": "boolean",
@@ -22909,6 +23341,10 @@
                       "null"
                     ],
                     "additionalProperties": true
+                  },
+                  "priceSource": {
+                    "type": "string",
+                    "description": "Origin of the reference quote (for example tradingview-mcp, binance, or gemini-grounding)."
                   },
                   "invalidation_level": {
                     "type": [

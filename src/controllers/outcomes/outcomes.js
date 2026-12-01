@@ -6,6 +6,7 @@ const alertAcknowledgementService = require('../../services/storage/AlertAcknowl
 const { parseAlertPaginationCursor } = require('../../services/storage/alertPaginationCursor');
 const { sendErrorFrom, STANDARD_ERROR_CODES } = require('../../lib/errorEnvelope');
 const { normalizeLeaderboardOptions } = require('../../services/storage/outcomesLeaderboard');
+const { normalizeCooccurrenceOptions } = require('../../services/storage/outcomesCooccurrence');
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
@@ -808,6 +809,69 @@ function getOutcomesLeaderboard(req, res) {
 	});
 }
 
+/**
+ * GET /api/outcomes/cooccurrence - Source-pair co-occurrence & agreement lift analytics.
+ */
+function getOutcomesCooccurrence(req, res) {
+	return handleAsync(req, res, '/api/outcomes/cooccurrence', async () => {
+		if (!signalOutcomeService.isEnabled()) {
+			return sendErrorFrom(res, 403, {
+				error: 'Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.',
+				code: 'FEATURE_DISABLED',
+			});
+		}
+
+		const query = req.query || {};
+		const nowMs = Date.now();
+		let parsed;
+		try {
+			parsed = normalizeCooccurrenceOptions({
+				from: query.from,
+				to: query.to,
+				bucketMinutes: query.bucketMinutes,
+				window: query.window,
+				minSamples: query.minSamples,
+				limit: query.limit,
+				offset: query.offset,
+				source: query.source,
+				enriched: query.enriched,
+				symbol: query.symbol,
+				exchange: query.exchange,
+			}, nowMs);
+		} catch (validationError) {
+			return sendErrorFrom(res, 400, {
+				error: validationError.message,
+				code: 'INVALID_REQUEST',
+			});
+		}
+
+		const requestId = req.requestId || (typeof res.getHeader === 'function' ? res.getHeader('X-Request-Id') : null) || null;
+		const cooccurrence = await signalOutcomeService.getOutcomesCooccurrence({
+			from: query.from,
+			to: query.to,
+			bucketMinutes: parsed.bucketMinutes,
+			window: parsed.window,
+			minSamples: parsed.minSamples,
+			limit: parsed.limit,
+			offset: parsed.offset,
+			source: parsed.source,
+			enriched: parsed.enriched,
+			symbol: parsed.symbol,
+			exchange: parsed.exchange,
+			nowMs,
+			requestId,
+			signal: req.requestDeadlineSignal || req.abortSignal || null,
+			_normalized: parsed,
+		});
+
+		return res.status(200).json(
+			requestId && cooccurrence && cooccurrence.requestId !== requestId
+				? { ...cooccurrence, requestId }
+				: cooccurrence,
+		);
+	});
+}
+
 function handleAsync(req, res, endpoint, handler) {
 	return Promise.resolve(handler()).catch((error) => {
 		const deadlineAborted = Boolean(req.requestDeadlineSignal?.aborted || req.requestDeadlineExceeded);
@@ -875,6 +939,7 @@ module.exports = {
 	getOutcomesCalibration,
 	getOutcomesTrend,
 	getOutcomesLeaderboard,
+	getOutcomesCooccurrence,
 	getOutcomeById,
 	exportOutcomes,
 	parseLimit,

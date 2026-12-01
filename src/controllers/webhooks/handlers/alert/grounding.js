@@ -517,7 +517,8 @@ function mergeEnrichmentData(text, geminiEnriched, mcpEnriched, parsedSignal = n
 				// were derived from this same price.
 				if (optionalRiskMetadata.riskLevelsEntryPrice !== null) {
 					mcpCurrentPriceForOutput = optionalRiskMetadata.riskLevelsEntryPrice;
-					priceSource = 'gemini-grounding';
+					priceSource = optionalRiskMetadata.riskLevelsSource === 'gemini-grounding'
+						? 'gemini-grounding' : (mcp.priceSource || 'tradingview-mcp');
 				}
 			} else if (!hasCompleteRiskMetadata(optionalRiskMetadata) && mcpCurrentPrice && parsed && parsed.side) {
 				const fallback = calculateFallbackRiskLevels(mcpCurrentPrice, parsed.timeframe, parsed.side);

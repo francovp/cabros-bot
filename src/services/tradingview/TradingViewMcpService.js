@@ -2050,7 +2050,8 @@ class TradingViewMcpService {
 				risk_reward_ratio: getRiskRewardRatio(validCurrentPrice, fallbackPlan.invalidation_level, fallbackPlan.target_level, side),
 			} : {}),
 			...(setupType ? { setup_type: setupType } : {}),
-			...(fallbackLevelsSource ? { levelsSource: fallbackLevelsSource } : {}),
+			...(fallbackLevelsSource ? { levelsSource: fallbackLevelsSource } : hasValidRiskMetadata
+				? { levelsSource: stopLossMeta.source === 'fallback' ? 'fallback-trade-plan' : 'tradingview-mcp' } : {}),
 		};
 
 		const rating = this._firstNumber([
@@ -2150,6 +2151,7 @@ class TradingViewMcpService {
 			sentiment,
 			sentiment_score: sentimentScore,
 			current_price: validCurrentPrice,
+			...(validCurrentPrice !== null ? { priceSource: 'tradingview-mcp' } : {}),
 			price_data: priceData,
 			insights,
 			technical_levels: {

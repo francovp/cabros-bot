@@ -255,6 +255,8 @@ async function processEnrichment(alert, options) {
 				parsedSignal: parsed,
 			});
 			if (enrichedAlert && typeof enrichedAlert === 'object') {
+				// Caller text is authoritative; provider output cannot supply a trigger.
+				enrichedAlert.original_text = alert.text;
 				if (alert.session && !enrichedAlert.session) {
 					enrichedAlert.session = alert.session;
 				}
@@ -310,6 +312,9 @@ async function processEnrichment(alert, options) {
 		if (ctx && ctx.applied) {
 			alert.minAlertContext = ctx;
 			alert.enriched = applyMinAlertContext(alert.enriched || null, ctx);
+			if (alert.enriched && !alert.enriched.original_text) {
+				alert.enriched.original_text = alert.text;
+			}
 			enriched = enriched || true;
 			const footerLine = buildFooterPriceSourceLine(ctx, runtimeConfig);
 			if (footerLine && alert.enriched) {

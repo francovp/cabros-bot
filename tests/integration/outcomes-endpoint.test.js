@@ -6,6 +6,7 @@ jest.mock('../../src/services/storage/SignalOutcomeService', () => ({
 	listOutcomes: jest.fn(),
 	summarizeOutcomes: jest.fn(),
 	getOutcomesLeaderboard: jest.fn(),
+	getOutcomesCooccurrence: jest.fn(),
 	getOutcomesTrend: jest.fn(),
 	getOutcomeById: jest.fn(),
 	exportOutcomes: jest.fn(),
@@ -1157,6 +1158,121 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 			const res = await request(app)
 				.get('/api/outcomes/leaderboard')
+				.set('x-api-key', 'test-key')
+				.expect(503);
+			expect(res.body.code).toBe('STORAGE_UNAVAILABLE');
+		});
+	});
+
+	describe('GET /api/outcomes/cooccurrence', () => {
+		it('returns 401 when unauthenticated', async () => {
+			const res = await request(app)
+				.get('/api/outcomes/cooccurrence')
+				.expect(401);
+			expect(res.body.error).toContain('Unauthorized');
+		});
+
+		it('returns 403 when signal outcome tracking is disabled', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(false);
+			const res = await request(app)
+				.get('/api/outcomes/cooccurrence')
+				.set('x-api-key', 'test-key')
+				.expect(403);
+			expect(res.body.code).toBe('FEATURE_DISABLED');
+			expect(signalOutcomeService.getOutcomesCooccurrence).not.toHaveBeenCalled();
+		});
+
+		it('returns 400 on invalid query parameters', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+
+			for (const query of [
+				'minSamples=0',
+				'bucketMinutes=61',
+				'limit=51',
+				'limit=1e1',
+				'window=2D',
+				'enriched=maybe',
+				'from=2026-11-10T00:00:00.000Z&to=2026-11-01T00:00:00.000Z',
+			]) {
+				const res = await request(app)
+					.get(`/api/outcomes/cooccurrence?${query}`)
+					.set('x-api-key', 'test-key')
+					.expect(400);
+				expect(res.body.code).toBe('INVALID_REQUEST');
+			}
+			expect(signalOutcomeService.getOutcomesCooccurrence).not.toHaveBeenCalled();
+		});
+
+		it('returns 200 with co-occurrence pairs and echoes X-Request-Id', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.getOutcomesCooccurrence.mockResolvedValue({
+				success: true,
+				window: '1D',
+				bucketMinutes: 5,
+				from: '2026-10-29T12:00:00.000Z',
+				to: '2026-11-28T12:00:00.000Z',
+				minSamplesApplied: 20,
+				overallHitRate: 0.54,
+				cooccurrence: [
+					{
+						sourceA: 'market-scanner',
+						sourceB: 'webhook-alert',
+						pair: 'market-scanner + webhook-alert',
+						alignedCount: 18,
+						contradictedCount: 4,
+						sampleCount: 22,
+						agreementRate: 0.8182,
+						alignedEvaluatedCount: 18,
+						contradictedEvaluatedCount: 4,
+						hitRateWhenAligned: 0.7222,
+						hitRateWhenContradicted: 0.25,
+						overallHitRate: 0.54,
+						lift: 1.3374,
+					},
+				],
+				excludedBelowThreshold: 1,
+				pagination: {
+					limit: 10,
+					offset: 0,
+					totalPairs: 1,
+					returnedPairs: 1,
+					hasMore: false,
+					nextOffset: null,
+				},
+				coverage: {
+					scannedDocs: 48,
+					filteredDocs: 48,
+					docsParticipatingInBuckets: 44,
+					bucketsEvaluated: 24,
+					multiSourceBuckets: 22,
+					overallEvaluated: 48,
+					maxScanDocs: 1000,
+					truncatedByScanLimit: false,
+				},
+				warnings: [],
+				requestId: 'cooc-int-req-1',
+			});
+
+			const res = await request(app)
+				.get('/api/outcomes/cooccurrence?from=2026-10-29T12:00:00.000Z&to=2026-11-28T12:00:00.000Z&minSamples=20')
+				.set('x-api-key', 'test-key')
+				.set('X-Request-Id', 'cooc-int-req-1')
+				.expect(200);
+
+			expect(res.headers['x-request-id']).toBe('cooc-int-req-1');
+			expect(res.body.success).toBe(true);
+			expect(res.body.cooccurrence).toHaveLength(1);
+			expect(res.body.cooccurrence[0].lift).toBe(1.3374);
+		});
+
+		it('returns 503 when Firestore is unavailable', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const error = new Error('Firestore is unavailable');
+			error.code = 'STORAGE_UNAVAILABLE';
+			signalOutcomeService.getOutcomesCooccurrence.mockRejectedValue(error);
+
+			const res = await request(app)
+				.get('/api/outcomes/cooccurrence')
 				.set('x-api-key', 'test-key')
 				.expect(503);
 			expect(res.body.code).toBe('STORAGE_UNAVAILABLE');

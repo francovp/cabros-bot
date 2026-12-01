@@ -138,7 +138,8 @@ describe('News Alert Source Formatting', () => {
 			expect(message).toContain('Setup: breakout');
 			expect(message).toContain('Invalidation: $80,000');
 			expect(message).toContain('Target: 90000');
-			expect(message).toContain('Risk/Reward: 2\\.5:1');
+			expect(message).toContain('Plan: unavailable or unverified');
+			expect(message).not.toContain('Risk/Reward:');
 		});
 
 		it('should escape underscores in setup_type values for Telegram MarkdownV2', () => {
@@ -173,11 +174,11 @@ describe('News Alert Source Formatting', () => {
 				sentiment: 'NEUTRAL',
 				sentiment_score: 0,
 				insights: [],
-				risk_reward_ratio: '1.5*ATR below entry',
+				setup_type: '1.5*ATR below entry',
 			});
 
-			expect(message).toContain('Risk/Reward: 1\\.5\\*ATR below entry');
-			expect(message).not.toMatch(/Risk\/Reward: 1\\.5\*ATR below entry/);
+			expect(message).toContain('Setup: 1\\.5\\*ATR below entry');
+			expect(message).not.toMatch(/Setup: 1\\.5\*ATR below entry/);
 		});
 	});
 
@@ -511,7 +512,7 @@ describe('News Alert Source Formatting', () => {
 			expect(formatted).toContain('*Invalidación:* Reversal below $82,000');
 		});
 
-		it('should render Entry, Invalidation, Target, and Risk/Reward in webhook alert for MarkdownV2Formatter', () => {
+		it('should render Reference quote, Invalidation, Target, and Risk/Reward in webhook alert for MarkdownV2Formatter', () => {
 			const enrichedAlert = {
 				original_text: 'BTCUSDT(60) pasó a señal de COMPRA',
 				sentiment: 'BULLISH',
@@ -527,13 +528,13 @@ describe('News Alert Source Formatting', () => {
 			const formatted = formatter.formatWebhookAlert(enrichedAlert);
 			expect(formatted).toContain('*Risk Parameters*');
 			expect(formatted).toContain('Setup: breakout');
-			expect(formatted).toContain('Entry: 85200\\.5');
+			expect(formatted).toContain('Reference quote: 85200\\.5');
 			expect(formatted).toContain('Invalidation: 83070\\.49');
 			expect(formatted).toContain('Target: 89460\\.52');
 			expect(formatted).toContain('Risk/Reward: 2');
 		});
 
-		it('should render Entry, Invalidation, Target, and Risk/Reward in webhook alert for WhatsAppMarkdownFormatter', async () => {
+		it('should render Reference quote, Invalidation, Target, and Risk/Reward in webhook alert for WhatsAppMarkdownFormatter', async () => {
 			const enrichedAlert = {
 				original_text: 'BTCUSDT(60) pasó a señal de COMPRA',
 				sentiment: 'BULLISH',
@@ -549,7 +550,7 @@ describe('News Alert Source Formatting', () => {
 			const formatted = await whatsappFormatter.formatWebhookAlert(enrichedAlert);
 			expect(formatted).toContain('*Risk Parameters*');
 			expect(formatted).toContain('Setup: breakout');
-			expect(formatted).toContain('Entry: 85200.5');
+			expect(formatted).toContain('Reference quote: 85200.5');
 			expect(formatted).toContain('Invalidation: 83070.49');
 			expect(formatted).toContain('Target: 89460.52');
 			expect(formatted).toContain('Risk/Reward: 2');

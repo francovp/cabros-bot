@@ -49,7 +49,7 @@ describe('Shadow-Mode Outcome Tracking Integration Tests', () => {
 	it('records signal outcome on /api/webhook/alert and exposes summary/export metrics', async () => {
 		// Mock klines for outcomes evaluation: open, high, low, close
 		mockGetKlines.mockResolvedValue([
-			[Date.now() - 3600000, "68000.00", "69000.00", "67000.00", "68500.00"],
+			[Math.floor((Date.now() - 3600000) / 300000) * 300000, "68000.00", "69000.00", "67000.00", "68500.00"],
 		]);
 
 		// 1. Post webhook alert with a clear TradingView BUY signal
@@ -74,8 +74,9 @@ describe('Shadow-Mode Outcome Tracking Integration Tests', () => {
 		expect(docData.price).toBe(68000.00); // auto-resolved in background from mock getAvgPrice
 		expect(docData.outcomeEvaluated).toBe(false);
 
-		// Force the target times to the past so that getMetricsSummary evaluations will trigger
-		const pastIso = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
+		// Place entry and candle within the matured evaluation window.
+		docData.receivedAt = admin.firestore.Timestamp.fromDate(new Date(Date.now() - 2 * 60 * 60 * 1000));
+		const pastIso = new Date(Date.now() - 1000).toISOString();
 		for (const key of Object.keys(docData.outcomes)) {
 			docData.outcomes[key].targetTime = pastIso;
 		}

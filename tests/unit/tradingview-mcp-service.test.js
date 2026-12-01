@@ -698,6 +698,15 @@ describe('TradingViewMcpService', () => {
 		}));
 	});
 
+	it('marks a percentage stop and technical target as provisional', async () => {
+		const service = new TradingViewMcpService({ logger: { warn: jest.fn(), error: jest.fn(), log: jest.fn() } });
+		service.callCoinAnalysis = jest.fn().mockResolvedValue({
+			price_data: { current_price: 100 }, support_resistance: { nearest_resistance: 110 },
+		});
+		const result = await service.enrichFromAlertText('BTCUSDT(240) pasó a señal de COMPRA');
+		expect(result).toEqual(expect.objectContaining({ invalidation_level: 95, target_level: 110, levelsSource: 'fallback-trade-plan' }));
+	});
+
 	it('omits setup type when MCP provides no setup evidence', async () => {
 		const service = new TradingViewMcpService({
 			maxRetries: 1,
@@ -890,7 +899,8 @@ describe('TradingViewMcpService', () => {
 			target_level: 112,
 			risk_reward_ratio: 2,
 		}));
-		expect(result).not.toHaveProperty('levelsSource');
+		expect(result.levelsSource).toBe('tradingview-mcp');
+		expect(result.priceSource).toBe('tradingview-mcp');
 	});
 
 	it('omits the fallback trade plan when MCP returns no usable current price', async () => {

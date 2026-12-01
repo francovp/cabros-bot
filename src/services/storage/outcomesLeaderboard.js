@@ -14,7 +14,22 @@
  *   trades have finite R-multiples. Never conflated with Wilson score.
  */
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const {
+	DAY_MS,
+	DEFAULT_LOOKBACK_DAYS: DEFAULT_LEADERBOARD_LOOKBACK_DAYS,
+	MAX_LOOKBACK_DAYS: MAX_LEADERBOARD_LOOKBACK_DAYS,
+	ANALYTICS_WINDOWS: LEADERBOARD_WINDOWS,
+	DEFAULT_ANALYTICS_WINDOW: DEFAULT_LEADERBOARD_WINDOW,
+	DEFAULT_CACHE_TTL_MS: LEADERBOARD_CACHE_TTL_MS,
+	DEFAULT_MAX_CACHE_ENTRIES: MAX_LEADERBOARD_CACHE_ENTRIES,
+	createInvalidRequestError,
+	roundTo,
+	normalizeBoundedInt,
+	normalizeHorizonWindow,
+	resolveBoundedDateRange,
+	createTtlQueryCache,
+} = require('./outcomesQueryShared');
+
 const LEADERBOARD_GROUP_BY_AXES = Object.freeze([
 	'setupType',
 	'symbol',
@@ -24,8 +39,6 @@ const LEADERBOARD_GROUP_BY_AXES = Object.freeze([
 ]);
 const MAX_LEADERBOARD_GROUP_BY_AXES = 3;
 const DEFAULT_LEADERBOARD_GROUP_BY = Object.freeze(['setupType']);
-const LEADERBOARD_WINDOWS = Object.freeze(['1h', '4h', '1D', '1W']);
-const DEFAULT_LEADERBOARD_WINDOW = '1D';
 const DEFAULT_MIN_TRADES = 10;
 const MAX_MIN_TRADES = 1000;
 const LEADERBOARD_SORTS = Object.freeze(['expectancy', 'hitRate', 'sampleSize', 'consistency']);
@@ -34,40 +47,15 @@ const LEADERBOARD_ORDERS = Object.freeze(['asc', 'desc']);
 const DEFAULT_LEADERBOARD_ORDER = 'desc';
 const DEFAULT_LEADERBOARD_LIMIT = 20;
 const MAX_LEADERBOARD_LIMIT = 100;
-const DEFAULT_LEADERBOARD_LOOKBACK_DAYS = 30;
-const MAX_LEADERBOARD_LOOKBACK_DAYS = 31;
 const MAX_LEADERBOARD_SCAN_DOCS = 1000;
 const MIN_RELIABLE_TRADES = 30;
 const Z_95 = 1.96;
-const LEADERBOARD_CACHE_TTL_MS = 60 * 1000;
-const MAX_LEADERBOARD_CACHE_ENTRIES = 128;
 const MAX_UNRELIABLE_COHORTS_RETURNED = 50;
 
-const WINDOW_NORMALIZATION_MAP = Object.freeze({
-	'1h': '1h',
-	'4h': '4h',
-	'1d': '1D',
-	'1w': '1W',
+const leaderboardCache = createTtlQueryCache({
+	defaultTtlMs: LEADERBOARD_CACHE_TTL_MS,
+	maxEntries: MAX_LEADERBOARD_CACHE_ENTRIES,
 });
-
-const DEFAULT_RANGE_SENTINEL = '__DEFAULT__';
-
-const leaderboardCache = new Map();
-
-function createInvalidRequestError(message) {
-	const error = new Error(message);
-	error.code = 'INVALID_REQUEST';
-	error.statusCode = 400;
-	return error;
-}
-
-function roundTo(value, decimals = 4) {
-	if (typeof value !== 'number' || !Number.isFinite(value)) {
-		return null;
-	}
-	const rounded = parseFloat(value.toFixed(decimals));
-	return Object.is(rounded, -0) ? 0 : rounded;
-}
 
 /**
  * Normalize and validate `groupBy` query/CLI axes (1 to 3 unique axes).
@@ -134,46 +122,14 @@ function normalizeLeaderboardGroupBy(rawGroupBy) {
  * @returns {string}
  */
 function normalizeLeaderboardWindow(rawWindow) {
-	if (rawWindow === undefined || rawWindow === null || rawWindow === '') {
-		return DEFAULT_LEADERBOARD_WINDOW;
-	}
-	if (typeof rawWindow !== 'string') {
-		throw createInvalidRequestError(
-			`Invalid window. Supported values: ${LEADERBOARD_WINDOWS.join(', ')}.`,
-		);
-	}
-	const normalized = WINDOW_NORMALIZATION_MAP[rawWindow.trim().toLowerCase()];
-	if (!normalized) {
-		throw createInvalidRequestError(
-			`Invalid window '${rawWindow}'. Supported values: ${LEADERBOARD_WINDOWS.join(', ')}.`,
-		);
-	}
-	return normalized;
+	return normalizeHorizonWindow(rawWindow, {
+		defaultValue: DEFAULT_LEADERBOARD_WINDOW,
+		allowEmpty: true,
+	});
 }
 
-function normalizePositiveBoundedInt(rawValue, { name, defaultValue, min = 1, max }) {
-	if (rawValue === undefined || rawValue === null || rawValue === '') {
-		return defaultValue;
-	}
-
-	let parsed;
-	if (typeof rawValue === 'number') {
-		parsed = rawValue;
-	} else if (typeof rawValue === 'string' && /^\d+$/.test(rawValue.trim())) {
-		parsed = Number(rawValue.trim());
-	} else {
-		throw createInvalidRequestError(
-			`Invalid ${name}. Expected an integer between ${min} and ${max}.`,
-		);
-	}
-
-	if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
-		throw createInvalidRequestError(
-			`Invalid ${name}. Expected an integer between ${min} and ${max}.`,
-		);
-	}
-
-	return parsed;
+function normalizePositiveBoundedInt(rawValue, options) {
+	return normalizeBoundedInt(rawValue, { ...options, allowEmpty: true });
 }
 
 function normalizeEnumOption(rawValue, allowed, defaultValue, name) {
@@ -194,51 +150,11 @@ function normalizeEnumOption(rawValue, allowed, defaultValue, name) {
 	return trimmed;
 }
 
-function parseTimestampParam(rawValue, fieldName) {
-	if (rawValue === undefined || rawValue === null || rawValue === '') {
-		return null;
-	}
-	if (rawValue instanceof Date) {
-		if (Number.isNaN(rawValue.getTime())) {
-			throw createInvalidRequestError(`Invalid ${fieldName} timestamp.`);
-		}
-		return new Date(rawValue.getTime());
-	}
-	if (typeof rawValue !== 'string') {
-		throw createInvalidRequestError(`Invalid ${fieldName} timestamp. Use ISO-8601 format.`);
-	}
-	const parsed = new Date(rawValue.trim());
-	if (Number.isNaN(parsed.getTime())) {
-		throw createInvalidRequestError(`Invalid ${fieldName} timestamp. Use ISO-8601 format.`);
-	}
-	return parsed;
-}
-
 function resolveLeaderboardDateRange(rawFrom, rawTo, nowMs = Date.now()) {
-	const parsedFrom = parseTimestampParam(rawFrom, 'from');
-	const parsedTo = parseTimestampParam(rawTo, 'to');
-	const maxSpanMs = MAX_LEADERBOARD_LOOKBACK_DAYS * DAY_MS;
-	const defaultLookbackMs = DEFAULT_LEADERBOARD_LOOKBACK_DAYS * DAY_MS;
-
-	const effectiveTo = parsedTo || new Date(nowMs);
-	const effectiveFrom = parsedFrom || new Date(effectiveTo.getTime() - defaultLookbackMs);
-
-	if (effectiveFrom.getTime() > effectiveTo.getTime()) {
-		throw createInvalidRequestError('from must be before or equal to to.');
-	}
-
-	if (effectiveTo.getTime() - effectiveFrom.getTime() > maxSpanMs) {
-		throw createInvalidRequestError(
-			`Date range cannot exceed ${MAX_LEADERBOARD_LOOKBACK_DAYS} days.`,
-		);
-	}
-
-	return {
-		parsedFrom: effectiveFrom,
-		parsedTo: effectiveTo,
-		fromCacheKey: parsedFrom ? parsedFrom.toISOString() : DEFAULT_RANGE_SENTINEL,
-		toCacheKey: parsedTo ? parsedTo.toISOString() : DEFAULT_RANGE_SENTINEL,
-	};
+	return resolveBoundedDateRange(rawFrom, rawTo, nowMs, {
+		allowEmpty: true,
+		invalidOrderMessage: 'from must be before or equal to to.',
+	});
 }
 
 /**
@@ -645,7 +561,7 @@ function clearLeaderboardCache() {
  * @returns {number}
  */
 function getLeaderboardCacheSize() {
-	return leaderboardCache.size;
+	return leaderboardCache.size();
 }
 
 /**
@@ -773,12 +689,9 @@ async function queryOutcomesLeaderboard(options = {}, { fetchDocs, nowMs = Date.
 	const effectiveNowMs = Number.isFinite(options.nowMs) ? options.nowMs : nowMs;
 	const normalized = normalizeLeaderboardOptions(options, effectiveNowMs);
 	const cacheKey = buildLeaderboardCacheKey(normalized);
-	const cachedEntry = cacheTtlMs > 0 ? leaderboardCache.get(cacheKey) : null;
-
-	if (cachedEntry && cachedEntry.expiresAt > effectiveNowMs) {
-		const cloned = structuredClone(cachedEntry.payload);
-		cloned.requestId = options.requestId || null;
-		return cloned;
+	const cached = cacheTtlMs > 0 ? leaderboardCache.get(cacheKey, effectiveNowMs, options.requestId) : null;
+	if (cached) {
+		return cached;
 	}
 
 	const docs = await fetchDocs(normalized.parsedFrom, normalized.parsedTo, options.signal || null);
@@ -788,25 +701,7 @@ async function queryOutcomesLeaderboard(options = {}, { fetchDocs, nowMs = Date.
 		options.requestId || null,
 	);
 
-	if (cacheTtlMs > 0) {
-		for (const [key, entry] of leaderboardCache.entries()) {
-			if (entry.expiresAt <= effectiveNowMs) {
-				leaderboardCache.delete(key);
-			}
-		}
-		if (leaderboardCache.size >= MAX_LEADERBOARD_CACHE_ENTRIES) {
-			const oldestKey = leaderboardCache.keys().next().value;
-			if (oldestKey !== undefined) {
-				leaderboardCache.delete(oldestKey);
-			}
-		}
-		const cachedPayload = structuredClone(payload);
-		cachedPayload.requestId = null;
-		leaderboardCache.set(cacheKey, {
-			expiresAt: effectiveNowMs + cacheTtlMs,
-			payload: cachedPayload,
-		});
-	}
+	leaderboardCache.set(cacheKey, payload, effectiveNowMs, cacheTtlMs);
 
 	return payload;
 }
@@ -840,4 +735,8 @@ module.exports = {
 	queryOutcomesLeaderboard,
 	clearLeaderboardCache,
 	getLeaderboardCacheSize,
+	createInvalidRequestError,
+	roundTo,
+	classifyFirstHit,
+	classifyOutcomeResult,
 };

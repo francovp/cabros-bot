@@ -658,6 +658,12 @@ const {
 	clearLeaderboardCache,
 	DEFAULT_LEADERBOARD_WINDOW,
 } = require('./outcomesLeaderboard');
+const {
+	queryOutcomesCooccurrence,
+	buildSummaryCooccurrenceSection,
+	clearCooccurrenceCache,
+	DEFAULT_COOCCURRENCE_WINDOW,
+} = require('./outcomesCooccurrence');
 
 function normalizeOutcomePromptProvenance(provenance) {
 	if (!provenance || typeof provenance !== 'object') {
@@ -997,15 +1003,15 @@ function determineEligibility(normSymbolInfo, assetClass, entryPrice, equityProv
 }
 
 const WINDOW_CONFIGS = {
-	'1m': { durationMs: 1 * 60 * 1000, interval: '1m' },
-	'5m': { durationMs: 5 * 60 * 1000, interval: '5m' },
-	'15m': { durationMs: 15 * 60 * 1000, interval: '15m' },
-	'30m': { durationMs: 30 * 60 * 1000, interval: '30m' },
-	'1h': { durationMs: 1 * 60 * 60 * 1000, interval: '5m' },
-	'4h': { durationMs: 4 * 60 * 60 * 1000, interval: '15m' },
-	'1D': { durationMs: 24 * 60 * 60 * 1000, interval: '1h' },
-	'1W': { durationMs: 7 * 24 * 60 * 60 * 1000, interval: '4h' },
-	'1M': { durationMs: 30 * DAY_MS, interval: '1D' },
+	'1m': { durationMs: 1 * 60 * 1000, interval: '1m', intervalMs: 60 * 1000 },
+	'5m': { durationMs: 5 * 60 * 1000, interval: '5m', intervalMs: 5 * 60 * 1000 },
+	'15m': { durationMs: 15 * 60 * 1000, interval: '15m', intervalMs: 15 * 60 * 1000 },
+	'30m': { durationMs: 30 * 60 * 1000, interval: '30m', intervalMs: 30 * 60 * 1000 },
+	'1h': { durationMs: 1 * 60 * 60 * 1000, interval: '5m', intervalMs: 5 * 60 * 1000 },
+	'4h': { durationMs: 4 * 60 * 60 * 1000, interval: '15m', intervalMs: 15 * 60 * 1000 },
+	'1D': { durationMs: 24 * 60 * 60 * 1000, interval: '1h', intervalMs: 60 * 60 * 1000 },
+	'1W': { durationMs: 7 * 24 * 60 * 60 * 1000, interval: '4h', intervalMs: 4 * 60 * 60 * 1000 },
+	'1M': { durationMs: 30 * DAY_MS, interval: '1D', intervalMs: DAY_MS },
 };
 
 function evaluateTraderPlan(sortedKlines, intent) {
@@ -1429,6 +1435,7 @@ function recordSignal(params) {
 		recordSignalInternal(params).then((id) => {
 			if (id) {
 				clearLeaderboardCache();
+				clearCooccurrenceCache();
 			}
 			return id;
 		}),
@@ -1852,6 +1859,21 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 						});
 					}
 
+					if (data.exchange === 'BINANCE' && Array.isArray(klines)) {
+						if (Number.isFinite(receivedAtMs)) {
+							if (Number.isFinite(config.intervalMs) && config.intervalMs > 0) {
+								outcome.firstBarPartial = receivedAtMs % config.intervalMs !== 0;
+							}
+							klines = klines.filter((kline) => {
+								if (!Array.isArray(kline) || kline[0] === null || kline[0] === '' || typeof kline[0] === 'boolean') {
+									return false;
+								}
+								const openTime = Number(kline[0]);
+								return Number.isFinite(openTime) && openTime >= receivedAtMs;
+							});
+						}
+					}
+
 					if (!Array.isArray(klines) || klines.length === 0) {
 						const attempts = (outcome.attempts || 0) + 1;
 						outcome.attempts = attempts;
@@ -2116,6 +2138,7 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 	} finally {
 		if (evaluatedCount > 0) {
 			clearLeaderboardCache();
+			clearCooccurrenceCache();
 		}
 		if (leaseRenewHandle) {
 			await leaseRenewHandle.stop();
@@ -2406,7 +2429,7 @@ function createCoverageBucket() {
 	};
 }
 
-function createEmptyMetricsSummary(breakdownTypes = []) {
+function createEmptyMetricsSummary(breakdownTypes = [], window = undefined) {
 	const summary = {
 		available: false,
 		totalSignalsReceived: 0,
@@ -2457,6 +2480,7 @@ function createEmptyMetricsSummary(breakdownTypes = []) {
 				},
 			},
 		},
+		cooccurrence: buildSummaryCooccurrenceSection([], { window }),
 	};
 	if (breakdownTypes.includes('symbol')) {
 		summary.symbolBreakdown = [];
@@ -3225,7 +3249,7 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 		: Math.max(parsedFrom.getTime(), retentionCutoffMs);
 	if (effectiveFromMs > parsedTo.getTime()) {
 		return finalizeSummaryWithGroupingAndCompare(
-			createEmptyMetricsSummary(requestedBreakdowns),
+			createEmptyMetricsSummary(requestedBreakdowns, window),
 			normalizedGroupBy.value,
 			normalizedCompare.value,
 			null,
@@ -3305,7 +3329,7 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 
 	if (matchedDocs.length === 0) {
 		return finalizeSummaryWithGroupingAndCompare(
-			createEmptyMetricsSummary(requestedBreakdowns),
+			createEmptyMetricsSummary(requestedBreakdowns, window),
 			normalizedGroupBy.value,
 			normalizedCompare.value,
 			null,
@@ -3321,7 +3345,7 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 
 	if (docs.length === 0) {
 		return finalizeSummaryWithGroupingAndCompare(
-			createEmptyMetricsSummary(requestedBreakdowns),
+			createEmptyMetricsSummary(requestedBreakdowns, window),
 			normalizedGroupBy.value,
 			normalizedCompare.value,
 			null,
@@ -3821,6 +3845,11 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 				},
 			},
 		},
+		cooccurrence: buildSummaryCooccurrenceSection(docs, {
+			window,
+			parsedFrom: effectiveFrom,
+			parsedTo,
+		}),
 	};
 	if (requestedBreakdowns.includes('symbol')) {
 		summary.symbolBreakdown = sortOutcomeBreakdown(symbolBreakdownBuckets, 'symbol');
@@ -4815,6 +4844,7 @@ function _resetForTesting() {
 	lastRunLeaseHeld = false;
 	leaseHeldSkipCount = 0;
 	clearLeaderboardCache();
+	clearCooccurrenceCache();
 }
 
 async function rollupOutcomesDaily(options = {}) {
@@ -4827,6 +4857,18 @@ async function getOutcomesTrend(options = {}) {
 	return dailyRollupService.getOutcomesTrend({ firestore, ...options });
 }
 
+function createOutcomeDocsFetcher(defaultSignal = null) {
+	return async (parsedFrom, parsedTo, abortSignal) => {
+		const firestore = AlertStorageService.getFirestore();
+		if (!firestore) {
+			throw createStorageUnavailableError();
+		}
+		return fetchOutcomeDocs(firestore, parsedFrom, parsedTo, {
+			abortSignal: abortSignal || defaultSignal || null,
+		});
+	};
+}
+
 /**
  * Return a ranked, statistically-guarded cohort leaderboard over bounded `tradingSignalOutcomes` reads.
  * @param {Object} [options]
@@ -4834,15 +4876,18 @@ async function getOutcomesTrend(options = {}) {
  */
 async function getOutcomesLeaderboard(options = {}) {
 	return queryOutcomesLeaderboard(options, {
-		fetchDocs: async (parsedFrom, parsedTo, abortSignal) => {
-			const firestore = AlertStorageService.getFirestore();
-			if (!firestore) {
-				throw createStorageUnavailableError();
-			}
-			return fetchOutcomeDocs(firestore, parsedFrom, parsedTo, {
-				abortSignal: abortSignal || options.signal || null,
-			});
-		},
+		fetchDocs: createOutcomeDocsFetcher(options.signal || null),
+	});
+}
+
+/**
+ * Return source-pair co-occurrence analytics over bounded `tradingSignalOutcomes` reads.
+ * @param {Object} [options]
+ * @returns {Promise<Object>}
+ */
+async function getOutcomesCooccurrence(options = {}) {
+	return queryOutcomesCooccurrence(options, {
+		fetchDocs: createOutcomeDocsFetcher(options.signal || null),
 	});
 }
 
@@ -4852,6 +4897,9 @@ module.exports = {
 	getOutcomesLeaderboard,
 	clearLeaderboardCache,
 	DEFAULT_LEADERBOARD_WINDOW,
+	getOutcomesCooccurrence,
+	clearCooccurrenceCache,
+	DEFAULT_COOCCURRENCE_WINDOW,
 	recordSignal,
 	getSessionContext,
 	evaluatePendingOutcomes,
