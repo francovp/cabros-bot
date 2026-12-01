@@ -462,6 +462,7 @@ function serializeOutcomeAnnotation(annotation, { includeTotals = true } = {}) {
 		setupType: annotation.setupType,
 		windowLabel: annotation.windowLabel,
 		sampleSize: annotation.sampleSize,
+		...(Number.isFinite(annotation.expectancySampleCount) ? { expectancySampleCount: annotation.expectancySampleCount } : {}),
 		hitRatePercent: annotation.hitRatePercent,
 		expectancyR: annotation.expectancyR,
 		...(includeTotals ? {

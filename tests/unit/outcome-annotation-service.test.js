@@ -466,6 +466,108 @@ describe('outcomeAnnotationService', () => {
 		expect(belowCeiling.suppressionReason).toBe('negative_expectancy');
 	});
 
+	test('does not suppress when falling back to ALL aggregate without side-specific history', async () => {
+		getRuntimeConfig.mockReturnValue({
+			ENABLE_OUTCOME_INFORMED_DELIVERY: true,
+			ENABLE_OUTCOME_SUPPRESSION: true,
+		});
+		summarizeOutcomes.mockResolvedValueOnce({
+			available: true,
+			windows: {
+				'30d': {
+					ALL: { totalSignals: 12, expectancySampleCount: 12, hitRatePercent: 20, expectancyR: -0.6 },
+					bySide: {
+						SELL: { totalSignals: 12, expectancySampleCount: 12, hitRatePercent: 20, expectancyR: -0.6 },
+					},
+				},
+			},
+		});
+
+		const annotation = await service.annotate({
+			exchange: 'BINANCE',
+			symbol: 'BTCUSDT',
+			side: 'BUY',
+		});
+
+		expect(annotation).not.toBeNull();
+		expect(annotation.expectancyR).toBe(-0.6);
+		expect(annotation.suppressed).toBe(false);
+		expect(annotation.suppressionReason).toBeNull();
+		expect(service.getStats().suppressed).toBe(0);
+	});
+
+	test('does not suppress when expectancySampleCount is below OUTCOME_SUPPRESSION_MIN_SAMPLE despite high totalSignals', async () => {
+		getRuntimeConfig.mockReturnValue({
+			ENABLE_OUTCOME_INFORMED_DELIVERY: true,
+			ENABLE_OUTCOME_SUPPRESSION: true,
+			OUTCOME_SUPPRESSION_MIN_SAMPLE: 10,
+		});
+		summarizeOutcomes.mockResolvedValueOnce({
+			available: true,
+			windows: {
+				'30d': {
+					bySide: {
+						BUY: {
+							totalSignals: 10,
+							expectancySampleCount: 1,
+							hitRatePercent: 40,
+							expectancyR: -1.0,
+						},
+					},
+				},
+			},
+		});
+
+		const annotation = await service.annotate({
+			exchange: 'BINANCE',
+			symbol: 'BTCUSDT',
+			side: 'BUY',
+		});
+
+		expect(annotation).not.toBeNull();
+		expect(annotation.sampleSize).toBe(10);
+		expect(annotation.expectancySampleCount).toBe(1);
+		expect(annotation.expectancyR).toBe(-1.0);
+		expect(annotation.suppressed).toBe(false);
+		expect(annotation.suppressionReason).toBeNull();
+		expect(service.getStats().suppressed).toBe(0);
+	});
+
+	test('does not emit non-suppressed annotation below OUTCOME_ANNOTATION_MIN_SAMPLE even if OUTCOME_SUPPRESSION_MIN_SAMPLE is lower', async () => {
+		getRuntimeConfig.mockReturnValue({
+			ENABLE_OUTCOME_INFORMED_DELIVERY: true,
+			ENABLE_OUTCOME_SUPPRESSION: true,
+			OUTCOME_ANNOTATION_MIN_SAMPLE: 20,
+			OUTCOME_SUPPRESSION_MIN_SAMPLE: 10,
+		});
+		summarizeOutcomes.mockResolvedValueOnce({
+			available: true,
+			windows: {
+				'30d': {
+					bySide: {
+						BUY: { totalSignals: 12, expectancySampleCount: 12, hitRatePercent: 60, expectancyR: 0.4 },
+					},
+				},
+			},
+		});
+		const nonSuppressed = await service.annotate({ exchange: 'BINANCE', symbol: 'BTCUSDT', side: 'BUY' });
+		expect(nonSuppressed).toBeNull();
+
+		summarizeOutcomes.mockResolvedValueOnce({
+			available: true,
+			windows: {
+				'30d': {
+					bySide: {
+						BUY: { totalSignals: 12, expectancySampleCount: 12, hitRatePercent: 20, expectancyR: -0.6 },
+					},
+				},
+			},
+		});
+		const suppressed = await service.annotate({ exchange: 'BINANCE', symbol: 'BTCUSDT', side: 'BUY' });
+		expect(suppressed).not.toBeNull();
+		expect(suppressed.suppressed).toBe(true);
+	});
+
 	test('singleton is exposed for reuse across the alert path', () => {
 		const mod = require('../../src/services/alerts/outcomeAnnotationService');
 		expect(typeof mod.outcomeAnnotationService.annotate).toBe('function');

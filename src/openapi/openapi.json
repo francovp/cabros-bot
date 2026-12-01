@@ -18485,6 +18485,13 @@
             "type": "integer",
             "minimum": 1
           },
+          "expectancySampleCount": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
           "hitRatePercent": {
             "type": [
               "number",
@@ -18767,6 +18774,11 @@
               "null"
             ],
             "example": 0.85
+          },
+          "expectancySampleCount": {
+            "type": "integer",
+            "minimum": 0,
+            "example": 30
           },
           "averageRiskRewardRatio": {
             "type": [

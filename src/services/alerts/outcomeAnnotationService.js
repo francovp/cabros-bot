@@ -114,6 +114,7 @@ function pickAggregate(window, side, setupType) {
 		return {
 			aggregate: windowBucket.bySide[side],
 			isSetupSpecific: Boolean(normalizedSetup),
+			isSideSpecific: true,
 		};
 	}
 	if (normalizedSetup) {
@@ -123,12 +124,14 @@ function pickAggregate(window, side, setupType) {
 		return {
 			aggregate: windowBucket.ALL,
 			isSetupSpecific: false,
+			isSideSpecific: false,
 		};
 	}
 	if (Number.isFinite(windowBucket.totalSignals) || Number.isFinite(windowBucket.sampleSize)) {
 		return {
 			aggregate: windowBucket,
 			isSetupSpecific: false,
+			isSideSpecific: false,
 		};
 	}
 	return null;
@@ -155,11 +158,14 @@ function buildAnnotationFromAggregate(selection, {
 	const isSetupSpecific = typeof selection.isSetupSpecific === 'boolean'
 		? selection.isSetupSpecific
 		: Boolean(setupType);
+	const isSideSpecific = typeof selection.isSideSpecific === 'boolean'
+		? selection.isSideSpecific
+		: true;
 
 	const sampleSize = Number.isFinite(aggregate.totalSignals)
 		? aggregate.totalSignals
 		: (Number.isFinite(aggregate.sampleSize) ? aggregate.sampleSize : 0);
-	const effectiveMinSample = suppressionEnabled
+	const effectiveMinSample = (suppressionEnabled && isSideSpecific)
 		? Math.min(sampleSizeThreshold, suppressionMinSample)
 		: sampleSizeThreshold;
 	if (sampleSize <= 0 || sampleSize < effectiveMinSample) {
@@ -168,6 +174,9 @@ function buildAnnotationFromAggregate(selection, {
 
 	const hitRatePercent = Number.isFinite(aggregate.hitRatePercent) ? aggregate.hitRatePercent : null;
 	const expectancyR = Number.isFinite(aggregate.expectancyR) ? aggregate.expectancyR : null;
+	const expectancySampleCount = Number.isFinite(aggregate.expectancySampleCount)
+		? Math.max(0, aggregate.expectancySampleCount)
+		: (expectancyR !== null ? sampleSize : 0);
 	const totalWins = Number.isFinite(aggregate.totalWins)
 		? aggregate.totalWins
 		: (hitRatePercent !== null ? Math.round((hitRatePercent / 100) * sampleSize) : null);
@@ -176,6 +185,18 @@ function buildAnnotationFromAggregate(selection, {
 		: (totalWins !== null ? Math.max(0, sampleSize - totalWins) : null);
 
 	if (hitRatePercent === null && expectancyR === null) {
+		return null;
+	}
+
+	const suppressed = Boolean(
+		suppressionEnabled
+		&& isSideSpecific
+		&& expectancySampleCount >= suppressionMinSample
+		&& expectancyR !== null
+		&& expectancyR < suppressionMaxExpectancyR,
+	);
+
+	if (sampleSize < sampleSizeThreshold && !suppressed) {
 		return null;
 	}
 
@@ -197,13 +218,6 @@ function buildAnnotationFromAggregate(selection, {
 		pieces.push(`W${totalWins}/L${totalLosses}`);
 	}
 
-	const suppressed = Boolean(
-		suppressionEnabled
-		&& sampleSize >= suppressionMinSample
-		&& expectancyR !== null
-		&& expectancyR < suppressionMaxExpectancyR,
-	);
-
 	return {
 		exchange: safeExchange,
 		symbol: safeSymbol,
@@ -211,6 +225,7 @@ function buildAnnotationFromAggregate(selection, {
 		setupType: effectiveSetupType || null,
 		windowLabel: windowLabel || null,
 		sampleSize,
+		expectancySampleCount,
 		hitRatePercent,
 		expectancyR,
 		totalWins,

@@ -183,7 +183,7 @@ function buildExpectancySnapshot(annotation) {
 async function resolveOutcomeAnnotation({ alert, parsed, symbol, side }) {
 	const existing = (alert && typeof alert.outcomeAnnotation === 'object' && alert.outcomeAnnotation !== null)
 		? alert.outcomeAnnotation
-		: (alert && alert.enriched && typeof alert.enriched.outcomeAnnotation === 'object' ? alert.enriched.outcomeAnnotation : null);
+		: (alert && alert.enriched && typeof alert.enriched.outcomeAnnotation === 'object' && alert.enriched.outcomeAnnotation !== null ? alert.enriched.outcomeAnnotation : null);
 	if (existing) return existing;
 	if (alert && alert.outcomeAnnotationEvaluated === true) return null;
 

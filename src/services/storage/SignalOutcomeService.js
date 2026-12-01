@@ -2733,6 +2733,7 @@ function buildWindowStatsShape(bucket) {
 			? parseFloat(((bucket.stopHits / bucket.stopEligibleWindows) * 100).toFixed(2))
 			: 0,
 		expectancyR: bucket.rCount > 0 ? parseFloat((bucket.totalR / bucket.rCount).toFixed(4)) : null,
+		expectancySampleCount: bucket.rCount,
 		averageRiskRewardRatio: bucket.riskRewardRatioCount > 0
 			? parseFloat((bucket.totalRiskRewardRatio / bucket.riskRewardRatioCount).toFixed(2))
 			: null,
@@ -2883,6 +2884,7 @@ function buildBucketFromGroup(evaluatedDocs) {
 			targetHitRatePercent: 0,
 			stopHitRatePercent: 0,
 			expectancyR: null,
+			expectancySampleCount: 0,
 			averageRiskRewardRatio: null,
 			avgRrr: null,
 			averageReturnPercent: 0,

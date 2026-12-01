@@ -36,6 +36,7 @@ const { enrichAlert } = require('../../src/controllers/webhooks/handlers/alert/g
 const { outcomeAnnotationService } = require('../../src/services/alerts/outcomeAnnotationService');
 const signalOutcomeService = require('../../src/services/storage/SignalOutcomeService');
 const alertStorageService = require('../../src/services/storage/AlertStorageService');
+const AlertSignalRouter = require('../../src/services/trading/AlertSignalRouter');
 const { waitForBackgroundTasks } = require('../../src/lib/backgroundTaskTracker');
 
 const BUY_ALERT = 'BINANCE:BTCUSDT(1h) pasó a señal de COMPRA';
@@ -70,6 +71,7 @@ describe('Alert outcome-informed suppression and auto-trade gating (#587)', () =
 
 		jest.clearAllMocks();
 		resetNotificationManagerForTesting();
+		AlertSignalRouter.__resetForTesting();
 		outcomeAnnotationService.resetCounters();
 		mockPlaceOrder.mockResolvedValue({
 			success: true,
@@ -260,6 +262,58 @@ describe('Alert outcome-informed suppression and auto-trade gating (#587)', () =
 			suppressed: true,
 			suppressionReason: 'negative_expectancy',
 		});
+		expect(outcomeAnnotationService.getStats().suppressed).toBe(0);
+	});
+
+	it('does not suppress delivery or auto-trade when only ALL fallback or low expectancySampleCount is negative', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		enrichAlert.mockResolvedValue({
+			original_text: BUY_ALERT,
+			sentiment: 'BULLISH',
+			sentiment_score: 0.8,
+			current_price: 50000,
+			sources: [],
+			truncated: false,
+		});
+
+		// Missing bySide.BUY, falling back to negative ALL (SELL history)
+		summarizeSpy.mockResolvedValueOnce({
+			available: true,
+			windows: {
+				'30d': {
+					ALL: { totalSignals: 12, expectancySampleCount: 12, hitRatePercent: 20, expectancyR: -0.6 },
+					bySide: {
+						SELL: { totalSignals: 12, expectancySampleCount: 12, hitRatePercent: 20, expectancyR: -0.6 },
+					},
+				},
+			},
+		});
+
+		const fallbackRes = await postAlert({ autoTrade: true }).expect(200);
+		await waitForBackgroundTasks();
+		expect(fallbackRes.body.suppressedOutcome).toBeUndefined();
+		expect(fallbackRes.body.deliveredChannels).toEqual(['telegram']);
+		expect(fallbackRes.body.autoTrade.executed).toBe(true);
+
+		AlertSignalRouter.__resetForTesting();
+
+		// Side-specific BUY with 10 signals but only 1 R-bearing observation
+		summarizeSpy.mockResolvedValueOnce({
+			available: true,
+			windows: {
+				'30d': {
+					bySide: {
+						BUY: { totalSignals: 10, expectancySampleCount: 1, hitRatePercent: 40, expectancyR: -1.0 },
+					},
+				},
+			},
+		});
+
+		const lowRRes = await postAlert({ autoTrade: true }).expect(200);
+		await waitForBackgroundTasks();
+		expect(lowRRes.body.suppressedOutcome).toBeUndefined();
+		expect(lowRRes.body.deliveredChannels).toEqual(['telegram']);
+		expect(lowRRes.body.autoTrade.executed).toBe(true);
 		expect(outcomeAnnotationService.getStats().suppressed).toBe(0);
 	});
 });

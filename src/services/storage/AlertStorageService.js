@@ -1720,6 +1720,15 @@ function formatExportRecord(doc, { includeText, includeEnrichment, includeDecisi
 	if (typeof data.dedupStatus === 'string') {
 		record.dedupStatus = data.dedupStatus;
 	}
+	if (data.suppressedRepeat === true) {
+		record.suppressedRepeat = true;
+	}
+	if (data.suppressedOutcome === true) {
+		record.suppressedOutcome = true;
+	}
+	if ((data.suppressedRepeat === true || data.suppressedOutcome === true) && VALID_SUPPRESSION_REASONS.has(data.suppressionReason)) {
+		record.suppressionReason = data.suppressionReason;
+	}
 
 	if (data.enrichmentData && typeof data.enrichmentData === 'object') {
 		const exportCurrentPrice = toPositiveFiniteNumber(data.enrichmentData.current_price);
@@ -2440,6 +2449,9 @@ async function saveAlertInternal(params = {}) {
 				windowLabel: typeof outcomeAnnotation.windowLabel === 'string' ? outcomeAnnotation.windowLabel : null,
 				sampleSize: typeof outcomeAnnotation.sampleSize === 'number' && Number.isFinite(outcomeAnnotation.sampleSize)
 					? outcomeAnnotation.sampleSize
+					: null,
+				expectancySampleCount: typeof outcomeAnnotation.expectancySampleCount === 'number' && Number.isFinite(outcomeAnnotation.expectancySampleCount)
+					? outcomeAnnotation.expectancySampleCount
 					: null,
 				hitRatePercent: typeof outcomeAnnotation.hitRatePercent === 'number' && Number.isFinite(outcomeAnnotation.hitRatePercent)
 					? outcomeAnnotation.hitRatePercent

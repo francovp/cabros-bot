@@ -800,23 +800,23 @@
     },
     "ENABLE_OUTCOME_SUPPRESSION": {
       "defaultValue": {
-        "value": "false"
+        "useInAppDefault": true
       },
-      "description": "Opt-in phase 2 suppression gate: when ENABLE_OUTCOME_INFORMED_DELIVERY is true, suppress channel delivery and auto-trade for setups meeting OUTCOME_SUPPRESSION_MIN_SAMPLE with expectancyR below OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R",
+      "description": "Opt-in phase 2 suppression gate: when ENABLE_OUTCOME_INFORMED_DELIVERY is true, suppress channel delivery and auto-trade for side-specific setups meeting OUTCOME_SUPPRESSION_MIN_SAMPLE (R-bearing outcomes) with expectancyR below OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R",
       "valueType": "BOOLEAN"
     },
     "OUTCOME_SUPPRESSION_MIN_SAMPLE": {
       "defaultValue": {
-        "value": "10"
+        "useInAppDefault": true
       },
-      "description": "Minimum evaluated sample size required before outcome-informed suppression can trigger (range: 1-100)",
+      "description": "Minimum side-specific evaluated sample size with finite rMultiple required before outcome-informed suppression can trigger (default: 10, range: 1-100)",
       "valueType": "NUMBER"
     },
     "OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R": {
       "defaultValue": {
-        "value": "-0.25"
+        "useInAppDefault": true
       },
-      "description": "Expectancy ceiling in R-multiples below which outcome-informed suppression triggers (range: -10 to 0)",
+      "description": "Expectancy ceiling in R-multiples below which outcome-informed suppression triggers (default: -0.25, range: -10 to 0)",
       "valueType": "NUMBER"
     },
     "OUTCOME_ANNOTATION_LOOKBACK_DAYS": {

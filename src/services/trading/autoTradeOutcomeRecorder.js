@@ -84,6 +84,7 @@ async function notifyOperator(message) {
  * @param {string} [params.alertId]
  * @param {string} [params.idempotencyKey]
  * @param {number} [params.processingMs]
+ * @param {Object|null} [params.expectancySnapshot]
  */
 async function recordAutoTradeOutcome({
 	status, order, result, error, reservation, signalId, alertId, idempotencyKey, processingMs, expectancySnapshot,
