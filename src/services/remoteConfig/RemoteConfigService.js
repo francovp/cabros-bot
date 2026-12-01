@@ -183,6 +183,9 @@ const PARAMETER_SCHEMA = Object.freeze({
 	REMOTE_CONFIG_REFRESH_JITTER_MS: { type: 'number', defaultValue: 5000, integer: true, min: 0, max: 30000 },
 	ENABLE_ALERT_DECISION_AUDIT: { type: 'boolean', defaultValue: false },
 	ENABLE_OUTCOME_INFORMED_DELIVERY: { type: 'boolean', defaultValue: false },
+	ENABLE_OUTCOME_SUPPRESSION: { type: 'boolean', defaultValue: false },
+	OUTCOME_SUPPRESSION_MIN_SAMPLE: { type: 'number', defaultValue: 10, integer: true, min: 1, max: 100 },
+	OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R: { type: 'number', defaultValue: -0.25, min: -10, max: 0 },
 	// Non-secret runtime kill-switch for the outcomes leaderboard (/api/outcomes/leaderboard + /top).
 	// Still requires ENABLE_SIGNAL_OUTCOME_TRACKING=true on the deployment.
 	ENABLE_OUTCOMES_LEADERBOARD: { type: 'boolean', defaultValue: true },

@@ -2494,6 +2494,7 @@ describe('SignalOutcomeService', () => {
 			expect(res.windows['1h'].targetHitRatePercent).toBe(100); // 1/1 eligible
 		 expect(res.windows['1h'].stopHitRatePercent).toBe(0); // 0/2 eligible
 			expect(res.windows['1h'].expectancyR).toBe(2.0); // rCount stays 1 (only doc with rMultiple)
+			expect(res.windows['1h'].expectancySampleCount).toBe(1);
 			// Overall: eligible denominators exclude barrierless windows
 			expect(res.targetHitRatePercent).toBe(100); // 1/1 target-eligible
 			expect(res.stopHitRatePercent).toBe(0); // 0/2 stop-eligible

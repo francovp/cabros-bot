@@ -371,6 +371,7 @@ async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId }) {
 			...(outcome && outcome.symbol ? { symbol: outcome.symbol } : {}),
 			...(outcome && outcome.dryRun !== undefined ? { dryRun: outcome.dryRun } : {}),
 			...(outcome && outcome.orderId ? { orderId: outcome.orderId } : {}),
+			...(outcome && outcome.expectancySnapshot ? { expectancySnapshot: outcome.expectancySnapshot } : {}),
 		};
 	} catch (error) {
 		console.warn('[Alert] auto-trade bridge failed (fail-open)', {
@@ -452,6 +453,28 @@ function buildCooldownGateAudit(name, requestedChannels, allowedChannels) {
 	};
 }
 
+function serializeOutcomeAnnotation(annotation, { includeTotals = true } = {}) {
+	if (!annotation) return null;
+	return {
+		exchange: annotation.exchange,
+		symbol: annotation.symbol,
+		side: annotation.side,
+		setupType: annotation.setupType,
+		windowLabel: annotation.windowLabel,
+		sampleSize: annotation.sampleSize,
+		...(Number.isFinite(annotation.expectancySampleCount) ? { expectancySampleCount: annotation.expectancySampleCount } : {}),
+		hitRatePercent: annotation.hitRatePercent,
+		expectancyR: annotation.expectancyR,
+		...(includeTotals ? {
+			totalWins: annotation.totalWins,
+			totalLosses: annotation.totalLosses,
+		} : {}),
+		suppressed: Boolean(annotation.suppressed),
+		suppressionReason: annotation.suppressionReason || null,
+		summary: annotation.summary,
+	};
+}
+
 async function processOutcomeAnnotation(alert, options = {}) {
 	if (!outcomeAnnotationService.isEnabled()) {
 		return null;
@@ -470,12 +493,18 @@ async function processOutcomeAnnotation(alert, options = {}) {
 		: null;
 
 	const timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : undefined;
+	const dryRun = Boolean(options.dryRun);
+	const lookupOptions = {
+		...(timeoutMs !== undefined ? { timeoutMs } : {}),
+		...(dryRun ? { dryRun: true } : {}),
+	};
+	alert.outcomeAnnotationEvaluated = true;
 	const annotation = await outcomeAnnotationService.annotate({
 		exchange: parsed.exchange || null,
 		symbol: parsed.symbol,
 		side: parsed.side,
 		setupType,
-	}, timeoutMs !== undefined ? { timeoutMs } : undefined);
+	}, Object.keys(lookupOptions).length > 0 ? lookupOptions : undefined);
 
 	if (annotation && annotation.summary) {
 		const existingExtra = typeof alert.extraText === 'string' && alert.extraText.length > 0
@@ -491,19 +520,7 @@ async function processOutcomeAnnotation(alert, options = {}) {
 			alert.enriched.extraText = existingEnrichedExtra
 				? `${existingEnrichedExtra}\n${annotation.summary}`
 				: annotation.summary;
-			alert.enriched.outcomeAnnotation = {
-				exchange: annotation.exchange,
-				symbol: annotation.symbol,
-				side: annotation.side,
-				setupType: annotation.setupType,
-				windowLabel: annotation.windowLabel,
-				sampleSize: annotation.sampleSize,
-				hitRatePercent: annotation.hitRatePercent,
-				expectancyR: annotation.expectancyR,
-				totalWins: annotation.totalWins,
-				totalLosses: annotation.totalLosses,
-				summary: annotation.summary,
-			};
+			alert.enriched.outcomeAnnotation = serializeOutcomeAnnotation(annotation);
 		}
 		alert.outcomeAnnotation = {
 			...annotation,
@@ -762,7 +779,7 @@ function postAlert(botOrGetter) {
 			const tokenUsageJSON = tokenUsage.toJSON();
 			tokenUsageJSON.formattedSummary = tokenUsage.formatSummary();
 
-			const outcomeAnnotation = await processOutcomeAnnotation(alert);
+			const outcomeAnnotation = await processOutcomeAnnotation(alert, { dryRun });
 
 			if (dryRun) {
 				console.debug('[Alert] Dry-run mode: skipping delivery; decision persistence is opt-in');
@@ -783,19 +800,7 @@ function postAlert(botOrGetter) {
 					dryRun: true,
 					...truncation,
 					enriched,
-					outcomeAnnotation: outcomeAnnotation
-						? {
-							summary: outcomeAnnotation.summary,
-							exchange: outcomeAnnotation.exchange,
-							symbol: outcomeAnnotation.symbol,
-							side: outcomeAnnotation.side,
-							setupType: outcomeAnnotation.setupType,
-							windowLabel: outcomeAnnotation.windowLabel,
-							sampleSize: outcomeAnnotation.sampleSize,
-							hitRatePercent: outcomeAnnotation.hitRatePercent,
-							expectancyR: outcomeAnnotation.expectancyR,
-						}
-						: null,
+					outcomeAnnotation: serializeOutcomeAnnotation(outcomeAnnotation, { includeTotals: false }),
 					payload: {
 						text: alert.text,
 						enrichedData: alert.enriched || null,
@@ -841,7 +846,10 @@ function postAlert(botOrGetter) {
 			// reservation is made before delivery so overlapping requests cannot
 			// both send; failed channels remain retryable.
 			let suppressedRepeat = false;
-			let suppressionReason = null;
+			const suppressedOutcome = Boolean(outcomeAnnotation && outcomeAnnotation.suppressed === true);
+			let suppressionReason = suppressedOutcome
+				? (outcomeAnnotation.suppressionReason || 'negative_expectancy')
+				: null;
 			let reservation = null;
 			let crossReservation = null;
 			let deliveryRouting = routing;
@@ -855,6 +863,31 @@ function postAlert(botOrGetter) {
 				: [];
 			const cooldownChannels = cooldownChannelNames.map((channel) => getCooldownChannelIdentity(channel, routing));
 			const cooldownGateAudits = [];
+			if (outcomeAnnotation) {
+				cooldownGateAudits.push({
+					name: 'outcome-informed-gating',
+					decision: suppressedOutcome ? 'suppress' : 'allow',
+					...(suppressedOutcome ? { reason: suppressionReason } : {}),
+					evidence: {
+						sampleSize: outcomeAnnotation.sampleSize ?? null,
+						expectancyR: outcomeAnnotation.expectancyR ?? null,
+						hitRatePercent: outcomeAnnotation.hitRatePercent ?? null,
+						setupType: outcomeAnnotation.setupType || null,
+					},
+				});
+			}
+			if (suppressedOutcome) {
+				console.log('[Alert] Outcome-informed suppression triggered:', JSON.stringify({
+					requestId,
+					symbol: outcomeAnnotation.symbol,
+					exchange: outcomeAnnotation.exchange,
+					side: outcomeAnnotation.side,
+					setupType: outcomeAnnotation.setupType || null,
+					sampleSize: outcomeAnnotation.sampleSize,
+					expectancyR: outcomeAnnotation.expectancyR,
+					suppressionReason,
+				}));
+			}
 			// Unsupported timeframes normalize to the default timeframe, so
 			// they must never enter either cooldown store: a raw token like
 			// "3M" collapses to "1h" and stays unsuppressed, while "4H"
@@ -865,7 +898,7 @@ function postAlert(botOrGetter) {
 			&& Object.prototype.hasOwnProperty.call(TIMEFRAME_MAP, parsedSignal.rawTimeframe)
 			&& TIMEFRAME_MAP[parsedSignal.rawTimeframe] === parsedSignal.timeframe,
 			);
-			if (signalRepeatCooldown.isEnabled()) {
+			if (signalRepeatCooldown.isEnabled() && !suppressedOutcome) {
 				if (parsedSignal && hasUsableTimeframe) {
 					await notificationRedriveService.reconcileRepeatCooldown(buildSignalKey(parsedSignal), cooldownChannels);
 					const verdict = signalRepeatCooldown.reserve(
@@ -912,7 +945,7 @@ function postAlert(botOrGetter) {
 			// (BINANCE:BTCUSDT(D) VENTA then BINANCE:BTCUSDT(240) VENTA) is one trading
 			// idea; CB-230 cannot catch it because its key includes timeframe. Runs after
 			// the CB-230 gate so an already-suppressed request is not double-booked.
-			if (crossTimeframeSuppressionEnabled && !suppressedRepeat && parsedSignal && hasUsableTimeframe) {
+			if (crossTimeframeSuppressionEnabled && !suppressedRepeat && !suppressedOutcome && parsedSignal && hasUsableTimeframe) {
 				const crossVerdict = crossTimeframeCooldown.reserve(parsedSignal, cooldownChannels);
 				if (crossVerdict.suppressed) {
 					suppressedRepeat = true;
@@ -941,6 +974,7 @@ function postAlert(botOrGetter) {
 				}
 			}
 
+			const deliverySuppressed = suppressedRepeat || suppressedOutcome;
 			let results;
 			// Inline keyboard markup is opt-in: only when alert storage is
 			// enabled (so /api/alerts/:alertId/replay can resolve the alert
@@ -958,7 +992,7 @@ function postAlert(botOrGetter) {
 					|| requestedChannels.includes('telegram');
 				const ackEnabled = typeof alertAcknowledgementService.isEnabled === 'function'
 					&& alertAcknowledgementService.isEnabled();
-				if (storageEnabled && telegramEnabled && telegramRequested && !suppressedRepeat) {
+				if (storageEnabled && telegramEnabled && telegramRequested && !deliverySuppressed) {
 					inlineAlertId = uuidv4();
 					const replyMarkup = buildReplyMarkup({
 						alertId: inlineAlertId,
@@ -978,7 +1012,7 @@ function postAlert(botOrGetter) {
 			let burstSignalCount;
 			let aggregated = false;
 			try {
-				if (suppressedRepeat) {
+				if (deliverySuppressed) {
 					results = [];
 				} else {
 					// A held alert dispatches after its request span ended, so the
@@ -1017,9 +1051,9 @@ function postAlert(botOrGetter) {
 				}
 				throw error;
 			}
-			const deliveredChannels = suppressedRepeat ? [] : getDeliveredChannels(results);
+			const deliveredChannels = deliverySuppressed ? [] : getDeliveredChannels(results);
 			try {
-				alertCoalescer.finish(coalesceReservation, !suppressedRepeat && requestedChannels.length > 0
+				alertCoalescer.finish(coalesceReservation, !deliverySuppressed && requestedChannels.length > 0
 					&& requestedChannels.every(channel => deliveredChannels.includes(channel))
 					&& results.length > 0 && results.every(result => result?.success === true && !result.skipped));
 			} catch (_) { /* Cache errors fail open. */ }
@@ -1140,6 +1174,7 @@ function postAlert(botOrGetter) {
 				...truncation,
 				enriched,
 				suppressedRepeat: suppressedRepeat || undefined,
+				suppressedOutcome: suppressedOutcome || undefined,
 				suppressionReason: suppressionReason || undefined,
 				aggregated: aggregated || undefined,
 				burstAggregateId,
@@ -1181,22 +1216,9 @@ function postAlert(botOrGetter) {
 				processingTimeMs,
 				tradingViewEnrichmentApplied: Boolean(alert.enriched && alert.enriched.tradingViewEnrichmentApplied === true),
 				tradingViewEnrichmentStatus: alert.tradingViewEnrichmentStatus,
-				outcomeAnnotation: outcomeAnnotation
-					? {
-						exchange: outcomeAnnotation.exchange,
-						symbol: outcomeAnnotation.symbol,
-						side: outcomeAnnotation.side,
-						setupType: outcomeAnnotation.setupType,
-						windowLabel: outcomeAnnotation.windowLabel,
-						sampleSize: outcomeAnnotation.sampleSize,
-						hitRatePercent: outcomeAnnotation.hitRatePercent,
-						expectancyR: outcomeAnnotation.expectancyR,
-						totalWins: outcomeAnnotation.totalWins,
-						totalLosses: outcomeAnnotation.totalLosses,
-						summary: outcomeAnnotation.summary,
-					}
-					: null,
+				outcomeAnnotation: serializeOutcomeAnnotation(outcomeAnnotation),
 				suppressedRepeat,
+				suppressedOutcome,
 				suppressionReason,
 				signalClass: alert.signalClass,
 				chartBars: alert.chartBars || null,
@@ -1228,22 +1250,24 @@ function postAlert(botOrGetter) {
 				});
 			trackBackgroundTask(postPersistenceTask);
 
-			const subscriberDispatchTask = alertSubscriberDeliveryService.dispatchAlert({
-				alertId: inlineAlertId || undefined,
-				text: alert.text,
-				symbol: extracted.symbol !== 'unknown' ? extracted.symbol : null,
-				exchange: extracted.exchange || null,
-				side: parsedSignal?.side || null,
-				enriched,
-				enrichmentData: alert.enriched || null,
-				channels: requestedChannels,
-				source: body.source || 'webhook-alert',
-			}).catch((err) => {
-				console.warn('[WebhookAlert] Subscriber dispatch task failed:', err && err.message);
-			});
-			trackBackgroundTask(subscriberDispatchTask);
+			if (!deliverySuppressed) {
+				const subscriberDispatchTask = alertSubscriberDeliveryService.dispatchAlert({
+					alertId: inlineAlertId || undefined,
+					text: alert.text,
+					symbol: extracted.symbol !== 'unknown' ? extracted.symbol : null,
+					exchange: extracted.exchange || null,
+					side: parsedSignal?.side || null,
+					enriched,
+					enrichmentData: alert.enriched || null,
+					channels: requestedChannels,
+					source: body.source || 'webhook-alert',
+				}).catch((err) => {
+					console.warn('[WebhookAlert] Subscriber dispatch task failed:', err && err.message);
+				});
+				trackBackgroundTask(subscriberDispatchTask);
+			}
 
-			if (signalOutcomeService.isEnabled() && !suppressedRepeat) {
+			if (signalOutcomeService.isEnabled() && !deliverySuppressed) {
 				if (parsedSignal) {
 					const mcpPrice = (alert.enriched && typeof alert.enriched.current_price === 'number' && Number.isFinite(alert.enriched.current_price) && alert.enriched.current_price > 0)
 						? alert.enriched.current_price

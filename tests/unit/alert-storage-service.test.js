@@ -2832,6 +2832,32 @@ describe('AlertStorageService', () => {
 
 			expect(result.alerts[0]).not.toHaveProperty('enrichmentData');
 		});
+
+		it('exports suppressedOutcome, suppressedRepeat, and valid suppressionReason markers', async () => {
+			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+			mockGet.mockResolvedValueOnce({
+				empty: false,
+				docs: [
+					buildQueryDoc('suppressed-outcome-alert', {
+						receivedAt: buildTimestamp('2026-06-06T12:00:00.000Z'),
+						source: 'webhook',
+						suppressedOutcome: true,
+						suppressionReason: 'negative_expectancy',
+					}),
+				],
+			});
+
+			const result = await AlertStorageService.exportAlerts({
+				from: '2026-06-06T00:00:00.000Z',
+				to: '2026-06-07T00:00:00.000Z',
+			});
+
+			expect(result.alerts[0]).toMatchObject({
+				id: 'suppressed-outcome-alert',
+				suppressedOutcome: true,
+				suppressionReason: 'negative_expectancy',
+			});
+		});
 	});
 
 	describe('summarizeAlerts()', () => {

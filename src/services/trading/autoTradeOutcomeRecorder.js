@@ -84,9 +84,10 @@ async function notifyOperator(message) {
  * @param {string} [params.alertId]
  * @param {string} [params.idempotencyKey]
  * @param {number} [params.processingMs]
+ * @param {Object|null} [params.expectancySnapshot]
  */
 async function recordAutoTradeOutcome({
-	status, order, result, error, reservation, signalId, alertId, idempotencyKey, processingMs,
+	status, order, result, error, reservation, signalId, alertId, idempotencyKey, processingMs, expectancySnapshot,
 }) {
 	try {
 		const placed = result?.order || null;
@@ -95,13 +96,14 @@ async function recordAutoTradeOutcome({
 		const reservationId = reservation?.id || reservation?.docRef?.id || null;
 		const errorCode = error?.code || 'AUTO_TRADE_ORDER_FAILED';
 
+		const resolvedSetupType = result?.setupType || expectancySnapshot?.setupType || null;
 		if (status === 'submitted' && placed && !result?.dryRun) {
 			await safely('trade ledger fill recording', () => tradeLedgerService.recordOrderFills({
 				environment,
 				order: placed,
 				origin: ORIGIN,
 				alertId: provenanceAlertId,
-				setupType: result?.setupType,
+				setupType: resolvedSetupType,
 			}));
 		}
 
@@ -127,6 +129,8 @@ async function recordAutoTradeOutcome({
 			clientOrderId: placed?.clientOrderId ?? error?.clientOrderId ?? null,
 			origin: ORIGIN,
 			alertId: provenanceAlertId,
+			...(resolvedSetupType ? { setupType: resolvedSetupType } : {}),
+			...(expectancySnapshot ? { expectancySnapshot } : {}),
 			response: status === 'submitted' ? result : { error: error?.message, code: errorCode },
 			processingMs,
 		}));
@@ -156,6 +160,7 @@ async function recordAutoTradeOutcome({
 				avgPrice: outcome.avgPrice,
 				errorCode: outcome.errorCode || null,
 				reservationId,
+				...(expectancySnapshot ? { expectancySnapshot } : {}),
 				timestamp: new Date().toISOString(),
 			});
 		});

@@ -55,6 +55,7 @@ const EXPORT_FIELDS = [
 	'traderIntent.target',
 	'traderIntent.horizon',
 	'traderIntent.notes',
+	'suppressedOutcome',
 ];
 
 function parseLimit(rawLimit) {
