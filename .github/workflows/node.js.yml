@@ -6,8 +6,26 @@ name: Node.js CI
 on:
   push:
     branches: [ "master" ]
+    paths-ignore: &doc_paths_ignore
+      - '**.md'
+      - 'docs/**'
+      - '.agents/skills/**.md'
+      - '.learnings/**'
+      - 'README*'
+      - 'CONTRIBUTING*'
+      - 'CODE_OF_CONDUCT*'
+      - 'SECURITY*'
+      - 'LICENSE*'
+      - 'CHANGELOG*'
+      - '**.rst'
+      - '**.adoc'
+      - '**.mdoc'
+      - '**.markdown'
+      - 'packages/*/docs/**'
+      - 'memory/github-last-run.txt'
   pull_request:
     branches: [ "master" ]
+    paths-ignore: *doc_paths_ignore
 
 permissions:
   contents: read
