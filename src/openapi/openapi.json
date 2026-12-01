@@ -20084,7 +20084,8 @@
           },
           "text": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "description": "For enriched notifications, one standalone line Entry trigger: <positive decimal> is an explicit caller trigger. Ambiguous or malformed trigger lines remain plain text. A reference quote is not a trigger."
           },
           "dryRun": {
             "type": "boolean",
@@ -22841,6 +22842,10 @@
                       "null"
                     ],
                     "additionalProperties": true
+                  },
+                  "priceSource": {
+                    "type": "string",
+                    "description": "Origin of the reference quote (for example tradingview-mcp, binance, or gemini-grounding)."
                   },
                   "invalidation_level": {
                     "type": [

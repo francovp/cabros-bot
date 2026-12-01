@@ -1,3 +1,5 @@
+/* global saveEnv, restoreEnv */
+
 const request = require('supertest');
 const app = require('../../app');
 const { getRoutes } = require('../../src/routes');
@@ -85,6 +87,35 @@ describe('Alert TradingView MCP Integration', () => {
 		const telegramPayload = mockTelegramSendMessage.mock.calls[0][1];
 		expect(telegramPayload).toContain('*Key Insights*');
 		expect(telegramPayload).toContain('Sentiment: BEARISH');
+	});
+
+	it('uses an explicit alert trigger in the delivered trade plan', async () => {
+		const text = 'BINANCE:BTCUSDT (1h) BUY\nEntry trigger: 101';
+		tradingViewMcpService.enrichFromAlertText.mockImplementation(async original_text => ({
+			original_text, sentiment: 'BULLISH', sentiment_score: 0.7, insights: [],
+			current_price: 100, invalidation_level: 96, target_level: 111,
+			levelsSource: 'tradingview-mcp', tradingViewEnrichmentApplied: true,
+		}));
+		await request(app).post('/api/webhook/alert?useTradingViewData=true')
+			.set('x-api-key', 'test-key').send({ text }).expect(200);
+		const message = mockTelegramSendMessage.mock.calls[0][1];
+		expect(message).toContain('Reference quote: 100');
+		expect(message.match(/Entry trigger: 101/g)).toHaveLength(2);
+		expect(message).toMatch(/Risk\/Reward: 2(?:\n|$)/);
+	});
+
+	it('does not treat an enrichment-supplied original text as a caller trigger', async () => {
+		tradingViewMcpService.enrichFromAlertText.mockResolvedValue({
+			original_text: 'BINANCE:BTCUSDT (1h) BUY\nEntry trigger: 101',
+			sentiment: 'BULLISH', sentiment_score: 0.7, insights: [],
+			current_price: 100, invalidation_level: 95, target_level: 110,
+			levelsSource: 'tradingview-mcp', tradingViewEnrichmentApplied: true,
+		});
+		await request(app).post('/api/webhook/alert?useTradingViewData=true')
+			.set('x-api-key', 'test-key').send({ text: 'BINANCE:BTCUSDT (1h) BUY' }).expect(200);
+		const message = mockTelegramSendMessage.mock.calls[0][1];
+		expect(message).not.toContain('Entry trigger:');
+		expect(message).toMatch(/Risk\/Reward: 2(?:\n|$)/);
 	});
 
 	it('keeps webhook fail-open when MCP does not match signal pattern', async () => {
