@@ -79,27 +79,32 @@ describe('Performance budget guard (GH-795)', () => {
 		}
 	});
 
+	const sendRouteRequest = (method, route) => {
+		if (method === 'get') {
+			return request(app).get(route);
+		}
+		if (method === 'post') {
+			return request(app).post(route).send({});
+		}
+		throw new Error('Unsupported method: ' + method);
+	};
+
 	ROUTES_TO_HIT.forEach(({ route, method, expectStatus }) => {
 		it(`keeps p95 latency for ${route} within budget (20 iterations)`, async () => {
+			// Warm up Express/supertest server bind and JIT before sampling steady-state p95.
+			await sendRouteRequest(method, route);
 			const samples = [];
 			const ITERATIONS = 20;
 			for (let i = 0; i < ITERATIONS; i++) {
 				const start = process.hrtime.bigint();
-				let response;
-				if (method === 'get') {
-					response = await request(app).get(route);
-				} else if (method === 'post') {
-					response = await request(app).post(route).send({});
-				} else {
-					throw new Error('Unsupported method: ' + method);
-				}
+				const response = await sendRouteRequest(method, route);
 				const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
 				samples.push(durationMs);
 				expect(expectStatus).toContain(response.status);
 			}
 			samples.sort((a, b) => a - b);
-			// True p95 (ceil-style; clamped to the last sample).
-			const p95Index = Math.min(samples.length - 1, Math.floor(samples.length * 0.95));
+			// True nearest-rank p95 (for 20 samples: index 18, 95th percentile rather than max).
+			const p95Index = Math.min(samples.length - 1, Math.max(0, Math.ceil(samples.length * 0.95) - 1));
 			const p95 = samples[p95Index];
 			assertWithinBudget(route, p95);
 		});
