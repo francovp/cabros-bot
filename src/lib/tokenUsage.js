@@ -879,11 +879,11 @@ class GlobalTokenCostBudgetTracker extends TokenUsageTracker {
 				// Check budget alerts based on refreshed shared spend
 				const config = this.getBudgetConfig();
 				if (config.enabled && config.budgetUsd > 0) {
-					const utilizationPct = Number(((this.dailySpendUsd / config.budgetUsd) * 100).toFixed(1));
-					if (utilizationPct >= 100 && !this.limitAlertSent) {
-						this._triggerThresholdAlert('limit', config, utilizationPct).catch(() => {});
-					} else if (utilizationPct >= config.warnThresholdPct && !this.warningAlertSent) {
-						this._triggerThresholdAlert('warning', config, utilizationPct).catch(() => {});
+					const { rawPct, roundedPct } = this._getUtilization(config);
+					if (this.dailySpendUsd >= config.budgetUsd && !this.limitAlertSent) {
+						this._triggerThresholdAlert('limit', config, roundedPct).catch(() => {});
+					} else if (rawPct >= config.warnThresholdPct && !this.warningAlertSent) {
+						this._triggerThresholdAlert('warning', config, roundedPct).catch(() => {});
 					}
 				}
 			}
@@ -988,6 +988,14 @@ class GlobalTokenCostBudgetTracker extends TokenUsageTracker {
 		};
 	}
 
+	_getUtilization(config = this.getBudgetConfig()) {
+		const rawPct = config.budgetUsd > 0 ? (this.dailySpendUsd / config.budgetUsd) * 100 : 0;
+		return {
+			rawPct,
+			roundedPct: Number(rawPct.toFixed(1)),
+		};
+	}
+
 	isEnabled() {
 		return this.getBudgetConfig().enabled;
 	}
@@ -1040,18 +1048,16 @@ class GlobalTokenCostBudgetTracker extends TokenUsageTracker {
 
 		const config = this.getBudgetConfig();
 		if (config.enabled) {
-			const utilizationPct = config.budgetUsd > 0
-				? Number(((this.dailySpendUsd / config.budgetUsd) * 100).toFixed(1))
-				: 0;
+			const { rawPct, roundedPct } = this._getUtilization(config);
 
 			// Warning threshold crossed
-			if (utilizationPct >= config.warnThresholdPct && !this.warningAlertSent) {
-				this._triggerThresholdAlert('warning', config, utilizationPct).catch(() => {});
+			if (rawPct >= config.warnThresholdPct && !this.warningAlertSent) {
+				this._triggerThresholdAlert('warning', config, roundedPct).catch(() => {});
 			}
 
 			// Hard budget limit breached
-			if (utilizationPct >= 100 && !this.limitAlertSent) {
-				this._triggerThresholdAlert('limit', config, utilizationPct).catch(() => {});
+			if (this.dailySpendUsd >= config.budgetUsd && !this.limitAlertSent) {
+				this._triggerThresholdAlert('limit', config, roundedPct).catch(() => {});
 			}
 		}
 	}
@@ -1080,8 +1086,7 @@ class GlobalTokenCostBudgetTracker extends TokenUsageTracker {
 		if (!config.enabled) {
 			return false;
 		}
-		const utilizationPct = config.budgetUsd > 0 ? (this.dailySpendUsd / config.budgetUsd) * 100 : 0;
-		return utilizationPct >= config.warnThresholdPct;
+		return this._getUtilization(config).rawPct >= config.warnThresholdPct;
 	}
 
 	getBudgetStatus() {
@@ -1089,12 +1094,13 @@ class GlobalTokenCostBudgetTracker extends TokenUsageTracker {
 		const config = this.getBudgetConfig();
 		const dailySpendUsd = Number(this.dailySpendUsd.toFixed(4));
 		const budgetUsd = Number(config.budgetUsd.toFixed(2));
-		const utilizationPct = budgetUsd > 0
-			? Number(((this.dailySpendUsd / budgetUsd) * 100).toFixed(1))
-			: 0;
+		const { rawPct, roundedPct: utilizationPct } = this._getUtilization(config);
 
-		const isExceeded = config.enabled && this.dailySpendUsd >= budgetUsd;
-		const isWarning = config.enabled && utilizationPct >= config.warnThresholdPct;
+		// Compare thresholds against the unrounded config.budgetUsd and unrounded
+		// utilization ratio so status/ready strictly match isBudgetExceeded() and
+		// isWarningThresholdReached() (#1236).
+		const isExceeded = config.enabled && this.dailySpendUsd >= config.budgetUsd;
+		const isWarning = config.enabled && rawPct >= config.warnThresholdPct;
 		const status = !config.enabled ? 'disabled' : (isExceeded ? 'exceeded' : (isWarning ? 'warning' : 'ready'));
 
 		return {
