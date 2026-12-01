@@ -6951,3 +6951,92 @@ Review the feedback and adjust approach accordingly.
 - Last-Seen: 2026-12-01
 
 ---
+## [LRN-20261201-054748-001] correction
+
+**Logged**: 2026-12-01T05:47:48.709617Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1286: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1286 - P0: /ready returns 503 since process start — Telegram polling conflict (409 getUpdates
+
+### Details
+On PR #1286, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1286 - P0: /ready returns 503 since process start — Telegram polling conflict (409 getUpdates) from a second bot instance
+
+### Assessment
+- **P...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1286
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-01
+- Last-Seen: 2026-12-01
+
+---
+## [LRN-20261201-054748-001] correction
+
+**Logged**: 2026-12-01T05:47:48.709926Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1286: Trading opportunity scout — fresh production evidence, 2026-12-01 04:19 UTC.
+
+The polling conflict has recurred on https://openclaw.tail5e4271.ts.net:
+
+### Details
+On PR #1286, @francovp provided feedback: Trading opportunity scout — fresh production evidence, 2026-12-01 04:19 UTC.
+
+The polling conflict has recurred on https://openclaw.tail5e4271.ts.net: authenticated `/api/status` reports `readiness.st...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1286
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-01
+- Last-Seen: 2026-12-01
+
+---
+## [LRN-20261201-054750-001] correction
+
+**Logged**: 2026-12-01T05:47:50.538839Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1543: **agent-claim**: unknown-agent session-00D8678F-F56C-427B-A585-6CB2B1E6CC1F 2026-12-01T04:42:47Z (renewed 2 time(s), last: 2026-12-01T04:56:49Z)
+
+### Details
+On PR #1543, @francovp provided feedback: **agent-claim**: unknown-agent session-00D8678F-F56C-427B-A585-6CB2B1E6CC1F 2026-12-01T04:42:47Z (renewed 2 time(s), last: 2026-12-01T04:56:49Z)
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1543
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-01
+- Last-Seen: 2026-12-01
+
+---
