@@ -98,6 +98,13 @@ class GeminiQuotaManager {
 			return false;
 		}
 
+		// Non-Gemini provider rate limits (e.g. Brave Search 429) must never
+		// trigger Gemini's process-wide quota cooldown or retry budget.
+		if (error.provider === 'brave-search'
+			|| (typeof error.code === 'string' && error.code.startsWith('BRAVE_'))) {
+			return false;
+		}
+
 		const status = Number(error.status || error.statusCode || error.code);
 		if (status === 429) {
 			return true;
@@ -349,7 +356,22 @@ class GeminiQuotaManager {
 	}
 }
 
+function createGroundingSearchError(searchResult, defaultMessage = 'Grounding search failed') {
+	const searchFailure = new Error(searchResult?.searchError || defaultMessage);
+	searchFailure.code = searchResult?.searchErrorCode || 'GROUNDING_SEARCH_FAILED';
+	if (searchResult?.searchErrorProvider) {
+		searchFailure.provider = searchResult.searchErrorProvider;
+	} else if (typeof searchFailure.code === 'string' && searchFailure.code.startsWith('BRAVE_')) {
+		searchFailure.provider = 'brave-search';
+	}
+	if (searchResult?.searchErrorStatus !== undefined && searchResult?.searchErrorStatus !== null) {
+		searchFailure.status = searchResult.searchErrorStatus;
+	}
+	return searchFailure;
+}
+
 const instance = new GeminiQuotaManager();
 
 module.exports = instance;
 module.exports.GeminiQuotaManager = GeminiQuotaManager;
+module.exports.createGroundingSearchError = createGroundingSearchError;

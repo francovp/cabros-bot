@@ -554,7 +554,11 @@ class NewsAnalyzer {
 							symbol,
 							status: AnalysisStatus.ERROR,
 							error: {
-								code: isGeminiQuotaError(error) ? 'GEMINI_QUOTA_EXHAUSTED' : 'ANALYSIS_ERROR',
+								code: isGeminiQuotaError(error)
+									? 'GEMINI_QUOTA_EXHAUSTED'
+									: (typeof error?.code === 'string' && error.code.startsWith('BRAVE_')
+										? error.code
+										: 'ANALYSIS_ERROR'),
 								message: error.message,
 							},
 							totalDurationMs: 0,
@@ -879,12 +883,31 @@ class NewsAnalyzer {
 				throw new Error('TIMEOUT');
 			}
 
+			const attemptController = new AbortController();
+			let onParentAbort = null;
+			if (options.signal) {
+				if (options.signal.aborted) {
+					attemptController.abort(options.signal.reason);
+				} else {
+					onParentAbort = () => attemptController.abort(options.signal.reason);
+					options.signal.addEventListener('abort', onParentAbort, { once: true });
+				}
+			}
+
 			try {
 				const timeoutPromise = new Promise((_, reject) => {
-					timeoutHandle = setTimeout(() => reject(new Error('TIMEOUT')), remainingAfterWaitMs);
+					timeoutHandle = setTimeout(() => {
+						const timeoutErr = new Error('TIMEOUT');
+						attemptController.abort(timeoutErr);
+						reject(timeoutErr);
+					}, remainingAfterWaitMs);
 				});
 				return await Promise.race([
-					this.analyzeSymbolInternal(symbol, requestId, tokenUsage, routing, { ...options, deadline: options.deadline }),
+					this.analyzeSymbolInternal(symbol, requestId, tokenUsage, routing, {
+						...options,
+						signal: attemptController.signal,
+						deadline: analysisDeadline,
+					}),
 					timeoutPromise,
 				]);
 			} catch (error) {
@@ -916,6 +939,9 @@ class NewsAnalyzer {
 				await geminiQuotaManager.waitForCooldownIfNeeded({ maxWaitMs: remainingAfterAttemptMs, throwOnExceeded: true });
 			} finally {
 				clearTimeout(timeoutHandle);
+				if (options.signal && onParentAbort) {
+					options.signal.removeEventListener('abort', onParentAbort);
+				}
 			}
 		}
 
@@ -1211,14 +1237,23 @@ class NewsAnalyzer {
 			}
 		}
 
+		const analysisDeadline = options.analysisDeadline ?? options.deadline;
+
 		// Fetch market context (price, 24h change, etc.)
-		const marketContext = await this.getMarketContext(symbol, tokenUsage);
+		const marketContext = await this.getMarketContext(symbol, tokenUsage, {
+			signal: options.signal,
+			deadline: analysisDeadline,
+		});
 
 		// Build analysis context for Gemini
 		const analysisContext = this.buildAnalysisContext(symbol, marketContext);
 
 		// Call Gemini for sentiment analysis
-		const geminiAnalysis = await analyzeNewsForSymbol(symbol, analysisContext, { tokenUsage });
+		const geminiAnalysis = await analyzeNewsForSymbol(symbol, analysisContext, {
+			tokenUsage,
+			signal: options.signal,
+			deadline: analysisDeadline,
+		});
 
 		// Adjust confidence score with volume expansion & RSI filters if marketContext contains them
 		geminiAnalysis.confidence = this.calculateAdjustedConfidence(geminiAnalysis.confidence, marketContext);
@@ -1942,7 +1977,7 @@ class NewsAnalyzer {
    * @param {string} symbol - Financial symbol
    * @returns {Promise<Object|null>} MarketContext or null if unavailable
    */
-	async getMarketContext(symbol, tokenUsage) {
+	async getMarketContext(symbol, tokenUsage, options = {}) {
 		// Try Binance if enabled
 		if (this.enableBinance) {
 			try {
@@ -1955,7 +1990,7 @@ class NewsAnalyzer {
 
 		// Fall back to Gemini
 		try {
-			return await this.fetchGeminiPrice(symbol, tokenUsage);
+			return await this.fetchGeminiPrice(symbol, tokenUsage, options);
 		} catch (error) {
 			if (isGeminiQuotaError(error)) {
 				throw error;
@@ -2068,10 +2103,14 @@ class NewsAnalyzer {
 	 * @param {TokenUsageTracker} [tokenUsage] - Optional token usage tracker
 	 * @returns {Promise<Object>} MarketContext with parsed price/change or null
 	 */
-	async fetchGeminiPrice(symbol, tokenUsage) {
+	async fetchGeminiPrice(symbol, tokenUsage, options = {}) {
+		const remainingBudgetMs = Number.isFinite(options?.deadline)
+			? Math.max(1, Math.min(30000, options.deadline - Date.now()))
+			: 30000;
 		return geminiPriceService.fetchGeminiPrice(symbol, {
 			tokenUsage,
-			timeoutMs: 30000,
+			timeoutMs: remainingBudgetMs,
+			signal: options?.signal ?? null,
 			rethrowQuotaErrors: true,
 		});
 	}
