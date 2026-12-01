@@ -1003,15 +1003,15 @@ function determineEligibility(normSymbolInfo, assetClass, entryPrice, equityProv
 }
 
 const WINDOW_CONFIGS = {
-	'1m': { durationMs: 1 * 60 * 1000, interval: '1m' },
-	'5m': { durationMs: 5 * 60 * 1000, interval: '5m' },
-	'15m': { durationMs: 15 * 60 * 1000, interval: '15m' },
-	'30m': { durationMs: 30 * 60 * 1000, interval: '30m' },
-	'1h': { durationMs: 1 * 60 * 60 * 1000, interval: '5m' },
-	'4h': { durationMs: 4 * 60 * 60 * 1000, interval: '15m' },
-	'1D': { durationMs: 24 * 60 * 60 * 1000, interval: '1h' },
-	'1W': { durationMs: 7 * 24 * 60 * 60 * 1000, interval: '4h' },
-	'1M': { durationMs: 30 * DAY_MS, interval: '1D' },
+	'1m': { durationMs: 1 * 60 * 1000, interval: '1m', intervalMs: 60 * 1000 },
+	'5m': { durationMs: 5 * 60 * 1000, interval: '5m', intervalMs: 5 * 60 * 1000 },
+	'15m': { durationMs: 15 * 60 * 1000, interval: '15m', intervalMs: 15 * 60 * 1000 },
+	'30m': { durationMs: 30 * 60 * 1000, interval: '30m', intervalMs: 30 * 60 * 1000 },
+	'1h': { durationMs: 1 * 60 * 60 * 1000, interval: '5m', intervalMs: 5 * 60 * 1000 },
+	'4h': { durationMs: 4 * 60 * 60 * 1000, interval: '15m', intervalMs: 15 * 60 * 1000 },
+	'1D': { durationMs: 24 * 60 * 60 * 1000, interval: '1h', intervalMs: 60 * 60 * 1000 },
+	'1W': { durationMs: 7 * 24 * 60 * 60 * 1000, interval: '4h', intervalMs: 4 * 60 * 60 * 1000 },
+	'1M': { durationMs: 30 * DAY_MS, interval: '1D', intervalMs: DAY_MS },
 };
 
 function evaluateTraderPlan(sortedKlines, intent) {
@@ -1857,6 +1857,21 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 							endTime: targetTimeMs,
 							timeoutMs: remainingMs,
 						});
+					}
+
+					if (data.exchange === 'BINANCE' && Array.isArray(klines)) {
+						if (Number.isFinite(receivedAtMs)) {
+							if (Number.isFinite(config.intervalMs) && config.intervalMs > 0) {
+								outcome.firstBarPartial = receivedAtMs % config.intervalMs !== 0;
+							}
+							klines = klines.filter((kline) => {
+								if (!Array.isArray(kline) || kline[0] === null || kline[0] === '' || typeof kline[0] === 'boolean') {
+									return false;
+								}
+								const openTime = Number(kline[0]);
+								return Number.isFinite(openTime) && openTime >= receivedAtMs;
+							});
+						}
 					}
 
 					if (!Array.isArray(klines) || klines.length === 0) {

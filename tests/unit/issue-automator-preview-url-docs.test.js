@@ -30,6 +30,7 @@ const SKILL_DIR = join(__dirname, '../../.agents/skills/issue-automator');
 const SKILL_MD = join(SKILL_DIR, 'SKILL.md');
 const READINESS_MD = join(SKILL_DIR, 'references/readiness-and-verification.md');
 const OUTCOMES_MD = join(SKILL_DIR, 'references/outcomes-and-deadlocks.md');
+const SUMMARY_MD = join(SKILL_DIR, 'references/outcome-summary.md');
 const RESOLVER_SH = join(SKILL_DIR, 'scripts/get-pr-deployment-url.sh');
 const VERIFY_SH = join(SKILL_DIR, 'scripts/verify-preview.sh');
 
@@ -177,7 +178,7 @@ describe('issue-automator preview verification docs resolve URLs dynamically (#1
 
 	it('no issue-automator surface instructs verifying a hardcoded Railway PR host', () => {
 		const offenders = [];
-		for (const path of [SKILL_MD, READINESS_MD, OUTCOMES_MD]) {
+		for (const path of [SKILL_MD, READINESS_MD, OUTCOMES_MD, SUMMARY_MD]) {
 			const lines = read(path)
 				.split('\n')
 				.map((line, index) => ({ line: line.trim(), number: index + 1 }))
@@ -205,9 +206,10 @@ describe('issue-automator preview verification docs resolve URLs dynamically (#1
 		expect(RAILWAY_PR_HOST_LITERAL.test(staleLine)).toBe(false);
 	});
 
-	it('SKILL.md reports the resolved preview URLs, not Railway-only URLs', () => {
+	it('the referenced outcome summary reports resolved preview URLs', () => {
 		const skill = read(SKILL_MD);
-		const reportLines = skill
+		expect(skill).toContain('references/outcome-summary.md');
+		const reportLines = read(SUMMARY_MD)
 			.split('\n')
 			.map((line) => line.trim())
 			.filter((line) => /^(\d+\.\s*)?(Performed verification steps|Performed verification)/i.test(line));
