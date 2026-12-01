@@ -224,4 +224,55 @@ describe('ChatSubscriptionSchedulerService', () => {
 		});
 		expect(isolatedRenewed).toBe(false);
 	});
+
+	it('skips creating a job for a queued candidate cancelled mid-sweep while an earlier candidate is executing', async () => {
+		const { ChatSubscriptionService } = require('../../src/services/chatSubscriptions/ChatSubscriptionService');
+		const realSubService = new ChatSubscriptionService({ minIntervalMs: 60 * 1000 });
+		const first = await realSubService.createSubscription({
+			chatId: 'chat-cancel-race-1',
+			type: 'scanner',
+			params: { scans: 'top_gainers' },
+			intervalMs: 60 * 1000,
+		});
+		const second = await realSubService.createSubscription({
+			chatId: 'chat-cancel-race-2',
+			type: 'scanner',
+			params: { scans: 'top_losers' },
+			intervalMs: 60 * 1000,
+		});
+		// Force both subscriptions due immediately.
+		const past = new Date(Date.now() - 5000);
+		realSubService._byId.get(first.subscription.subscriptionId).nextRunAt = past;
+		realSubService._byId.get(second.subscription.subscriptionId).nextRunAt = past;
+
+		let releaseFirstJob;
+		const firstJobStarted = new Promise((resolve) => {
+			mockJobService.createJob.mockImplementationOnce(async () => {
+				resolve();
+				await new Promise((done) => {
+					releaseFirstJob = done;
+				});
+				return { jobId: 'job-first', status: 'pending' };
+			});
+		});
+
+		const localScheduler = new ChatSubscriptionSchedulerService({
+			subscriptionService: realSubService,
+			jobService: mockJobService,
+			workerId: 'race-worker',
+		});
+
+		const sweepPromise = localScheduler._runSweep();
+		await firstJobStarted;
+		await realSubService.deleteSubscription({
+			chatId: 'chat-cancel-race-2',
+			subscriptionId: second.subscription.subscriptionId,
+		});
+		releaseFirstJob();
+		await sweepPromise;
+
+		expect(mockJobService.createJob).toHaveBeenCalledTimes(1);
+		expect(mockJobService.createJob.mock.calls[0][1].subscriptionId).toBe(first.subscription.subscriptionId);
+		expect(localScheduler.lastRunExecutedCount).toBe(1);
+	});
 });

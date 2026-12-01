@@ -349,8 +349,10 @@ class ChatSubscriptionSchedulerService {
 					}
 				}
 				try {
-					await this._executeSubscription(sub);
-					executed += 1;
+					const didExecute = await this._executeSubscription(sub);
+					if (didExecute) {
+						executed += 1;
+					}
 				} catch (error) {
 					errors += 1;
 					console.warn('[ChatSubscriptionScheduler] subscription execution failed:', error.message);
@@ -436,13 +438,27 @@ class ChatSubscriptionSchedulerService {
 			throw new Error(`unsupported subscription type: ${sub.type}`);
 		}
 
-		const result = await this.jobService.createJob(jobType, {
+		const enqueueJob = () => this.jobService.createJob(jobType, {
 			...basePayload,
 			channels: ['telegram'],
 			telegramChatId: sub.chatId,
 			requestedBy: 'chat-subscription',
 			subscriptionId: sub.subscriptionId,
 		}, bot);
+
+		let result;
+		if (this.subscriptionService && typeof this.subscriptionService.runIfActive === 'function') {
+			const guarded = await this.subscriptionService.runIfActive(
+				{ chatId: sub.chatId, subscriptionId: sub.subscriptionId },
+				enqueueJob,
+			);
+			if (!guarded || guarded.skipped) {
+				return false;
+			}
+			result = guarded.result;
+		} else {
+			result = await enqueueJob();
+		}
 
 		const summary = `Job ${result.jobId} (${jobType}) for chat ${sub.chatId} via subscription ${sub.subscriptionId}`;
 		await this.subscriptionService.markRunResult({
@@ -451,6 +467,7 @@ class ChatSubscriptionSchedulerService {
 			jobId: result.jobId,
 			summary,
 		});
+		return true;
 	}
 
 	async _persistHeartbeat() {

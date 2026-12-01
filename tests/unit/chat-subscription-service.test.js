@@ -339,14 +339,16 @@ describe('ChatSubscriptionService', () => {
 			expect(listed[0].lastJobId).toBe('job-99');
 		});
 
-		it('throws 503 when durable Firestore cancellation fails instead of reporting deleted', async () => {
+		it('throws 503 with a sanitized error category when durable Firestore cancellation fails', async () => {
 			const fsService = new ChatSubscriptionService({
 				minIntervalMs: 60 * 60 * 1000,
 				isFirestoreConfigured: () => true,
 				getFirestore: () => ({
 					collection: () => ({
 						where: () => ({
-							get: async () => { throw new Error('Firestore delete outage'); },
+							get: async () => {
+								throw Object.assign(new Error('projects/secret-proj/databases/(default) PERMISSION_DENIED'), { code: 7 });
+							},
 						}),
 					}),
 				}),
@@ -356,6 +358,12 @@ describe('ChatSubscriptionService', () => {
 			).rejects.toMatchObject({
 				statusCode: 503,
 				code: 'CHAT_SUBSCRIPTION_STORAGE_UNAVAILABLE',
+				message: expect.stringContaining('(permission_denied)'),
+			});
+			await expect(
+				fsService.deleteSubscription({ chatId: 'chat-err', all: true }),
+			).rejects.toMatchObject({
+				message: expect.not.stringContaining('secret-proj'),
 			});
 		});
 

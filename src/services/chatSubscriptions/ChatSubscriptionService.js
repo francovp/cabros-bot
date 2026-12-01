@@ -832,10 +832,15 @@ class ChatSubscriptionService {
 						}
 					}
 				} catch (error) {
+					const category = classifyFirestoreError(error);
+					console.error('[ChatSubscriptionService] Durable subscription cancellation failed:', {
+						category,
+						message: error && error.message ? error.message : String(error),
+					});
 					// Fail honestly rather than claiming durable deletion succeeded when
 					// Firestore failed; otherwise the subscription would reappear on next read.
 					const err = new ChatSubscriptionValidationError(
-						`Durable subscription cancellation failed: ${error.message}`,
+						`Durable subscription cancellation is temporarily unavailable (${category}).`,
 						'CHAT_SUBSCRIPTION_STORAGE_UNAVAILABLE',
 					);
 					err.statusCode = 503;
@@ -952,6 +957,58 @@ class ChatSubscriptionService {
 				}
 			}
 			return true;
+		});
+	}
+
+	async runIfActive({ chatId, subscriptionId }, fn) {
+		if (!chatId || !subscriptionId) {
+			return { executed: false, skipped: true };
+		}
+		const safeChatId = String(chatId).trim();
+		if (!safeChatId) {
+			return { executed: false, skipped: true };
+		}
+		return this._withChatLock(safeChatId, async () => {
+			const nowMs = Date.now();
+			const memoryRec = this._byId.get(subscriptionId);
+			if (memoryRec && memoryRec.chatId !== safeChatId) {
+				return { executed: false, skipped: true };
+			}
+			const isDueAndActive = (rec) => {
+				if (!rec || rec.chatId !== safeChatId || isRecordExpired(rec, nowMs)) {
+					return false;
+				}
+				const pending = this._pendingScheduleUpdates.get(subscriptionId);
+				const effectiveNext = toDateValue((pending && pending.nextRunAt) || rec.nextRunAt);
+				return !effectiveNext || effectiveNext.getTime() <= nowMs;
+			};
+
+			let active = false;
+			if (this._isFirestoreConfigured()) {
+				try {
+					const docRef = this._getFirestore().collection(COLLECTION_NAME).doc(subscriptionId);
+					if (typeof docRef.get === 'function') {
+						const doc = await readWithMetrics(() => docRef.get());
+						if (doc.exists) {
+							active = isDueAndActive(doc.data() || {});
+						} else if (memoryRec && this._pendingCreates.has(subscriptionId)) {
+							active = isDueAndActive(memoryRec);
+						}
+					} else {
+						active = isDueAndActive(memoryRec);
+					}
+				} catch (error) {
+					console.warn('[ChatSubscriptionService] Firestore active check failed; falling back to memory:', error.message);
+					active = isDueAndActive(memoryRec);
+				}
+			} else {
+				active = isDueAndActive(memoryRec);
+			}
+			if (!active) {
+				return { executed: false, skipped: true };
+			}
+			const result = await fn();
+			return { executed: true, skipped: false, result };
 		});
 	}
 
