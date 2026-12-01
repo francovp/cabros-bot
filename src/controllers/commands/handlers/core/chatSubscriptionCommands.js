@@ -154,14 +154,14 @@ async function handleSubscribeCommand(context) {
 		await replyMarkdownV2(context, message);
 	} catch (error) {
 		if (error instanceof ChatSubscriptionValidationError) {
-			await replyMarkdownV2(context, `Error: ${error.message}`);
+			await replyMarkdownV2(context, `Error: ${error.message}`).catch(() => {});
 		} else {
 			sentryService.captureRuntimeError({
 				channel: 'telegram',
 				error,
 				extra: { command: '/subscribe', chatId, type },
 			});
-			await replyMarkdownV2(context, 'No pude crear la suscripción. Intenta nuevamente.');
+			await replyMarkdownV2(context, 'No pude crear la suscripción. Intenta nuevamente.').catch(() => {});
 		}
 	} finally {
 		sentryService.endSpan(span);
@@ -193,7 +193,7 @@ async function handleListSubscriptionsCommand(context) {
 			error,
 			extra: { command: '/subscriptions', chatId },
 		});
-		await replyMarkdownV2(context, 'No pude listar las suscripciones. Intenta nuevamente.');
+		await replyMarkdownV2(context, 'No pude listar las suscripciones. Intenta nuevamente.').catch(() => {});
 	}
 }
 
@@ -235,7 +235,7 @@ async function handleUnsubscribeCommand(context) {
 			error,
 			extra: { command: '/unsubscribe', chatId, subscriptionId, all },
 		});
-		await replyMarkdownV2(context, 'No pude cancelar la suscripción.');
+		await replyMarkdownV2(context, 'No pude cancelar la suscripción.').catch(() => {});
 	}
 }
 

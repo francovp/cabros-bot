@@ -593,5 +593,50 @@ describe('ChatSubscriptionService', () => {
 			const listed = await fsService.listSubscriptions({ chatId: 'chat-cap-recover', limit: 20 });
 			expect(listed).toHaveLength(MAX_SUBSCRIPTIONS_PER_CHAT);
 		});
+
+		it('returns empty list for blank chatId without leaking other chats', async () => {
+			await service.createSubscription({
+				chatId: 'chat-secret',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+			await expect(service.listSubscriptions({ chatId: '' })).resolves.toEqual([]);
+			await expect(service.listSubscriptions({ chatId: '   ' })).resolves.toEqual([]);
+		});
+
+		it('prunes deleted subscription on Firestore NOT_FOUND in markRunResult instead of retaining pending updates', async () => {
+			const fsService = new ChatSubscriptionService({
+				minIntervalMs: 60 * 60 * 1000,
+				isFirestoreConfigured: () => true,
+				getFirestore: () => ({
+					collection: () => ({
+						where: () => ({ get: async () => ({ forEach: () => {} }) }),
+						doc: () => ({
+							set: async () => {},
+							update: async () => {
+								const err = new Error('5 NOT_FOUND: no entity to update');
+								err.code = 5;
+								throw err;
+							},
+						}),
+					}),
+				}),
+			});
+			const { subscription } = await fsService.createSubscription({
+				chatId: 'chat-nf',
+				type: 'scanner',
+				params: { scans: 'top_gainers' },
+				intervalMs: '4h',
+			});
+			const updated = await fsService.markRunResult({
+				chatId: 'chat-nf',
+				subscriptionId: subscription.subscriptionId,
+				jobId: 'job-nf',
+				summary: 'done',
+			});
+			expect(updated).toBe(false);
+			expect(fsService._pendingScheduleUpdates.has(subscription.subscriptionId)).toBe(false);
+		});
 	});
 });

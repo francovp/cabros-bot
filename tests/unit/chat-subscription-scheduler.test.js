@@ -52,11 +52,26 @@ describe('ChatSubscriptionSchedulerService', () => {
 		expect(status.status).toBe('disabled');
 	});
 
-	it('returns misconfigured status when feature flag is off', () => {
+	it('returns disabled status when feature flag is off', () => {
 		process.env.ENABLE_CHAT_SUBSCRIPTION_SCHEDULER = 'false';
 		const status = service.getStatus();
 		expect(status.ready).toBe(false);
-		expect(status.status).toBe('misconfigured');
+		expect(status.status).toBe('disabled');
+	});
+
+	it('reports ready when enabled with role=worker without local web loop', () => {
+		process.env.CHAT_SUBSCRIPTION_SCHEDULER_ROLE = 'worker';
+		const status = service.getStatus();
+		expect(status.ready).toBe(true);
+		expect(status.status).toBe('ready');
+		expect(status.running).toBe(false);
+	});
+
+	it('clears nextSweepAt when stopWorker stops an active scheduler', async () => {
+		await service.startWorker({ source: 'web' });
+		expect(service.nextSweepAt).not.toBeNull();
+		await service.stopWorker();
+		expect(service.nextSweepAt).toBeNull();
 	});
 
 	it('executes due scanner subscriptions through the job service', async () => {

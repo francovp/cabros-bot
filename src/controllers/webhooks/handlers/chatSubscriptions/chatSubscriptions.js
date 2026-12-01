@@ -39,7 +39,18 @@ function isMissingChatId(chatId) {
 
 function listChatSubscriptions(req, res) {
 	const { chatId, limit } = req.query;
-	if (isMissingChatId(chatId)) {
+	if (
+		isMissingChatId(chatId)
+		|| (typeof chatId !== 'string' && typeof chatId !== 'number')
+		|| (typeof chatId === 'number' && !Number.isFinite(chatId))
+	) {
+		return sendErrorFrom(res, 400, {
+			error: 'chatId query parameter is required',
+			code: 'INVALID_REQUEST',
+		});
+	}
+	const safeChatId = String(chatId).trim();
+	if (!safeChatId || safeChatId === '[object Object]') {
 		return sendErrorFrom(res, 400, {
 			error: 'chatId query parameter is required',
 			code: 'INVALID_REQUEST',
@@ -62,7 +73,7 @@ function listChatSubscriptions(req, res) {
 		}
 	}
 	chatSubscriptionService
-		.listSubscriptions({ chatId: String(chatId), limit: parsedLimit })
+		.listSubscriptions({ chatId: safeChatId, limit: parsedLimit })
 		.then((subscriptions) => res.json({ subscriptions, count: subscriptions.length }))
 		.catch((error) => handleError(res, error));
 }

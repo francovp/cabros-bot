@@ -104,7 +104,7 @@ class ChatSubscriptionSchedulerService {
 				enabled,
 				configured: true,
 				ready: false,
-				status: enabled ? 'disabled' : 'misconfigured',
+				status: 'disabled',
 				role,
 				running: false,
 				intervalMs: this.getIntervalMs(),
@@ -113,11 +113,12 @@ class ChatSubscriptionSchedulerService {
 			};
 		}
 		if (!this.running) {
+			const delegatedToWorker = role === 'worker';
 			return {
 				enabled: true,
 				configured: true,
-				ready: false,
-				status: 'idle',
+				ready: delegatedToWorker,
+				status: delegatedToWorker ? 'ready' : 'idle',
 				role,
 				running: false,
 				intervalMs: this.getIntervalMs(),
@@ -170,6 +171,7 @@ class ChatSubscriptionSchedulerService {
 			clearTimeout(this.timer);
 			this.timer = null;
 		}
+		this.nextSweepAt = null;
 		if (drain && this.activeSweepPromise) {
 			const boundedMs = Math.max(100, Number(timeoutMs) || 10000);
 			let drainTimer;
@@ -195,6 +197,10 @@ class ChatSubscriptionSchedulerService {
 	_scheduleNextSweep() {
 		if (this.shutdownRequested || !this.running) {
 			return;
+		}
+		if (this.timer) {
+			clearTimeout(this.timer);
+			this.timer = null;
 		}
 		const interval = this.getIntervalMs();
 		this.nextSweepAt = new Date(Date.now() + interval);
@@ -466,7 +472,11 @@ class ChatSubscriptionSchedulerService {
 			updatedAt: new Date(),
 		});
 		try {
-			const doc = alertStorageService.getFirestore().doc(HEARTBEAT_DOC);
+			const db = alertStorageService.getFirestore();
+			if (!db) {
+				return;
+			}
+			const doc = db.doc(HEARTBEAT_DOC);
 			await doc.set(payload, { merge: true });
 		} catch (error) {
 			console.warn('[ChatSubscriptionScheduler] heartbeat persist failed:', error.message);

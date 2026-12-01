@@ -181,6 +181,20 @@ describe('chat subscription endpoints', () => {
 		expect(res.body.code).toBe('INVALID_REQUEST');
 	});
 
+	it('rejects empty or multi-value chatId query params on GET /api/chat-subscriptions with 400', async () => {
+		const blankRes = await request(app)
+			.get('/api/chat-subscriptions?chatId=%20%20')
+			.set('x-api-key', 'test-api-key');
+		expect(blankRes.status).toBe(400);
+		expect(blankRes.body.code).toBe('INVALID_REQUEST');
+
+		const arrayRes = await request(app)
+			.get('/api/chat-subscriptions?chatId=chat-a&chatId=chat-b')
+			.set('x-api-key', 'test-api-key');
+		expect(arrayRes.status).toBe(400);
+		expect(arrayRes.body.code).toBe('INVALID_REQUEST');
+	});
+
 	it('exposes scheduler status at GET /api/chat-subscriptions/status', async () => {
 		const res = await request(app)
 			.get('/api/chat-subscriptions/status')

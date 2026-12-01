@@ -658,7 +658,11 @@ class ChatSubscriptionService {
 
 	async listSubscriptions({ chatId, limit = MAX_LIST_ENTRIES } = {}) {
 		const nowMs = Date.now();
-		const safeChatId = chatId !== undefined && chatId !== null ? String(chatId) : null;
+		const hasChatFilter = chatId !== undefined && chatId !== null;
+		const safeChatId = hasChatFilter ? String(chatId).trim() : null;
+		if (hasChatFilter && !safeChatId) {
+			return [];
+		}
 		const byId = new Map();
 		let firestoreLoaded = false;
 
@@ -848,6 +852,17 @@ class ChatSubscriptionService {
 				await collection.doc(subscriptionId).update(stripUndefinedFieldsDeep(update));
 				this._pendingScheduleUpdates.delete(subscriptionId);
 			} catch (error) {
+				const isNotFound = error && (
+					error.code === 5
+					|| error.code === 'not-found'
+					|| /\bnot[- ]?found\b/i.test(error.message || '')
+				);
+				if (isNotFound) {
+					this._deleteFromMemory(subscriptionId);
+					this._pendingScheduleUpdates.delete(subscriptionId);
+					this._pendingCreates.delete(subscriptionId);
+					return false;
+				}
 				console.warn('[ChatSubscriptionService] Firestore update failed; preserving schedule update in memory:', error.message);
 				this._pendingScheduleUpdates.set(subscriptionId, update);
 			}
@@ -866,7 +881,9 @@ class ChatSubscriptionService {
 				const doc = await collection.doc(subscriptionId).get();
 				if (doc.exists) {
 					const data = doc.data() || {};
-					return data.intervalMs;
+					if (data.chatId === String(chatId)) {
+						return data.intervalMs;
+					}
 				}
 			} catch (error) {
 				console.warn('[ChatSubscriptionService] Firestore interval read failed:', error.message);
