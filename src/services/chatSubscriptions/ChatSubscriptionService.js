@@ -3,6 +3,8 @@
 const { v4: uuidv4 } = require('uuid');
 const alertStorageService = require('../storage/AlertStorageService');
 const { isFirestoreConfigured } = require('../storage/firestoreConfig');
+const { firestoreWriteMetricsService } = require('../storage/FirestoreWriteMetricsService');
+const { classifyFirestoreError } = require('../storage/firestoreErrorCategories');
 const {
 	normalizeTradingViewTimeframe,
 	SUPPORTED_MCP_TIMEFRAMES,
@@ -11,7 +13,28 @@ const { SUPPORTED_SCAN_TYPES } = require('../tradingview/marketScannerReport');
 const { parseSymbolIdentifier } = require('../tradingview/expandedAnalysisAlertReport');
 
 const COLLECTION_NAME = 'chatSubscriptions';
+const READ_METRICS_DOMAIN = 'chatSubscriptions';
 const DEFAULT_MIN_INTERVAL_MS = 3600000;
+
+async function readWithMetrics(work) {
+	let result;
+	try {
+		result = await work();
+	} catch (error) {
+		try {
+			firestoreWriteMetricsService.recordReadFailure(READ_METRICS_DOMAIN, classifyFirestoreError(error));
+		} catch {
+			// Monitoring must remain fail-open.
+		}
+		throw error;
+	}
+	try {
+		firestoreWriteMetricsService.recordReadSuccess(READ_METRICS_DOMAIN);
+	} catch {
+		// Monitoring must remain fail-open.
+	}
+	return result;
+}
 const MAX_SUBSCRIPTION_INTERVAL_MS = 365 * 24 * 3600 * 1000;
 const MAX_SUBSCRIPTIONS_PER_CHAT = 10;
 const MAX_LIST_ENTRIES = 50;
@@ -171,7 +194,7 @@ function normalizeSymbols(symbols, defaultExchange = 'BINANCE') {
 		if (!upper) {
 			throw new ChatSubscriptionValidationError('symbols entries must be non-empty');
 		}
-		if (!/^[A-Z0-9._:-]{2,40}$/.test(upper)) {
+		if (!/^[A-Z0-9._:-]{1,40}$/.test(upper)) {
 			throw new ChatSubscriptionValidationError(
 				`Invalid symbol '${sym}'. Use exchange-qualified tickers such as BINANCE:BTCUSDT`,
 			);
@@ -552,7 +575,7 @@ class ChatSubscriptionService {
 				if (typeof db.runTransaction === 'function') {
 					const txResult = await db.runTransaction(async (tx) => {
 						const q = collection.where('chatId', '==', payload.chatId);
-						const snap = await tx.get(q);
+						const snap = await readWithMetrics(() => tx.get(q));
 						const admission = this._evaluateDurableAdmission(snap, payload, key, nowMs);
 						if (admission.reused) {
 							return { reused: admission.reused };
@@ -586,7 +609,7 @@ class ChatSubscriptionService {
 				}
 
 				// Fallback for Firestore mocks without runTransaction (still single-field indexed).
-				const existingSnap = await collection.where('chatId', '==', payload.chatId).get();
+				const existingSnap = await readWithMetrics(() => collection.where('chatId', '==', payload.chatId).get());
 				const admission = this._evaluateDurableAdmission(existingSnap, payload, key, nowMs);
 				if (admission.reused) {
 					const restored = {
@@ -679,7 +702,7 @@ class ChatSubscriptionService {
 				if (safeChatId) {
 					query = query.where('chatId', '==', safeChatId);
 				}
-				const snap = await query.get();
+				const snap = await readWithMetrics(() => query.get());
 				firestoreLoaded = true;
 				snap.forEach((doc) => {
 					const data = doc.data() || {};
@@ -778,7 +801,7 @@ class ChatSubscriptionService {
 			if (this._isFirestoreConfigured()) {
 				try {
 					const collection = this._getFirestore().collection(COLLECTION_NAME);
-					const snap = await collection.where('chatId', '==', safeChatId).get();
+					const snap = await readWithMetrics(() => collection.where('chatId', '==', safeChatId).get());
 					const fsCandidates = [];
 					snap.forEach((doc) => {
 						fsCandidates.push({ subscriptionId: doc.id, ref: doc.ref });
@@ -858,7 +881,7 @@ class ChatSubscriptionService {
 				try {
 					const docRef = this._getFirestore().collection(COLLECTION_NAME).doc(subscriptionId);
 					if (typeof docRef.get === 'function') {
-						const doc = await docRef.get();
+						const doc = await readWithMetrics(() => docRef.get());
 						if (!doc.exists) {
 							return false;
 						}
@@ -940,7 +963,7 @@ class ChatSubscriptionService {
 		if (this._isFirestoreConfigured()) {
 			try {
 				const collection = this._getFirestore().collection(COLLECTION_NAME);
-				const doc = await collection.doc(subscriptionId).get();
+				const doc = await readWithMetrics(() => collection.doc(subscriptionId).get());
 				if (doc.exists) {
 					const data = doc.data() || {};
 					if (data.chatId === String(chatId)) {

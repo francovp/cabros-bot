@@ -5,6 +5,7 @@ const {
 	ChatSubscriptionValidationError,
 	MAX_SUBSCRIPTIONS_PER_CHAT,
 } = require('../../src/services/chatSubscriptions/ChatSubscriptionService');
+const { firestoreWriteMetricsService } = require('../../src/services/storage/FirestoreWriteMetricsService');
 
 describe('ChatSubscriptionService', () => {
 	let service;
@@ -13,12 +14,14 @@ describe('ChatSubscriptionService', () => {
 	beforeEach(() => {
 		savedEnv = { ...process.env };
 		delete process.env.CHAT_SUBSCRIPTION_MIN_INTERVAL_MS;
+		firestoreWriteMetricsService.resetForTesting();
 		service = new ChatSubscriptionService({ minIntervalMs: 60 * 60 * 1000 });
 	});
 
 	afterEach(() => {
 		process.env = savedEnv;
 		service.resetForTests();
+		firestoreWriteMetricsService.resetForTesting();
 	});
 
 	describe('validateParams', () => {
@@ -949,6 +952,55 @@ describe('ChatSubscriptionService', () => {
 			const listed = await fsService.listSubscriptions({ chatId: 'chat-tx-fallback' });
 			expect(listed).toHaveLength(1);
 			expect(listed[0].subscriptionId).toBe(initial.subscription.subscriptionId);
+		});
+
+		it('accepts single-character bare analysis tickers such as F, T, and C while rejecting malformed tokens', () => {
+			const out = service.validateParams('analysis', { symbols: 'f, T, C', exchange: 'nyse' });
+			expect(out.symbols).toEqual(['NYSE:F', 'NYSE:T', 'NYSE:C']);
+			expect(() => service.validateParams('analysis', { symbols: ':' })).toThrow(ChatSubscriptionValidationError);
+			expect(() => service.validateParams('analysis', { symbols: 'NYSE:' })).toThrow(ChatSubscriptionValidationError);
+		});
+
+		it('records sanitized read failures and recovery via FirestoreWriteMetricsService', async () => {
+			const permError = Object.assign(new Error('sensitive-project-detail'), { code: 7 });
+			let failList = true;
+			const fsService = new ChatSubscriptionService({
+				minIntervalMs: 60 * 60 * 1000,
+				isFirestoreConfigured: () => true,
+				getFirestore: () => ({
+					collection: () => ({
+						where: () => ({
+							get: async () => {
+								if (failList) {
+									throw permError;
+								}
+								return { forEach: () => {} };
+							},
+						}),
+					}),
+				}),
+			});
+
+			await fsService.listSubscriptions({ chatId: 'chat-metrics' });
+			const degraded = firestoreWriteMetricsService.getReadSnapshot();
+			expect(degraded).toMatchObject({
+				readHealth: 'degraded',
+				readsFailed: 1,
+				lastErrorCategory: 'permission_denied',
+				byDomain: { chatSubscriptions: { failure: 1, success: 0 } },
+			});
+			expect(JSON.stringify(degraded)).not.toContain('sensitive-project-detail');
+
+			failList = false;
+			await fsService.listSubscriptions({ chatId: 'chat-metrics' });
+			const recovered = firestoreWriteMetricsService.getReadSnapshot();
+			expect(recovered).toMatchObject({
+				readHealth: 'healthy',
+				readsFailed: 1,
+				readsSucceeded: 1,
+				consecutiveReadFailures: 0,
+				byDomain: { chatSubscriptions: { failure: 1, success: 1 } },
+			});
 		});
 	});
 });
