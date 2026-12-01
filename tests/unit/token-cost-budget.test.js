@@ -190,7 +190,7 @@ describe('Token Cost Budget Tracking', () => {
 			jest.spyOn(Date, 'now').mockReturnValue(day1);
 
 			const tracker = new GlobalTokenCostBudgetTracker();
-			jest.spyOn(tracker, '_sendAdminNotification').mockResolvedValue();
+			const notifySpy = jest.spyOn(tracker, '_sendAdminNotification').mockResolvedValue();
 
 			tracker.recordUsage({ inputTokens: 2_000_000, outputTokens: 2_000_000 }, 'gemini-2.0-flash');
 			expect(tracker.isBudgetExceeded()).toBe(true);
@@ -204,6 +204,58 @@ describe('Token Cost Budget Tracking', () => {
 			expect(tracker.isWarningThresholdReached()).toBe(false);
 			const status = tracker.getBudgetStatus();
 			expect(status.dailySpendUsd).toBe(0);
+			expect(status.alertsSent).toBe(0);
+		});
+
+		it('keeps getBudgetStatus aligned with isBudgetExceeded and utilizationPct when fractional ceiling rounds up', () => {
+			process.env.ENABLE_TOKEN_COST_BUDGET = 'true';
+			process.env.TOKEN_COST_DAILY_BUDGET_USD = '0.016';
+			process.env.TOKEN_COST_WARN_THRESHOLD_PCT = '80';
+
+			const tracker = new GlobalTokenCostBudgetTracker();
+			const notifySpy = jest.spyOn(tracker, '_sendAdminNotification').mockResolvedValue();
+
+			// 36k in ($0.0036) + 36k out ($0.0144) for gemini-2.0-flash = $0.0180 spend (> 0.016, < rounded 0.02)
+			tracker.recordUsage({ inputTokens: 36_000, outputTokens: 36_000 }, 'gemini-2.0-flash');
+
+			const status = tracker.getBudgetStatus();
+			expect(tracker.isBudgetExceeded()).toBe(true);
+			expect(status.status).toBe('exceeded');
+			expect(status.ready).toBe(false);
+			expect(status.dailySpendUsd).toBe(0.018);
+			expect(status.budgetUsd).toBe(0.02);
+			expect(status.utilizationPct).toBe(112.5);
+		});
+
+		it('keeps getBudgetStatus aligned with isBudgetExceeded and isWarningThresholdReached when fractional ceiling rounds down or hits warning rounding boundary', () => {
+			process.env.ENABLE_TOKEN_COST_BUDGET = 'true';
+			process.env.TOKEN_COST_DAILY_BUDGET_USD = '0.014';
+			process.env.TOKEN_COST_WARN_THRESHOLD_PCT = '80';
+
+			const tracker = new GlobalTokenCostBudgetTracker();
+			const notifySpy = jest.spyOn(tracker, '_sendAdminNotification').mockResolvedValue();
+
+			// 24k in ($0.0024) + 24k out ($0.0096) for gemini-2.0-flash = $0.0120 spend (< 0.014, > rounded 0.01)
+			tracker.recordUsage({ inputTokens: 24_000, outputTokens: 24_000 }, 'gemini-2.0-flash');
+
+			expect(tracker.isBudgetExceeded()).toBe(false);
+			expect(tracker.isWarningThresholdReached()).toBe(true);
+			let status = tracker.getBudgetStatus();
+			expect(status.status).toBe('warning');
+			expect(status.ready).toBe(true);
+			expect(status.budgetUsd).toBe(0.01);
+			expect(status.utilizationPct).toBe(85.7);
+
+			// Warning boundary: 79.96% utilization rounds to 80.0% display but has not crossed 80%
+			tracker.reset();
+			notifySpy.mockClear();
+			process.env.TOKEN_COST_DAILY_BUDGET_USD = '10.00';
+			tracker.recordUsage({ inputTokens: 15_992_000, outputTokens: 15_992_000 }, 'gemini-2.0-flash'); // $7.9960 / $10 = 79.96%
+			expect(tracker.isWarningThresholdReached()).toBe(false);
+			expect(notifySpy).not.toHaveBeenCalled();
+			status = tracker.getBudgetStatus();
+			expect(status.utilizationPct).toBe(80);
+			expect(status.status).toBe('ready');
 			expect(status.alertsSent).toBe(0);
 		});
 
