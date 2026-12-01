@@ -76,14 +76,32 @@ describe('public OpenAPI documentation', () => {
 		const script = await request(app).get('/admin/admin.js');
 
 		expect(page.status).toBe(200);
+		expect(page.headers['content-type']).toMatch(/text\/html/);
 		expect(page.text).toContain('Cabros Bot Console');
 		expect(page.text).toContain('/admin/admin.js');
+		expect(page.text).toContain('/admin/i18n.js');
+		expect(page.text).toContain('/admin/admin-request.js');
+		expect(page.text).toContain('/admin/admin.css');
+		expect(page.text).toContain('/admin/vue.runtime.global.prod.js');
+		expect(page.text).toContain('/admin/admin-components.js');
 		expect(page.text).not.toContain('https://www.gstatic.com/firebasejs/');
 		expect(page.text).not.toMatch(/admin\.(?:js|css)\?v=/);
 		expect(page.text).not.toContain(process.env.WEBHOOK_API_KEY);
 		expect(script.status).toBe(200);
 		expect(script.headers['content-type']).toMatch(/javascript/);
 		expect(script.headers['cache-control']).toBe('no-cache');
+	});
+
+	it('serves static admin JS and CSS assets without API-key authentication', async () => {
+		for (const asset of ['admin-request.js', 'vue.runtime.global.prod.js', 'admin-components.js', 'i18n.js']) {
+			const assetRes = await request(app).get(`/admin/${asset}`);
+			expect(assetRes.status).toBe(200);
+			expect(assetRes.headers['content-type']).toMatch(/javascript/);
+		}
+
+		const cssRes = await request(app).get('/admin/admin.css');
+		expect(cssRes.status).toBe(200);
+		expect(cssRes.headers['content-type']).toMatch(/text\/css/);
 	});
 
 	it('allows only the pinned Firebase Auth browser origins in the admin CSP', async () => {
@@ -93,7 +111,11 @@ describe('public OpenAPI documentation', () => {
 		expect(policy).toContain('script-src \'self\' https://www.gstatic.com');
 		expect(policy).toContain('https://identitytoolkit.googleapis.com');
 		expect(policy).toContain('https://securetoken.googleapis.com');
+		expect(policy).toContain('https://*.web.app');
+		expect(policy).toContain('https://*.firebaseapp.com');
+		expect(policy).toContain('https://openclaw.tail5e4271.ts.net');
 		expect(policy).not.toContain('script-src \'self\' https:;');
+		expect(policy).not.toContain('\'unsafe-eval\'');
 	});
 
 	it('keeps the admin client contract-driven without exposing the configured API key', async () => {
