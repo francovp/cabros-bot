@@ -1433,6 +1433,14 @@ describe('RemoteConfigService', () => {
 			expect(remoteConfigService.PARAMETER_SCHEMA).not.toHaveProperty('SYMBOL_ANALYSIS_RETENTION_DAYS');
 		});
 
+		it('keeps RELEASE_NOTES_TELEGRAM_NOTIFY out of Remote Config as a process-startup gate', () => {
+			const fs = require('fs');
+			const path = require('path');
+			const template = JSON.parse(fs.readFileSync(path.join(__dirname, '../../firebase-remote-config-template.json'), 'utf8'));
+			expect(remoteConfigService.PARAMETER_SCHEMA).not.toHaveProperty('RELEASE_NOTES_TELEGRAM_NOTIFY');
+			expect(template.parameters || {}).not.toHaveProperty('RELEASE_NOTES_TELEGRAM_NOTIFY');
+		});
+
 		it('notifies registered change listeners when remote overrides change', () => {
 			const listener = jest.fn();
 			const unsubscribe = remoteConfigService.addChangeListener(listener);

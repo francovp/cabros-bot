@@ -852,3 +852,7 @@ AZURE_LLM_MODEL=openai/gpt-5-mini
 ## Exact alert coalescing
 
 `ENABLE_ALERT_COALESCE=false` and `ALERT_COALESCE_WINDOW_MS=5000` (integer 1–60000) are Remote Config eligible, non-secret runtime tuning settings for POST /api/webhook/alert only. See the README for delivery, bypass and process-local limits. No auth, destination or startup controls are added.
+
+## Release Notes Startup Notification
+
+- `RELEASE_NOTES_TELEGRAM_NOTIFY` - Opt-in flag (`true` or `false`, default: `false`) controlling whether startup deployment notifications in deployed environments publish a summarized MarkdownV2 release note from `changelog.json` (capped at 5 entries per type, redacted for secrets/URLs, and deduplicated per commit across restarts via Firestore `releaseNoteNotifications`) instead of the short commit-only banner. Classified as **environment-only** (process-startup gate evaluated before Remote Config loads; excluded from Firebase Remote Config).

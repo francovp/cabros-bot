@@ -115,6 +115,10 @@ describe('sendStartupDeploymentNotification', () => {
 		delete process.env.GITHUB_SHA;
 		delete process.env.SOURCE_VERSION;
 		delete process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID;
+		delete process.env.RELEASE_NOTES_TELEGRAM_NOTIFY;
+		if (typeof require('../../src/lib/telegramBootstrap')._resetNotifiedReleaseCommitsForTesting === 'function') {
+			require('../../src/lib/telegramBootstrap')._resetNotifiedReleaseCommitsForTesting();
+		}
 	});
 
 	afterEach(() => {
@@ -338,5 +342,333 @@ describe('sendStartupDeploymentNotification', () => {
 			}),
 		);
 		captureEventSpy.mockRestore();
+	});
+
+	describe('RELEASE_NOTES_TELEGRAM_NOTIFY', () => {
+		const { findPotentialInvalidLines } = require('../../src/services/notification/formatters/markdownV2Formatter');
+
+		it('formats one-message MarkdownV2 release notes capped at 5 entries per type and redacts secrets', async () => {
+			const {
+				sendStartupDeploymentNotification,
+				MAX_RELEASE_NOTE_ENTRIES_PER_TYPE,
+			} = require('../../src/lib/telegramBootstrap');
+
+			process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID = '987654321';
+			process.env.RENDER = 'true';
+			process.env.RENDER_GIT_COMMIT = 'abcdef1234567890';
+			process.env.RENDER_GIT_REPO_SLUG = 'francovp/cabros-bot';
+			process.env.RELEASE_NOTES_TELEGRAM_NOTIFY = 'true';
+
+			const featEntries = Array.from({ length: 7 }, (_, i) => ({
+				type: 'feat',
+				scope: 'api',
+				summary: i === 0
+					? 'add webhook https://hooks.slack.com/services/T00/B00/XXX x-api-key=supersecret123 sk-testsecretvalue1234'
+					: `feature_${i + 1} with [brackets] and !`,
+				breaking: i === 1,
+				pr: 1500 + i,
+			}));
+			const fixEntries = [
+				{ type: 'fix', scope: 'auth', summary: 'fix Bearer mysecrettoken123 leak', breaking: false, pr: 1490 },
+			];
+			const perfEntries = [
+				{ type: 'perf', scope: null, summary: 'reduce latency by 25%', breaking: false, pr: 1489 },
+			];
+
+			const mockReleaseNotesService = {
+				listEntries: jest.fn().mockReturnValue([...featEntries, ...fixEntries, ...perfEntries]),
+			};
+			const mockSendMessage = jest.fn().mockResolvedValue({ message_id: 77 });
+			const mockBot = { telegram: { sendMessage: mockSendMessage } };
+
+			const result = await sendStartupDeploymentNotification({
+				bot: mockBot,
+				releaseNotesService: mockReleaseNotesService,
+				firestore: null,
+			});
+
+			expect(MAX_RELEASE_NOTE_ENTRIES_PER_TYPE).toBe(5);
+			expect(result).toEqual({
+				sent: true,
+				releaseNotesSent: true,
+				commitHash: 'abcdef',
+				gitCommitUrl: 'https://github.com/francovp/cabros-bot/commit/abcdef',
+			});
+			expect(mockSendMessage).toHaveBeenCalledTimes(1);
+			const [chatId, messageText, options] = mockSendMessage.mock.calls[0];
+			expect(chatId).toBe('987654321');
+			expect(options).toEqual({ parse_mode: 'MarkdownV2' });
+			expect(messageText).toContain('Release');
+			expect(messageText).toContain('abcdef');
+			expect(messageText).toContain('shipped');
+			expect(messageText).toContain('feat:');
+			expect(messageText).toContain('fix:');
+			expect(messageText).toContain('perf:');
+			expect(messageText).toContain('/api/release\\-notes');
+			expect(messageText).toContain('and 2 more');
+			// Must never leak secrets or webhook URLs
+			expect(messageText).not.toContain('hooks.slack.com');
+			expect(messageText).not.toContain('supersecret123');
+			expect(messageText).not.toContain('sk-testsecretvalue1234');
+			expect(messageText).not.toContain('mysecrettoken123');
+			// Must be valid MarkdownV2 (excluding the intentional markdown link in header)
+			const bodyLines = messageText.split('\n').slice(1).join('\n');
+			expect(findPotentialInvalidLines(bodyLines)).toEqual([]);
+		});
+
+		it('deduplicates release-note notifications across restarts via Firestore and fails open on errors', async () => {
+			const {
+				sendStartupDeploymentNotification,
+				_resetNotifiedReleaseCommitsForTesting,
+			} = require('../../src/lib/telegramBootstrap');
+
+			process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID = '987654321';
+			process.env.RENDER = 'true';
+			process.env.RENDER_GIT_COMMIT = 'deadbeef123456';
+			process.env.RELEASE_NOTES_TELEGRAM_NOTIFY = 'true';
+
+			const store = new Map();
+			const makeDb = () => ({
+				collection: () => ({
+					doc: (id) => ({
+						get: jest.fn(async () => ({
+							exists: store.has(id),
+							data: () => store.get(id),
+						})),
+						create: jest.fn(async (data) => {
+							if (store.has(id)) {
+								const err = new Error('ALREADY_EXISTS');
+								err.code = 6;
+								throw err;
+							}
+							store.set(id, data);
+						}),
+						set: jest.fn(async (data, opts) => {
+							const prev = opts && opts.merge ? (store.get(id) || {}) : {};
+							store.set(id, { ...prev, ...data });
+						}),
+						delete: jest.fn(async () => {
+							store.delete(id);
+						}),
+					}),
+				}),
+			});
+
+			const mockReleaseNotesService = { listEntries: jest.fn().mockReturnValue([]) };
+			const mockBot = { telegram: { sendMessage: jest.fn().mockResolvedValue({ message_id: 1 }) } };
+			const db = makeDb();
+
+			const first = await sendStartupDeploymentNotification({
+				bot: mockBot,
+				releaseNotesService: mockReleaseNotesService,
+				firestore: db,
+				isFirestoreConfiguredFn: () => true,
+			});
+			expect(first.sent).toBe(true);
+			expect(mockBot.telegram.sendMessage).toHaveBeenCalledTimes(1);
+
+			// Simulate process restart (clear in-memory cache) — Firestore doc prevents duplicate send
+			_resetNotifiedReleaseCommitsForTesting();
+			const second = await sendStartupDeploymentNotification({
+				bot: mockBot,
+				releaseNotesService: mockReleaseNotesService,
+				firestore: db,
+				isFirestoreConfiguredFn: () => true,
+			});
+			expect(second).toEqual(expect.objectContaining({
+				sent: false,
+				reason: 'already_notified',
+			}));
+			expect(mockBot.telegram.sendMessage).toHaveBeenCalledTimes(1);
+
+			// Simulate Firestore outage on a fresh commit — fails open and still sends
+			_resetNotifiedReleaseCommitsForTesting();
+			process.env.RENDER_GIT_COMMIT = 'cafebabe999999';
+			const failingDb = {
+				collection: () => ({
+					doc: () => ({
+						get: jest.fn().mockRejectedValue(new Error('firestore unavailable')),
+					}),
+				}),
+			};
+			const mockLogger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+			const third = await sendStartupDeploymentNotification({
+				bot: mockBot,
+				logger: mockLogger,
+				releaseNotesService: mockReleaseNotesService,
+				firestore: failingDb,
+				isFirestoreConfiguredFn: () => true,
+			});
+			expect(third.sent).toBe(true);
+			expect(mockBot.telegram.sendMessage).toHaveBeenCalledTimes(2);
+			expect(mockLogger.warn).toHaveBeenCalled();
+		});
+
+		it('retains the claim when Telegram delivery times out ambiguously', async () => {
+			const { sendStartupDeploymentNotification } = require('../../src/lib/telegramBootstrap');
+			process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID = '987654321';
+			process.env.RENDER = 'true';
+			process.env.RENDER_GIT_COMMIT = 'abcdef123456';
+			const deleteSpy = jest.fn().mockResolvedValue(undefined);
+			const db = { collection: () => ({ doc: () => ({
+				get: jest.fn().mockResolvedValue({ exists: false }),
+				create: jest.fn().mockResolvedValue(undefined),
+				delete: deleteSpy,
+			}) }) };
+			const bot = { telegram: { sendMessage: jest.fn(() => new Promise((resolve) => setTimeout(resolve, 40))) } };
+			const result = await sendStartupDeploymentNotification({ bot, firestore: db, releaseNotesNotify: true,
+				timeoutMs: 5, releaseNotesService: { listEntries: () => [] }, sentry: null,
+				logger: { log: jest.fn(), warn: jest.fn() } });
+			expect(result.sent).toBe(false);
+			expect(deleteSpy).not.toHaveBeenCalled();
+		});
+
+		it('retains the claim after an ambiguous Telegram transport failure', async () => {
+			const { sendStartupDeploymentNotification } = require('../../src/lib/telegramBootstrap');
+			process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID = '987654321';
+			process.env.RENDER = 'true';
+			process.env.RENDER_GIT_COMMIT = 'abcded123456';
+			const deleteSpy = jest.fn().mockResolvedValue(undefined);
+			const db = { collection: () => ({ doc: () => ({
+				get: jest.fn().mockResolvedValue({ exists: false }),
+				create: jest.fn().mockResolvedValue(undefined),
+				delete: deleteSpy,
+			}) }) };
+			const bot = { telegram: { sendMessage: jest.fn().mockRejectedValue(new Error('connection reset')) } };
+			const result = await sendStartupDeploymentNotification({ bot, firestore: db, releaseNotesNotify: true,
+				releaseNotesService: { listEntries: () => [] }, sentry: null,
+				logger: { log: jest.fn(), warn: jest.fn() } });
+			expect(result.sent).toBe(false);
+			expect(deleteSpy).not.toHaveBeenCalled();
+		});
+
+		it('releases pending Firestore claim after a definitive Telegram rejection', async () => {
+			const { sendStartupDeploymentNotification } = require('../../src/lib/telegramBootstrap');
+
+			process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID = '987654321';
+			process.env.RENDER = 'true';
+			process.env.RENDER_GIT_COMMIT = 'feedface123456';
+			process.env.RELEASE_NOTES_TELEGRAM_NOTIFY = 'true';
+
+			const deleteSpy = jest.fn().mockResolvedValue(undefined);
+			const db = {
+				collection: () => ({
+					doc: () => ({
+						get: jest.fn().mockResolvedValue({ exists: false }),
+						create: jest.fn().mockResolvedValue(undefined),
+						set: jest.fn().mockResolvedValue(undefined),
+						delete: deleteSpy,
+					}),
+				}),
+			};
+			const rejection = Object.assign(new Error('bad request'), { response: { error_code: 400 } });
+			const mockBot = { telegram: { sendMessage: jest.fn().mockRejectedValue(rejection) } };
+
+			const res = await sendStartupDeploymentNotification({
+				bot: mockBot,
+				releaseNotesService: { listEntries: jest.fn().mockReturnValue([]) },
+				firestore: db,
+				isFirestoreConfiguredFn: () => true,
+				sentry: null,
+				logger: { log: jest.fn(), warn: jest.fn() },
+			});
+			expect(res.sent).toBe(false);
+			expect(deleteSpy).toHaveBeenCalledTimes(1);
+		});
+
+		it('truncates long release notes without orphan section headers and keeps length bounded', () => {
+			const { buildReleaseNoteTelegramMessage } = require('../../src/lib/telegramBootstrap');
+			const longSummary = 'A'.repeat(700);
+			const entries = [
+				...Array.from({ length: 5 }, (_, idx) => ({ type: 'feat', scope: 'api', summary: `Feat ${idx} ${longSummary}`, pr: 100 + idx })),
+				...Array.from({ length: 5 }, (_, idx) => ({ type: 'fix', scope: 'bot', summary: `Fix ${idx} ${longSummary}`, pr: 200 + idx })),
+			];
+			const msg = buildReleaseNoteTelegramMessage({
+				commitHash: 'abc1234',
+				gitCommitUrl: 'https://github.com/francovp/cabros-bot/commit/abc1234',
+				entries,
+			});
+			expect(msg.length).toBeLessThanOrEqual(3800);
+			expect(msg.endsWith('More: /api/release\\-notes')).toBe(true);
+			expect(msg).not.toMatch(/\*fix:\*\nMore:/);
+		});
+
+		it('uses Firestore runTransaction for release-note deduplication when available', async () => {
+			const { sendStartupDeploymentNotification } = require('../../src/lib/telegramBootstrap');
+			process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID = '987654321';
+			process.env.RENDER = 'true';
+			process.env.RENDER_GIT_COMMIT = 'tx1234567890';
+			process.env.RELEASE_NOTES_TELEGRAM_NOTIFY = 'true';
+
+			const stored = new Map();
+			const db = {
+				collection: () => ({
+					doc: (id) => ({
+						id,
+						set: jest.fn(async (data) => {
+							stored.set(id, { ...(stored.get(id) || {}), ...data });
+						}),
+					}),
+				}),
+				runTransaction: jest.fn(async (fn) => fn({
+					get: async (ref) => ({
+						exists: stored.has(ref.id),
+						data: () => stored.get(ref.id),
+					}),
+					set: (ref, data) => {
+						stored.set(ref.id, { ...(stored.get(ref.id) || {}), ...data });
+					},
+				})),
+			};
+			const bot = { telegram: { sendMessage: jest.fn().mockResolvedValue({}) } };
+			const first = await sendStartupDeploymentNotification({
+				bot,
+				firestore: db,
+				isFirestoreConfiguredFn: () => true,
+				releaseNotesService: { listEntries: () => [] },
+				sentry: null,
+				logger: { log: jest.fn(), warn: jest.fn() },
+			});
+			expect(first.sent).toBe(true);
+			expect(db.runTransaction).toHaveBeenCalledTimes(1);
+			expect(stored.get('tx1234567890')?.status).toBe('sent');
+		});
+
+		it('keeps ambiguous or pending delivery claims blocking even after more than 5 minutes', async () => {
+			const {
+				sendStartupDeploymentNotification,
+				_resetNotifiedReleaseCommitsForTesting,
+			} = require('../../src/lib/telegramBootstrap');
+			process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID = '987654321';
+			process.env.RENDER = 'true';
+			process.env.RENDER_GIT_COMMIT = 'ambiguous123456';
+			process.env.RELEASE_NOTES_TELEGRAM_NOTIFY = 'true';
+
+			const staleCreatedAt = new Date(Date.now() - (15 * 60 * 1000)).toISOString();
+			const store = new Map([
+				['ambiguous123456', { commitSha: 'ambiguous123456', commitHash: 'ambig12', status: 'pending', createdAt: staleCreatedAt }],
+			]);
+			const db = {
+				collection: () => ({
+					doc: (id) => ({
+						id,
+						get: jest.fn(async () => ({ exists: store.has(id), data: () => store.get(id) })),
+						set: jest.fn(async (data) => { store.set(id, data); }),
+					}),
+				}),
+			};
+			const bot = { telegram: { sendMessage: jest.fn().mockResolvedValue({}) } };
+			_resetNotifiedReleaseCommitsForTesting();
+			const res = await sendStartupDeploymentNotification({
+				bot,
+				firestore: db,
+				isFirestoreConfiguredFn: () => true,
+				releaseNotesService: { listEntries: () => [] },
+				sentry: null,
+				logger: { log: jest.fn(), warn: jest.fn() },
+			});
+			expect(res).toEqual(expect.objectContaining({ sent: false, reason: 'already_notified' }));
+			expect(bot.telegram.sendMessage).not.toHaveBeenCalled();
+		});
 	});
 });

@@ -35,6 +35,7 @@ describe('admin console hosting parity', () => {
 			'admin.css',
 			'index.html',
 			'admin-request.js',
+			'admin-release-notes.js',
 			'i18n.js',
 		]));
 	});

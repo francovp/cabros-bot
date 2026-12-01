@@ -311,7 +311,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		elementsById[id] = node;
 		body.append(node);
 	});
-	['overview', 'status', 'diagnostics', 'alerts', 'outcomes', 'presets', 'subscribers', 'jobs', 'orders', 'analysis', 'newsMonitor', 'trading', 'playground'].forEach((view) => {
+	['overview', 'status', 'diagnostics', 'alerts', 'outcomes', 'presets', 'subscribers', 'jobs', 'orders', 'analysis', 'newsMonitor', 'whatChanged', 'trading', 'playground'].forEach((view) => {
 		const button = new FakeElement('button');
 		button.dataset.view = view;
 		body.append(button);
@@ -426,6 +426,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		'admin-charts.js',
 		'admin-diagnostics.js',
 		'admin-newsmonitor.js',
+		'admin-release-notes.js',
 		'admin.js',
 	].forEach((relative) => {
 		vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/admin', relative), 'utf8'), context);
@@ -10454,5 +10455,158 @@ describe('admin environment banner', () => {
 		const button = find(host, (node) => node.tagName === 'BUTTON');
 		await button.dispatch('click');
 		expect(writeText).toHaveBeenCalledWith('https://openclaw.tail5e4271.ts.net');
+	});
+});
+
+describe('admin What changed view', () => {
+	it('loads GET /api/release-notes, groups entries by day, and supports filter chips and 100-entry snapshot expansion', async () => {
+		const requests = [];
+		const entries50 = Array.from({ length: 50 }, (_, index) => ({
+			type: ['feat', 'fix', 'perf'][index % 3],
+			scope: 'core',
+			summary: `Summary item ${index + 1}`,
+			breaking: index === 0,
+			pr: 1500 - index,
+			author: 'alice',
+			mergedAt: index < 25 ? '2026-11-29T10:00:00Z' : '2026-11-28T10:00:00Z',
+			shortSha: `sha${index}`,
+			issues: [846],
+		}));
+		const entries80 = [
+			...entries50,
+			...Array.from({ length: 30 }, (_, index) => ({
+				type: 'fix',
+				scope: 'legacy',
+				summary: `Older item ${index + 51}`,
+				breaking: false,
+				pr: 1400 - index,
+				author: 'bob',
+				mergedAt: '2026-11-27T10:00:00Z',
+				shortSha: `old${index}`,
+				issues: [],
+			})),
+		];
+
+		const browser = createBrowser({
+			storedKey: 'release-notes-key',
+			fetchImpl: async (url) => {
+				requests.push(url);
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/release-notes?')) {
+					return response({
+						success: true,
+						summary: {
+							version: '1.4.0',
+							generatedAt: '2026-11-29T12:00:00Z',
+							entries: entries50,
+						},
+					});
+				}
+				if (url === '/api/release-notes/1.4.0') {
+					return response({
+						success: true,
+						snapshot: {
+							version: '1.4.0',
+							generatedAt: '2026-11-29T12:00:00Z',
+							entries: entries80,
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'whatChanged');
+		await flush();
+
+		expect(requests.some((u) => u.startsWith('/api/release-notes?limit=50'))).toBe(true);
+		expect(requests).toContain('/api/release-notes/1.4.0');
+
+		const view = browser.elementsById.view;
+		const reportHost = find(view, (node) => node.className === 'release-notes-host');
+		expect(reportHost.textContent).toContain('1.4.0');
+		expect(reportHost.textContent).toContain('2026-11-29');
+		expect(reportHost.textContent).toContain('2026-11-27');
+		expect(reportHost.textContent).toContain('Older item 80');
+
+		// Clicking breaking chip filters to breaking entries without sending type=breaking (which would 400).
+		const breakingChip = find(view, (node) => node.dataset?.releaseChip === 'breaking');
+		await breakingChip.dispatch('click');
+		await flush();
+		expect(breakingChip.getAttribute('aria-pressed')).toBe('true');
+		expect(reportHost.textContent).toContain('Summary item 1');
+		expect(reportHost.textContent).not.toContain('Older item 80');
+		expect(requests.some((u) => u.includes('type=breaking'))).toBe(false);
+
+		// Clicking feat chip sends type=feat when breaking is toggled off.
+		await breakingChip.dispatch('click');
+		await flush();
+		const featChip = find(view, (node) => node.dataset?.releaseChip === 'feat');
+		await featChip.dispatch('click');
+		await flush();
+		expect(requests.some((u) => u.includes('type=feat'))).toBe(true);
+	});
+
+	it('supports #/what-changed hash routing and renders empty state when changelog is missing', async () => {
+		const browser = createBrowser({
+			storedKey: 'release-notes-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/release-notes')) {
+					return response({
+						success: true,
+						summary: {
+							version: '0.0.0',
+							entries: [],
+							reason: 'changelog_not_generated',
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await browser.dispatchHashChange('#/what-changed');
+		await flush();
+
+		const navBtn = find(browser.body, (node) => node.dataset?.view === 'whatChanged');
+		expect(navBtn.attributes['aria-current']).toBe('page');
+		expect(browser.elementsById.view.textContent).toContain('build:changelog');
+	});
+
+	it('localizes What changed view labels into Spanish when lang=es', async () => {
+		const browser = createBrowser({
+			storedKey: 'release-notes-key',
+			location: {
+				pathname: '/admin',
+				search: '?lang=es',
+				hash: '',
+			},
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/release-notes')) {
+					return response({
+						success: true,
+						summary: {
+							version: '1.4.0',
+							entries: [],
+							reason: 'changelog_not_generated',
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'whatChanged');
+		await flush();
+
+		const text = browser.elementsById.view.textContent;
+		expect(text).toContain('Notas de versión');
+		expect(text).toContain('Novedades');
+		expect(text).toContain('Desde');
+		expect(text).toContain('Ventana');
+		expect(text).toContain('100 entradas');
+		expect(text).toContain('Aplicar');
 	});
 });
