@@ -29,10 +29,14 @@ const { awaitWithTimeout } = require('../../lib/asyncTimeout');
 const DEFAULT_TIMEOUT_MS = 2000;
 const DEFAULT_LOOKBACK_DAYS = 30;
 const DEFAULT_MIN_SAMPLE_SIZE = 5;
+const DEFAULT_SUPPRESSION_MIN_SAMPLE = 10;
+const DEFAULT_SUPPRESSION_MAX_EXPECTANCY_R = -0.25;
 const MIN_LOOKBACK_DAYS = 1;
 const MAX_LOOKBACK_DAYS = 365;
 const MIN_MIN_SAMPLE_SIZE = 1;
 const MAX_MIN_SAMPLE_SIZE = 100;
+const MIN_EXPECTANCY_R = -10;
+const MAX_EXPECTANCY_R = 0;
 const SIDE_NORMALIZATION = {
 	BUY: 'BUY',
 	SELL: 'SELL',
@@ -55,6 +59,9 @@ function resolveConfig() {
 	const enabledFlag = runtimeConfig.ENABLE_OUTCOME_INFORMED_DELIVERY;
 	const isEnabled = enabledFlag === true || enabledFlag === 'true';
 
+	const suppressionFlag = runtimeConfig.ENABLE_OUTCOME_SUPPRESSION;
+	const suppressionEnabled = isEnabled && (suppressionFlag === true || suppressionFlag === 'true');
+
 	const timeoutMs = Number.isFinite(runtimeConfig.OUTCOME_ANNOTATION_TIMEOUT_MS)
 		? Math.max(50, Math.min(runtimeConfig.OUTCOME_ANNOTATION_TIMEOUT_MS, 10000))
 		: DEFAULT_TIMEOUT_MS;
@@ -67,11 +74,22 @@ function resolveConfig() {
 		? Math.max(MIN_MIN_SAMPLE_SIZE, Math.min(runtimeConfig.OUTCOME_ANNOTATION_MIN_SAMPLE, MAX_MIN_SAMPLE_SIZE))
 		: DEFAULT_MIN_SAMPLE_SIZE;
 
+	const suppressionMinSample = Number.isFinite(runtimeConfig.OUTCOME_SUPPRESSION_MIN_SAMPLE)
+		? Math.max(MIN_MIN_SAMPLE_SIZE, Math.min(runtimeConfig.OUTCOME_SUPPRESSION_MIN_SAMPLE, MAX_MIN_SAMPLE_SIZE))
+		: DEFAULT_SUPPRESSION_MIN_SAMPLE;
+
+	const suppressionMaxExpectancyR = Number.isFinite(runtimeConfig.OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R)
+		? Math.max(MIN_EXPECTANCY_R, Math.min(runtimeConfig.OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R, MAX_EXPECTANCY_R))
+		: DEFAULT_SUPPRESSION_MAX_EXPECTANCY_R;
+
 	return {
 		isEnabled,
+		suppressionEnabled,
 		timeoutMs,
 		lookbackDays,
 		minSampleSize,
+		suppressionMinSample,
+		suppressionMaxExpectancyR,
 	};
 }
 
@@ -116,7 +134,17 @@ function pickAggregate(window, side, setupType) {
 	return null;
 }
 
-function buildAnnotationFromAggregate(selection, { side, symbol, exchange, setupType, windowLabel, sampleSizeThreshold }) {
+function buildAnnotationFromAggregate(selection, {
+	side,
+	symbol,
+	exchange,
+	setupType,
+	windowLabel,
+	sampleSizeThreshold,
+	suppressionEnabled = false,
+	suppressionMinSample = DEFAULT_SUPPRESSION_MIN_SAMPLE,
+	suppressionMaxExpectancyR = DEFAULT_SUPPRESSION_MAX_EXPECTANCY_R,
+}) {
 	if (!selection || typeof selection !== 'object') {
 		return null;
 	}
@@ -131,7 +159,10 @@ function buildAnnotationFromAggregate(selection, { side, symbol, exchange, setup
 	const sampleSize = Number.isFinite(aggregate.totalSignals)
 		? aggregate.totalSignals
 		: (Number.isFinite(aggregate.sampleSize) ? aggregate.sampleSize : 0);
-	if (sampleSize <= 0 || sampleSize < sampleSizeThreshold) {
+	const effectiveMinSample = suppressionEnabled
+		? Math.min(sampleSizeThreshold, suppressionMinSample)
+		: sampleSizeThreshold;
+	if (sampleSize <= 0 || sampleSize < effectiveMinSample) {
 		return null;
 	}
 
@@ -166,6 +197,13 @@ function buildAnnotationFromAggregate(selection, { side, symbol, exchange, setup
 		pieces.push(`W${totalWins}/L${totalLosses}`);
 	}
 
+	const suppressed = Boolean(
+		suppressionEnabled
+		&& sampleSize >= suppressionMinSample
+		&& expectancyR !== null
+		&& expectancyR < suppressionMaxExpectancyR,
+	);
+
 	return {
 		exchange: safeExchange,
 		symbol: safeSymbol,
@@ -177,8 +215,8 @@ function buildAnnotationFromAggregate(selection, { side, symbol, exchange, setup
 		expectancyR,
 		totalWins,
 		totalLosses,
-		suppressed: false,
-		suppressionReason: null,
+		suppressed,
+		suppressionReason: suppressed ? 'negative_expectancy' : null,
 		summary: `\ud83d\udcca Historial ${windowLabel || '30d'} ${safeSide} ${safeExchange}:${safeSymbol}${setupSuffix}: ${pieces.join(', ')} (n=${sampleSize})`,
 	};
 }
@@ -265,6 +303,9 @@ async function getOutcomeAnnotation(context, options = {}) {
 		setupType,
 		windowLabel,
 		sampleSizeThreshold: config.minSampleSize,
+		suppressionEnabled: config.suppressionEnabled,
+		suppressionMinSample: config.suppressionMinSample,
+		suppressionMaxExpectancyR: config.suppressionMaxExpectancyR,
 	});
 }
 
@@ -283,12 +324,16 @@ function createOutcomeAnnotationService(options = {}) {
 		disabled: 0,
 		errors: 0,
 		lastAnnotatedAt: null,
+		lastSuppressedAt: null,
 	};
 	const onError = typeof options.onError === 'function' ? options.onError : null;
 
 	return {
 		isEnabled() {
 			return resolveConfig().isEnabled;
+		},
+		isSuppressionEnabled() {
+			return resolveConfig().suppressionEnabled;
 		},
 		async annotate(context, lookupOptions = {}) {
 			counters.lookups += 1;
@@ -310,8 +355,13 @@ function createOutcomeAnnotationService(options = {}) {
 			try {
 				const annotation = await getOutcomeAnnotation(context, lookupOptions);
 				if (annotation) {
+					const nowIso = new Date().toISOString();
 					counters.annotated += 1;
-					counters.lastAnnotatedAt = new Date().toISOString();
+					counters.lastAnnotatedAt = nowIso;
+					if (annotation.suppressed === true && !lookupOptions?.dryRun) {
+						counters.suppressed += 1;
+						counters.lastSuppressedAt = nowIso;
+					}
 				}
 				return annotation;
 			} catch (error) {
@@ -332,6 +382,7 @@ function createOutcomeAnnotationService(options = {}) {
 			counters.disabled = 0;
 			counters.errors = 0;
 			counters.lastAnnotatedAt = null;
+			counters.lastSuppressedAt = null;
 		},
 	};
 }
@@ -346,4 +397,6 @@ module.exports = {
 	DEFAULT_TIMEOUT_MS,
 	DEFAULT_LOOKBACK_DAYS,
 	DEFAULT_MIN_SAMPLE_SIZE,
+	DEFAULT_SUPPRESSION_MIN_SAMPLE,
+	DEFAULT_SUPPRESSION_MAX_EXPECTANCY_R,
 };

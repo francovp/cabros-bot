@@ -736,6 +736,7 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			newsNarrativeClustering: runtimeConfig.ENABLE_NEWS_NARRATIVE_CLUSTERING === true,
 			priceQuoteCache: priceQuoteCache.isEnabled(),
 			outcomeInformedDelivery: outcomeAnnotationService.isEnabled(),
+			outcomeInformedSuppression: outcomeAnnotationService.isSuppressionEnabled(),
 			alertCrossTimeframeSuppression: crossTimeframeCooldown.isEnabled(),
 			alertBurstAggregation: burstAggregator.isEnabled(),
 			alertHtfRender: runtimeConfig.ENABLE_ALERT_HTF_RENDER,
@@ -938,6 +939,7 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			},
 			outcomeInformedDelivery: {
 				enabled: outcomeAnnotationService.isEnabled(),
+				suppressionEnabled: outcomeAnnotationService.isSuppressionEnabled(),
 				...outcomeAnnotationService.getStats(),
 			},
 			alertCrossTimeframeSuppression: {

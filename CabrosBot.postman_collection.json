@@ -10637,6 +10637,127 @@
           ]
         },
         {
+          "name": "POST Send Alert (outcome-informed negative expectancy suppressed)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"BINANCE:BTCUSDT(1h) pasó a señal de COMPRA\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/webhook/alert?autoTrade=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "webhook",
+                "alert"
+              ],
+              "query": [
+                {
+                  "key": "autoTrade",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Outcome-informed phase 2 suppression (GH-587). When ENABLE_OUTCOME_INFORMED_DELIVERY=true and ENABLE_OUTCOME_SUPPRESSION=true and the historical aggregate meets OUTCOME_SUPPRESSION_MIN_SAMPLE with expectancyR < OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R, channel delivery is skipped (suppressedOutcome: true, suppressionReason: negative_expectancy), the alert remains persisted via /api/alerts, and autoTrade=true skips order placement with reason NEGATIVE_EXPECTANCY_SUPPRESSED."
+          },
+          "response": [
+            {
+              "name": "Outcome-informed negative expectancy suppressed",
+              "status": "OK",
+              "code": 200,
+              "body": "{\"success\":true,\"results\":[],\"enriched\":true,\"suppressedOutcome\":true,\"suppressionReason\":\"negative_expectancy\",\"tokenUsage\":{\"formattedSummary\":\"0 tokens (estimated $0.00)\"},\"requestedChannels\":[\"telegram\"],\"deliveredChannels\":[],\"autoTrade\":{\"requested\":true,\"executed\":false,\"reason\":\"NEGATIVE_EXPECTANCY_SUPPRESSED\",\"symbol\":\"BTCUSDT\",\"expectancySnapshot\":{\"exchange\":\"BINANCE\",\"symbol\":\"BTCUSDT\",\"side\":\"BUY\",\"setupType\":\"breakout\",\"windowLabel\":\"30d\",\"sampleSize\":14,\"hitRatePercent\":21,\"expectancyR\":-0.42,\"suppressed\":true}},\"requestId\":\"req-123\"}",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "x-api-key",
+                    "value": "{{apiKey}}",
+                    "type": "text"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"text\": \"BINANCE:BTCUSDT(1h) pasó a señal de COMPRA\"\n}"
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/webhook/alert?autoTrade=true",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "webhook",
+                    "alert"
+                  ],
+                  "query": [
+                    {
+                      "key": "autoTrade",
+                      "value": "true"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Unauthorized",
+              "status": "Unauthorized",
+              "code": 401,
+              "body": "{\"success\":false,\"error\":\"Invalid or missing API key\",\"code\":\"UNAUTHORIZED\",\"requestId\":\"req-123\",\"retryable\":false}",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"text\": \"BINANCE:BTCUSDT(1h) pasó a señal de COMPRA\"\n}"
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/webhook/alert?autoTrade=true",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "webhook",
+                    "alert"
+                  ],
+                  "query": [
+                    {
+                      "key": "autoTrade",
+                      "value": "true"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
           "name": "POST Send Alert (daily signal - cross-timeframe baseline)",
           "request": {
             "method": "POST",

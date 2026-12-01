@@ -126,7 +126,7 @@ const MAX_DECISION_TEXT_LENGTH = 1000;
 const MAX_DECISION_GATE_COUNT = 16;
 // Closed enum: a suppression reason is only persisted for a marker this build
 // can produce, so an unexpected string can never widen the stored document shape.
-const VALID_SUPPRESSION_REASONS = new Set(['cross_timeframe_duplicate']);
+const VALID_SUPPRESSION_REASONS = new Set(['cross_timeframe_duplicate', 'negative_expectancy']);
 const FEATURE_TAGS = ['grounding', 'news-analysis', 'expanded-analysis', 'scanner', 'enrichment'];
 const MAX_PERSISTED_SYMBOLS_PER_BATCH = 200;
 
@@ -447,9 +447,12 @@ function formatAlertDocument(doc, options = {}) {
 	}
 	if (data.suppressedRepeat === true) {
 		docObj.suppressedRepeat = true;
-		if (VALID_SUPPRESSION_REASONS.has(data.suppressionReason)) {
-			docObj.suppressionReason = data.suppressionReason;
-		}
+	}
+	if (data.suppressedOutcome === true) {
+		docObj.suppressedOutcome = true;
+	}
+	if ((data.suppressedRepeat === true || data.suppressedOutcome === true) && VALID_SUPPRESSION_REASONS.has(data.suppressionReason)) {
+		docObj.suppressionReason = data.suppressionReason;
 	}
 	if (isDecisionAuditEnabled()) {
 		const decision = sanitizeDecisionAudit(data.decision);
@@ -2283,6 +2286,7 @@ async function saveAlertInternal(params = {}) {
 		tradingViewEnrichmentStatus,
 		outcomeAnnotation,
 		suppressedRepeat,
+		suppressedOutcome,
 		suppressionReason,
 		burstAggregateId,
 		burstSignalCount,
@@ -2449,6 +2453,8 @@ async function saveAlertInternal(params = {}) {
 				totalLosses: typeof outcomeAnnotation.totalLosses === 'number' && Number.isFinite(outcomeAnnotation.totalLosses)
 					? outcomeAnnotation.totalLosses
 					: null,
+				suppressed: typeof outcomeAnnotation.suppressed === 'boolean' ? outcomeAnnotation.suppressed : false,
+				suppressionReason: typeof outcomeAnnotation.suppressionReason === 'string' ? outcomeAnnotation.suppressionReason : null,
 				summary: typeof outcomeAnnotation.summary === 'string' ? outcomeAnnotation.summary : null,
 			});
 			if (sanitizedAnnotation && Object.keys(sanitizedAnnotation).length > 0) {
@@ -2458,9 +2464,13 @@ async function saveAlertInternal(params = {}) {
 		if (suppressedRepeat === true) {
 			document.suppressedRepeat = true;
 			document.deliveryResults = [];
-			if (VALID_SUPPRESSION_REASONS.has(suppressionReason)) {
-				document.suppressionReason = suppressionReason;
-			}
+		}
+		if (suppressedOutcome === true) {
+			document.suppressedOutcome = true;
+			document.deliveryResults = [];
+		}
+		if ((suppressedRepeat === true || suppressedOutcome === true) && VALID_SUPPRESSION_REASONS.has(suppressionReason)) {
+			document.suppressionReason = suppressionReason;
 		}
 		applyBurstAggregationMarkers(document, burstAggregateId, burstSignalCount);
 		const normalizedProcessingTimeMs = normalizeProcessingTimeMs(processingTimeMs);

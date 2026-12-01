@@ -798,6 +798,27 @@
       "description": "Append per-(exchange, symbol, side, setupType) outcome annotation to enriched webhook alerts when historical data exists; lookup is fail-open and bounded",
       "valueType": "BOOLEAN"
     },
+    "ENABLE_OUTCOME_SUPPRESSION": {
+      "defaultValue": {
+        "value": "false"
+      },
+      "description": "Opt-in phase 2 suppression gate: when ENABLE_OUTCOME_INFORMED_DELIVERY is true, suppress channel delivery and auto-trade for setups meeting OUTCOME_SUPPRESSION_MIN_SAMPLE with expectancyR below OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R",
+      "valueType": "BOOLEAN"
+    },
+    "OUTCOME_SUPPRESSION_MIN_SAMPLE": {
+      "defaultValue": {
+        "value": "10"
+      },
+      "description": "Minimum evaluated sample size required before outcome-informed suppression can trigger (range: 1-100)",
+      "valueType": "NUMBER"
+    },
+    "OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R": {
+      "defaultValue": {
+        "value": "-0.25"
+      },
+      "description": "Expectancy ceiling in R-multiples below which outcome-informed suppression triggers (range: -10 to 0)",
+      "valueType": "NUMBER"
+    },
     "OUTCOME_ANNOTATION_LOOKBACK_DAYS": {
       "defaultValue": {
         "value": "30"

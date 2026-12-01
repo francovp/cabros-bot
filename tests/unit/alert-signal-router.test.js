@@ -523,4 +523,162 @@ describe('routeAlertToOrder', () => {
 			expect(mockRecordOutcome).not.toHaveBeenCalled();
 		});
 	});
+
+	describe('outcome-informed gating (#587)', () => {
+		it('skips with NEGATIVE_EXPECTANCY_SUPPRESSED when annotation is suppressed (dry-run and live)', async () => {
+			process.env.ENABLE_AUTO_TRADE = 'true';
+			const suppressedAlert = {
+				...buyAlert(),
+				outcomeAnnotation: {
+					exchange: 'BINANCE',
+					symbol: 'BTCUSDT',
+					side: 'BUY',
+					setupType: 'breakout',
+					windowLabel: '30d',
+					sampleSize: 14,
+					hitRatePercent: 21,
+					expectancyR: -0.42,
+					suppressed: true,
+					suppressionReason: 'negative_expectancy',
+				},
+			};
+
+			const dryRes = await routeAlertToOrder({ alert: suppressedAlert, parsed: buyParsed(), requestId: 'r-sup-dry' });
+			expect(dryRes).toMatchObject({
+				executed: false,
+				reason: 'NEGATIVE_EXPECTANCY_SUPPRESSED',
+				symbol: 'BTCUSDT',
+				side: 'BUY',
+				expectancySnapshot: expect.objectContaining({
+					expectancyR: -0.42,
+					sampleSize: 14,
+					suppressed: true,
+				}),
+			});
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+			enableLiveAutoTrade();
+			const liveRes = await routeAlertToOrder({
+				alert: suppressedAlert,
+				parsed: buyParsed(),
+				requestId: 'r-sup-live',
+				signalId: 'sig-sup-1',
+			});
+			expect(liveRes).toMatchObject({
+				executed: false,
+				reason: 'NEGATIVE_EXPECTANCY_SUPPRESSED',
+			});
+			expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+		});
+
+		it('still trades in annotate mode and records expectancySnapshot in order provenance', async () => {
+			enableLiveAutoTrade();
+			const reservation = { state: 'reserved', id: 'res-ann-1' };
+			mockReserveAutoTrade.mockResolvedValueOnce(reservation);
+			mockPlaceOrder.mockResolvedValueOnce({
+				success: true,
+				dryRun: false,
+				environment: 'testnet',
+				order: { orderId: 222, symbol: 'BTCUSDT', side: 'BUY', status: 'FILLED' },
+			});
+			const annotatedAlert = {
+				...buyAlert({ enriched: { setup_type: 'breakout' } }),
+				outcomeAnnotation: {
+					exchange: 'BINANCE',
+					symbol: 'BTCUSDT',
+					side: 'BUY',
+					setupType: 'breakout',
+					windowLabel: '30d',
+					sampleSize: 8,
+					hitRatePercent: 50,
+					expectancyR: 0.35,
+					suppressed: false,
+					suppressionReason: null,
+				},
+			};
+
+			const res = await routeAlertToOrder({
+				alert: annotatedAlert,
+				parsed: buyParsed(),
+				requestId: 'r-ann-live',
+				signalId: 'sig-ann-1',
+			});
+			expect(res).toMatchObject({
+				executed: false,
+				reason: 'ORDER_PENDING',
+				dryRun: false,
+				expectancySnapshot: {
+					exchange: 'BINANCE',
+					symbol: 'BTCUSDT',
+					side: 'BUY',
+					setupType: 'breakout',
+					windowLabel: '30d',
+					sampleSize: 8,
+					hitRatePercent: 50,
+					expectancyR: 0.35,
+					suppressed: false,
+				},
+			});
+			await waitForBackgroundTasks();
+			expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+			expect(mockRecordOutcome).toHaveBeenCalledWith(expect.objectContaining({
+				status: 'submitted',
+				expectancySnapshot: expect.objectContaining({
+					expectancyR: 0.35,
+					sampleSize: 8,
+					setupType: 'breakout',
+					suppressed: false,
+				}),
+			}));
+		});
+
+		it('includes expectancySnapshot in dry-run annotate mode result', async () => {
+			process.env.ENABLE_AUTO_TRADE = 'true';
+			const annotatedAlert = {
+				...buyAlert(),
+				outcomeAnnotation: {
+					exchange: 'BINANCE',
+					symbol: 'BTCUSDT',
+					side: 'BUY',
+					setupType: null,
+					windowLabel: '30d',
+					sampleSize: 6,
+					hitRatePercent: 66,
+					expectancyR: 0.5,
+					suppressed: false,
+					suppressionReason: null,
+				},
+			};
+			const res = await routeAlertToOrder({ alert: annotatedAlert, parsed: buyParsed(), requestId: 'r-ann-dry' });
+			expect(res).toMatchObject({
+				executed: true,
+				dryRun: true,
+				expectancySnapshot: expect.objectContaining({
+					expectancyR: 0.5,
+					sampleSize: 6,
+					suppressed: false,
+				}),
+			});
+		});
+
+		it('does not repeat outcome lookup when alert.outcomeAnnotationEvaluated is already true', async () => {
+			process.env.ENABLE_AUTO_TRADE = 'true';
+			const { outcomeAnnotationService } = require('../../src/services/alerts/outcomeAnnotationService');
+			const enabledSpy = jest.spyOn(outcomeAnnotationService, 'isEnabled').mockReturnValue(true);
+			const annotateSpy = jest.spyOn(outcomeAnnotationService, 'annotate');
+			try {
+				const evaluatedAlert = {
+					...buyAlert(),
+					outcomeAnnotationEvaluated: true,
+				};
+				const res = await routeAlertToOrder({ alert: evaluatedAlert, parsed: buyParsed(), requestId: 'r-eval-once' });
+				expect(res.executed).toBe(true);
+				expect(annotateSpy).not.toHaveBeenCalled();
+			} finally {
+				enabledSpy.mockRestore();
+				annotateSpy.mockRestore();
+			}
+		});
+	});
 });

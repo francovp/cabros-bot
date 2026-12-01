@@ -7,6 +7,7 @@ const { reserveAutoTrade, finishAutoTrade } = require('./AutoTradeReservationSer
 const { trackBackgroundTask } = require('../../lib/backgroundTaskTracker');
 const sentryService = require('../monitoring/SentryService');
 const { recordAutoTradeOutcome } = require('./autoTradeOutcomeRecorder');
+const { outcomeAnnotationService } = require('../alerts/outcomeAnnotationService');
 
 const DEFAULT_MAX_NOTIONAL = 100;
 const DEFAULT_MIN_ABS_SENTIMENT = 0.3;
@@ -164,6 +165,47 @@ function deriveOrderIntent({ alert, parsed, config }) {
 	};
 }
 
+function buildExpectancySnapshot(annotation) {
+	if (!annotation || typeof annotation !== 'object') return null;
+	return {
+		exchange: annotation.exchange || null,
+		symbol: annotation.symbol || null,
+		side: annotation.side || null,
+		setupType: annotation.setupType || null,
+		windowLabel: annotation.windowLabel || null,
+		sampleSize: Number.isFinite(annotation.sampleSize) ? annotation.sampleSize : null,
+		hitRatePercent: Number.isFinite(annotation.hitRatePercent) ? annotation.hitRatePercent : null,
+		expectancyR: Number.isFinite(annotation.expectancyR) ? annotation.expectancyR : null,
+		suppressed: Boolean(annotation.suppressed),
+	};
+}
+
+async function resolveOutcomeAnnotation({ alert, parsed, symbol, side }) {
+	const existing = (alert && typeof alert.outcomeAnnotation === 'object' && alert.outcomeAnnotation !== null)
+		? alert.outcomeAnnotation
+		: (alert && alert.enriched && typeof alert.enriched.outcomeAnnotation === 'object' ? alert.enriched.outcomeAnnotation : null);
+	if (existing) return existing;
+	if (alert && alert.outcomeAnnotationEvaluated === true) return null;
+
+	if (!outcomeAnnotationService || typeof outcomeAnnotationService.isEnabled !== 'function' || !outcomeAnnotationService.isEnabled()) {
+		return null;
+	}
+	try {
+		const setupType = alert?.enriched && typeof alert.enriched.setup_type === 'string'
+			? alert.enriched.setup_type
+			: null;
+		return await outcomeAnnotationService.annotate({
+			exchange: parsed?.exchange || null,
+			symbol,
+			side,
+			setupType,
+		});
+	} catch (error) {
+		console.warn('[AlertSignalRouter] outcome annotation lookup failed (fail-open):', error?.message || error);
+		return null;
+	}
+}
+
 /**
  * Bridge an enriched alert signal to a Binance Spot order.
  *
@@ -193,6 +235,27 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 
 	if (!binanceConfig.allowedSymbols.includes(symbol)) {
 		return { executed: false, reason: 'SYMBOL_NOT_ALLOWED' };
+	}
+
+	const outcomeAnnotation = await resolveOutcomeAnnotation({ alert, parsed, symbol, side });
+	const expectancySnapshot = buildExpectancySnapshot(outcomeAnnotation);
+	if (outcomeAnnotation && outcomeAnnotation.suppressed === true) {
+		console.info('[AlertSignalRouter] auto-trade suppressed by negative expectancy', {
+			symbol,
+			side,
+			timeframe: parsed?.timeframe || null,
+			setupType: expectancySnapshot?.setupType || null,
+			expectancyR: expectancySnapshot?.expectancyR ?? null,
+			sampleSize: expectancySnapshot?.sampleSize ?? null,
+			requestId: requestId || null,
+		});
+		return {
+			executed: false,
+			reason: 'NEGATIVE_EXPECTANCY_SUPPRESSED',
+			symbol,
+			side,
+			expectancySnapshot,
+		};
 	}
 
 	const timeframe = parsed && typeof parsed.timeframe === 'string' ? parsed.timeframe.trim() : '';
@@ -253,7 +316,14 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 				await finishAutoTrade(reservation, 'submitted', { orderId: result?.order?.orderId });
 				console.info('[AlertSignalRouter] live auto-trade submitted', { symbol, side, requestId, orderId: result?.order?.orderId });
 				await recordAutoTradeOutcome({
-					status: 'submitted', order, result, reservation, signalId, idempotencyKey, processingMs: Date.now() - startedAt,
+					status: 'submitted',
+					order,
+					result,
+					reservation,
+					signalId,
+					idempotencyKey,
+					processingMs: Date.now() - startedAt,
+					...(expectancySnapshot ? { expectancySnapshot } : {}),
 				});
 			} catch (error) {
 				const status = error?.code === 'BINANCE_ORDER_STATUS_UNKNOWN' ? 'unknown' : 'failed';
@@ -261,12 +331,26 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 				console.warn('[AlertSignalRouter] live auto-trade failed', { symbol, side, requestId, code: error?.code });
 				sentryService.captureRuntimeError({ channel: 'alert-signal-router', error });
 				await recordAutoTradeOutcome({
-					status, order, error, reservation, signalId, idempotencyKey, processingMs: Date.now() - startedAt,
+					status,
+					order,
+					error,
+					reservation,
+					signalId,
+					idempotencyKey,
+					processingMs: Date.now() - startedAt,
+					...(expectancySnapshot ? { expectancySnapshot } : {}),
 				});
 			}
 		})();
 		trackBackgroundTask(submission);
-		return { executed: false, reason: 'ORDER_PENDING', symbol, side, dryRun: false };
+		return {
+			executed: false,
+			reason: 'ORDER_PENDING',
+			symbol,
+			side,
+			dryRun: false,
+			...(expectancySnapshot ? { expectancySnapshot } : {}),
+		};
 	}
 
 	try {
@@ -292,6 +376,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 			dryRun: Boolean(result && result.dryRun),
 			environment: result && result.environment,
 			orderId: result && result.order ? result.order.orderId : null,
+			...(expectancySnapshot ? { expectancySnapshot } : {}),
 		};
 	} catch (error) {
 		console.warn('[AlertSignalRouter] auto-trade order failed (fail-open)', {
