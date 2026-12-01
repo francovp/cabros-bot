@@ -5,15 +5,64 @@ const readWorkflow = (name) =>
   fs.readFileSync(path.join(__dirname, '../../.github/workflows', name), 'utf8');
 
 describe('security workflows', () => {
-  it('scans pushes and pull requests with full git history', () => {
+  it('scans pushes and pull requests with full git history and no path filters', () => {
     const workflow = readWorkflow('secret-scan.yml');
+    const uncommented = workflow
+      .split('\n')
+      .map((line) => line.replace(/#.*$/, ''))
+      .join('\n');
 
-    expect(workflow).toMatch(/push:/);
-    expect(workflow).toMatch(/pull_request:/);
-    expect(workflow).toMatch(/workflow_dispatch:/);
-    expect(workflow).toMatch(/actions\/checkout@[^\s]+[\s\S]*fetch-depth: 0/);
-    expect(workflow).toMatch(/gitleaks\/gitleaks-action@[^\s]+/);
-    expect(workflow).toMatch(/GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
+    expect(uncommented).toMatch(/push:/);
+    expect(uncommented).toMatch(/pull_request:/);
+    expect(uncommented).toMatch(/workflow_dispatch:/);
+    expect(uncommented).not.toMatch(/\bpaths(?:-ignore)?:/);
+    expect(uncommented).toMatch(/actions\/checkout@[^\s]+[\s\S]*fetch-depth: 0/);
+    expect(uncommented).toMatch(/gitleaks\/gitleaks-action@[^\s]+/);
+    expect(uncommented).toMatch(/GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
+  });
+
+  it('skips heavy Node.js CI on doc-only changes via anchored paths-ignore without ignoring prompt txt templates or skill scripts', () => {
+    const workflow = readWorkflow('node.js.yml');
+
+    expect(workflow).toMatch(/push:[\s\S]*?paths-ignore:\s*&([A-Za-z0-9_]+)/);
+    const anchorMatch = workflow.match(/push:[\s\S]*?paths-ignore:\s*&([A-Za-z0-9_]+)/);
+    expect(anchorMatch).not.toBeNull();
+    expect(workflow).toMatch(new RegExp(`pull_request:[\\s\\S]*?paths-ignore:\\s*\\*${anchorMatch[1]}\\b`));
+
+    for (const pattern of [
+      '**.md',
+      'docs/**',
+      '.agents/skills/**.md',
+      '.learnings/**',
+      'README*',
+      'CHANGELOG*',
+      '**.rst',
+      '**.adoc',
+      '**.mdoc',
+      '**.markdown',
+      'packages/*/docs/**',
+      'memory/github-last-run.txt',
+    ]) {
+      expect(workflow).toContain(`'${pattern}'`);
+    }
+
+    // Skill shell/JS scripts and runtime prompt templates (*.txt) must remain CI-tested
+    expect(workflow).not.toMatch(/^\s*-\s*['"]?\.agents\/skills\/\*\*['"]?\s*$/m);
+    expect(workflow).not.toMatch(/^\s*-\s*['"]?\*{1,2}\.txt['"]?\s*$/m);
+  });
+
+  it('does not instruct issue-automator to use [skip ci] on documentation-only PRs', () => {
+    const skillPath = path.join(__dirname, '../../.agents/skills/issue-automator/SKILL.md');
+    const refPath = path.join(
+      __dirname,
+      '../../.agents/skills/issue-automator/references/readiness-and-verification.md',
+    );
+
+    for (const filePath of [skillPath, refPath]) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      expect(content).toMatch(/Avoid `\[skip ci\]`/i);
+      expect(content).not.toMatch(/\b(?:use|add|include|pass)\b[^.\n]*\[(?:skip ci|ci skip)\]/i);
+    }
   });
 
   it('allowlists only the tracked public Firebase key in the Render blueprint', () => {
