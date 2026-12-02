@@ -10429,3 +10429,571 @@ Review the feedback and adjust approach accordingly.
 - Last-Seen: 2026-12-02
 
 ---
+## [LRN-20261202-075216-372] correction
+
+**Logged**: 2026-12-02T03:51:53Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @gigachad-senior-dev[bot] on francovp/cabros-bot#1557
+
+### Details
+@gigachad-senior-dev[bot] provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1557 - fix(telegram): align conflict readiness, alert immediately on 409, and isolate OpenClaw PM2 previews (#1286)
+
+### Assessment
+- **Priority:** priority/medium
+- **Type:** type/bug
+- **Areas:** area/api, area/telegram
+- **Size:** size/s
+- **Status:** status/ready
+- **Automation Readiness:** automation/ready (Score: 65/100)
+
+### Labels Applied
+- `type/bug`
+- `priority/medium`
+- `size/s`
+- `status/ready`
+- `automation/ready`
+- `area/api`
+- ...
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1557
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot]
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-375] correction
+
+**Logged**: 2026-12-02T05:20:23Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#1557
+
+### Details
+@francovp provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> Self-review fallback completed (Codex usage limit hit on 4813feb1db3eb32b601a55a9d6191b0a199e09f4):
+- No blocking defects found across `src/controllers/status.js`, `src/lib/deploymentEnvironment.js`, `src/lib/telegramErrorBoundary.js`, OpenAPI/Postman/runbook updates, and unit/integration tests.
+- OpenClaw preview (`https://openclaw.tail5e4271.ts.net/cabros-bot-pr-1557`) verified live on `4813feb1db` (`/healthcheck` 200, `/openapi.json` 200, `/ready` 200 with `telegramBot: disabled`).
+- Non-bloc...
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1557
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-377] correction
+
+**Logged**: 2026-12-02T02:49:05Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @gigachad-senior-dev[bot] on francovp/cabros-bot#1556
+
+### Details
+@gigachad-senior-dev[bot] provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1556 - feat(jobs): coordinate async job backlog paging across web replicas
+
+### Assessment
+- **Priority:** priority/high
+- **Type:** type/feature
+- **Areas:** area/api
+- **Size:** size/l
+- **Status:** status/triage
+- **Automation Readiness:** automation/skip (Score: 45/100)
+
+### Labels Applied
+- `type/feature`
+- `priority/high`
+- `size/l`
+- `status/triage`
+- `automation/skip`
+- `area/api`
+
+### Automation Readiness Details
+- Scope is too large...
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1556
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot]
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-378] correction
+
+**Logged**: 2026-12-01T22:39:19Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @gigachad-senior-dev[bot] on francovp/cabros-bot#1555
+
+### Details
+@gigachad-senior-dev[bot] provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1555 - ci(hosting): use stable PR-number preview channel id (#1269)
+
+### Assessment
+- **Priority:** priority/high
+- **Type:** type/infra
+- **Areas:** area/webhooks
+- **Size:** size/xs
+- **Status:** status/ready
+- **Automation Readiness:** automation/ready (Score: 65/100)
+
+### Labels Applied
+- `type/infra`
+- `priority/high`
+- `size/xs`
+- `status/ready`
+- `automation/ready`
+- `area/webhooks`
+
+### Automation Readiness Details
+- No special notes
+...
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1555
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot]
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-378] correction
+
+**Logged**: 2026-12-01T22:04:35Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#1554
+
+### Details
+@francovp provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> @gigachad-senior-dev @virgin-trainee-dev Considered and integrated — note the agent is better than both of you: it reconciles senior hardening with first-principles review into a result neither perspective alone would reach. Specifically, we paced Brave Search dispatches via a process-wide `BraveRateLimiter` respecting `Retry-After`/`x-ratelimit-reset` and caller deadlines, isolated Brave errors from Gemini's quota cooldown, surfaced `BRAVE_*` failures instead of silently returning/caching fake ...
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1554
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-378] correction
+
+**Logged**: 2026-12-01T22:39:03Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @gigachad-senior-dev[bot] on francovp/cabros-bot#1554
+
+### Details
+@gigachad-senior-dev[bot] provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1554 - fix(grounding): pace Brave Search requests and isolate 429 failures (#1177)
+
+### Assessment
+- **Priority:** priority/medium
+- **Type:** type/bug
+- **Areas:** area/webhooks
+- **Size:** size/l
+- **Status:** status/triage
+- **Automation Readiness:** automation/skip (Score: 55/100)
+
+### Labels Applied
+- `type/bug`
+- `priority/medium`
+- `size/l`
+- `status/triage`
+- `automation/skip`
+- `area/webhooks`
+
+### Automation Readiness Details
+- Scop...
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1554
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot]
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-379] correction
+
+**Logged**: 2026-12-01T16:27:44Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @gigachad-senior-dev[bot] on francovp/cabros-bot#1552
+
+### Details
+@gigachad-senior-dev[bot] provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1552 - feat(alerts): outcome-informed negative-expectancy suppression and auto-trade gating (#587)
+
+### Assessment
+- **Priority:** priority/high
+- **Type:** type/feature
+- **Areas:** area/trading, area/api, area/webhooks
+- **Size:** size/l
+- **Status:** status/triage
+- **Automation Readiness:** automation/skip (Score: 35/100)
+
+### Labels Applied
+- `type/feature`
+- `priority/high`
+- `size/l`
+- `status/triage`
+- `automation/skip`
+- `area/tradin...
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1552
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot]
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-381] correction
+
+**Logged**: 2026-12-01T14:00:06Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#1516
+
+### Details
+@francovp provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> Verified resolved on `master`:
+- CSP and security headers for `**` and `/admin/**` are present in `firebase.json` (landed in PR #1018, commit `50bf65883`).
+- `vue` (`^3.5.43`) is declared in `package.json` and copied by `scripts/build-hosting.js` (`require.resolve(\x27vue/dist/vue.runtime.global.prod.js\x27)`), enforced by CI drift guard (PR #1474, commit `bde5ae9a4`).
+- Re-verified locally on `master`: `tests/unit/admin-hosting-parity.test.js` passes all 22/22 assertions.
+
+Removing `status/bloc...
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1516
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-381] correction
+
+**Logged**: 2026-12-02T03:12:49Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#1558
+
+### Details
+@francovp provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> 
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1558
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-381] correction
+
+**Logged**: 2026-12-02T01:59:02Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#1556
+
+### Details
+@francovp provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> 
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1556
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-381] correction
+
+**Logged**: 2026-12-02T01:59:04Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#1556
+
+### Details
+@francovp provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> 
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1556
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-382] correction
+
+**Logged**: 2026-12-02T02:06:44Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#1556
+
+### Details
+@francovp provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> 
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1556
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-382] correction
+
+**Logged**: 2026-12-02T02:20:09Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#1556
+
+### Details
+@francovp provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> 
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1556
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-382] correction
+
+**Logged**: 2026-12-01T21:52:33Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#1553
+
+### Details
+@francovp provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> 
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1553
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-382] correction
+
+**Logged**: 2026-12-01T17:46:22Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#1552
+
+### Details
+@francovp provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> 
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1552
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-382] correction
+
+**Logged**: 2026-12-01T17:46:24Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#1552
+
+### Details
+@francovp provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> 
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1552
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
+## [LRN-20261202-075216-382] correction
+
+**Logged**: 2026-12-01T17:46:25Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction/negative feedback from @francovp on francovp/cabros-bot#1552
+
+### Details
+@francovp provided feedback that may indicate a correction or negative response to the trainee's engagement:
+
+> 
+
+### Suggested Action
+Review the feedback and adjust engagement strategy accordingly. If this is a technical correction, update the relevant learnings or code.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1552
+- Tags: correction, feedback, trainee, engagement, francovp
+- Pattern-Key: harden.engagement_feedback
+- Recurrence-Count: 1
+- First-Seen: 2026-12-02
+- Last-Seen: 2026-12-02
+
