@@ -64,6 +64,8 @@ curl -s -H "x-api-key: $WEBHOOK_API_KEY" "$NOTIFY_BASE_URL/api/status" \
 
 If `deliveryMetrics.telegram.successRate < 0.5`, the bucket is exhausted.
 
+If `dependencies.telegram.status` is `failed`, inspect `readiness.errorCode`. `TELEGRAM_POLLING_CONFLICT` means another process may be polling the same bot token; identify the duplicate before restarting anything. `deliveryChannels.telegram` describes outbound configuration separately and does not prove delivery.
+
 **Mitigation (≤5 min)** —
 
 1. Confirm `BOT_TOKEN` is unchanged; a rotated token still hits the same per-chat limit.

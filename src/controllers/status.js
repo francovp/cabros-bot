@@ -673,8 +673,9 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 		scope: 'binance-trading',
 	};
 
+	const readiness = bootstrapReadiness.getStatus();
 	return {
-		readiness: bootstrapReadiness.getStatus(),
+		readiness,
 		service: {
 			name: env.SERVICE_NAME || packageJson.name || 'cabros-bot',
 			version: packageJson.version || null,
@@ -814,7 +815,10 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			: {}),
 		dependencies: {
 			watchlist: watchlistService.getStatus(),
-			telegram,
+			telegram: (readiness.components.telegramBot.status === 'failed'
+				|| (readiness.status === 'failed' && readiness.components.telegramBot.status === 'pending'))
+				? { ...telegram, ready: false, status: 'failed' }
+				: telegram,
 			chartRenderer: getChartRendererStatus(),
 			whatsapp,
 			discord,

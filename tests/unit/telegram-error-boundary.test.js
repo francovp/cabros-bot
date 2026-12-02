@@ -8,6 +8,7 @@ jest.mock('../../src/services/monitoring/SentryService', () => {
 });
 
 const sentryService = require('../../src/services/monitoring/SentryService');
+const { adminPagingDeduplicator } = require('../../src/services/notification/adminPagingDeduplicator');
 const {
 	attachTelegramErrorBoundary,
 	handleTelegrafUpdateError,
@@ -25,6 +26,7 @@ describe('Telegram Error Boundary', () => {
 		jest.clearAllMocks();
 		process.env = { ...originalEnv };
 		resetPollingErrorState();
+		adminPagingDeduplicator.reset();
 	});
 
 	afterEach(() => {
@@ -280,8 +282,7 @@ describe('Telegram Error Boundary', () => {
 				},
 			};
 
-			const error = new Error('Conflict: terminated by other getUpdates request');
-			error.code = 409;
+			const error = new Error('network unavailable');
 
 			for (let i = 0; i < 5; i++) {
 				await handlePollingError(error, {
@@ -299,6 +300,32 @@ describe('Telegram Error Boundary', () => {
 			);
 
 			console.error.mockRestore();
+		});
+
+		it('pages once on the first Telegram polling conflict with escaped MarkdownV2 even after a generic polling alert', async () => {
+			jest.spyOn(console, 'error').mockImplementation(() => {});
+			jest.spyOn(console, 'info').mockImplementation(() => {});
+			process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID = '-100998877';
+			const bot = { telegram: { sendMessage: jest.fn().mockResolvedValue(undefined) } };
+
+			await handlePollingError(new Error('network unavailable'), {
+				bot,
+				adminAlertThreshold: 1,
+				adminAlertCooldownMs: 900000,
+			});
+			expect(bot.telegram.sendMessage).toHaveBeenCalledTimes(1);
+
+			const conflict = new Error('409: terminated by other getUpdates request for bot_token *prod*');
+			await handlePollingError(conflict, { bot, adminAlertThreshold: 5, adminAlertCooldownMs: 0 });
+			await handlePollingError(conflict, { bot, adminAlertThreshold: 5, adminAlertCooldownMs: 0 });
+
+			expect(bot.telegram.sendMessage).toHaveBeenCalledTimes(2);
+			const conflictMessage = bot.telegram.sendMessage.mock.calls[1][1];
+			expect(conflictMessage).toContain('Telegram bot polling conflict');
+			expect(conflictMessage).toContain('bot\\_token');
+			expect(conflictMessage).toContain('\\*prod\\*');
+			console.error.mockRestore();
+			console.info.mockRestore();
 		});
 
 		it('recovers state and logs recovery on recordPollingSuccess', async () => {

@@ -25,6 +25,12 @@ describe('deployment environment helpers', () => {
 		expect(isPreviewEnvironment({ IS_PULL_REQUEST: 'true', OPENCLAW_PREVIEW: 'true' })).toBe(true);
 		expect(isPreviewEnvironment({ IS_PULL_REQUEST: 'true', OPENCLAW_HOST: 'openclaw.tail5e4271.ts.net' })).toBe(true);
 		expect(isPreviewEnvironment({ OPENCLAW_PREVIEW_NAME: 'cabros-bot-pr-1296' })).toBe(true);
+		expect(isPreviewEnvironment({ name: 'cabros-bot-pr-1556', IS_PULL_REQUEST: 'true' })).toBe(true);
+		expect(isPreviewEnvironment({ pm_id: '12', pm_cwd: '/home/ubuntu/cabros-bot-prs/pr-1556' })).toBe(true);
+		expect(isPreviewEnvironment({ name: 'cabros-bot-pr-1556', pm_id: '12', IS_PULL_REQUEST: 'false' })).toBe(false);
+		expect(isPreviewEnvironment({ name: 'cabros-bot-pr-1556' })).toBe(false);
+		expect(isPreviewEnvironment({ IS_PULL_REQUEST: 'true', pm_id: '0', name: 'cabros-bot', pm_cwd: '/home/ubuntu/cabros-bot' })).toBe(false);
+		expect(isPreviewEnvironment({ name: 'cabros-bot', pm_cwd: '/home/ubuntu/cabros-bot', pm_id: '0' })).toBe(false);
 		expect(isPreviewEnvironment({ IS_PULL_REQUEST: 'false' })).toBe(false);
 		expect(isPreviewEnvironment({})).toBe(false);
 	});
