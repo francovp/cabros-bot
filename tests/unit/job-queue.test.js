@@ -274,6 +274,7 @@ describe('JobQueue', () => {
 		const status = queue.getStatus({});
 
 		expect(status.durableQueuedCount).toBe(0);
+		expect(status.backlogAlert.isLeaseHolder).toBe(false);
 	});
 
 	describe('broker readiness probe (#1117)', () => {

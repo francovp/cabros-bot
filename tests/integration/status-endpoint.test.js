@@ -2563,6 +2563,37 @@ describe('Status endpoints', () => {
 		});
 	});
 
+	it('syncs shared backlog alert state onto /api/status and /api/capabilities', async () => {
+		const { jobBacklogService } = require('../../src/services/jobs/JobBacklogService');
+		const syncSpy = jest.spyOn(jobBacklogService, 'syncSharedState').mockImplementation(async () => {
+			jobBacklogService.hasActiveAlert = true;
+			jobBacklogService.lastPagedAt = Date.parse('2026-12-01T20:00:00.000Z');
+			jobBacklogService.lastRecoveryAt = null;
+			jobBacklogService.isLeaseHolder = false;
+			return null;
+		});
+
+		try {
+			const statusRes = await request(app).get('/api/status').set('x-api-key', 'status-key');
+			const capRes = await request(app).get('/api/capabilities').set('x-api-key', 'status-key');
+
+			expect(statusRes.status).toBe(200);
+			expect(capRes.status).toBe(200);
+			expect(syncSpy).toHaveBeenCalledTimes(2);
+			for (const body of [statusRes.body, capRes.body]) {
+				expect(body.dependencies.jobExecutionQueue.backlogAlert).toMatchObject({
+					active: true,
+					pagedAt: '2026-12-01T20:00:00.000Z',
+					lastRecoveryAt: null,
+					isLeaseHolder: false,
+				});
+			}
+		} finally {
+			syncSpy.mockRestore();
+			jobBacklogService._resetForTesting();
+		}
+	});
+
 	it('reports Firestore job storage through the legacy alert-storage gate', async () => {
 		delete process.env.ENABLE_FIRESTORE_JOB_STORAGE;
 
