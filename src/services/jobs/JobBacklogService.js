@@ -216,7 +216,7 @@ class JobBacklogService {
 		// The slots are separate on purpose: a half-open broker connection must not
 		// blind the Firestore read, or backlog reporting would stay dark for as long
 		// as the broker promise never settles.
-		this.outstandingProbes = { broker: new Set(), durable: new Set() };
+		this.outstandingProbes = { broker: new Set(), durable: new Set(), sharedSync: new Set() };
 		this.hasActiveAlert = false;
 		this.lastPagedAt = null;
 		this.lastRecoveryAt = null;
@@ -227,6 +227,7 @@ class JobBacklogService {
 		this._inFlightSync = null;
 		this._lastSyncedAtMs = 0;
 		this._stateVersion = 0;
+		this._pendingLocalTransition = null;
 	}
 
 	get jobQueue() {
@@ -504,14 +505,52 @@ class JobBacklogService {
 		};
 	}
 
+	_reconcileSharedAlertFields(data) {
+		const remoteHasActive = data.hasActiveAlert === true;
+		const remotePagedAtMs = parseTimestampMs(data.lastPagedAt);
+		const remoteRecoveryAtMs = parseTimestampMs(data.lastRecoveryAt);
+		const pending = this._pendingLocalTransition;
+		if (!pending) {
+			return {
+				hasActiveAlert: remoteHasActive,
+				lastPagedAt: data.lastPagedAt || null,
+				lastRecoveryAt: data.lastRecoveryAt || null,
+				remoteNewer: true,
+			};
+		}
+
+		const remoteLatestMs = Math.max(remotePagedAtMs || 0, remoteRecoveryAtMs || 0);
+		if (remoteLatestMs > pending.atMs) {
+			return {
+				hasActiveAlert: remoteHasActive,
+				lastPagedAt: data.lastPagedAt || null,
+				lastRecoveryAt: data.lastRecoveryAt || null,
+				remoteNewer: true,
+			};
+		}
+
+		const reconciledPagedAtMs = Math.max(pending.lastPagedAt || 0, remotePagedAtMs || 0) || null;
+		const reconciledRecoveryAtMs = Math.max(pending.lastRecoveryAt || 0, remoteRecoveryAtMs || 0) || null;
+		return {
+			hasActiveAlert: pending.hasActiveAlert,
+			lastPagedAt: reconciledPagedAtMs ? new Date(reconciledPagedAtMs).toISOString() : null,
+			lastRecoveryAt: reconciledRecoveryAtMs ? new Date(reconciledRecoveryAtMs).toISOString() : null,
+			remoteNewer: false,
+		};
+	}
+
 	_applySharedState(data, now = Date.now()) {
 		if (!data || typeof data !== 'object') {
 			return;
 		}
 		this._stateVersion += 1;
-		this.hasActiveAlert = data.hasActiveAlert === true;
-		this.lastPagedAt = parseTimestampMs(data.lastPagedAt);
-		this.lastRecoveryAt = parseTimestampMs(data.lastRecoveryAt);
+		const reconciled = this._reconcileSharedAlertFields(data);
+		if (this._pendingLocalTransition && reconciled.remoteNewer) {
+			this._pendingLocalTransition = null;
+		}
+		this.hasActiveAlert = reconciled.hasActiveAlert;
+		this.lastPagedAt = parseTimestampMs(reconciled.lastPagedAt);
+		this.lastRecoveryAt = parseTimestampMs(reconciled.lastRecoveryAt);
 		const lockedUntilMs = parseTimestampMs(data.lockedUntil) || 0;
 		const lockedBy = typeof data.lockedBy === 'string' && data.lockedBy.length > 0 ? data.lockedBy : null;
 		this._knownLockedBy = lockedBy;
@@ -528,6 +567,13 @@ class JobBacklogService {
 			this.hasActiveAlert = false;
 			this.lastRecoveryAt = now;
 		}
+		this._pendingLocalTransition = {
+			action,
+			atMs: now,
+			hasActiveAlert: this.hasActiveAlert,
+			lastPagedAt: this.lastPagedAt,
+			lastRecoveryAt: this.lastRecoveryAt,
+		};
 	}
 
 	_clearLocalLease() {
@@ -548,6 +594,10 @@ class JobBacklogService {
 		if (this._inFlightSync) {
 			return this._inFlightSync;
 		}
+		if (this.outstandingProbes.sharedSync.size > 0) {
+			this.logger.warn?.('[JobBacklogService] Skipping shared status sync: a previous sync read is still outstanding');
+			return null;
+		}
 		const effectiveNow = typeof now === 'number' ? now : Date.now();
 		if (
 			this._lastSyncedAtMs > 0
@@ -564,7 +614,8 @@ class JobBacklogService {
 
 		this._inFlightSync = (async () => {
 			try {
-				const snap = await withTimeout(docRef.get(), syncTimeoutMs, 'Backlog status sync');
+				const pending = trackOutstanding(docRef.get(), this.outstandingProbes.sharedSync);
+				const snap = await withTimeout(pending, syncTimeoutMs, 'Backlog status sync');
 				const data = snap && snap.exists ? (snap.data() || {}) : null;
 				this._lastSyncedAtMs = typeof now === 'number' ? now : Date.now();
 				if (data && this._stateVersion === startVersion) {
@@ -604,13 +655,14 @@ class JobBacklogService {
 
 					if (canAcquire) {
 						const leaseToken = crypto.randomUUID();
+						const reconciled = this._reconcileSharedAlertFields(data);
 						const nextDoc = {
 							lockedBy: this.replicaId,
 							leaseToken,
 							lockedUntil: new Date(now + leaseMs).toISOString(),
-							hasActiveAlert: data.hasActiveAlert === true,
-							lastPagedAt: data.lastPagedAt || null,
-							lastRecoveryAt: data.lastRecoveryAt || null,
+							hasActiveAlert: reconciled.hasActiveAlert,
+							lastPagedAt: reconciled.lastPagedAt,
+							lastRecoveryAt: reconciled.lastRecoveryAt,
 							updatedAt: new Date(now).toISOString(),
 						};
 						tx.set(docRef, nextDoc, { merge: true });
@@ -623,6 +675,9 @@ class JobBacklogService {
 				'Backlog coordination lock',
 			);
 
+			if (result.isLeaseHolder) {
+				this._pendingLocalTransition = null;
+			}
 			this._applySharedState(result.state, now);
 			return result;
 		} catch (error) {
@@ -677,12 +732,14 @@ class JobBacklogService {
 				'Backlog alert state commit',
 			);
 
+			if (result?.leaseLost) {
+				this.logger.warn?.('[JobBacklogService] Lost coordinator lease before committing alert transition; fenced stale update');
+			} else {
+				this._pendingLocalTransition = null;
+			}
 			if (result?.state) {
 				const applyNow = hasExplicitNow ? now : Date.now();
 				this._applySharedState(result.state, applyNow);
-			}
-			if (result?.leaseLost) {
-				this.logger.warn?.('[JobBacklogService] Lost coordinator lease before committing alert transition; fenced stale update');
 			}
 		} catch (error) {
 			this.logger.warn?.('[JobBacklogService] Failed to persist backlog alert transition (fail-open):', error.message);
@@ -1146,6 +1203,8 @@ class JobBacklogService {
 		this._inFlightSync = null;
 		this._lastSyncedAtMs = 0;
 		this._stateVersion = 0;
+		this._pendingLocalTransition = null;
+		this.outstandingProbes.sharedSync.clear();
 		// Cycle evidence is per-rotation state, so it has to be dropped with the
 		// rest of the monitor state. Left behind, a reset service would carry an
 		// observation from a cycle the repository cursor no longer points at, and

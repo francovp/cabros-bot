@@ -2592,5 +2592,103 @@ describe('JobBacklogService', () => {
 			await syncPromise;
 			expect(service.getStatus().backlogAlert.isLeaseHolder).toBe(false);
 		});
+
+		it('preserves and reconciles unpersisted confirmed local transitions across Firestore outage recovery', async () => {
+			const t0 = 1700000000000;
+			const firestore = createTransactionalFirestoreMock();
+			const repo = createAgedRepo(t0, 700000);
+			const notifyAdmin = jest.fn().mockResolvedValue({ success: true });
+			const service = new JobBacklogService({ repository: repo, firestore, replicaId: 'replica-a', leaseMs: 60000, notifyAdmin });
+
+			// First probe hits Firestore failure -> fail-open delivers page and records confirmed local transition.
+			const txSpy = jest.spyOn(firestore, 'runTransaction').mockRejectedValueOnce(new Error('Firestore transient failure'));
+			await service.probe(t0);
+			expect(notifyAdmin).toHaveBeenCalledTimes(1);
+			expect(service.getStatus().backlogAlert).toMatchObject({
+				active: true,
+				pagedAt: new Date(t0).toISOString(),
+			});
+
+			// Next probe recovers Firestore coordination; persisted doc must adopt the local transition instead of resetting it.
+			txSpy.mockRestore();
+			await service.probe(t0 + 60000);
+			expect(notifyAdmin).toHaveBeenCalledTimes(1);
+			expect(service.getStatus().backlogAlert).toMatchObject({
+				active: true,
+				pagedAt: new Date(t0).toISOString(),
+				isLeaseHolder: true,
+			});
+			expect(firestore._store.get('jobBacklogMonitorLocks/singleton')).toMatchObject({
+				hasActiveAlert: true,
+				lastPagedAt: new Date(t0).toISOString(),
+			});
+
+			// Now simulate post-send transition commit failure on recovery; next probe must preserve and persist recovery.
+			repo.setDepth({ durableQueuedCount: 0 });
+			jest.spyOn(firestore, 'runTransaction')
+				.mockImplementationOnce(firestore.runTransaction.bind(firestore))
+				.mockRejectedValueOnce(new Error('Transition commit failed'));
+			await service.probe(t0 + 120000);
+			expect(notifyAdmin).toHaveBeenCalledTimes(2);
+			expect(service.getStatus().backlogAlert.active).toBe(false);
+
+			await service.probe(t0 + 180000);
+			expect(notifyAdmin).toHaveBeenCalledTimes(2);
+			expect(firestore._store.get('jobBacklogMonitorLocks/singleton')).toMatchObject({
+				hasActiveAlert: false,
+				lastRecoveryAt: new Date(t0 + 120000).toISOString(),
+			});
+		});
+
+		it('does not launch another syncSharedState() read while a timed-out read is still outstanding', async () => {
+			process.env.JOB_BACKLOG_PROBE_TIMEOUT_MS = '1000';
+			let resolveHangingGet;
+			const getSpy = jest.fn()
+				.mockImplementationOnce(() => new Promise((resolve) => {
+					resolveHangingGet = resolve;
+				}))
+				.mockResolvedValue({
+					exists: true,
+					data: () => ({
+						hasActiveAlert: true,
+						lastPagedAt: new Date(1700000000000).toISOString(),
+						lastRecoveryAt: null,
+						lockedBy: 'replica-a',
+						lockedUntil: new Date(1700000060000).toISOString(),
+					}),
+				});
+			const firestore = {
+				collection: () => ({
+					doc: () => ({
+						get: getSpy,
+					}),
+				}),
+			};
+			const service = new JobBacklogService({ firestore, replicaId: 'replica-cold' });
+
+			jest.useFakeTimers();
+			try {
+				const firstSync = service.syncSharedState();
+				await jest.advanceTimersByTimeAsync(1100);
+				await firstSync;
+				expect(getSpy).toHaveBeenCalledTimes(1);
+
+				// Previous read is still hanging in the background; second call must skip without stacking a new read.
+				const secondSync = await service.syncSharedState();
+				expect(secondSync).toBeNull();
+				expect(getSpy).toHaveBeenCalledTimes(1);
+
+				// Once the hanging read finally settles, a subsequent sync can run again.
+				resolveHangingGet({ exists: false, data: () => undefined });
+				await Promise.resolve();
+				await Promise.resolve();
+
+				await service.syncSharedState();
+				expect(getSpy).toHaveBeenCalledTimes(2);
+				expect(service.getStatus().backlogAlert.active).toBe(true);
+			} finally {
+				jest.useRealTimers();
+			}
+		});
 	});
 });
