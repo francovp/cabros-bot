@@ -44,11 +44,6 @@ allowBuilds:
 #   uuid, ip-address, js-yaml@<4, minimatch, morgan, node-gyp>undici, nodemon>{chokidar,
 #   semver}, picomatch, semver
 #
-#   tar is pinned to ^8.0.0 (above firebase-tools' ^7.5.21 range) to clear the
-#   <8.0.0 symlink containment advisories (GHSA-mhqm-9wj8-w7r4 et al.). tar@8
-#   requires Node >=22 (within our >=24.18.0 <27 engine) and preserves the CJS
-#   `tar.create` API called by dev-only firebase-tools.
-#
 #   chokidar is pinned to 4.x under firebase-tools and nodemon because chokidar 3
 #   pulls `braces`, which has NO patched release (GHSA-vfj7-8cjw-p6xm). chokidar 4
 #   drops the dependency, so the advisory leaves the tree instead of being ignored.
@@ -67,13 +62,23 @@ allowBuilds:
 #   contract intact -- the same rule the firebase-admin hold follows: a pin that
 #   fixes an advisory must not be allowed to break a caller.
 #
-# The single ignore below is an unreachable code path, not a tolerated risk.
-# GHSA-86w9-cpqp-85rv (node-forge RSA PKCS#1 v1.5 verification accepts extra
-# nested structures) has NO patched release at any version. firebase-admin calls
-# exactly one node-forge function -- `forge.pki.privateKeyFromPem()` in
-# lib/app/credential-internal.js -- to parse a private key we supply ourselves via
-# FIREBASE_SERVICE_ACCOUNT_JSON. It never verifies a signature against a
-# certificate, so the advisory's vulnerable path is unreachable here.
+# Every ignore below is an unreachable code path, not a tolerated risk:
+# - GHSA-86w9-cpqp-85rv (node-forge RSA PKCS#1 v1.5 verification accepts extra
+#   nested structures) has NO patched release at any version. firebase-admin calls
+#   exactly one node-forge function -- `forge.pki.privateKeyFromPem()` in
+#   lib/app/credential-internal.js -- to parse a private key we supply ourselves via
+#   FIREBASE_SERVICE_ACCOUNT_JSON. It never verifies a signature against a
+#   certificate, so the advisory's vulnerable path is unreachable here.
+# - GHSA-mhqm-9wj8-w7r4, GHSA-jmj2-9c5q-vw73, GHSA-hqgx-p3r3-2cfg,
+#   GHSA-gvrf-jx37-rjv5, GHSA-4pf9-5fpx-xmr6, GHSA-3wwj-8j6r-q339 (tar <8.0.0
+#   symlink/linkpath containment bypasses during archive extraction). tar@^7.5.21
+#   is pinned at 7.5.21 within dev-only firebase-tools' declared 7.x contract
+#   (tar@8 would be a disallowed semver-major override under AGENTS.md, and
+#   firebase-tools@15.37.0 latest still requires ^7.5.21). Inside firebase-tools,
+#   only lib/deploy/apphosting/util.js imports tar and calls tar.create() to
+#   archive local build files; it never extracts archives (`tar.x` / `extract` /
+#   `Unpack`), and `allowBuilds.re2: false` prevents node-gyp from executing at
+#   install time, so all six extraction-only paths are unreachable here.
 # Nothing else is suppressed: a new ignore needs the same reachability argument.
 #
 # Residual and accepted: sprintf-js GHSA-hp3w-g68c-fv3c (moderate), reached only
@@ -129,7 +134,7 @@ overrides:
   semver: ^7.5.2
   source-map-js: ^1.2.2
   superstatic>minimatch: ^6.2.2
-  tar: ^8.0.0
+  tar: 7.5.21
   'test-exclude@6>minimatch': ^3.1.4
   telegraf>@tootallnate/once: ^2.0.1
   uuid: ^11.1.1
@@ -138,4 +143,10 @@ overrides:
 auditConfig:
   ignoreGhsas:
     - GHSA-86w9-cpqp-85rv
+    - GHSA-mhqm-9wj8-w7r4
+    - GHSA-jmj2-9c5q-vw73
+    - GHSA-hqgx-p3r3-2cfg
+    - GHSA-gvrf-jx37-rjv5
+    - GHSA-4pf9-5fpx-xmr6
+    - GHSA-3wwj-8j6r-q339
   ignoreCves: []

@@ -127,18 +127,33 @@ describe('Dependency advisory remediation (issue #872)', () => {
 			}
 		});
 
-		it('pins tar to ^8.0.0 to remediate the <8.0.0 symlink advisories while preserving firebase-tools CJS compatibility', () => {
-			expect(readOverrides()).toMatch(/^\s+tar: \^8\.0\.0$/m);
-			const versions = resolvedVersions(lockfile, 'tar');
-			expect(versions.length).toBeGreaterThan(0);
-			for (const version of versions) {
-				expect(version.localeCompare('8.0.0', undefined, { numeric: true })).toBeGreaterThanOrEqual(0);
-			}
-			const { createRequire } = require('module');
-			const ftRequire = createRequire(
-				path.join(REPO_ROOT, 'node_modules/firebase-tools/package.json')
+		it('pins tar at 7.5.21 and verifies firebase-tools reaches only tar.create, never extraction', () => {
+			expect(readOverrides()).toMatch(/^\s+tar: 7\.5\.21$/m);
+			expect(resolvedVersions(lockfile, 'tar')).toEqual(['7.5.21']);
+			expect(readOverrides()).toMatch(/^\s+re2: false$/m);
+
+			const ftLib = path.join(REPO_ROOT, 'node_modules/firebase-tools/lib');
+			const tarCallers = [];
+			const walk = (dir) => {
+				for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+					const fullPath = path.join(dir, ent.name);
+					if (ent.isDirectory()) {
+						walk(fullPath);
+					} else if (/\.(js|cjs|mjs)$/.test(ent.name)) {
+						const src = fs.readFileSync(fullPath, 'utf8');
+						if (/require\(['"]tar['"]\)|from ['"]tar['"]/.test(src)) {
+							tarCallers.push({ fullPath, src });
+						}
+					}
+				}
+			};
+			walk(ftLib);
+			expect(tarCallers.length).toBe(1);
+			expect(path.relative(ftLib, tarCallers[0].fullPath).replace(/\\/g, '/')).toBe(
+				'deploy/apphosting/util.js'
 			);
-			expect(typeof ftRequire('tar').create).toBe('function');
+			expect(tarCallers[0].src).toContain('tar.create(');
+			expect(tarCallers[0].src).not.toMatch(/tar\.(x|extract|Unpack)/);
 		});
 	});
 
@@ -241,19 +256,34 @@ describe('Dependency advisory remediation (issue #872)', () => {
 		});
 	});
 
-	describe('auditConfig suppression is a single, justified entry', () => {
-		it('ignores only the unpatchable node-forge signature-verification advisory', () => {
+	describe('auditConfig suppressions are strictly allowlisted and reachability-proven', () => {
+		const EXPECTED_IGNORES = [
+			'GHSA-86w9-cpqp-85rv',
+			'GHSA-mhqm-9wj8-w7r4',
+			'GHSA-jmj2-9c5q-vw73',
+			'GHSA-hqgx-p3r3-2cfg',
+			'GHSA-gvrf-jx37-rjv5',
+			'GHSA-4pf9-5fpx-xmr6',
+			'GHSA-3wwj-8j6r-q339',
+		];
+
+		it('ignores only the reachability-proven node-forge and tar extraction advisories', () => {
 			const ignored = readOverrides()
 				.split('ignoreGhsas:')[1]
+				.split('ignoreCves:')[0]
 				.split('\n')
 				.map((line) => line.trim())
 				.filter((line) => line.startsWith('- '))
 				.map((line) => line.slice(2));
-			expect(ignored).toEqual(['GHSA-86w9-cpqp-85rv']);
+			expect(ignored).toEqual(EXPECTED_IGNORES);
 		});
 
-		it('records the reachability argument next to the ignore it justifies', () => {
-			expect(readOverrides()).toMatch(/GHSA-86w9-cpqp-85rv[\s\S]{0,600}unreachable here/);
+		it('records the reachability argument next to every ignore it justifies', () => {
+			const workspaceYaml = readOverrides();
+			expect(workspaceYaml).toMatch(/GHSA-86w9-cpqp-85rv[\s\S]{0,600}unreachable here/);
+			expect(workspaceYaml).toMatch(
+				/GHSA-mhqm-9wj8-w7r4[\s\S]{0,900}all six extraction-only paths are unreachable here/
+			);
 		});
 	});
 
