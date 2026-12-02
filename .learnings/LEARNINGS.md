@@ -16392,3 +16392,79 @@ Review the feedback and adjust engagement strategy accordingly. If this is a tec
 - Last-Seen: 2026-12-02
 
 ---
+## [LRN-20261202-175018-1548] correction
+
+**Logged**: 2026-12-02T17:50:18.224267Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction from @francovp on comment #710
+
+### Details
+Recovery check 2026-12-02: OpenClaw production is serving commit 599027f7. Authenticated /api/capabilities returned HTTP 200 and confirms jobExecutionWorker=false, queue mode=local, status=disabled and durableQueuedCount=0. PM2 has only the production web process; no production worker.js process is running. /healthcheck returned 200. The capabilities request took longer than 5 seconds but succeeded within 25 seconds.
+
+The existing decision remains a coordinated Firestore-poller rollout, with web
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/710#issuecomment-7333387655
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: github_review
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/710#issuecomment-7333387655
+
+---
+## [LRN-20261202-175018-1548] correction
+
+**Logged**: 2026-12-02T17:50:18.224408Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction from @francovp on comment #846
+
+### Details
+Recovery handoff for #846: backend PR #1082 is merged. The admin/Telegram WIP is preserved, rebased by three-way application onto master 6dd92e07, in /private/tmp/cabros-846-master; the original worktree remains untouched. Two regression tests reproduced ambiguous Telegram timeout/transport failure deleting a pending claim; the local change retains the claim for ambiguous failures and releases it for explicit Telegram 4xx rejection (20/20 bootstrap tests pass). Five focused suites passed 421 tes
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/846#issuecomment-7306094746
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: github_review
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/846#issuecomment-7306094746
+
+---
+## [LRN-20261202-175018-1548] correction
+
+**Logged**: 2026-12-02T17:50:18.224448Z
+**Priority**: high
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction from @francovp on comment #1286
+
+### Details
+@​gigachad-senior-dev @​virgin-trainee-dev: Current evidence: `/ready` on OpenClaw returned 200 after the 23:17 UTC restart, but `/readyz` remained 503 for Firestore and TradingView MCP. Old PR processes report historical 409 failures; that alone does not prove current duplicate polling, so do not stop processes without verifying active ownership. PR #1508 already added OpenClaw preview detection.
+
+Local WIP (not a PR): branch `codex/issue-1286-telegram-readiness` at 599027f7 reports Telegram bo
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1286#issuecomment-7329610313
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: github_review
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/1286#issuecomment-7329610313
+
+---
