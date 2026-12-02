@@ -62,13 +62,23 @@ allowBuilds:
 #   contract intact -- the same rule the firebase-admin hold follows: a pin that
 #   fixes an advisory must not be allowed to break a caller.
 #
-# The single ignore below is an unreachable code path, not a tolerated risk.
-# GHSA-86w9-cpqp-85rv (node-forge RSA PKCS#1 v1.5 verification accepts extra
-# nested structures) has NO patched release at any version. firebase-admin calls
-# exactly one node-forge function -- `forge.pki.privateKeyFromPem()` in
-# lib/app/credential-internal.js -- to parse a private key we supply ourselves via
-# FIREBASE_SERVICE_ACCOUNT_JSON. It never verifies a signature against a
-# certificate, so the advisory's vulnerable path is unreachable here.
+# Every ignore below is an unreachable code path, not a tolerated risk:
+# - GHSA-86w9-cpqp-85rv (node-forge RSA PKCS#1 v1.5 verification accepts extra
+#   nested structures) has NO patched release at any version. firebase-admin calls
+#   exactly one node-forge function -- `forge.pki.privateKeyFromPem()` in
+#   lib/app/credential-internal.js -- to parse a private key we supply ourselves via
+#   FIREBASE_SERVICE_ACCOUNT_JSON. It never verifies a signature against a
+#   certificate, so the advisory's vulnerable path is unreachable here.
+# - GHSA-mhqm-9wj8-w7r4, GHSA-jmj2-9c5q-vw73, GHSA-hqgx-p3r3-2cfg,
+#   GHSA-gvrf-jx37-rjv5, GHSA-4pf9-5fpx-xmr6, GHSA-3wwj-8j6r-q339 (tar <8.0.0
+#   symlink/linkpath containment bypasses during archive extraction). tar@^7.5.21
+#   is pinned at 7.5.21 within dev-only firebase-tools' declared 7.x contract
+#   (tar@8 would be a disallowed semver-major override under AGENTS.md, and
+#   firebase-tools@15.37.0 latest still requires ^7.5.21). Inside firebase-tools,
+#   only lib/deploy/apphosting/util.js imports tar and calls tar.create() to
+#   archive local build files; it never extracts archives (`tar.x` / `extract` /
+#   `Unpack`), and `allowBuilds.re2: false` prevents node-gyp from executing at
+#   install time, so all six extraction-only paths are unreachable here.
 # Nothing else is suppressed: a new ignore needs the same reachability argument.
 #
 # Residual and accepted: sprintf-js GHSA-hp3w-g68c-fv3c (moderate), reached only
@@ -133,4 +143,10 @@ overrides:
 auditConfig:
   ignoreGhsas:
     - GHSA-86w9-cpqp-85rv
+    - GHSA-mhqm-9wj8-w7r4
+    - GHSA-jmj2-9c5q-vw73
+    - GHSA-hqgx-p3r3-2cfg
+    - GHSA-gvrf-jx37-rjv5
+    - GHSA-4pf9-5fpx-xmr6
+    - GHSA-3wwj-8j6r-q339
   ignoreCves: []
