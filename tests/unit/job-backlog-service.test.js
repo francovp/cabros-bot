@@ -2690,5 +2690,50 @@ describe('JobBacklogService', () => {
 				jest.useRealTimers();
 			}
 		});
+
+		it('does not stack coordinator transactions while a timed-out transaction is still outstanding', async () => {
+			process.env.JOB_BACKLOG_PROBE_TIMEOUT_MS = '1000';
+			const t0 = 1700000000000;
+			const firestore = createTransactionalFirestoreMock();
+			let resolveHangingTx;
+			const origRunTx = firestore.runTransaction.bind(firestore);
+			const txSpy = jest.spyOn(firestore, 'runTransaction')
+				.mockImplementationOnce(() => new Promise((resolve) => {
+					resolveHangingTx = resolve;
+				}))
+				.mockImplementation(origRunTx);
+			const repo = createAgedRepo(t0, 700000);
+			const notifyAdmin = jest.fn().mockResolvedValue({ success: true });
+			const service = new JobBacklogService({ repository: repo, firestore, replicaId: 'replica-a', leaseMs: 60000, notifyAdmin });
+
+			jest.useFakeTimers();
+			try {
+				// First probe times out waiting on runTransaction -> fails open and delivers once.
+				const p1 = service.probe(t0);
+				await jest.advanceTimersByTimeAsync(1100);
+				await p1;
+				expect(txSpy).toHaveBeenCalledTimes(1);
+				expect(notifyAdmin).toHaveBeenCalledTimes(1);
+
+				// Second probe while the first runTransaction is still hanging -> skips starting a second transaction.
+				await service.probe(t0 + 60000);
+				expect(txSpy).toHaveBeenCalledTimes(1);
+				expect(notifyAdmin).toHaveBeenCalledTimes(1);
+
+				// Once the hanging transaction settles, subsequent probes resume coordination cleanly.
+				resolveHangingTx({ coordinated: true, isLeaseHolder: false, leaseToken: null, state: {} });
+				await Promise.resolve();
+				await Promise.resolve();
+
+				await service.probe(t0 + 120000);
+				expect(txSpy).toHaveBeenCalledTimes(2);
+				expect(firestore._store.get('jobBacklogMonitorLocks/singleton')).toMatchObject({
+					lockedBy: 'replica-a',
+					hasActiveAlert: true,
+				});
+			} finally {
+				jest.useRealTimers();
+			}
+		});
 	});
 });

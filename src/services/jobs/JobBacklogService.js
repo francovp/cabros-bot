@@ -216,7 +216,7 @@ class JobBacklogService {
 		// The slots are separate on purpose: a half-open broker connection must not
 		// blind the Firestore read, or backlog reporting would stay dark for as long
 		// as the broker promise never settles.
-		this.outstandingProbes = { broker: new Set(), durable: new Set(), sharedSync: new Set() };
+		this.outstandingProbes = { broker: new Set(), durable: new Set(), sharedSync: new Set(), coordination: new Set() };
 		this.hasActiveAlert = false;
 		this.lastPagedAt = null;
 		this.lastRecoveryAt = null;
@@ -633,11 +633,24 @@ class JobBacklogService {
 		return this._inFlightSync;
 	}
 
+	_coordinationFailOpenResult(now = Date.now()) {
+		if (this._knownLockedBy && this._knownLockedBy !== this.replicaId && now < this._knownLockedUntilMs) {
+			this.isLeaseHolder = false;
+			return { coordinated: true, isLeaseHolder: false, leaseToken: null };
+		}
+		this.isLeaseHolder = true;
+		return { coordinated: false, isLeaseHolder: true, leaseToken: null };
+	}
+
 	async _acquireOrSyncCoordinatorLease(now = Date.now()) {
 		const firestore = this._getFirestore();
 		if (!firestore || typeof firestore.runTransaction !== 'function') {
 			this.isLeaseHolder = true;
 			return { coordinated: false, isLeaseHolder: true, leaseToken: null };
+		}
+		if (this.outstandingProbes.coordination.size > 0) {
+			this.logger.warn?.('[JobBacklogService] Skipping coordination lock: a previous coordination transaction is still outstanding');
+			return this._coordinationFailOpenResult(now);
 		}
 
 		const leaseMs = this._getLeaseMs();
@@ -645,7 +658,7 @@ class JobBacklogService {
 		const docRef = firestore.collection(LOCK_COLLECTION).doc(LOCK_DOC_ID);
 
 		try {
-			const result = await withTimeout(
+			const pending = trackOutstanding(
 				firestore.runTransaction(async (tx) => {
 					const snap = await tx.get(docRef);
 					const data = snap.exists ? (snap.data() || {}) : {};
@@ -671,9 +684,9 @@ class JobBacklogService {
 
 					return { coordinated: true, isLeaseHolder: false, leaseToken: null, state: data };
 				}),
-				timeoutMs,
-				'Backlog coordination lock',
+				this.outstandingProbes.coordination,
 			);
+			const result = await withTimeout(pending, timeoutMs, 'Backlog coordination lock');
 
 			if (result.isLeaseHolder) {
 				this._pendingLocalTransition = null;
@@ -682,12 +695,7 @@ class JobBacklogService {
 			return result;
 		} catch (error) {
 			this.logger.warn?.('[JobBacklogService] Coordination lease check failed (fail-open):', error.message);
-			if (this._knownLockedBy && this._knownLockedBy !== this.replicaId && now < this._knownLockedUntilMs) {
-				this.isLeaseHolder = false;
-				return { coordinated: true, isLeaseHolder: false, leaseToken: null };
-			}
-			this.isLeaseHolder = true;
-			return { coordinated: false, isLeaseHolder: true, leaseToken: null };
+			return this._coordinationFailOpenResult(now);
 		}
 	}
 
@@ -702,12 +710,17 @@ class JobBacklogService {
 			this._applyLocalAlertTransition(action, now);
 			return;
 		}
+		if (this.outstandingProbes.coordination.size > 0) {
+			this.logger.warn?.('[JobBacklogService] Skipping alert transition commit: a previous coordination transaction is still outstanding');
+			this._applyLocalAlertTransition(action, now);
+			return;
+		}
 
 		const { probeOperationTimeoutMs: timeoutMs } = this.getConfig();
 		const docRef = firestore.collection(LOCK_COLLECTION).doc(LOCK_DOC_ID);
 
 		try {
-			const result = await withTimeout(
+			const pending = trackOutstanding(
 				firestore.runTransaction(async (tx) => {
 					const snap = await tx.get(docRef);
 					const data = snap.exists ? (snap.data() || {}) : {};
@@ -728,9 +741,9 @@ class JobBacklogService {
 					tx.set(docRef, patch, { merge: true });
 					return { leaseLost: false, state: { ...data, ...patch } };
 				}),
-				timeoutMs,
-				'Backlog alert state commit',
+				this.outstandingProbes.coordination,
 			);
+			const result = await withTimeout(pending, timeoutMs, 'Backlog alert state commit');
 
 			if (result?.leaseLost) {
 				this.logger.warn?.('[JobBacklogService] Lost coordinator lease before committing alert transition; fenced stale update');
@@ -1205,6 +1218,7 @@ class JobBacklogService {
 		this._stateVersion = 0;
 		this._pendingLocalTransition = null;
 		this.outstandingProbes.sharedSync.clear();
+		this.outstandingProbes.coordination.clear();
 		// Cycle evidence is per-rotation state, so it has to be dropped with the
 		// rest of the monitor state. Left behind, a reset service would carry an
 		// observation from a cycle the repository cursor no longer points at, and
