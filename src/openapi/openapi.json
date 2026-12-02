@@ -25440,6 +25440,33 @@
                     "type": "string"
                   }
                 }
+              },
+              "telegram": {
+                "type": "object",
+                "description": "Telegram command polling status; failed when bootstrap reports a Telegram failure. Outbound delivery channel status is reported separately. Consult readiness.errorCode for the sanitized failure category.",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "configured": {
+                    "type": "boolean"
+                  },
+                  "ready": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "disabled",
+                      "misconfigured",
+                      "ready",
+                      "failed"
+                    ]
+                  },
+                  "commandRateLimiting": {
+                    "type": "boolean"
+                  }
+                }
               }
             }
           }

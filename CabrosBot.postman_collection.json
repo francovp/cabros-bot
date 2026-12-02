@@ -802,6 +802,12 @@
               "description": "Unix timestamp in seconds when the current window resets."
             }
           ]
+        },
+        {
+          "name": "Telegram polling conflict",
+          "status": "OK",
+          "code": 200,
+          "body": "{\n  \"readiness\": {\n    \"status\": \"failed\",\n    \"ready\": false,\n    \"errorCode\": \"TELEGRAM_POLLING_CONFLICT\",\n    \"components\": {\n      \"telegramBot\": {\n        \"status\": \"failed\"\n      }\n    }\n  },\n  \"dependencies\": {\n    \"telegram\": {\n      \"enabled\": true,\n      \"configured\": true,\n      \"ready\": false,\n      \"status\": \"failed\",\n      \"commandRateLimiting\": true\n    }\n  },\n  \"deliveryChannels\": {\n    \"telegram\": {\n      \"enabled\": true,\n      \"status\": \"ready\"\n    }\n  }\n}"
         }
       ],
       "event": [
@@ -3984,6 +3990,12 @@
           "status": "OK",
           "code": 200,
           "body": "{\"deliveryHealth\":{\"telegram\":{\"channel\":\"telegram\",\"success\":12,\"failure\":1,\"lastSuccessAt\":\"2026-09-01T04:00:00.000Z\",\"lastFailureAt\":\"2026-09-01T03:45:00.000Z\",\"firstObservedAt\":\"2026-09-01T00:00:00.000Z\"},\"whatsapp\":{\"channel\":\"whatsapp\",\"success\":8,\"failure\":0,\"lastSuccessAt\":\"2026-09-01T04:01:00.000Z\",\"lastFailureAt\":null,\"firstObservedAt\":\"2026-09-01T00:05:00.000Z\"}}}"
+        },
+        {
+          "name": "Telegram polling conflict",
+          "status": "OK",
+          "code": 200,
+          "body": "{\n  \"readiness\": {\n    \"status\": \"failed\",\n    \"ready\": false,\n    \"errorCode\": \"TELEGRAM_POLLING_CONFLICT\",\n    \"components\": {\n      \"telegramBot\": {\n        \"status\": \"failed\"\n      }\n    }\n  },\n  \"dependencies\": {\n    \"telegram\": {\n      \"enabled\": true,\n      \"configured\": true,\n      \"ready\": false,\n      \"status\": \"failed\",\n      \"commandRateLimiting\": true\n    }\n  },\n  \"deliveryChannels\": {\n    \"telegram\": {\n      \"enabled\": true,\n      \"status\": \"ready\"\n    }\n  }\n}"
         }
       ],
       "event": [
