@@ -127,9 +127,18 @@ describe('Dependency advisory remediation (issue #872)', () => {
 			}
 		});
 
-		it('pins tar at 7.5.21 inside the consumers 7.x line to avoid GHSA-25mm-r35j-6hgm without a major bump', () => {
-			expect(readOverrides()).toMatch(/^\s+tar: 7\.5\.21$/m);
-			expect(resolvedVersions(lockfile, 'tar')).toEqual(['7.5.21']);
+		it('pins tar to ^8.0.0 to remediate the <8.0.0 symlink advisories while preserving firebase-tools CJS compatibility', () => {
+			expect(readOverrides()).toMatch(/^\s+tar: \^8\.0\.0$/m);
+			const versions = resolvedVersions(lockfile, 'tar');
+			expect(versions.length).toBeGreaterThan(0);
+			for (const version of versions) {
+				expect(version.localeCompare('8.0.0', undefined, { numeric: true })).toBeGreaterThanOrEqual(0);
+			}
+			const { createRequire } = require('module');
+			const ftRequire = createRequire(
+				path.join(REPO_ROOT, 'node_modules/firebase-tools/package.json')
+			);
+			expect(typeof ftRequire('tar').create).toBe('function');
 		});
 	});
 

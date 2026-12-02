@@ -44,6 +44,11 @@ allowBuilds:
 #   uuid, ip-address, js-yaml@<4, minimatch, morgan, node-gyp>undici, nodemon>{chokidar,
 #   semver}, picomatch, semver
 #
+#   tar is pinned to ^8.0.0 (above firebase-tools' ^7.5.21 range) to clear the
+#   <8.0.0 symlink containment advisories (GHSA-mhqm-9wj8-w7r4 et al.). tar@8
+#   requires Node >=22 (within our >=24.18.0 <27 engine) and preserves the CJS
+#   `tar.create` API called by dev-only firebase-tools.
+#
 #   chokidar is pinned to 4.x under firebase-tools and nodemon because chokidar 3
 #   pulls `braces`, which has NO patched release (GHSA-vfj7-8cjw-p6xm). chokidar 4
 #   drops the dependency, so the advisory leaves the tree instead of being ignored.
@@ -124,7 +129,7 @@ overrides:
   semver: ^7.5.2
   source-map-js: ^1.2.2
   superstatic>minimatch: ^6.2.2
-  tar: 7.5.21
+  tar: ^8.0.0
   'test-exclude@6>minimatch': ^3.1.4
   telegraf>@tootallnate/once: ^2.0.1
   uuid: ^11.1.1
