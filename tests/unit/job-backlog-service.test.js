@@ -2735,5 +2735,63 @@ describe('JobBacklogService', () => {
 				jest.useRealTimers();
 			}
 		});
+
+		it('yields paging ownership when a holder durable read fails or stalls so a healthy peer takes over', async () => {
+			process.env.JOB_BACKLOG_PROBE_TIMEOUT_MS = '1000';
+			const t0 = 1700000000000;
+			const firestore = createTransactionalFirestoreMock();
+			let resolveHangingDepth;
+			const repoA = {
+				isConfigured: () => true,
+				getBacklogDepth: jest.fn()
+					// Initial sweep succeeds while queue is young -> replica A acquires the lease.
+					.mockResolvedValueOnce({
+						durableQueuedCount: 1,
+						oldestQueuedAgeMs: 60000,
+						oldestCreatedAt: new Date(t0 - 60000).toISOString(),
+						truncated: false,
+						scanRotated: false,
+						cycleComplete: false,
+					})
+					// Next sweep hangs past probe timeout -> durable read remains outstanding.
+					.mockImplementationOnce(() => new Promise((resolve) => {
+						resolveHangingDepth = resolve;
+					})),
+			};
+			const repoB = createAgedRepo(t0, 700000);
+			const notifyA = jest.fn().mockResolvedValue({ success: true });
+			const notifyB = jest.fn().mockResolvedValue({ success: true });
+
+			const serviceA = new JobBacklogService({ repository: repoA, firestore, replicaId: 'replica-a', leaseMs: 80000, notifyAdmin: notifyA });
+			const serviceB = new JobBacklogService({ repository: repoB, firestore, replicaId: 'replica-b', leaseMs: 80000, notifyAdmin: notifyB });
+
+			jest.useFakeTimers();
+			try {
+				await serviceA.probe(t0);
+				expect(serviceA.getStatus().backlogAlert.isLeaseHolder).toBe(true);
+				expect(notifyA).toHaveBeenCalledTimes(0);
+
+				// Replica A's durable read stalls and times out -> A yields ownership instead of clinging to the lease.
+				const pStall = serviceA.probe(t0 + 60000);
+				await jest.advanceTimersByTimeAsync(1100);
+				await pStall;
+				expect(serviceA.getStatus().backlogAlert.isLeaseHolder).toBe(false);
+
+				// Healthy replica B observes the aged backlog and takes over immediately to page the operator.
+				await serviceB.probe(t0 + 61000);
+				expect(serviceB.getStatus().backlogAlert.isLeaseHolder).toBe(true);
+				expect(notifyB).toHaveBeenCalledTimes(1);
+
+				// Even while A's earlier durable read stays hung across another sweep, A does not steal ownership back.
+				await serviceA.probe(t0 + 120000);
+				expect(serviceA.getStatus().backlogAlert.isLeaseHolder).toBe(false);
+				expect(firestore._store.get('jobBacklogMonitorLocks/singleton').lockedBy).toBe('replica-b');
+
+				resolveHangingDepth({ durableQueuedCount: 0, oldestQueuedAgeMs: null, oldestCreatedAt: null });
+				await Promise.resolve();
+			} finally {
+				jest.useRealTimers();
+			}
+		});
 	});
 });

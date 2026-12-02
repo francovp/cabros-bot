@@ -468,7 +468,8 @@ class JobBacklogService {
 
 		const hasExplicitNow = explicitNow !== null;
 		const lockNow = hasExplicitNow ? explicitNow : Date.now();
-		const coordination = await this._acquireOrSyncCoordinatorLease(lockNow);
+		const canHoldLease = durableObserved && durable?.probeFailed !== true;
+		const coordination = await this._acquireOrSyncCoordinatorLease(lockNow, { canHoldLease });
 		await this._evaluateAlert(probeResult, lockNow, coordination, hasExplicitNow);
 		this.lastProbe = probeResult;
 		return {
@@ -633,7 +634,11 @@ class JobBacklogService {
 		return this._inFlightSync;
 	}
 
-	_coordinationFailOpenResult(now = Date.now()) {
+	_coordinationFailOpenResult(now = Date.now(), { canHoldLease = true } = {}) {
+		if (!canHoldLease) {
+			this.isLeaseHolder = false;
+			return { coordinated: true, isLeaseHolder: false, leaseToken: null };
+		}
 		if (this._knownLockedBy && this._knownLockedBy !== this.replicaId && now < this._knownLockedUntilMs) {
 			this.isLeaseHolder = false;
 			return { coordinated: true, isLeaseHolder: false, leaseToken: null };
@@ -642,15 +647,15 @@ class JobBacklogService {
 		return { coordinated: false, isLeaseHolder: true, leaseToken: null };
 	}
 
-	async _acquireOrSyncCoordinatorLease(now = Date.now()) {
+	async _acquireOrSyncCoordinatorLease(now = Date.now(), { canHoldLease = true } = {}) {
 		const firestore = this._getFirestore();
 		if (!firestore || typeof firestore.runTransaction !== 'function') {
-			this.isLeaseHolder = true;
-			return { coordinated: false, isLeaseHolder: true, leaseToken: null };
+			this.isLeaseHolder = canHoldLease;
+			return { coordinated: false, isLeaseHolder: canHoldLease, leaseToken: null };
 		}
 		if (this.outstandingProbes.coordination.size > 0) {
 			this.logger.warn?.('[JobBacklogService] Skipping coordination lock: a previous coordination transaction is still outstanding');
-			return this._coordinationFailOpenResult(now);
+			return this._coordinationFailOpenResult(now, { canHoldLease });
 		}
 
 		const leaseMs = this._getLeaseMs();
@@ -664,6 +669,25 @@ class JobBacklogService {
 					const data = snap.exists ? (snap.data() || {}) : {};
 					const lockedUntilMs = parseTimestampMs(data.lockedUntil) || 0;
 					const lockedBy = typeof data.lockedBy === 'string' && data.lockedBy.length > 0 ? data.lockedBy : null;
+
+					if (!canHoldLease) {
+						if (lockedBy === this.replicaId) {
+							const reconciled = this._reconcileSharedAlertFields(data);
+							const nextDoc = {
+								lockedBy: null,
+								leaseToken: null,
+								lockedUntil: null,
+								hasActiveAlert: reconciled.hasActiveAlert,
+								lastPagedAt: reconciled.lastPagedAt,
+								lastRecoveryAt: reconciled.lastRecoveryAt,
+								updatedAt: new Date(now).toISOString(),
+							};
+							tx.set(docRef, nextDoc, { merge: true });
+							return { coordinated: true, isLeaseHolder: false, leaseToken: null, yielded: true, state: nextDoc };
+						}
+						return { coordinated: true, isLeaseHolder: false, leaseToken: null, yielded: false, state: data };
+					}
+
 					const canAcquire = !lockedBy || lockedBy === this.replicaId || lockedUntilMs <= now;
 
 					if (canAcquire) {
@@ -679,23 +703,23 @@ class JobBacklogService {
 							updatedAt: new Date(now).toISOString(),
 						};
 						tx.set(docRef, nextDoc, { merge: true });
-						return { coordinated: true, isLeaseHolder: true, leaseToken, state: nextDoc };
+						return { coordinated: true, isLeaseHolder: true, leaseToken, yielded: false, state: nextDoc };
 					}
 
-					return { coordinated: true, isLeaseHolder: false, leaseToken: null, state: data };
+					return { coordinated: true, isLeaseHolder: false, leaseToken: null, yielded: false, state: data };
 				}),
 				this.outstandingProbes.coordination,
 			);
 			const result = await withTimeout(pending, timeoutMs, 'Backlog coordination lock');
 
-			if (result.isLeaseHolder) {
+			if (result.isLeaseHolder || result.yielded) {
 				this._pendingLocalTransition = null;
 			}
 			this._applySharedState(result.state, now);
 			return result;
 		} catch (error) {
 			this.logger.warn?.('[JobBacklogService] Coordination lease check failed (fail-open):', error.message);
-			return this._coordinationFailOpenResult(now);
+			return this._coordinationFailOpenResult(now, { canHoldLease });
 		}
 	}
 
