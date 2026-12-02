@@ -18,6 +18,7 @@ const { getAuthKeyStatus } = require('../lib/auth');
 const { resolveRemoteOverride } = require('../services/remoteConfig/resolveRemoteOverride');
 const SignalOutcomeService = require('../services/storage/SignalOutcomeService');
 const { jobQueue } = require('../services/jobs/JobQueue');
+const { jobBacklogService } = require('../services/jobs/JobBacklogService');
 const equityMarketDataService = require('../services/storage/EquityMarketDataService');
 const remoteConfigService = require('../services/remoteConfig/RemoteConfigService');
 const { ChartRendererService } = require('../services/notification/charts/chartRenderer');
@@ -1094,6 +1095,13 @@ async function getApiStatus(req, res) {
 			await workerHeartbeatMonitor.getScannerPresetSchedulerStatus();
 		} catch (_) {
 			// Fail-open for status endpoint
+		}
+		if (typeof jobBacklogService?.syncSharedState === 'function') {
+			try {
+				await jobBacklogService.syncSharedState();
+			} catch (_) {
+				// Fail-open for status endpoint
+			}
 		}
 		return res.status(200).json(getStatus({ skipTelemetrySync: true }));
 	} catch (error) {

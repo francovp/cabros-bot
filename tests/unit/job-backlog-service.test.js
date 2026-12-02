@@ -35,6 +35,7 @@ describe('JobBacklogService', () => {
 				thresholdMs: 900000,
 				pagedAt: null,
 				lastRecoveryAt: null,
+				isLeaseHolder: false,
 			},
 		});
 	});
@@ -2126,5 +2127,470 @@ describe('JobBacklogService', () => {
 		} finally {
 			jest.restoreAllMocks();
 		}
+	});
+
+	describe('multi-replica Firestore lease coordination (#1271)', () => {
+		beforeEach(() => {
+			process.env = {
+				...savedEnv,
+				JOB_BACKLOG_ALERT_THRESHOLD_MS: '600000',
+				JOB_BACKLOG_PAGE_COOLDOWN_MS: '900000',
+			};
+		});
+
+		function createTransactionalFirestoreMock() {
+			const store = new Map();
+			let queue = Promise.resolve();
+
+			const makeRef = (key) => ({
+				_key: key,
+				async get() {
+					const data = store.get(key);
+					return {
+						exists: data !== undefined,
+						data: () => (data ? { ...data } : undefined),
+					};
+				},
+				async set(value, opts = {}) {
+					const prev = opts.merge ? (store.get(key) || {}) : {};
+					store.set(key, { ...prev, ...value });
+				},
+			});
+
+			return {
+				_store: store,
+				collection(name) {
+					return {
+						doc(id) {
+							return makeRef(`${name}/${id}`);
+						},
+					};
+				},
+				runTransaction(fn) {
+					const run = queue.then(async () => {
+						const staged = new Map();
+						const tx = {
+							async get(ref) {
+								if (staged.has(ref._key)) {
+									const d = staged.get(ref._key);
+									return { exists: true, data: () => ({ ...d }) };
+								}
+								return ref.get();
+							},
+							set(ref, value, opts = {}) {
+								const prev = opts.merge
+									? (staged.get(ref._key) || store.get(ref._key) || {})
+									: {};
+								staged.set(ref._key, { ...prev, ...value });
+							},
+						};
+						const result = await fn(tx);
+						for (const [k, v] of staged.entries()) {
+							store.set(k, v);
+						}
+						return result;
+					});
+					queue = run.catch(() => undefined);
+					return run;
+				},
+			};
+		}
+
+		function createAgedRepo(now, ageMs = 960000, count = 3) {
+			let currentDepth = {
+				durableQueuedCount: count,
+				oldestQueuedAgeMs: ageMs,
+				oldestCreatedAt: new Date(now - ageMs).toISOString(),
+				truncated: false,
+				scanRotated: false,
+				cycleComplete: false,
+			};
+			return {
+				setDepth(next) {
+					currentDepth = next;
+				},
+				isConfigured: jest.fn(() => true),
+				getBacklogDepth: jest.fn(async ({ now: probeNow }) => {
+					if (currentDepth.durableQueuedCount === 0) {
+						return {
+							durableQueuedCount: 0,
+							oldestQueuedAgeMs: null,
+							oldestCreatedAt: null,
+							truncated: false,
+							scanRotated: false,
+							cycleComplete: false,
+						};
+					}
+					const createdMs = Date.parse(currentDepth.oldestCreatedAt);
+					return {
+						...currentDepth,
+						oldestQueuedAgeMs: Math.max(0, probeNow - createdMs),
+					};
+				}),
+			};
+		}
+
+		it('elects one lease holder under concurrent multi-replica contention and converges status', async () => {
+			const t0 = 1700000000000;
+			const firestore = createTransactionalFirestoreMock();
+			const repoA = createAgedRepo(t0, 700000);
+			const repoB = createAgedRepo(t0, 700000);
+			const repoC = createAgedRepo(t0, 700000);
+			const notifyA = jest.fn().mockResolvedValue({ success: true });
+			const notifyB = jest.fn().mockResolvedValue({ success: true });
+			const notifyC = jest.fn().mockResolvedValue({ success: true });
+
+			const serviceA = new JobBacklogService({ repository: repoA, firestore, replicaId: 'replica-a', leaseMs: 60000, notifyAdmin: notifyA });
+			const serviceB = new JobBacklogService({ repository: repoB, firestore, replicaId: 'replica-b', leaseMs: 60000, notifyAdmin: notifyB });
+			const serviceC = new JobBacklogService({ repository: repoC, firestore, replicaId: 'replica-c', leaseMs: 60000, notifyAdmin: notifyC });
+
+			await Promise.all([serviceA.probe(t0), serviceB.probe(t0), serviceC.probe(t0)]);
+
+			const totalAlerts = notifyA.mock.calls.length + notifyB.mock.calls.length + notifyC.mock.calls.length;
+			expect(totalAlerts).toBe(1);
+
+			// A follow-up probe on the non-holders converges their shared alert state.
+			await Promise.all([serviceA.probe(t0 + 1000), serviceB.probe(t0 + 1000), serviceC.probe(t0 + 1000)]);
+			expect(notifyA.mock.calls.length + notifyB.mock.calls.length + notifyC.mock.calls.length).toBe(1);
+
+			const statuses = [serviceA.getStatus(), serviceB.getStatus(), serviceC.getStatus()];
+			const holders = statuses.filter((s) => s.backlogAlert.isLeaseHolder === true);
+			expect(holders).toHaveLength(1);
+			for (const status of statuses) {
+				expect(status.backlogAlert.active).toBe(true);
+				expect(status.backlogAlert.pagedAt).toBe(new Date(t0).toISOString());
+			}
+		});
+
+		it('respects cooldown across replicas, re-pages once on expiry, and sends one all-clear on recovery', async () => {
+			const t0 = 1700000000000;
+			const firestore = createTransactionalFirestoreMock();
+			const repoA = createAgedRepo(t0, 700000);
+			const repoB = createAgedRepo(t0, 700000);
+			const notifyA = jest.fn().mockResolvedValue({ success: true });
+			const notifyB = jest.fn().mockResolvedValue({ success: true });
+
+			const serviceA = new JobBacklogService({ repository: repoA, firestore, replicaId: 'replica-a', leaseMs: 120000, notifyAdmin: notifyA });
+			const serviceB = new JobBacklogService({ repository: repoB, firestore, replicaId: 'replica-b', leaseMs: 120000, notifyAdmin: notifyB });
+
+			await serviceA.probe(t0);
+			await serviceB.probe(t0 + 5000);
+			expect(notifyA).toHaveBeenCalledTimes(1);
+			expect(notifyB).toHaveBeenCalledTimes(0);
+
+			// Mid-cooldown: neither replica re-pages.
+			await serviceA.probe(t0 + 300000);
+			await serviceB.probe(t0 + 305000);
+			expect(notifyA).toHaveBeenCalledTimes(1);
+			expect(notifyB).toHaveBeenCalledTimes(0);
+
+			// Past cooldown: holder re-pages exactly once.
+			const tCooldown = t0 + 900000;
+			await Promise.all([serviceA.probe(tCooldown), serviceB.probe(tCooldown)]);
+			expect(notifyA.mock.calls.length + notifyB.mock.calls.length).toBe(2);
+			expect(notifyA.mock.calls.every(([p]) => p.type === 'backlog_alert')).toBe(true);
+			expect(notifyB).toHaveBeenCalledTimes(0);
+
+			// Backlog drains: all replicas probe, exactly one all-clear is sent, both converge.
+			repoA.setDepth({ durableQueuedCount: 0 });
+			repoB.setDepth({ durableQueuedCount: 0 });
+			const tRecover = tCooldown + 60000;
+			await Promise.all([serviceA.probe(tRecover), serviceB.probe(tRecover)]);
+			await serviceB.probe(tRecover + 1000);
+
+			const allCalls = [...notifyA.mock.calls, ...notifyB.mock.calls].map(([p]) => p.type);
+			expect(allCalls.filter((t) => t === 'backlog_recovery')).toHaveLength(1);
+			expect(serviceA.getStatus().backlogAlert.active).toBe(false);
+			expect(serviceB.getStatus().backlogAlert.active).toBe(false);
+			expect(serviceA.getStatus().backlogAlert.lastRecoveryAt).toBe(new Date(tRecover).toISOString());
+			expect(serviceB.getStatus().backlogAlert.lastRecoveryAt).toBe(new Date(tRecover).toISOString());
+		});
+
+		it('fails over after bounded lease expiry when holder dies mid-send without silencing paging', async () => {
+			const t0 = 1700000000000;
+			const firestore = createTransactionalFirestoreMock();
+			const repoA = createAgedRepo(t0, 700000);
+			const repoB = createAgedRepo(t0, 700000);
+
+			// Simulate replica A acquiring the lease and dying/crashing during send (never commits).
+			const notifyA = jest.fn().mockRejectedValue(new Error('SIGKILL simulated'));
+			const notifyB = jest.fn().mockResolvedValue({ success: true });
+
+			const serviceA = new JobBacklogService({ repository: repoA, firestore, replicaId: 'replica-a', leaseMs: 30000, notifyAdmin: notifyA });
+			const serviceB = new JobBacklogService({ repository: repoB, firestore, replicaId: 'replica-b', leaseMs: 30000, notifyAdmin: notifyB });
+
+			await serviceA.probe(t0);
+			expect(notifyA).toHaveBeenCalledTimes(1);
+			expect(serviceA.getStatus().backlogAlert.active).toBe(false);
+
+			// Before leaseMs expires, replica B respects the lease and does not take over.
+			await serviceB.probe(t0 + 20000);
+			expect(serviceB.getStatus().backlogAlert.isLeaseHolder).toBe(false);
+			expect(notifyB).toHaveBeenCalledTimes(0);
+
+			// After bounded lease expiry, replica B takes over and delivers the page.
+			await serviceB.probe(t0 + 30001);
+			expect(serviceB.getStatus().backlogAlert.isLeaseHolder).toBe(true);
+			expect(notifyB).toHaveBeenCalledTimes(1);
+			expect(serviceB.getStatus().backlogAlert.active).toBe(true);
+		});
+
+		it('releases the lease on graceful stop() so a peer takes over immediately', async () => {
+			const t0 = 1700000000000;
+			const firestore = createTransactionalFirestoreMock();
+			const repoA = createAgedRepo(t0, 700000);
+			const repoB = createAgedRepo(t0, 700000);
+			const notifyA = jest.fn().mockResolvedValue({ success: true });
+			const notifyB = jest.fn().mockResolvedValue({ success: true });
+
+			const serviceA = new JobBacklogService({ repository: repoA, firestore, replicaId: 'replica-a', leaseMs: 120000, notifyAdmin: notifyA });
+			const serviceB = new JobBacklogService({ repository: repoB, firestore, replicaId: 'replica-b', leaseMs: 120000, notifyAdmin: notifyB });
+
+			await serviceA.probe(t0);
+			expect(serviceA.getStatus().backlogAlert.isLeaseHolder).toBe(true);
+
+			await serviceA.stop({ drain: true });
+			expect(serviceA.getStatus().backlogAlert.isLeaseHolder).toBe(false);
+
+			// Even within the original 120s window, replica B immediately acquires the released lease.
+			await serviceB.probe(t0 + 5000);
+			expect(serviceB.getStatus().backlogAlert.isLeaseHolder).toBe(true);
+		});
+
+		it('fences a stalled sender whose lease expired before committing', async () => {
+			const t0 = 1700000000000;
+			const firestore = createTransactionalFirestoreMock();
+			const repoA = createAgedRepo(t0, 700000);
+			const repoB = createAgedRepo(t0, 700000);
+
+			let resolveStalledA;
+			let markNotifyAEntered;
+			const notifyAEntered = new Promise((resolve) => {
+				markNotifyAEntered = resolve;
+			});
+			const notifyA = jest.fn(() => {
+				markNotifyAEntered();
+				return new Promise((resolve) => {
+					resolveStalledA = resolve;
+				});
+			});
+			const notifyB = jest.fn().mockResolvedValue({ success: true });
+
+			const serviceA = new JobBacklogService({ repository: repoA, firestore, replicaId: 'replica-a', leaseMs: 30000, notifyAdmin: notifyA });
+			const serviceB = new JobBacklogService({ repository: repoB, firestore, replicaId: 'replica-b', leaseMs: 30000, notifyAdmin: notifyB });
+
+			const probeAPromise = serviceA.probe(t0);
+			await notifyAEntered;
+			expect(notifyA).toHaveBeenCalledTimes(1);
+
+			// Lease expires while replica A is paused; replica B takes over, sends, and commits at t0 + 35000.
+			const tB = t0 + 35000;
+			await serviceB.probe(tB);
+			expect(notifyB).toHaveBeenCalledTimes(1);
+			expect(serviceB.getStatus().backlogAlert.pagedAt).toBe(new Date(tB).toISOString());
+
+			// Now replica A wakes up and finishes; its fenced commit must NOT overwrite replica B's lease or pagedAt.
+			resolveStalledA({ success: true });
+			await probeAPromise;
+
+			expect(serviceA.getStatus().backlogAlert.isLeaseHolder).toBe(false);
+			expect(serviceA.getStatus().backlogAlert.pagedAt).toBe(new Date(tB).toISOString());
+			expect(firestore._store.get('jobBacklogMonitorLocks/singleton').lockedBy).toBe('replica-b');
+		});
+
+		it('converges /api/status state via syncSharedState() before a replica has probed', async () => {
+			const t0 = 1700000000000;
+			const firestore = createTransactionalFirestoreMock();
+			const repoA = createAgedRepo(t0, 700000);
+			const notifyA = jest.fn().mockResolvedValue({ success: true });
+
+			const serviceA = new JobBacklogService({ repository: repoA, firestore, replicaId: 'replica-a', leaseMs: 60000, notifyAdmin: notifyA });
+			const serviceCold = new JobBacklogService({ repository: createAgedRepo(t0, 700000), firestore, replicaId: 'replica-cold', leaseMs: 60000 });
+
+			await serviceA.probe(t0);
+			expect(serviceCold.getStatus().backlogAlert.active).toBe(false);
+
+			await serviceCold.syncSharedState({ now: t0 + 1000 });
+			expect(serviceCold.getStatus().backlogAlert).toEqual({
+				active: true,
+				thresholdMs: 600000,
+				pagedAt: new Date(t0).toISOString(),
+				lastRecoveryAt: null,
+				isLeaseHolder: false,
+			});
+		});
+
+		it('skips Firestore reads in syncSharedState() when the backlog monitor is disabled', async () => {
+			process.env.ENABLE_JOB_BACKLOG_MONITOR = 'false';
+			const firestore = createTransactionalFirestoreMock();
+			const collectionSpy = jest.spyOn(firestore, 'collection');
+			const service = new JobBacklogService({ firestore });
+
+			const res = await service.syncSharedState();
+			expect(res).toBeNull();
+			expect(collectionSpy).not.toHaveBeenCalled();
+		});
+
+		it('prevents non-holder blip duplicates while failing open after known lease expiry on Firestore outage', async () => {
+			const t0 = 1700000000000;
+			const firestore = createTransactionalFirestoreMock();
+			const repoA = createAgedRepo(t0, 500000);
+			const repoB = createAgedRepo(t0, 500000);
+			const notifyA = jest.fn().mockResolvedValue({ success: true });
+			const notifyB = jest.fn().mockResolvedValue({ success: true });
+
+			const serviceA = new JobBacklogService({ repository: repoA, firestore, replicaId: 'replica-a', leaseMs: 30000, notifyAdmin: notifyA });
+			const serviceB = new JobBacklogService({ repository: repoB, firestore, replicaId: 'replica-b', leaseMs: 30000, notifyAdmin: notifyB });
+
+			await serviceA.probe(t0);
+			await serviceB.probe(t0 + 1000);
+			expect(serviceB.getStatus().backlogAlert.isLeaseHolder).toBe(false);
+
+			// Backlog later crosses threshold while Firestore coordination is unavailable.
+			repoB.setDepth({
+				durableQueuedCount: 3,
+				oldestQueuedAgeMs: 700000,
+				oldestCreatedAt: new Date(t0 + 10000 - 700000).toISOString(),
+				truncated: false,
+				scanRotated: false,
+				cycleComplete: false,
+			});
+
+			// While replica A's known lease is still unexpired, a transient Firestore blip does not promote replica B.
+			jest.spyOn(firestore, 'runTransaction').mockRejectedValue(new Error('Firestore unavailable'));
+			await serviceB.probe(t0 + 10000);
+			expect(serviceB.getStatus().backlogAlert.isLeaseHolder).toBe(false);
+			expect(notifyB).toHaveBeenCalledTimes(0);
+
+			// Once the known peer lease would have expired, replica B fails open so paging is not silenced forever.
+			await serviceB.probe(t0 + 105000);
+			expect(serviceB.getStatus().backlogAlert.isLeaseHolder).toBe(true);
+			expect(notifyB).toHaveBeenCalledTimes(1);
+		});
+
+		it('coalesces, throttles, and generation-fences syncSharedState() reads', async () => {
+			const t0 = 1700000000000;
+			let resolveFirstGet;
+			const getSpy = jest.fn()
+				.mockImplementationOnce(() => new Promise((resolve) => {
+					resolveFirstGet = resolve;
+				}))
+				.mockResolvedValue({
+					exists: true,
+					data: () => ({
+						hasActiveAlert: true,
+						lastPagedAt: new Date(t0 + 6000).toISOString(),
+						lastRecoveryAt: null,
+						lockedBy: 'replica-a',
+						lockedUntil: new Date(t0 + 60000).toISOString(),
+					}),
+				});
+
+			const firestore = {
+				collection: () => ({
+					doc: () => ({
+						get: getSpy,
+					}),
+				}),
+			};
+			const service = new JobBacklogService({ firestore, replicaId: 'replica-cold' });
+
+			// Concurrent callers share one single-flight Firestore read.
+			const p1 = service.syncSharedState({ now: t0 });
+			const p2 = service.syncSharedState({ now: t0 + 100 });
+			expect(getSpy).toHaveBeenCalledTimes(1);
+
+			// If a newer local/probe transition occurs while sync is in flight, stale snapshot must not overwrite it.
+			service._applyLocalAlertTransition('alert', t0 + 500);
+			resolveFirstGet({
+				exists: true,
+				data: () => ({
+					hasActiveAlert: false,
+					lastPagedAt: null,
+					lastRecoveryAt: new Date(t0 - 1000).toISOString(),
+					lockedBy: 'replica-a',
+					lockedUntil: new Date(t0 + 60000).toISOString(),
+				}),
+			});
+			await Promise.all([p1, p2]);
+			expect(service.getStatus().backlogAlert.active).toBe(true);
+			expect(service.getStatus().backlogAlert.pagedAt).toBe(new Date(t0 + 500).toISOString());
+
+			// Within the 5s throttle window, repeated calls reuse cached sync data without another read.
+			await service.syncSharedState({ now: t0 + 2000 });
+			expect(getSpy).toHaveBeenCalledTimes(1);
+
+			// Past the throttle window, a fresh read converges the shared state.
+			await service.syncSharedState({ now: t0 + 6000 });
+			expect(getSpy).toHaveBeenCalledTimes(2);
+			expect(service.getStatus().backlogAlert.pagedAt).toBe(new Date(t0 + 6000).toISOString());
+		});
+
+		it('samples a fresh post-I/O clock for coordinator lease acquisition when probe() has no explicit clock', async () => {
+			const tStart = 1700000000000;
+			const tAfterIo = tStart + 25000;
+			const firestore = createTransactionalFirestoreMock();
+			let currentNow = tStart;
+			const dateNowSpy = jest.spyOn(Date, 'now').mockImplementation(() => currentNow);
+			const repo = {
+				isConfigured: () => true,
+				getBacklogDepth: jest.fn(async () => {
+					// Simulate slow durable probe I/O advancing wall clock before lease acquisition.
+					currentNow = tAfterIo;
+					return {
+						durableQueuedCount: 1,
+						oldestQueuedAgeMs: 700000,
+						oldestCreatedAt: new Date(tStart - 700000).toISOString(),
+						truncated: false,
+						scanRotated: false,
+						cycleComplete: false,
+					};
+				}),
+			};
+			const notifyAdmin = jest.fn().mockResolvedValue({ success: true });
+			const service = new JobBacklogService({ repository: repo, firestore, replicaId: 'replica-a', leaseMs: 30000, notifyAdmin });
+
+			try {
+				await service.probe();
+				const stored = firestore._store.get('jobBacklogMonitorLocks/singleton');
+				expect(stored.lockedUntil).toBe(new Date(tAfterIo + 30000).toISOString());
+				expect(service.getStatus().backlogAlert.isLeaseHolder).toBe(true);
+			} finally {
+				dateNowSpy.mockRestore();
+			}
+		});
+
+		it('fences an in-flight syncSharedState() snapshot when stop() releases the local lease', async () => {
+			const t0 = 1700000000000;
+			let resolveGet;
+			const firestore = {
+				collection: () => ({
+					doc: () => ({
+						get: jest.fn(() => new Promise((resolve) => {
+							resolveGet = resolve;
+						})),
+					}),
+				}),
+			};
+			const service = new JobBacklogService({ firestore, replicaId: 'replica-a' });
+			service.isLeaseHolder = true;
+
+			const syncPromise = service.syncSharedState({ now: t0 });
+			await service.stop();
+			expect(service.getStatus().backlogAlert.isLeaseHolder).toBe(false);
+
+			resolveGet({
+				exists: true,
+				data: () => ({
+					hasActiveAlert: true,
+					lastPagedAt: new Date(t0).toISOString(),
+					lastRecoveryAt: null,
+					lockedBy: 'replica-a',
+					lockedUntil: new Date(t0 + 60000).toISOString(),
+				}),
+			});
+			await syncPromise;
+			expect(service.getStatus().backlogAlert.isLeaseHolder).toBe(false);
+		});
 	});
 });

@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const { jobRepository } = require('./JobRepository');
 const { getRuntimeConfig, addChangeListener } = require('../remoteConfig/RemoteConfigService');
 
@@ -7,6 +8,12 @@ const DEFAULT_ALERT_THRESHOLD_MS = 15 * 60 * 1000; // 15 minutes
 const DEFAULT_PAGE_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes
 const DEFAULT_PROBE_INTERVAL_MS = 60 * 1000; // 1 minute
 const DEFAULT_PROBE_OPERATION_TIMEOUT_MS = 10 * 1000; // 10 seconds per external probe
+const LOCK_COLLECTION = 'jobBacklogMonitorLocks';
+const LOCK_DOC_ID = 'singleton';
+const MIN_LEASE_MS = 30 * 1000;
+const MAX_LEASE_MS = 3 * 60 * 1000;
+const STATUS_SYNC_THROTTLE_MS = 5 * 1000;
+const STATUS_SYNC_TIMEOUT_MS = 3 * 1000;
 
 function parsePositiveInteger(value, fallback, min = 1000, max = 86400000) {
 	const parsed = Number(value);
@@ -170,6 +177,9 @@ class JobBacklogService {
 		jobQueue = null,
 		queue = null,
 		repository = jobRepository,
+		firestore = null,
+		replicaId = null,
+		leaseMs = null,
 		botGetter = null,
 		notificationManagerGetter = null,
 		telegramServiceGetter = null,
@@ -178,6 +188,9 @@ class JobBacklogService {
 	} = {}) {
 		this._jobQueue = queue || jobQueue;
 		this.repository = repository;
+		this._firestore = firestore;
+		this.replicaId = replicaId || `${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
+		this.leaseMs = leaseMs;
 		this.botGetter = botGetter;
 		this.notificationManagerGetter = notificationManagerGetter;
 		this.telegramServiceGetter = telegramServiceGetter;
@@ -208,6 +221,12 @@ class JobBacklogService {
 		this.lastPagedAt = null;
 		this.lastRecoveryAt = null;
 		this.lastProbe = null;
+		this.isLeaseHolder = false;
+		this._knownLockedBy = null;
+		this._knownLockedUntilMs = 0;
+		this._inFlightSync = null;
+		this._lastSyncedAtMs = 0;
+		this._stateVersion = 0;
 	}
 
 	get jobQueue() {
@@ -266,7 +285,10 @@ class JobBacklogService {
 	}
 
 	async probe(options = {}) {
-		const now = typeof options === 'number' ? options : (options?.now ?? Date.now());
+		const explicitNow = typeof options === 'number'
+			? options
+			: (typeof options?.now === 'number' ? options.now : null);
+		const now = explicitNow ?? Date.now();
 		const { probeOperationTimeoutMs: timeoutMs } = this.getConfig();
 		let brokerCounts = { waiting: 0, delayed: 0, failed: 0, active: 0, paused: 0 };
 		try {
@@ -443,17 +465,258 @@ class JobBacklogService {
 			this.repository.commitBacklogScan();
 		}
 
-		await this._evaluateAlert(probeResult, now);
+		const hasExplicitNow = explicitNow !== null;
+		const lockNow = hasExplicitNow ? explicitNow : Date.now();
+		const coordination = await this._acquireOrSyncCoordinatorLease(lockNow);
+		await this._evaluateAlert(probeResult, lockNow, coordination, hasExplicitNow);
 		this.lastProbe = probeResult;
 		return {
 			...probeResult,
-			backlogAlert: {
-				active: this.hasActiveAlert,
-				thresholdMs: this.getConfig().alertThresholdMs,
-				pagedAt: this.lastPagedAt ? new Date(this.lastPagedAt).toISOString() : null,
-				lastRecoveryAt: this.lastRecoveryAt ? new Date(this.lastRecoveryAt).toISOString() : null,
-			},
+			backlogAlert: this._buildBacklogAlertStatus(),
 		};
+	}
+
+	_getFirestore() {
+		if (this._firestore) {
+			return this._firestore;
+		}
+		if (this.repository && typeof this.repository._getFirestore === 'function') {
+			return this.repository._getFirestore();
+		}
+		return null;
+	}
+
+	_getLeaseMs() {
+		if (Number.isSafeInteger(this.leaseMs) && this.leaseMs > 0) {
+			return this.leaseMs;
+		}
+		const { probeIntervalMs, probeOperationTimeoutMs } = this.getConfig();
+		return Math.min(Math.max(probeIntervalMs + (probeOperationTimeoutMs * 2), MIN_LEASE_MS), MAX_LEASE_MS);
+	}
+
+	_buildBacklogAlertStatus() {
+		return {
+			active: this.hasActiveAlert,
+			thresholdMs: this.getConfig().alertThresholdMs,
+			pagedAt: this.lastPagedAt ? new Date(this.lastPagedAt).toISOString() : null,
+			lastRecoveryAt: this.lastRecoveryAt ? new Date(this.lastRecoveryAt).toISOString() : null,
+			isLeaseHolder: this.isLeaseHolder,
+		};
+	}
+
+	_applySharedState(data, now = Date.now()) {
+		if (!data || typeof data !== 'object') {
+			return;
+		}
+		this._stateVersion += 1;
+		this.hasActiveAlert = data.hasActiveAlert === true;
+		this.lastPagedAt = parseTimestampMs(data.lastPagedAt);
+		this.lastRecoveryAt = parseTimestampMs(data.lastRecoveryAt);
+		const lockedUntilMs = parseTimestampMs(data.lockedUntil) || 0;
+		const lockedBy = typeof data.lockedBy === 'string' && data.lockedBy.length > 0 ? data.lockedBy : null;
+		this._knownLockedBy = lockedBy;
+		this._knownLockedUntilMs = lockedUntilMs;
+		this.isLeaseHolder = Boolean(lockedBy && lockedBy === this.replicaId && lockedUntilMs > now);
+	}
+
+	_applyLocalAlertTransition(action, now) {
+		this._stateVersion += 1;
+		if (action === 'alert') {
+			this.hasActiveAlert = true;
+			this.lastPagedAt = now;
+		} else {
+			this.hasActiveAlert = false;
+			this.lastRecoveryAt = now;
+		}
+	}
+
+	_clearLocalLease() {
+		this._stateVersion += 1;
+		this.isLeaseHolder = false;
+		this._knownLockedBy = null;
+		this._knownLockedUntilMs = 0;
+	}
+
+	async syncSharedState({ now } = {}) {
+		if (!this.isEnabled()) {
+			return null;
+		}
+		const firestore = this._getFirestore();
+		if (!firestore || typeof firestore.collection !== 'function') {
+			return null;
+		}
+		if (this._inFlightSync) {
+			return this._inFlightSync;
+		}
+		const effectiveNow = typeof now === 'number' ? now : Date.now();
+		if (
+			this._lastSyncedAtMs > 0
+			&& effectiveNow >= this._lastSyncedAtMs
+			&& (effectiveNow - this._lastSyncedAtMs) < STATUS_SYNC_THROTTLE_MS
+		) {
+			return null;
+		}
+
+		const docRef = firestore.collection(LOCK_COLLECTION).doc(LOCK_DOC_ID);
+		const { probeOperationTimeoutMs } = this.getConfig();
+		const syncTimeoutMs = Math.min(probeOperationTimeoutMs, STATUS_SYNC_TIMEOUT_MS);
+		const startVersion = this._stateVersion;
+
+		this._inFlightSync = (async () => {
+			try {
+				const snap = await withTimeout(docRef.get(), syncTimeoutMs, 'Backlog status sync');
+				const data = snap && snap.exists ? (snap.data() || {}) : null;
+				this._lastSyncedAtMs = typeof now === 'number' ? now : Date.now();
+				if (data && this._stateVersion === startVersion) {
+					this._applySharedState(data, this._lastSyncedAtMs);
+				}
+				return data;
+			} catch (error) {
+				this.logger.warn?.('[JobBacklogService] Shared status sync failed (fail-open):', error.message);
+				return null;
+			} finally {
+				this._inFlightSync = null;
+			}
+		})();
+
+		return this._inFlightSync;
+	}
+
+	async _acquireOrSyncCoordinatorLease(now = Date.now()) {
+		const firestore = this._getFirestore();
+		if (!firestore || typeof firestore.runTransaction !== 'function') {
+			this.isLeaseHolder = true;
+			return { coordinated: false, isLeaseHolder: true, leaseToken: null };
+		}
+
+		const leaseMs = this._getLeaseMs();
+		const { probeOperationTimeoutMs: timeoutMs } = this.getConfig();
+		const docRef = firestore.collection(LOCK_COLLECTION).doc(LOCK_DOC_ID);
+
+		try {
+			const result = await withTimeout(
+				firestore.runTransaction(async (tx) => {
+					const snap = await tx.get(docRef);
+					const data = snap.exists ? (snap.data() || {}) : {};
+					const lockedUntilMs = parseTimestampMs(data.lockedUntil) || 0;
+					const lockedBy = typeof data.lockedBy === 'string' && data.lockedBy.length > 0 ? data.lockedBy : null;
+					const canAcquire = !lockedBy || lockedBy === this.replicaId || lockedUntilMs <= now;
+
+					if (canAcquire) {
+						const leaseToken = crypto.randomUUID();
+						const nextDoc = {
+							lockedBy: this.replicaId,
+							leaseToken,
+							lockedUntil: new Date(now + leaseMs).toISOString(),
+							hasActiveAlert: data.hasActiveAlert === true,
+							lastPagedAt: data.lastPagedAt || null,
+							lastRecoveryAt: data.lastRecoveryAt || null,
+							updatedAt: new Date(now).toISOString(),
+						};
+						tx.set(docRef, nextDoc, { merge: true });
+						return { coordinated: true, isLeaseHolder: true, leaseToken, state: nextDoc };
+					}
+
+					return { coordinated: true, isLeaseHolder: false, leaseToken: null, state: data };
+				}),
+				timeoutMs,
+				'Backlog coordination lock',
+			);
+
+			this._applySharedState(result.state, now);
+			return result;
+		} catch (error) {
+			this.logger.warn?.('[JobBacklogService] Coordination lease check failed (fail-open):', error.message);
+			if (this._knownLockedBy && this._knownLockedBy !== this.replicaId && now < this._knownLockedUntilMs) {
+				this.isLeaseHolder = false;
+				return { coordinated: true, isLeaseHolder: false, leaseToken: null };
+			}
+			this.isLeaseHolder = true;
+			return { coordinated: false, isLeaseHolder: true, leaseToken: null };
+		}
+	}
+
+	async _recordAlertTransition(action, now, coordination, hasExplicitNow = true) {
+		if (!coordination?.coordinated) {
+			this._applyLocalAlertTransition(action, now);
+			return;
+		}
+
+		const firestore = this._getFirestore();
+		if (!firestore || typeof firestore.runTransaction !== 'function') {
+			this._applyLocalAlertTransition(action, now);
+			return;
+		}
+
+		const { probeOperationTimeoutMs: timeoutMs } = this.getConfig();
+		const docRef = firestore.collection(LOCK_COLLECTION).doc(LOCK_DOC_ID);
+
+		try {
+			const result = await withTimeout(
+				firestore.runTransaction(async (tx) => {
+					const snap = await tx.get(docRef);
+					const data = snap.exists ? (snap.data() || {}) : {};
+					if (data.lockedBy !== this.replicaId || data.leaseToken !== coordination.leaseToken) {
+						return { leaseLost: true, state: data };
+					}
+					const patch = action === 'alert'
+						? {
+							hasActiveAlert: true,
+							lastPagedAt: new Date(now).toISOString(),
+							updatedAt: new Date(now).toISOString(),
+						}
+						: {
+							hasActiveAlert: false,
+							lastRecoveryAt: new Date(now).toISOString(),
+							updatedAt: new Date(now).toISOString(),
+						};
+					tx.set(docRef, patch, { merge: true });
+					return { leaseLost: false, state: { ...data, ...patch } };
+				}),
+				timeoutMs,
+				'Backlog alert state commit',
+			);
+
+			if (result?.state) {
+				const applyNow = hasExplicitNow ? now : Date.now();
+				this._applySharedState(result.state, applyNow);
+			}
+			if (result?.leaseLost) {
+				this.logger.warn?.('[JobBacklogService] Lost coordinator lease before committing alert transition; fenced stale update');
+			}
+		} catch (error) {
+			this.logger.warn?.('[JobBacklogService] Failed to persist backlog alert transition (fail-open):', error.message);
+			this._applyLocalAlertTransition(action, now);
+		}
+	}
+
+	async _releaseLease({ timeoutMs = 5000 } = {}) {
+		this._clearLocalLease();
+		const firestore = this._getFirestore();
+		if (!firestore || typeof firestore.runTransaction !== 'function') {
+			return;
+		}
+		const docRef = firestore.collection(LOCK_COLLECTION).doc(LOCK_DOC_ID);
+		try {
+			await withTimeout(
+				firestore.runTransaction(async (tx) => {
+					const snap = await tx.get(docRef);
+					if (!snap.exists) return;
+					const data = snap.data() || {};
+					if (data.lockedBy !== this.replicaId) return;
+					tx.set(docRef, {
+						lockedBy: null,
+						leaseToken: null,
+						lockedUntil: null,
+						updatedAt: new Date().toISOString(),
+					}, { merge: true });
+				}),
+				timeoutMs,
+				'Backlog lease release',
+			);
+		} catch (error) {
+			this.logger.warn?.('[JobBacklogService] Failed to release coordinator lease:', error.message);
+		}
 	}
 
 	// Re-read the front of the collection when a rotation cycle closes.
@@ -517,7 +780,11 @@ class JobBacklogService {
 		return false;
 	}
 
-	async _evaluateAlert(probeResult, now = Date.now()) {
+	async _evaluateAlert(probeResult, now = Date.now(), coordination = { coordinated: false, isLeaseHolder: true, leaseToken: null }, hasExplicitNow = true) {
+		if (coordination?.coordinated && !coordination.isLeaseHolder) {
+			return;
+		}
+
 		const { alertThresholdMs, pageCooldownMs } = this.getConfig();
 		const oldestAge = probeResult.oldestQueuedAgeMs;
 		// Paging is a fail-safe action: a sweep that observes an aged job is
@@ -530,10 +797,13 @@ class JobBacklogService {
 		if (oldestAge !== null && oldestAge >= alertThresholdMs) {
 			const shouldPage = !this.hasActiveAlert || (now - (this.lastPagedAt || 0) >= pageCooldownMs);
 			if (shouldPage) {
+				// Delivery to Telegram is an external side effect that cannot be made
+				// strictly atomic with Firestore: preserve at-least-once retry on
+				// ambiguous failure rather than suppressing and losing an incident page.
 				const delivered = await this._notifyAdminAlert(probeResult, alertThresholdMs);
 				if (delivered) {
-					this.hasActiveAlert = true;
-					this.lastPagedAt = now;
+					const transitionNow = hasExplicitNow ? now : Date.now();
+					await this._recordAlertTransition('alert', transitionNow, coordination, hasExplicitNow);
 				}
 			}
 			return;
@@ -563,8 +833,8 @@ class JobBacklogService {
 		// the operator with a stale incident and no notification.
 		const recovered = await this._notifyAdminRecovery(probeResult);
 		if (recovered) {
-			this.hasActiveAlert = false;
-			this.lastRecoveryAt = now;
+			const transitionNow = hasExplicitNow ? now : Date.now();
+			await this._recordAlertTransition('recovery', transitionNow, coordination, hasExplicitNow);
 		}
 	}
 
@@ -721,7 +991,6 @@ class JobBacklogService {
 	}
 
 	getStatus() {
-		const config = this.getConfig();
 		let durable = null;
 		if (!this.lastProbe && this.repository && typeof this.repository.getMemoryBacklogDepth === 'function') {
 			durable = this.repository.getMemoryBacklogDepth();
@@ -775,12 +1044,7 @@ class JobBacklogService {
 			oldestQueuedAgeMs,
 			oldestCreatedAt,
 			lastProbedAt,
-			backlogAlert: {
-				active: this.hasActiveAlert,
-				thresholdMs: config.alertThresholdMs,
-				pagedAt: this.lastPagedAt ? new Date(this.lastPagedAt).toISOString() : null,
-				lastRecoveryAt: this.lastRecoveryAt ? new Date(this.lastRecoveryAt).toISOString() : null,
-			},
+			backlogAlert: this._buildBacklogAlertStatus(),
 		};
 	}
 
@@ -865,6 +1129,11 @@ class JobBacklogService {
 				}),
 			]);
 		}
+		if (drain) {
+			await this._releaseLease({ timeoutMs });
+		} else {
+			this._clearLocalLease();
+		}
 	}
 
 	_resetForTesting() {
@@ -873,6 +1142,10 @@ class JobBacklogService {
 		this.lastPagedAt = null;
 		this.lastRecoveryAt = null;
 		this.lastProbe = null;
+		this._clearLocalLease();
+		this._inFlightSync = null;
+		this._lastSyncedAtMs = 0;
+		this._stateVersion = 0;
 		// Cycle evidence is per-rotation state, so it has to be dropped with the
 		// rest of the monitor state. Left behind, a reset service would carry an
 		// observation from a cycle the repository cursor no longer points at, and

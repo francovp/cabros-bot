@@ -27635,7 +27635,7 @@
           },
           "backlogAlert": {
             "type": "object",
-            "description": "Operator paging state for the durable backlog. A failed probe never clears this latch, so a transient storage error cannot emit a false all-clear.",
+            "description": "Operator paging state for the durable backlog, coordinated across web replicas via a bounded Firestore lease (`jobBacklogMonitorLocks/singleton`) and shared incident state. A failed probe never clears this latch, so a transient storage error cannot emit a false all-clear. External Telegram delivery preserves at-least-once retry semantics on ambiguous post-send crashes.",
             "properties": {
               "active": {
                 "type": "boolean",
@@ -27661,6 +27661,10 @@
                 ],
                 "format": "date-time",
                 "description": "When the last all-clear was paged, or null."
+              },
+              "isLeaseHolder": {
+                "type": "boolean",
+                "description": "Whether this replica currently holds the bounded coordinator lease for sending backlog alerts and recovery notifications."
               }
             }
           }
