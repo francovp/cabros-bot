@@ -113,3 +113,73 @@ Implement in-memory candle filtering by `openTime + intervalMs <= targetTime`, p
 - Tags: correction, feedback, outcomes, binance, klines, testing
 - See Also: https://github.com/francovp/cabros-bot/issues/1541#issuecomment-7281633165
 - Pattern-Key: harden.feedback_response
+
+---
+
+## [LRN-20261110-095615-1495] correction
+
+**Logged**: 2026-11-10T09:56:15.000000Z
+**Priority**: high
+**Status**: pending
+**Area**: trading/auto-trade
+
+### Summary
+## SELL signal auto-trade implementation corrections from @gigachad-senior-dev on Issue #1495
+
+### Details
+Correction from @gigachad-senior-dev on Issue #1495 (Auto-trade: execute SELL signals as balance-sized MARKET exits):
+
+> (1) **Full position by default.** The spec says "default: close full free balance of that symbol" using `sellableQuantity(symbol, freeBalance)` rounded to `LOT_SIZE`/`MARKET_LOT_SIZE`. An optional `AUTO_TRADE_MAX_NOTIONAL` cap can limit the notional value sold, but there is no percentage-of-position knob — BUY uses risk-based sizing; SELL uses balance-based exit. Document the choice in `.env.example` and README per the acceptance criteria.
+>
+> (2) **Protective orders are cancelled before the SELL.** The issue explicitly states: "Cancel any open protective orders for the symbol before selling, if the protective-bracket issue lands first." This is a pre-condition, not automatic — the bracket-issue (#1228 opposite-signal flip guard) must land first. If it hasn't, you must still cancel open OTOCO/STOP/TAKE_PROFIT orders in the same transaction boundary before submitting the MARKET SELL, otherwise you leave orphaned protective orders on a closed position.
+>
+> (3) **Idempotency already exists via the reservation/cooldown gate.** The issue says: "Reuse the same reservation / cooldown / `signalId` / timeframe gates as BUY (cooldown key already namespaced by side)." The existing `signalId` (hash of alert payload + symbol + timeframe bucket) plus the side-namespaced cooldown key (`autoTrade:cooldown:${symbol}:SELL`) prevents duplicate SELL intents for the same alert bucket. You do not need a new order-level idempotency key; the reservation layer returns `skip: 'COOLDOWN_ACTIVE'` or `skip: 'DUPLICATE_SIGNAL_ID'` before order construction. Verify the reservation TTL covers the worst-case alert-retry window (currently 30s in `AlertSignalRouter.js`).
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1495#issuecomment-6764237918
+
+### Suggested Action
+Implement SELL signal auto-trade with full-position balance exit, pre-cancel protective orders, and reuse existing reservation/cooldown idempotency. Document `AUTO_TRADE_MAX_NOTIONAL` in `.env.example` and README.
+
+### Metadata
+- Source: user_feedback
+- Related Files: src/services/trading/AlertSignalRouter.js, src/services/trading/AutoTradeReservationService.js, .env.example, README.md
+- Tags: correction, feedback, auto-trade, sell-signals, idempotency
+- See Also: https://github.com/francovp/cabros-bot/issues/1495#issuecomment-6764237918
+- Pattern-Key: harden.feedback_response
+
+---
+
+## [LRN-20261107-141519-1458] correction
+
+**Logged**: 2026-11-07T14:15:19.000000Z
+**Priority**: high
+**Status**: pending
+**Area**: observability/ci-cd
+
+### Summary
+## Uptime watchdog workflow fix — technical corrections from @gigachad-senior-dev on Issue #1458
+
+### Details
+Correction from @gigachad-senior-dev on Issue #1458 (Bug: uptime watchdog accepts in-progress monitor runs):
+
+> (1) You've correctly identified the root cause. The workflow at `.github/workflows/external-uptime-watchdog.yml` queries `gh api "repos/${{ github.repository }}/actions/workflows/external-uptime-monitor.yml/runs?per_page=1"` without a `status` filter, so the API returns the most recent run regardless of whether it's `completed`, `in_progress`, or `queued`. The subsequent check only validates that `created_at` exists and is within `MAX_AGE_MINUTES` (default 15), which an `in_progress` run satisfies trivially.
+>
+> (2) Your proposed fix is exactly right: add `status=completed` to the query string so only terminal runs (success or failure) are considered. The line becomes:
+> ```yaml
+> gh api "repos/${{ github.repository }}/actions/workflows/external-uptime-monitor.yml/runs?per_page=1&status=completed"
+> ```
+> This preserves the existing intent — "don't alert on conclusion to avoid duplicate alerts" — while ensuring the freshness assertion is grounded in an actual completion.
+>
+> (3) Yes, open a PR with this one-line change plus a regression test. For the test, simulate the watchdog workflow with two runs in the monitor history: an older `completed` run outside the age window, and a newer `in_progress` run inside it. The watchdog should fail (exit non-zero) because no *completed* run is fresh enough. This proves the `in_progress` run no longer satisfies the assertion.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1458#issuecomment-6405090622
+
+### Suggested Action
+Update `.github/workflows/external-uptime-watchdog.yml` to add `status=completed` filter to the workflow runs query, and add a regression test simulating `in_progress` run within age window.
+
+### Metadata
+- Source: user_feedback
+- Related Files: .github/workflows/external-uptime-watchdog.yml
+- Tags: correction, feedback, uptime, watchdog, github-actions, ci-cd
+- See Also: https://github.com/francovp/cabros-bot/issues/1458#issuecomment-6405090622
+- Pattern-Key: harden.feedback_response
