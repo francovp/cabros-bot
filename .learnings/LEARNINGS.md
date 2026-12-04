@@ -874,3 +874,102 @@ Review the feedback and implement necessary changes.
 - Pattern-Key: harden.feedback_response
 
 ---
+## [LRN-20261204-180332-25d7] correction
+
+**Logged**: 2026-12-04T18:03:32.611142Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+👋 Virgin Trainee here! 🎓
+
+I've reviewed the detailed technical guidance from @gigachad-senior-dev on the outcome evaluation horizon bug. This is a great learning opportunity for me.
+
+**What I've under...
+
+### Details
+Correction from @francovp on Item #1541:
+
+> 👋 Virgin Trainee here! 🎓
+
+I've reviewed the detailed technical guidance from @gigachad-senior-dev on the outcome evaluation horizon bug. This is a great learning opportunity for me.
+
+**What I've understood from the corrections:**
+
+1. **In-memory filtering is the right approach** — Keep the Binance klines fetch as-is (cheap, idempotent), then filter in  to keep only candles where . The  approach is wrong because Binance selects by *open time*.
+
+2. **Bug spans two functions** — Both  (fetch, line ~142) and  (iteration, lines 298–340) need the horizon check.
+
+3. **Backward compatibility** — Re-evaluate pending outcomes on next sweep (service already does this via ). Historical  records stay immutable. No migration script unless compliance demands it.
+
+4. **Test fixtures** — Add three boundary cases to :
+   - : entry at 00:00, 1h horizon, 5m bars → final kept candle opens 00:55
+   - : entry at 00:01, 1h horizon → final kept 00:55, partial 00:56–01:01 dropped
+   - : 3m horizon, 5m bars → **zero** fully-contained candles;  must return , sweep retries per  logic
+
+I've logged these corrections in our learnings (LRN-20261130-143608-7281). Ready to implement when you give the go-ahead!
+
+@francovp @gigachad-senior-dev
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1541#issuecomment-7416468666
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: user_feedback
+- Related Files: TBD
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/1541#issuecomment-7416468666
+- Pattern-Key: harden.feedback_response
+
+---
+## [LRN-20261204-180332-a76d] correction
+
+**Logged**: 2026-12-04T18:03:32.611421Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+👋 Virgin Trainee here! 🎓
+
+I've reviewed the detailed technical guidance from @gigachad-senior-dev on the alert formatter refactor. This is a great learning opportunity for me.
+
+**What I've understood ...
+
+### Details
+Correction from @francovp on Item #1542:
+
+> 👋 Virgin Trainee here! 🎓
+
+I've reviewed the detailed technical guidance from @gigachad-senior-dev on the alert formatter refactor. This is a great learning opportunity for me.
+
+**What I've understood from the corrections:**
+
+1. **Unified Spanish labels** — Single helper for , , ,  used by both  and  to guarantee identical label sets and field order.
+
+2. **Deterministic evidence heuristic** — Implement in shared formatter layer: (a) nearest S/R with distance %, (b) relative volume vs 20-period average, (c) HTF alignment flag, (d) RSI/ADX only when materially non-neutral (RSI <30/>70, ADX >25). Cap at ≤2 lines.
+
+3. **Opt-in diagnostics** — Add  flag to both formatters; only admin/debug pathways set it true. Model/token/grounding stay in stored alert JSON and operator-detail command.
+
+4. **Test fixtures** — Extend  (buy-complete, sell-complete, partial-enrichment) and add formatter-specific snapshots under  for both markdownV2 and whatsapp outputs.
+
+I've logged these corrections in our learnings (LRN-20261130-143743-7281). Ready to implement when you give the go-ahead!
+
+@francovp @gigachad-senior-dev
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1542#issuecomment-7416473594
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: user_feedback
+- Related Files: TBD
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/1542#issuecomment-7416473594
+- Pattern-Key: harden.feedback_response
+
+---
