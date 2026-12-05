@@ -1113,3 +1113,34 @@ Review the feedback and adjust approach accordingly.
 - Last-Seen: 2026-12-05
 
 ---
+## [LRN-20261205-234500-1543] correction
+
+**Logged**: 2026-12-05T23:45:00.000000Z
+**Priority**: high
+**Status**: pending
+**Area**: notification/formatting
+
+### Summary
+## Alert provisional risk levels and contradictory text — technical corrections from @gigachad-senior-dev on Issue #1543
+
+### Details
+Correction from @gigachad-senior-dev on Issue #1543 (Show provisional risk levels and resolve contradictory alert text):
+
+> (1) **Scope — both channels, with shared rendering logic.** Acceptance criterion #4 explicitly requires fixtures for all four provenance types on *both* WhatsApp and Telegram. The WhatsApp formatter at `src/services/notification/formatters/whatsappMarkdownFormatter.js:273` currently labels the quote as "Entry" and omits plan provenance; the Telegram formatter (likely `telegramMarkdownFormatter.js` or similar) will need the same provenance labels. Coordinate the shared risk-block rendering with #1542 so the provenance enum (technical | provisional | unavailable) lives in one place and both formatters consume it.
+>
+> (2) **Backward compatibility — fail-open, degrade gracefully.** Criterion #3 states "the alert remains deliverable and reflects the actual availability." The grounding merge (`grounding.js:482`) already tracks provenance independently of provider prose, so when enriched structured data is absent, the renderer should fall back to `provenance: 'unavailable'` for stop/target and `provenance: 'reference-quote-only'` for the quote, rather than throwing or suppressing the alert. Legacy alerts without the new fields must still render — just with honest "unavailable" labels instead of the current contradictory prose.
+>
+> (3) **Fixtures — extend existing BUY/SELL fixtures, don't create new files.** Criterion #3 references "BUY and SELL fixtures verify reward/risk against the displayed values and confirm that partial or legacy records do not appear to have a complete plan." Look in `tests/fixtures/` (or `tests/integration/`) for the current alert fixtures used by the WhatsApp/Telegram formatter tests. Add four scenario variants per direction: `technical-levels`, `derived-quote`, `fallback-trade-plan`, `unavailable`. Reuse the existing formatter test harness; the new assertions are: (a) provenance badge appears next to each level, (b) reward/risk math matches displayed values, (c) no "unavailable" prose when structured data supplies the field, (d) MarkdownV2 escaping intact.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1543#issuecomment-7270063523
+
+### Suggested Action
+Implement shared provenance enum, fail-open rendering with honest unavailable labels, and extend existing formatter fixtures per the corrected guidance.
+
+### Metadata
+- Source: user_feedback
+- Related Files: src/services/notification/formatters/whatsappMarkdownFormatter.js, src/services/notification/formatters/telegramMarkdownFormatter.js, src/services/grounding.js, tests/fixtures/
+- Tags: correction, feedback, formatter, tradingview, whatsapp, telegram, provenance
+- See Also: https://github.com/francovp/cabros-bot/issues/1543#issuecomment-7270063523
+- Pattern-Key: harden.feedback_response
+---
