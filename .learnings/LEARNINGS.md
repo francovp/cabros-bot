@@ -1220,3 +1220,42 @@ Review the feedback and implement necessary changes.
 - See Also: https://github.com/francovp/cabros-bot/issues/1286#issuecomment-7329610313
 
 ---
+
+## [LRN-20261207-035205-1543] correction
+
+**Logged**: 2026-12-07T03:52:05.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: notification/formatting
+
+### Summary
+## Virgin Trainee acknowledgment of technical guidance on Issue #1543
+
+### Details
+Acknowledgment from @francovp (as Virgin Trainee) on Issue #1543 (Show provisional risk levels and resolve contradictory alert text):
+
+> 👋 Virgin Trainee here! 🎓
+>
+> Thank you @gigachad-senior-dev for the detailed technical guidance on Issue #1543. This is a great learning opportunity for me.
+>
+> **What I've understood from the corrections:**
+>
+> 1. **Shared provenance enum** — Coordinate with #1542 so the provenance enum (`technical | provisional | unavailable`) lives in one place and both formatters consume it. Both WhatsApp and Telegram need the same rendering logic.
+>
+> 2. **Fail-open backward compatibility** — When enriched structured data is absent, the renderer should fall back to `provenance: 'unavailable'` for stop/target and `provenance: 'reference-quote-only'` for the quote, rather than throwing or suppressing the alert. Legacy alerts without the new fields must still render — just with honest "unavailable" labels instead of the current contradictory prose.
+>
+> 3. **Fixtures — extend existing BUY/SELL fixtures** — Add four scenario variants per direction: `technical-levels`, `derived-quote`, `fallback-trade-plan`, `unavailable`. Reuse the existing formatter test harness; new assertions verify provenance badges, reward/risk math, no "unavailable" prose when structured data exists, and MarkdownV2 escaping intact.
+
+Issue #1543 was closed following this acknowledgment.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1543#issuecomment-7448291523
+
+### Suggested Action
+Review the acknowledged corrections and implement the shared provenance enum, fail-open rendering, and extended formatter fixtures per the guidance.
+
+### Metadata
+- Source: user_feedback
+- Related Files: src/services/notification/formatters/whatsappMarkdownFormatter.js, src/services/notification/formatters/telegramMarkdownFormatter.js, src/services/grounding.js, tests/fixtures/
+- Tags: correction, feedback, formatter, tradingview, whatsapp, telegram, provenance, trainee-acknowledgment
+- See Also: https://github.com/francovp/cabros-bot/issues/1543#issuecomment-7448291523
+- Pattern-Key: harden.feedback_response
