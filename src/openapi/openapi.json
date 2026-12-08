@@ -25960,7 +25960,7 @@
       },
       "FirebaseRemoteConfigDependency": {
         "type": "object",
-        "description": "Safe runtime metadata for Firebase Remote Config server-side template loader without returning remote parameter values or secrets.",
+        "description": "Safe runtime metadata for Firebase Remote Config server-side template loader without returning remote parameter values or secrets. When consecutive load failures reach FIREBASE_REMOTE_CONFIG_ALERT_FAILURE_THRESHOLD (integer 1-100, default 3) or an active cached template expires past FIREBASE_REMOTE_CONFIG_MAX_AGE_MS, the loader emits Sentry telemetry and a cooldown-bounded operator page (FIREBASE_REMOTE_CONFIG_PAGE_COOLDOWN_MS, integer 1000-86400000, default 3600000), followed by a recovery notification on the next successful load; both alerting controls are environment-only and excluded from Remote Config so outage paging works while template loads fail.",
         "required": [
           "enabled",
           "configured",

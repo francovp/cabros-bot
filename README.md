@@ -831,6 +831,17 @@ Both are classified **environment-only** for Firebase Remote Config parity: a pr
 
 **This matters because a published template outranks `render.yaml`.** Any allow-listed key present in `firebase-remote-config-template.json` beats `process.env` at runtime (`getRemoteValue()` accepts a plain `defaultValue` from the template, not just a targeted condition), so an allow-listed gate whose template value disagrees with the blueprint reports the blueprint's value in `/api/capabilities` while the template keeps the feature off. `tests/unit/remote-config-service.test.js` now fails if the two ever disagree for a shared key. When triaging a flag that is `true` in the blueprint but reports `false` in production, check `dependencies.firebaseRemoteConfig.templatePublished` first — a published template is the usual cause, and the `Deploy Firebase Remote Config Server Template` workflow is the only thing that changes it.
 
+#### Remote Config Failure & Staleness Alerting
+
+Because `RemoteConfigService` fails open to environment/default values, repeated refresh failures or an expired cache (`FIREBASE_REMOTE_CONFIG_MAX_AGE_MS`) can leave remote overrides inert without crashing requests. When consecutive failures reach `FIREBASE_REMOTE_CONFIG_ALERT_FAILURE_THRESHOLD` or an active cached template expires past `maxAgeMs`, the loader records a Sentry external failure (`channel: "remote-config"`) and sends a cooldown-bounded operator page via `NotificationManager.sendAdminPage(...)`, followed by a recovery notification once a subsequent load succeeds.
+
+| Variable | Default | Bounds | Purpose |
+| :--- | :--- | :--- | :--- |
+| `FIREBASE_REMOTE_CONFIG_ALERT_FAILURE_THRESHOLD` | `3` | `1`–`100` | Consecutive template load failures before paging operators and reporting to Sentry. Environment-only. |
+| `FIREBASE_REMOTE_CONFIG_PAGE_COOLDOWN_MS` | `3600000` | `1000`–`86400000` | Minimum cooldown in milliseconds between repeat Remote Config outage or staleness pages. Environment-only. |
+
+Both variables are classified **environment-only** and excluded from `RemoteConfigService.js` `PARAMETER_SCHEMA` and `firebase-remote-config-template.json`, because loader-alerting thresholds must continue governing outage notifications while template loading itself is failing.
+
 ### External Uptime Monitoring
 
 Production liveness is checked from **outside** the deployment. `.github/workflows/external-uptime-monitor.yml` probes the public `GET /healthcheck` every 5 minutes from GitHub Actions using `ops/external-uptime-monitor.js`; `.github/workflows/external-uptime-watchdog.yml` asserts the monitor itself is still being scheduled. `/healthcheck` is mounted before `validateApiKey`, so the monitor needs **no API key** — which is deliberate, since a monitor that silently no-ops because a secret was never provisioned is what hid the six-day platform-side outage in issue #1107.
