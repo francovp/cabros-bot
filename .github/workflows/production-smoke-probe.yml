@@ -1,22 +1,9 @@
 name: Production Smoke Probe
 
-# Scheduled GitHub Actions workflow that smoke-probes production after each
-# deployment so a silently bad deployment fails the job instead of passing
-# unnoticed.
-#
-# Alerting: this workflow has no paging step, and does not need one. A non-zero
-# probe exit fails the scheduled run, and GitHub's own notification for a failed
-# scheduled workflow is the alert channel. Telegram paging belongs to the
-# secretless uptime monitor (external-uptime-monitor.yml), which pages once on a
-# DOWN transition and once on recovery. Adding a second pager here would double
-# the page for one outage and lose the recovery signal, which is the alert
-# fatigue this repository has already been bitten by.
-#
-# The default target is the Render production web service
-# (cabros-crypto-bot-telegram-iac). It must match the live platform: an earlier
-# default pointed at the retired Railway host, which answers 404, so this job
-# stayed red for every run while probing a host that no longer existed and a
-# genuinely stale deploy was indistinguishable from a misconfigured target.
+# Manual GitHub Actions workflow to verify the active production deployment.
+# No paging step: the separate external-uptime-monitor.yml owns liveness alerts.
+# Use a trusted HTTPS production origin reachable from the GitHub-hosted runner.
+# There is no scheduled trigger or implicit production hostname.
 #
 # The probe script lives in this repository, so `actions/checkout` is a hard
 # prerequisite rather than a convenience. Without it every run died at exit 127
@@ -24,8 +11,8 @@ name: Production Smoke Probe
 # gate was a no-op that looked like a real failing gate (issue #971).
 #
 # Configuration:
-#   1. (Normally unnecessary) Add GitHub repository variable
-#      PRODUCTION_BASE_URL to override the default deployment URL.
+#   1. Set the base_url dispatch input or the PRODUCTION_BASE_URL repository
+#      variable to the active production origin; there is no default.
 #   2. Add GitHub secret WEBHOOK_API_KEY (matches the server's validateApiKey).
 #      Required: without it the probe cannot run and the job reports
 #      `probe_unconfigured` rather than a production failure.
@@ -46,7 +33,7 @@ name: Production Smoke Probe
 #   stale            production serving a different commit (deploy in flight)
 #   degraded         production reachable, a required dependency is not ready
 #   flag_disabled    production reachable, a required feature flag is not true
-#   unconfigured     WEBHOOK_API_KEY missing; the probe never ran
+#   unconfigured     target URL or WEBHOOK_API_KEY missing; the probe never ran
 #   auth_rejected    /api/status answered 401/403: the secret was rotated or
 #                    never matched. Production is up and serving; CI is wrong
 #   script_missing   the probe script was absent or not executable
@@ -63,8 +50,6 @@ name: Production Smoke Probe
 # logs never echo the key.
 
 on:
-  schedule:
-    - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
       base_url:
@@ -86,7 +71,7 @@ jobs:
     timeout-minutes: 4
 
     env:
-      PRODUCTION_BASE_URL: ${{ github.event.inputs.base_url || vars.PRODUCTION_BASE_URL || 'https://cabros-crypto-bot-telegram.onrender.com' }}
+      PRODUCTION_BASE_URL: ${{ github.event.inputs.base_url || vars.PRODUCTION_BASE_URL }}
       PRODUCTION_REQUIRE_READY_DEPS: ${{ vars.PRODUCTION_REQUIRE_READY_DEPS || '' }}
       PRODUCTION_REQUIRE_ENABLED_FLAGS: ${{ vars.PRODUCTION_REQUIRE_ENABLED_FLAGS || '' }}
       PRODUCTION_PROBE_TIMEOUT: ${{ vars.PRODUCTION_PROBE_TIMEOUT || '15' }}
