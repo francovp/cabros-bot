@@ -48,7 +48,7 @@
 #   WEBHOOK_API_KEY   header value sent as `x-api-key`
 #
 # Optional env:
-#   PRODUCTION_BASE_URL       override the probe target (default: Render production)
+#   PRODUCTION_BASE_URL       required unless --base-url is provided
 #   PRODUCTION_EXPECTED_COMMIT override the expected commit SHA
 #   PRODUCTION_REQUIRE_READY_DEPS  comma-separated dependency names that must be ready
 #   PRODUCTION_REQUIRE_ENABLED_FLAGS  comma-separated featureFlags that must be true
@@ -56,7 +56,7 @@
 
 set -euo pipefail
 
-BASE_URL="${PRODUCTION_BASE_URL:-https://cabros-crypto-bot-telegram.onrender.com}"
+BASE_URL="${PRODUCTION_BASE_URL:-}"
 EXPECTED_COMMIT="${PRODUCTION_EXPECTED_COMMIT:-}"
 REQUIRE_READY_DEPS="${PRODUCTION_REQUIRE_READY_DEPS:-}"
 REQUIRE_ENABLED_FLAGS="${PRODUCTION_REQUIRE_ENABLED_FLAGS:-}"
@@ -71,7 +71,8 @@ Usage: production-smoke-probe.sh [--base-url URL] [--expected-commit SHA] \
 	[--status-endpoint /api/status] [--healthcheck-endpoint /healthcheck]
 
 Required env: WEBHOOK_API_KEY
-Optional env: PRODUCTION_BASE_URL, PRODUCTION_EXPECTED_COMMIT,
+Target: set PRODUCTION_BASE_URL or pass --base-url explicitly.
+Optional env: PRODUCTION_EXPECTED_COMMIT,
               PRODUCTION_REQUIRE_READY_DEPS, PRODUCTION_REQUIRE_ENABLED_FLAGS,
               PRODUCTION_PROBE_TIMEOUT
 EOF
@@ -125,6 +126,11 @@ esac
 
 if [[ -z "${WEBHOOK_API_KEY:-}" ]]; then
 	echo 'AUTH_BLOCKED: WEBHOOK_API_KEY is not set; cannot probe production.' >&2
+	exit 2
+fi
+
+if [[ -z "$BASE_URL" ]]; then
+	echo 'TARGET_UNCONFIGURED: set PRODUCTION_BASE_URL or pass --base-url.' >&2
 	exit 2
 fi
 
