@@ -4,6 +4,8 @@ const path = require('path');
 const admin = require('firebase-admin');
 const alertStorageService = require('../../src/services/storage/AlertStorageService');
 const { isFirestoreConfigured } = require('../../src/services/storage/firestoreConfig');
+const sentryService = require('../../src/services/monitoring/SentryService');
+const notificationManagerBootstrap = require('../../src/services/notification/NotificationManagerBootstrap');
 const remoteConfigService = require('../../src/services/remoteConfig/RemoteConfigService');
 
 jest.mock('firebase-admin', () => ({
@@ -16,6 +18,14 @@ jest.mock('../../src/services/storage/AlertStorageService', () => ({
 
 jest.mock('../../src/services/storage/firestoreConfig', () => ({
 	isFirestoreConfigured: jest.fn(() => true),
+}));
+
+jest.mock('../../src/services/monitoring/SentryService', () => ({
+	captureExternalFailure: jest.fn(() => ({ captured: true })),
+}));
+
+jest.mock('../../src/services/notification/NotificationManagerBootstrap', () => ({
+	getInitialized: jest.fn(() => null),
 }));
 
 describe('RemoteConfigService', () => {
@@ -1641,5 +1651,240 @@ describe('RemoteConfigService', () => {
 		expect(config.JOB_BACKLOG_ALERT_THRESHOLD_MS).toBe(600000);
 		expect(config.JOB_BACKLOG_PAGE_COOLDOWN_MS).toBe(1200000);
 		expect(config.JOB_BACKLOG_PROBE_INTERVAL_MS).toBe(30000);
+	});
+
+	describe('consecutive failure and staleness alerting (issue #1303)', () => {
+		let sendAdminPage;
+
+		beforeEach(() => {
+			sendAdminPage = jest.fn().mockResolvedValue({ delivered: true, channel: 'telegram', attempts: [] });
+			notificationManagerBootstrap.getInitialized.mockReturnValue({
+				sendAdminPage,
+			});
+			sentryService.captureExternalFailure.mockReset();
+			sentryService.captureExternalFailure.mockImplementation(() => ({ captured: true }));
+		});
+
+		afterEach(() => {
+			notificationManagerBootstrap.getInitialized.mockReturnValue(null);
+			sentryService.captureExternalFailure.mockImplementation(() => ({ captured: true }));
+			jest.useRealTimers();
+		});
+
+		it('does not alert below the consecutive failure threshold and alerts at threshold', async () => {
+			process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
+			const load = jest.fn().mockRejectedValue(new Error('network timeout'));
+			mockTemplate({}, { load });
+			alertStorageService.getFirestore.mockReturnValue({});
+
+			await expect(remoteConfigService.loadNow()).resolves.toBe(false);
+			await expect(remoteConfigService.loadNow()).resolves.toBe(false);
+			expect(sendAdminPage).not.toHaveBeenCalled();
+			expect(sentryService.captureExternalFailure).not.toHaveBeenCalled();
+
+			await expect(remoteConfigService.loadNow()).resolves.toBe(false);
+			expect(remoteConfigService.getStatus().consecutiveFailures).toBe(3);
+			expect(sentryService.captureExternalFailure).toHaveBeenCalledTimes(1);
+			expect(sentryService.captureExternalFailure).toHaveBeenCalledWith(expect.objectContaining({
+				channel: 'remote-config',
+				feature: 'firebase-remote-config',
+				external: expect.objectContaining({
+					provider: 'firebase-remote-config',
+					attemptCount: 3,
+					lastErrorCode: 'load_failed',
+				}),
+				extra: expect.objectContaining({
+					consecutiveFailures: 3,
+					lastErrorCategory: 'load_failed',
+					templatePublished: false,
+				}),
+			}));
+			expect(sendAdminPage).toHaveBeenCalledTimes(1);
+			expect(sendAdminPage).toHaveBeenCalledWith(expect.objectContaining({
+				pageType: 'remote-config-degraded',
+				dedupChecked: true,
+				message: expect.stringMatching(/Firebase Remote Config.*3.*load_failed/s),
+			}));
+		});
+
+		it('does not arm operator page cooldown when NotificationManager is not initialized yet at startup', async () => {
+			jest.useFakeTimers();
+			jest.setSystemTime(new Date('2026-12-02T00:00:00Z'));
+
+			process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
+			process.env.FIREBASE_REMOTE_CONFIG_ALERT_FAILURE_THRESHOLD = '1';
+			process.env.FIREBASE_REMOTE_CONFIG_PAGE_COOLDOWN_MS = '3600000';
+			const load = jest.fn().mockRejectedValue(new Error('startup failure'));
+			mockTemplate({}, { load });
+			alertStorageService.getFirestore.mockReturnValue({});
+			notificationManagerBootstrap.getInitialized.mockReturnValue(null);
+			const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+			try {
+				await remoteConfigService.loadNow();
+				expect(sentryService.captureExternalFailure).toHaveBeenCalledTimes(1);
+				expect(sendAdminPage).not.toHaveBeenCalled();
+				expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('NotificationManager not initialized'));
+
+				// Second failure while still uninitialized should not spam Sentry
+				jest.advanceTimersByTime(10000);
+				await remoteConfigService.loadNow();
+				expect(sentryService.captureExternalFailure).toHaveBeenCalledTimes(1);
+
+				// Once NotificationManager finishes initializing, the next refresh failure still pages immediately
+				notificationManagerBootstrap.getInitialized.mockReturnValue({ sendAdminPage });
+				jest.advanceTimersByTime(10000);
+				await remoteConfigService.loadNow();
+				expect(sendAdminPage).toHaveBeenCalledTimes(1);
+			} finally {
+				warnSpy.mockRestore();
+			}
+		});
+
+		it('suppresses repeat alerts during cooldown, re-alerts after cooldown, and sends recovery notification', async () => {
+			jest.useFakeTimers();
+			jest.setSystemTime(new Date('2026-12-02T00:00:00Z'));
+
+			process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
+			process.env.FIREBASE_REMOTE_CONFIG_ALERT_FAILURE_THRESHOLD = '2';
+			process.env.FIREBASE_REMOTE_CONFIG_PAGE_COOLDOWN_MS = '60000';
+			const load = jest.fn().mockRejectedValue(Object.assign(new Error('denied'), {
+				code: 'remote-config/permission-denied',
+			}));
+			const { template } = mockTemplate({ NEWS_ALERT_THRESHOLD: 0.85 }, { load, versionNumber: '9' });
+			alertStorageService.getFirestore.mockReturnValue({});
+
+			await remoteConfigService.loadNow();
+			expect(sendAdminPage).not.toHaveBeenCalled();
+
+			// 2nd failure crosses threshold -> alerts once
+			await remoteConfigService.loadNow();
+			expect(sendAdminPage).toHaveBeenCalledTimes(1);
+			expect(sentryService.captureExternalFailure).toHaveBeenCalledTimes(1);
+
+			// 3rd failure within 60s cooldown -> suppressed
+			jest.advanceTimersByTime(30000);
+			await remoteConfigService.loadNow();
+			expect(sendAdminPage).toHaveBeenCalledTimes(1);
+			expect(sentryService.captureExternalFailure).toHaveBeenCalledTimes(1);
+
+			// 4th failure after cooldown -> re-alerts
+			jest.advanceTimersByTime(31000);
+			await remoteConfigService.loadNow();
+			expect(sendAdminPage).toHaveBeenCalledTimes(2);
+			expect(sentryService.captureExternalFailure).toHaveBeenCalledTimes(2);
+
+			// Recovery sends recovery page and resets consecutiveFailures
+			template.load.mockResolvedValueOnce(undefined);
+			await expect(remoteConfigService.loadNow()).resolves.toBe(true);
+			expect(remoteConfigService.getStatus().consecutiveFailures).toBe(0);
+			expect(sendAdminPage).toHaveBeenCalledTimes(3);
+			expect(sendAdminPage).toHaveBeenLastCalledWith(expect.objectContaining({
+				pageType: 'remote-config-recovered',
+				dedupChecked: true,
+				message: expect.stringMatching(/Firebase Remote Config.*Recovered.*version.*9/is),
+			}));
+
+			// New failure streak after recovery waits until threshold (2) again
+			template.load.mockRejectedValue(new Error('transient'));
+			await remoteConfigService.loadNow();
+			expect(sendAdminPage).toHaveBeenCalledTimes(3);
+			await remoteConfigService.loadNow();
+			expect(sendAdminPage).toHaveBeenCalledTimes(4);
+		});
+
+		it('alerts and logs when cached Remote Config expires past max age and stays fail-open when alerting fails', async () => {
+			jest.useFakeTimers();
+			jest.setSystemTime(new Date('2026-12-02T00:00:00Z'));
+
+			process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
+			process.env.FIREBASE_REMOTE_CONFIG_MAX_AGE_MS = '5000';
+			process.env.FIREBASE_REMOTE_CONFIG_PAGE_COOLDOWN_MS = '60000';
+			alertStorageService.getFirestore.mockReturnValue({});
+			sendAdminPage.mockRejectedValue(new Error('Telegram unavailable'));
+			sentryService.captureExternalFailure.mockImplementation(() => {
+				throw new Error('Sentry down');
+			});
+			const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+			try {
+				remoteConfigService._setRemoteOverridesForTesting({ NEWS_ALERT_THRESHOLD: 0.9 }, Date.now(), '4');
+				expect(remoteConfigService.getStatus().ready).toBe(true);
+
+				jest.advanceTimersByTime(5002);
+				await Promise.resolve();
+
+				expect(remoteConfigService.getStatus().status).toBe('degraded');
+				expect(remoteConfigService.getStatus().lastErrorCategory).toBe('stale');
+				expect(remoteConfigService.getRuntimeConfig().NEWS_ALERT_THRESHOLD).toBe(0.7);
+				expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('expired'));
+				expect(sentryService.captureExternalFailure).toHaveBeenCalledWith(expect.objectContaining({
+					channel: 'remote-config',
+					external: expect.objectContaining({
+						lastErrorCode: 'stale',
+					}),
+				}));
+				expect(sendAdminPage).toHaveBeenCalledWith(expect.objectContaining({
+					pageType: 'remote-config-stale',
+				}));
+			} finally {
+				warnSpy.mockRestore();
+			}
+		});
+
+		it('skips stale-cache alert if Remote Config is disabled before the expiration timer fires', () => {
+			jest.useFakeTimers();
+			jest.setSystemTime(new Date('2026-12-02T00:00:00Z'));
+
+			process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
+			process.env.FIREBASE_REMOTE_CONFIG_MAX_AGE_MS = '5000';
+			alertStorageService.getFirestore.mockReturnValue({});
+
+			remoteConfigService._setRemoteOverridesForTesting({ NEWS_ALERT_THRESHOLD: 0.9 }, Date.now(), '4');
+			process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'false';
+
+			jest.advanceTimersByTime(5002);
+			expect(sendAdminPage).not.toHaveBeenCalled();
+			expect(sentryService.captureExternalFailure).not.toHaveBeenCalled();
+		});
+
+		it('bounds failure alert threshold and cooldown loader options and excludes them from Remote Config', async () => {
+			jest.useFakeTimers();
+			jest.setSystemTime(new Date('2026-12-02T00:00:00Z'));
+
+			const template = JSON.parse(fs.readFileSync(path.join(__dirname, '../../firebase-remote-config-template.json'), 'utf8'));
+			for (const key of [
+				'FIREBASE_REMOTE_CONFIG_ALERT_FAILURE_THRESHOLD',
+				'FIREBASE_REMOTE_CONFIG_PAGE_COOLDOWN_MS',
+			]) {
+				expect(remoteConfigService.PARAMETER_SCHEMA).not.toHaveProperty(key);
+				expect(template.parameters || {}).not.toHaveProperty(key);
+			}
+
+			process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
+			process.env.FIREBASE_REMOTE_CONFIG_ALERT_FAILURE_THRESHOLD = '0';
+			process.env.FIREBASE_REMOTE_CONFIG_PAGE_COOLDOWN_MS = '500';
+			const load = jest.fn().mockRejectedValue(new Error('offline'));
+			mockTemplate({}, { load });
+			alertStorageService.getFirestore.mockReturnValue({});
+
+			// Invalid threshold 0 falls back to default 3
+			await remoteConfigService.loadNow();
+			await remoteConfigService.loadNow();
+			expect(sendAdminPage).not.toHaveBeenCalled();
+			await remoteConfigService.loadNow();
+			expect(sendAdminPage).toHaveBeenCalledTimes(1);
+
+			// Invalid cooldown 500 (< 1000ms min) falls back to default 3600000ms
+			jest.advanceTimersByTime(60000);
+			await remoteConfigService.loadNow();
+			expect(sendAdminPage).toHaveBeenCalledTimes(1);
+
+			// Out-of-range upper cooldown clamps to 86400000ms
+			process.env.FIREBASE_REMOTE_CONFIG_PAGE_COOLDOWN_MS = '999999999';
+			jest.advanceTimersByTime(86340000);
+			await remoteConfigService.loadNow();
+			expect(sendAdminPage).toHaveBeenCalledTimes(2);
+		});
 	});
 });

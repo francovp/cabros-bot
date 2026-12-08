@@ -522,6 +522,20 @@ class NotificationManager {
 	}
 
 	/**
+	 * Public non-recursive operator paging entrypoint for internal services.
+	 * Fail-open: never throws and never rejects.
+	 * @param {Object} params
+	 * @param {string} params.message - Plain-text page body
+	 * @param {string} params.pageType - Page identifier used for telemetry only
+	 * @param {string} [params.pagingFingerprint] - Optional precomputed deduplication fingerprint
+	 * @param {boolean} [params.dedupChecked=false] - Whether caller already enforced cooldown/dedup
+	 * @returns {Promise<{delivered: boolean, channel: string|null, attempts: Array}>}
+	 */
+	sendAdminPage(params) {
+		return this._dispatchAdminPage(params);
+	}
+
+	/**
 	 * Deliver an operator page over the non-recursive admin path.
 	 *
 	 * Primary destination is the Telegram admin chat. When that page cannot be delivered,
