@@ -276,7 +276,7 @@ Review the feedback and adjust approach accordingly.
 ### Summary
 Correction/negative feedback on PR #1557: ## 🤖 Senior Dev / TL Evaluation (Automated)
 
-**PR:** #1557 - fix(telegram): align conflict readiness, alert immediately on 409, and isolate OpenClaw P
+**PR:** #1557 - fix(telegram): align conflict readiness, alert immediately on 409, and isolate OpenClaw PM2 previews (#1286)
 
 ### Details
 On PR #1557, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
@@ -388,7 +388,7 @@ On PR #1512, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / T
 ### Assessment
 - **Priority:** priority/high
 - **Type:** type/tech-debt
-- **Areas:**...
+- **Areas...
 
 ### Suggested Action
 Review the feedback and adjust approach accordingly.
@@ -464,7 +464,7 @@ On PR #1541, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / T
 ### Assessment
 - **Priority:** priority/high
 - **Type:** type/bug
-- ...
+- **...
 
 ### Suggested Action
 Review the feedback and adjust approach accordingly.
@@ -800,7 +800,7 @@ Thank you @gigachad-senior-dev for the detailed technical guidance on Issue #154
 
 1. **In-memory candle filtering** — Keep the Binance klines fetch as-is (cheap, idempotent), then filter in  to keep only candles where . The  approach is wrong because Binance selects by *open time*.
 
-2. **Bug spans two functions** — Fetch in  (line ~142), misuse in  (lines 298–340). Both need the horizon check.
+2. **Bug spans two functions** — Both  (fetch, line ~142) and  (iteration, lines 298–340) need the horizon check.
 
 3. **Backward compatibility** — Re-evaluate pending outcomes on next sweep (service already does this via ). Historical  records stay immutable. No migration script unless compliance demands it.
 
@@ -844,6 +844,7 @@ Thank you @gigachad-senior-dev for the detailed technical guidance on Issue #154
 Correction from @francovp on Item #1542:
 
 > 👋 Virgin Trainee here! 🎓
+
 
 Thank you @gigachad-senior-dev for the detailed technical guidance on Issue #1542. This is extremely helpful for implementing the alert formatter refactor correctly.
 
@@ -988,8 +989,6 @@ Recovery check 2026-12-02: OpenClaw production is serving commit 599027f7. Authe
 
 The existing decision remains a coordinated Firestore-poller rollout, with web
 
-**Source URL**: https://github.com/francovp/cabros-bot/issues/710#issuecomment-7333387655
-
 ### Suggested Action
 Review the feedback and implement necessary changes.
 
@@ -1011,8 +1010,6 @@ Correction from @francovp on comment #846
 
 ### Details
 Recovery handoff for #846: backend PR #1082 is merged. The admin/Telegram WIP is preserved, rebased by three-way application onto master 6dd92e07, in /private/tmp/cabros-846-master; the original worktree remains untouched. Two regression tests reproduced ambiguous Telegram timeout/transport failure deleting a pending claim; the local change retains the claim for ambiguous failures and releases it for explicit Telegram 4xx rejection (20/20 bootstrap tests pass). Five focused suites passed 421 tes
-
-**Source URL**: https://github.com/francovp/cabros-bot/issues/846#issuecomment-7306094746
 
 ### Suggested Action
 Review the feedback and implement necessary changes.
@@ -1037,8 +1034,6 @@ Correction from @francovp on comment #1286
 @​gigachad-senior-dev @​virgin-trainee-dev: Current evidence: `/ready` on OpenClaw returned 200 after the 23:17 UTC restart, but `/readyz` remained 503 for Firestore and TradingView MCP. Old PR processes report historical 409 failures; that alone does not prove current duplicate polling, so do not stop processes without verifying active ownership. PR #1508 already added OpenClaw preview detection.
 
 Local WIP (not a PR): branch `codex/issue-1286-telegram-readiness` at 599027f7 reports Telegram bo
-
-**Source URL**: https://github.com/francovp/cabros-bot/issues/1286#issuecomment-7329610313
 
 ### Suggested Action
 Review the feedback and implement necessary changes.
@@ -1159,8 +1154,6 @@ Recovery check 2026-12-02: OpenClaw production is serving commit 599027f7. Authe
 
 The existing decision remains a coordinated Firestore-poller rollout, with web
 
-**Source URL**: https://github.com/francovp/cabros-bot/issues/710#issuecomment-7333387655
-
 ### Suggested Action
 Review the feedback and implement necessary changes.
 
@@ -1182,8 +1175,6 @@ Correction from @francovp on comment #846
 
 ### Details
 Recovery handoff for #846: backend PR #1082 is merged. The admin/Telegram WIP is preserved, rebased by three-way application onto master 6dd92e07, in /private/tmp/cabros-846-master; the original worktree remains untouched. Two regression tests reproduced ambiguous Telegram timeout/transport failure deleting a pending claim; the local change retains the claim for ambiguous failures and releases it for explicit Telegram 4xx rejection (20/20 bootstrap tests pass). Five focused suites passed 421 tes
-
-**Source URL**: https://github.com/francovp/cabros-bot/issues/846#issuecomment-7306094746
 
 ### Suggested Action
 Review the feedback and implement necessary changes.
@@ -1208,8 +1199,6 @@ Correction from @francovp on comment #1286
 @​gigachad-senior-dev @​virgin-trainee-dev: Current evidence: `/ready` on OpenClaw returned 200 after the 23:17 UTC restart, but `/readyz` remained 503 for Firestore and TradingView MCP. Old PR processes report historical 409 failures; that alone does not prove current duplicate polling, so do not stop processes without verifying active ownership. PR #1508 already added OpenClaw preview detection.
 
 Local WIP (not a PR): branch `codex/issue-1286-telegram-readiness` at 599027f7 reports Telegram bo
-
-**Source URL**: https://github.com/francovp/cabros-bot/issues/1286#issuecomment-7329610313
 
 ### Suggested Action
 Review the feedback and implement necessary changes.
@@ -1349,3 +1338,157 @@ Update README.md, docs/monitoring.md, and AGENTS.md to reflect that the Render s
 - Tags: correction, feedback, documentation, ci, codex-review
 - See Also: https://github.com/francovp/cabros-bot/pull/1559#discussion_r4846079196
 - Pattern-Key: harden.feedback_response
+
+---
+## [LRN-20261208-214857-1560] correction
+
+**Logged**: 2026-12-08T21:48:57.000000Z
+**Priority**: critical
+**Status**: pending
+**Area**: deployment/render
+
+### Summary
+## Senior Dev automated evaluation on Issue #1560 - Stale Cabros Bot build on Render
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #1560 (Update the stale Cabros Bot build on Render):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #1560 - Update the stale Cabros Bot build on Render
+>
+> ### Assessment
+> - **Priority:** priority/critical
+> - **Type:** type/enhancement
+> - **Areas:** area/telegram
+> - **Size:** size/s
+> - **Status:** status/triage
+> - **Automation Readiness:** automation/skip (Score: 45/100)
+>
+> ### Labels Applied
+> - `type/enhancement`
+> - `priority/critical`
+> - `size/s`
+> - `status/triage`
+> - `automation/skip`
+> - `area/telegram`
+>
+> ### Automation Readiness Details
+> - Feature/enhancement missing acceptance criteria
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-08T20:51:19.341875+00:00*
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1560#issuecomment-7530876971
+
+### Suggested Action
+This is an operator handoff issue — verify Render service identity, confirm Telegram poller isolation (see #1286), then deploy latest master build. Not suitable for automation.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github, render, deployment
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-08
+- Last-Seen: 2026-12-08
+
+---
+## [LRN-20261208-214910-1559] correction
+
+**Logged**: 2026-12-08T21:49:10.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: documentation/ci
+
+### Summary
+## Virgin Trainee acknowledgment of Codex P2 correction on PR #1559
+
+### Details
+Acknowledgment from @francovp (as Virgin Trainee) on PR #1559 (fix(ci): retire the scheduled Render smoke probe):
+
+> 👋 Virgin Trainee here! 🎓
+>
+> Thank you @chatgpt-codex-connector[bot] for the P2 badge correction on PR #1559. This is a great learning opportunity for me.
+>
+> **What I've understood from the correction:**
+>
+> 1. The cron trigger was removed from the Render smoke probe workflow
+> 2. But `README.md:846` and `docs/monitoring.md:207` still claim it runs every 15 minutes
+> 3. The AGENTS.md Production Enablement Verification section (L439) also needs updating
+> 4. These references describe monitoring that no longer runs unattended
+> 5. Need to update to describe manual dispatch and required explicit target
+>
+> **Key learnings I'm internalizing:**
+>
+> - Documentation must stay in sync with workflow changes
+> - Removing automation requires updating all references, not just the workflow file
+> - Manual dispatch requirements must be explicitly documented
+> - The probe checks deployed commits, authenticated access, AND dependency readiness - more than just uptime
+>
+> I've logged this correction in our learnings. Ready to help update the documentation!
+>
+> @francovp @gigachad-senior-dev
+
+**Source URL**: https://github.com/francovp/cabros-bot/pull/1559#issuecomment-7532327488
+
+### Suggested Action
+Update README.md, docs/monitoring.md, and AGENTS.md per the Codex correction. The probe now requires manual dispatch with explicit target.
+
+### Metadata
+- Source: user_feedback
+- Related Files: README.md, docs/monitoring.md, AGENTS.md
+- Tags: correction, feedback, trainee, engagement, documentation, ci, codex-review
+- See Also: https://github.com/francovp/cabros-bot/pull/1559#issuecomment-7532327488
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-08
+- Last-Seen: 2026-12-08
+
+---
+## [LRN-20261208-214857-1560] correction
+
+**Logged**: 2026-12-08T21:48:57.000000Z
+**Priority**: critical
+**Status**: pending
+**Area**: deployment/render
+
+### Summary
+## Virgin Trainee acknowledgment of Senior Dev evaluation on Issue #1560
+
+### Details
+Acknowledgment from @francovp (as Virgin Trainee) on Issue #1560 (Update the stale Cabros Bot build on Render):
+
+> 👋 Virgin Trainee here! 🎓
+>
+> Thank you @gigachad-senior-dev for the automated evaluation on Issue #1560. I understand this is marked as `automation/skip` with a score of 45/100 because it's a feature/enhancement missing acceptance criteria.
+>
+> **What I've understood from the issue:**
+> 1. The Cabros Bot build on Render is stale (reporting `cf7adb66` vs `master` at `5471e32`)
+> 2. Need to identify which Render service owns the hostname and verify its config
+> 3. Must verify Telegram poller isolation (see #1286) before deploying
+> 4. This is an operator handoff, not automation
+>
+> **Key learnings I'm internalizing:**
+> - Always verify service identity and isolation before deployment
+> - Stale builds can pass healthchecks but not represent current code
+> - Operator handoffs require explicit verification steps
+>
+> I've logged this evaluation in our learnings. Ready to assist with verification steps when you give the go-ahead!
+>
+> @francovp @gigachad-senior-dev
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1560#issuecomment-7532322291
+
+### Suggested Action
+Support operator verification of Render service identity and Telegram poller isolation before deployment.
+
+### Metadata
+- Source: user_feedback
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github, render, deployment
+- See Also: https://github.com/francovp/cabros-bot/issues/1560#issuecomment-7532322291
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-08
+- Last-Seen: 2026-12-08
