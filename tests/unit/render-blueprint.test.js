@@ -77,7 +77,7 @@ describe('Render signal outcome worker blueprint', () => {
 		expect(blueprint).toContain('numInstances: 1');
 		expect(blueprint).toContain('generation: off');
 		expect(blueprint).toContain('- key: ENABLE_EQUITY_MARKET_DATA');
-		expect(blueprint).toContain('- key: ENABLE_FIREBASE_REMOTE_CONFIG\n    value: true');
+		expect(blueprint).toContain('- key: ENABLE_FIREBASE_REMOTE_CONFIG\n    value: \'true\'');
 		expect(blueprint).toContain('- key: EQUITY_MARKET_DATA_PROVIDER');
 		expect(blueprint).toContain('- key: TWELVE_DATA_API_KEY');
 		expect(blueprint).toContain('- key: TWELVE_DATA_BASE_URL');
@@ -90,7 +90,7 @@ describe('Render signal outcome worker blueprint', () => {
 
 		expect(workerBlueprint).toContain('- key: ENABLE_SENTRY\n    sync: false');
 		expect(workerBlueprint).toContain('- key: SENTRY_DSN\n    sync: false');
-		expect(workerBlueprint).not.toContain('- key: ENABLE_SENTRY\n    value: true');
+		expect(workerBlueprint).not.toMatch(/- key: ENABLE_SENTRY\s+value:\s*['"]?true['"]?/);
 	});
 
 	// Issue #1110 enables signal outcome tracking in production. The flag gates
@@ -103,7 +103,7 @@ describe('Render signal outcome worker blueprint', () => {
 		const webBlueprint = blueprint.slice(0, blueprint.indexOf('- type: worker'));
 
 		expect(webBlueprint).toContain(
-			'- key: ENABLE_SIGNAL_OUTCOME_TRACKING\n    value: true\n    previewValue: false',
+			'- key: ENABLE_SIGNAL_OUTCOME_TRACKING\n    value: \'true\'\n    previewValue: \'false\'',
 		);
 	});
 
@@ -127,7 +127,7 @@ describe('Render signal outcome worker blueprint', () => {
 		const workerBlueprint = blueprint.slice(blueprint.indexOf('- type: worker'));
 
 		expect(webBlueprint).toContain(
-			'- key: ENABLE_FIRESTORE_IDEMPOTENCY\n    value: true\n    previewValue: false',
+			'- key: ENABLE_FIRESTORE_IDEMPOTENCY\n    value: \'true\'\n    previewValue: \'false\'',
 		);
 		// `IdempotencyStorageService` is reached only through the HTTP route layer in
 		// `src/routes/index.js`; `worker.js` never mounts routes, so the worker keeps
@@ -135,7 +135,7 @@ describe('Render signal outcome worker blueprint', () => {
 		expect(workerBlueprint).not.toContain('ENABLE_FIRESTORE_IDEMPOTENCY');
 	});
 
-// Issue #1180 pins durable news-monitor analysis records. The gate was already
+	// Issue #1180 pins durable news-monitor analysis records. The gate was already
 	// true in the Render dashboard, so nothing in the repository said so — and
 	// `ENABLE_FIRESTORE_NEWS_ANALYSIS` was simultaneously listed in the Remote Config
 	// allow-list and published in the server template as `"false"`. Because a template
@@ -148,7 +148,7 @@ describe('Render signal outcome worker blueprint', () => {
 		const workerBlueprint = blueprint.slice(blueprint.indexOf('- type: worker'));
 
 		expect(webBlueprint).toContain(
-			'- key: ENABLE_FIRESTORE_NEWS_ANALYSIS\n    value: true\n    previewValue: false',
+			'- key: ENABLE_FIRESTORE_NEWS_ANALYSIS\n    value: \'true\'\n    previewValue: \'false\'',
 		);
 		// Only the web service mounts /api/news-monitor. A worker declaration would be
 		// either a second writer or a `fromService` mirror of nothing.
@@ -167,7 +167,7 @@ describe('Render signal outcome worker blueprint', () => {
 		const webBlueprint = blueprint.slice(0, blueprint.indexOf('- type: worker'));
 
 		expect(webBlueprint).toContain(
-			'- key: ENABLE_TRADINGVIEW_CONFLUENCE_ENRICHMENT\n    value: true\n    previewValue: false',
+			'- key: ENABLE_TRADINGVIEW_CONFLUENCE_ENRICHMENT\n    value: \'true\'\n    previewValue: \'false\'',
 		);
 	});
 
@@ -180,7 +180,7 @@ describe('Render signal outcome worker blueprint', () => {
 		const webBlueprint = blueprint.slice(0, blueprint.indexOf('- type: worker'));
 
 		expect(webBlueprint).toContain(
-			'- key: ENABLE_TRADINGVIEW_CONFLUENCE_MULTI_TIMEFRAME\n    value: true\n    previewValue: false',
+			'- key: ENABLE_TRADINGVIEW_CONFLUENCE_MULTI_TIMEFRAME\n    value: \'true\'\n    previewValue: \'false\'',
 		);
 	});
 
@@ -198,7 +198,7 @@ describe('Render signal outcome worker blueprint', () => {
 		expect(workerBlueprint).toContain(
 			`- key: ${key}\n    fromService:\n      name: cabros-crypto-bot-telegram-iac\n      type: web\n      envVarKey: ${key}`,
 		);
-		expect(webBlueprint).toContain(`- key: ${key}\n    value: true`);
+		expect(webBlueprint).toContain(`- key: ${key}\n    value: 'true'`);
 	});
 
 	// Issue #1179 enables symbol-analysis persistence in production. Previews share the
@@ -210,7 +210,7 @@ describe('Render signal outcome worker blueprint', () => {
 		const workerBlueprint = blueprint.slice(blueprint.indexOf('- type: worker'));
 
 		expect(webBlueprint).toContain(
-			'- key: ENABLE_SYMBOL_ANALYSIS_STORAGE\n    value: true\n    previewValue: false',
+			'- key: ENABLE_SYMBOL_ANALYSIS_STORAGE\n    value: \'true\'\n    previewValue: \'false\'',
 		);
 		// `recordAnalysis()` is reached only from the HTTP route layer in
 		// `src/controllers/webhooks/handlers/symbolAnalysis/symbolAnalysis.js`; `worker.js`
@@ -262,7 +262,7 @@ describe('Render Firebase Remote Config blueprint (issue #1113)', () => {
 
 	it.each(COMPUTE_SERVICES)('enables the server template loader on %s', (serviceName) => {
 		expect(serviceBlock(readBlueprint(), serviceName)).toContain(
-			'- key: ENABLE_FIREBASE_REMOTE_CONFIG\n    value: true',
+			'- key: ENABLE_FIREBASE_REMOTE_CONFIG\n    value: \'true\'',
 		);
 	});
 
@@ -285,11 +285,11 @@ describe('Render Firebase Remote Config blueprint (issue #1113)', () => {
 			if (!block.includes('- key: ENABLE_FIREBASE_REMOTE_CONFIG')) {
 				continue;
 			}
-			expect(block).toContain('- key: ENABLE_FIREBASE_REMOTE_CONFIG\n    value: true\n    previewValue: false');
+			expect(block).toContain('- key: ENABLE_FIREBASE_REMOTE_CONFIG\n    value: \'true\'\n    previewValue: \'false\'');
 		}
 
 		expect(serviceBlock(blueprint, 'cabros-crypto-bot-telegram-iac')).toContain(
-			'- key: ENABLE_FIREBASE_REMOTE_CONFIG\n    value: true\n    previewValue: false',
+			'- key: ENABLE_FIREBASE_REMOTE_CONFIG\n    value: \'true\'\n    previewValue: \'false\'',
 		);
 	});
 });
@@ -325,4 +325,193 @@ describe('Render job worker env controls parity (#855)', () => {
 			);
 		},
 	);
+});
+
+describe('Render blueprint envVar schema compatibility (#1344)', () => {
+	const Ajv2020 = require('ajv/dist/2020');
+
+	function stripYamlComment(rawLine) {
+		let inSingle = false;
+		let inDouble = false;
+		for (let i = 0; i < rawLine.length; i += 1) {
+			const ch = rawLine[i];
+			if (ch === '\'' && !inDouble) {
+				if (inSingle && rawLine[i + 1] === '\'') {
+					i += 1;
+					continue;
+				}
+				inSingle = !inSingle;
+			} else if (ch === '"' && !inSingle) {
+				if (rawLine[i - 1] !== '\\') {
+					inDouble = !inDouble;
+				}
+			} else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(rawLine[i - 1]))) {
+				return rawLine.slice(0, i);
+			}
+		}
+		return rawLine;
+	}
+
+	function parseYamlScalar(rawScalar) {
+		const trimmed = rawScalar.trim();
+		if (
+			(trimmed.startsWith('\'') && trimmed.endsWith('\'')) ||
+			(trimmed.startsWith('"') && trimmed.endsWith('"'))
+		) {
+			const quote = trimmed[0];
+			const inner = trimmed.slice(1, -1);
+			return quote === '\'' ? inner.replace(/''/g, '\'') : inner;
+		}
+		if (/^(true|false|yes|no|on|off)$/i.test(trimmed)) {
+			return /^(true|yes|on)$/i.test(trimmed);
+		}
+		if (/^(null|~)$/i.test(trimmed) || trimmed === '') {
+			return null;
+		}
+		if (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(trimmed)) {
+			return Number(trimmed);
+		}
+		return trimmed;
+	}
+
+	function parseServiceEnvVars(blueprint) {
+		const services = [];
+		let section = null;
+		let currentService = null;
+		let envVarsIndent = -1;
+		let currentEnvVar = null;
+
+		const lines = blueprint.replace(/\r\n/g, '\n').split('\n');
+		for (const rawLine of lines) {
+			const line = stripYamlComment(rawLine).replace(/\s+$/, '');
+			if (!line.trim()) {
+				continue;
+			}
+
+			const indent = line.match(/^\s*/)[0].length;
+			const trimmed = line.trim();
+
+			if (indent === 0) {
+				if (/^(services|envVarGroups):$/.test(trimmed)) {
+					section = trimmed.slice(0, -1);
+					currentService = null;
+					envVarsIndent = -1;
+					currentEnvVar = null;
+					continue;
+				}
+				if (/^[a-zA-Z0-9_]+:/.test(trimmed)) {
+					section = null;
+					currentService = null;
+					envVarsIndent = -1;
+					currentEnvVar = null;
+					continue;
+				}
+			}
+
+			if (section !== 'services' && section !== 'envVarGroups') {
+				continue;
+			}
+
+			if (indent <= 2 && /^- (type|name):\s*\S+/.test(trimmed)) {
+				const nameMatch = trimmed.match(/^- name:\s*(.+)$/);
+				currentService = { name: nameMatch ? parseYamlScalar(nameMatch[1]) : null, envVars: [] };
+				services.push(currentService);
+				envVarsIndent = -1;
+				currentEnvVar = null;
+				continue;
+			}
+
+			if (!currentService) {
+				continue;
+			}
+
+			if (indent <= 4 && trimmed.startsWith('name:') && currentService.name === null) {
+				currentService.name = parseYamlScalar(trimmed.slice('name:'.length));
+				continue;
+			}
+
+			if (/^envVars:\s*$/.test(trimmed)) {
+				envVarsIndent = indent;
+				currentEnvVar = null;
+				continue;
+			}
+
+			if (envVarsIndent !== -1 && indent <= envVarsIndent && !trimmed.startsWith('-')) {
+				envVarsIndent = -1;
+				currentEnvVar = null;
+				continue;
+			}
+
+			if (envVarsIndent === -1) {
+				continue;
+			}
+
+			if (trimmed.startsWith('- ')) {
+				const keyMatch = trimmed.match(/^- key:\s*(.+)$/);
+				currentEnvVar = keyMatch ? { key: parseYamlScalar(keyMatch[1]) } : null;
+				if (currentEnvVar) {
+					currentService.envVars.push(currentEnvVar);
+				}
+				continue;
+			}
+
+			if (!currentEnvVar) {
+				continue;
+			}
+
+			const propMatch = trimmed.match(/^(value|previewValue|sync|generateValue):\s*(.*)$/);
+			if (propMatch) {
+				currentEnvVar[propMatch[1]] = parseYamlScalar(propMatch[2]);
+			}
+		}
+
+		return services;
+	}
+
+	const envVarScalarSchema = {
+		type: 'object',
+		required: ['key'],
+		properties: {
+			key: { type: 'string' },
+			value: { anyOf: [{ type: 'string' }, { type: 'number' }] },
+			previewValue: { anyOf: [{ type: 'string' }, { type: 'number' }] },
+			sync: { type: 'boolean' },
+			generateValue: { type: 'boolean' },
+		},
+	};
+
+	it('quotes boolean envVar value and previewValue entries as strings for Render JSON Schema', () => {
+		const blueprint = fs.readFileSync(path.join(__dirname, '../../render.yaml'), 'utf8');
+		const services = parseServiceEnvVars(blueprint);
+		const ajv = new Ajv2020({ strict: false, allErrors: true });
+		const validateEnvVar = ajv.compile(envVarScalarSchema);
+
+		let validatedEnvVars = 0;
+		const failures = [];
+		for (const service of services) {
+			for (const envVar of service.envVars) {
+				validatedEnvVars += 1;
+				if (!validateEnvVar(envVar)) {
+					failures.push({
+						service: service.name,
+						key: envVar.key,
+						valueType: typeof envVar.value,
+						previewValueType: typeof envVar.previewValue,
+						errors: validateEnvVar.errors.map((err) => `${err.instancePath || '/'} ${err.message}`),
+					});
+				}
+			}
+		}
+
+		expect(services.length).toBeGreaterThanOrEqual(3);
+		expect(validatedEnvVars).toBeGreaterThan(0);
+		expect(failures).toEqual([]);
+	});
+
+	it('keeps non-envVar YAML booleans such as previewsEnabled and sync unquoted', () => {
+		const blueprint = fs.readFileSync(path.join(__dirname, '../../render.yaml'), 'utf8');
+		expect(blueprint).toMatch(/^previewsEnabled: true$/m);
+		expect(blueprint).toMatch(/^ {2}pullRequestPreviewsEnabled: true$/m);
+		expect(blueprint).toMatch(/^ {4}sync: false$/m);
+	});
 });

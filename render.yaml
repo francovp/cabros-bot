@@ -32,8 +32,8 @@ services:
   - key: FIREBASE_SERVICE_ACCOUNT_JSON
     sync: false
   - key: ENABLE_FIREBASE_ADMIN_AUTH
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   - key: FIREBASE_WEB_API_KEY
     value: AIzaSyDskGc5b0hpVX6YIUW-IYqwuH7_ZIP07O0
     previewValue: ''
@@ -56,12 +56,12 @@ services:
     value: G-392NYM9QFM
     previewValue: ''
   - key: ENABLE_TELEGRAM_BOT
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   # Durable webhook idempotency: web service only, previews off. See AGENTS.md.
   - key: ENABLE_FIRESTORE_IDEMPOTENCY
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   - key: NEWS_GEMINI_CONCURRENCY
     value: 3
     previewValue: 3
@@ -74,8 +74,8 @@ services:
   # the Firestore lease in SignalOutcomeService keeps exactly one of them acting
   # on a pending signal while both are configured.
   - key: ENABLE_SIGNAL_OUTCOME_TRACKING
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   - key: SIGNAL_OUTCOME_WORKER_ROLE
     value: web
   - key: SIGNAL_OUTCOME_EVALUATION_LEASE_MS
@@ -99,12 +99,12 @@ services:
   - key: JOB_QUEUE_PROBE_TIMEOUT_MS
     value: 5000
   - key: ENABLE_FIRESTORE_JOB_STORAGE
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   # Durable scanner presets: web service only, previews off. See AGENTS.md.
   - key: ENABLE_FIRESTORE_SCANNER_PRESETS
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
 # Durable news-monitor analysis records (#1180): web service only, previews off.
   # Only the web service mounts /api/news-monitor, so a worker declaration would be
   # a mirror of a value the web service never set. Previews stay off so a throwaway
@@ -114,8 +114,8 @@ services:
   # parameter's defaultValue is reported with source `remote` and would otherwise
   # override this env var and silently disable persistence.
   - key: ENABLE_FIRESTORE_NEWS_ANALYSIS
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   - key: NEWS_ANALYSIS_RETENTION_DAYS
     value: 30
   # Durable symbol-analysis history for /api/symbol-analyses: web service only,
@@ -125,15 +125,15 @@ services:
   # second writer. Declared at the code default so an operator can see and change
   # the TTL horizon without leaving the blueprint.
   - key: ENABLE_SYMBOL_ANALYSIS_STORAGE
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   - key: SYMBOL_ANALYSIS_RETENTION_DAYS
     value: 7
   # Server-side Remote Config. Enabled on every compute service that starts the
   # loader so they cannot evaluate different effective configs. Previews stay off.
   - key: ENABLE_FIREBASE_REMOTE_CONFIG
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   # Langfuse dynamic prompts (#1178). Declared on every compute service that can
   # resolve a prompt, because PromptService falls back to the local file on any
   # remote failure: a split gate makes two processes silently use different prompt
@@ -141,8 +141,8 @@ services:
   # publish traces against the production Langfuse project or consume its quota.
   # `dependencies.langfuse.ready` is proven from observed resolutions, not this flag.
   - key: ENABLE_LANGFUSE_PROMPTS
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   - key: LANGFUSE_PROMPT_LABEL
     value: production
   - key: LANGFUSE_PROMPT_CACHE_TTL_SECONDS
@@ -153,14 +153,14 @@ services:
     sync: false
   # TradingView confluence enrichment: web service only, previews off. See AGENTS.md.
   - key: ENABLE_TRADINGVIEW_CONFLUENCE_ENRICHMENT
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   # MTF is nested inside the confluence gate, so it needs a web-service value of its
   # own: without this the worker's fromService mirror below pointed at a key the web
   # service never set - the same dangling-mirror shape as the flag above.
   - key: ENABLE_TRADINGVIEW_CONFLUENCE_MULTI_TIMEFRAME
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   # Job execution environment controls (#855). Declared on web and mirrored to
   # cabros-crypto-bot-telegram-worker so worker cutover cannot silently diverge.
   - key: TRADINGVIEW_MCP_DEFAULT_EXCHANGE
@@ -172,8 +172,8 @@ services:
   - key: ZERO_CHANNEL_ALERT_COOLDOWN_MS
     value: 300000
   - key: ENABLE_API_ONLY_MODE
-    value: false
-    previewValue: false
+    value: 'false'
+    previewValue: 'false'
   - key: FIREBASE_REMOTE_CONFIG_REFRESH_INTERVAL_MS
     value: 300000
   - key: FIREBASE_REMOTE_CONFIG_LOAD_TIMEOUT_MS
@@ -181,8 +181,8 @@ services:
   - key: FIREBASE_REMOTE_CONFIG_MAX_AGE_MS
     value: 3600000
   - key: ENABLE_NOTIFICATION_REDRIVE
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   - key: NOTIFICATION_REDRIVE_INTERVAL_MS
     value: 60000
   - key: NOTIFICATION_REDRIVE_BATCH_LIMIT
@@ -242,16 +242,16 @@ services:
       type: web
       envVarKey: JOB_QUEUE_PROBE_TIMEOUT_MS
   - key: ENABLE_FIREBASE_REMOTE_CONFIG
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   # This worker starts `newsMonitorSchedulerService` and `alertSchedulerService`,
   # which resolve prompts through the same PromptService as the web service, so it
   # needs the same Langfuse gate or the two processes would use different prompt
   # versions for the same alert (#1178). The credentials are `sync: false`: an
   # operator must set them in the Render dashboard for this service.
   - key: ENABLE_LANGFUSE_PROMPTS
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   - key: LANGFUSE_PROMPT_LABEL
     fromService:
       name: cabros-crypto-bot-telegram-iac
@@ -373,7 +373,7 @@ services:
       type: web
       envVarKey: NEWS_SYMBOLS_STOCKS
   - key: ENABLE_FIRESTORE_JOB_STORAGE
-    value: true
+    value: 'true'
   - key: REDIS_URL
     fromService:
       name: cabros-crypto-bot-telegram-queue
@@ -612,8 +612,8 @@ services:
   - key: ENABLE_SIGNAL_OUTCOME_TRACKING
     sync: false
   - key: ENABLE_FIREBASE_REMOTE_CONFIG
-    value: true
-    previewValue: false
+    value: 'true'
+    previewValue: 'false'
   - key: ENABLE_SENTRY
     sync: false
   - key: SENTRY_DSN
