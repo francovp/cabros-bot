@@ -102,7 +102,7 @@ curl http://localhost/healthcheck
 
 ### Production Smoke Probe
 
-A scheduled GitHub Actions workflow (`.github/workflows/production-smoke-probe.yml`) probes the Render production deployment every 15 minutes. **A failing probe fails the scheduled job, and GitHub's own notification for a failed scheduled workflow is the alert channel — this workflow has no paging step.** (The separate external uptime monitor below *does* page, once on a DOWN transition and once on recovery.) The workflow checks out the repository first, so `ops/production-smoke-probe.sh` is actually present on the runner, then runs it. The probe:
+Run the GitHub Actions workflow (`.github/workflows/production-smoke-probe.yml`) manually against an explicit production origin. It has no schedule or paging step. The workflow checks out the repository and runs `ops/production-smoke-probe.sh`. The probe:
 
 - Hits `/healthcheck` (must return HTTP 200).
 - Hits `/api/status` with the `x-api-key` header from the `WEBHOOK_API_KEY` GitHub secret.
@@ -112,16 +112,16 @@ A scheduled GitHub Actions workflow (`.github/workflows/production-smoke-probe.y
 
 The `actions/checkout` step is a hard prerequisite, not a convenience (issue #971). Without it every run died at exit 127 before a single HTTP request, so the only automated production availability gate was a no-op that *looked* like a real failing gate. A preflight step now verifies the script exists and is executable and reports `script_missing` explicitly, so a broken CI setup can never again be read as a production outage.
 
-The default target must match the live platform. It previously defaulted to `https://cabros-bot-production.up.railway.app`, which answers 404 since Railway was retired. Because no `PRODUCTION_BASE_URL` repository variable is configured, the in-repo fallback is what actually executes — so the scheduled job probed a host that no longer exists and failed on every run, and a genuinely stale deploy was indistinguishable from a misconfigured target. The default is now the Render web service `cabros-crypto-bot-telegram-iac`.
+The workflow has no default host. Set `base_url` at dispatch or configure `PRODUCTION_BASE_URL`. For OpenClaw, use the production origin only from a runner that can reach it. If the GitHub runner cannot reach it, run the same script from a trusted host with network access.
 
-Every failure message therefore ends with `(probed <base_url>)`. A 404 from a decommissioned host and a 404 from a broken service are indistinguishable in a log unless the message names what was probed, so a wrong target is always obvious at a glance and never confused with a real outage.
+HTTP probe failures end with `(probed <base_url>)`. A 404 from a decommissioned host and a 404 from a broken service are indistinguishable in a log unless the message names what was probed, so a wrong target is always obvious at a glance and never confused with a real outage.
 
 Every run resolves to exactly one **outcome**, so a broken CI setup is never reported as a production outage:
 
 | Outcome | Exit | Meaning |
 | --- | --- | --- |
 | `ok` | 0 | Service reachable, healthy, on the expected commit |
-| `unconfigured` | 2 | `WEBHOOK_API_KEY` is not set, so the probe never ran |
+| `unconfigured` | 2 | The target URL or `WEBHOOK_API_KEY` is missing, so the probe never ran |
 | `down` | 3, 4 | `/healthcheck` non-200, or `/api/status` non-200 other than 401/403, or unreachable |
 | `stale` | 5 | `service.commit` differs from the expected commit (deploy in flight) |
 | `degraded` | 6 | Reachable, but a required dependency is not ready |
@@ -142,7 +142,7 @@ Configure the probe via GitHub repository variables (no application-owned env va
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PRODUCTION_BASE_URL` | `https://cabros-crypto-bot-telegram.onrender.com` | Probe target. The `workflow_dispatch` `base_url` input overrides it. |
+| `PRODUCTION_BASE_URL` | none | Probe target. The `workflow_dispatch` `base_url` input overrides it. |
 | `PRODUCTION_REQUIRE_READY_DEPS` | empty | Comma-separated dependency names that must be ready (e.g. `tradingViewMcp,firestore`). |
 | `PRODUCTION_REQUIRE_ENABLED_FLAGS` | empty | Comma-separated `featureFlags` that must be `true` in production. |
 | `PRODUCTION_PROBE_TIMEOUT` | `15` | Per-request curl timeout (seconds). |
