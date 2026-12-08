@@ -26,6 +26,7 @@ function runProbe(env, args = []) {
 	const tempDir = env._tempDir || mkdtempSync(join(tmpdir(), 'cabros-probe-default-'));
 	const combinedEnv = {
 		...process.env,
+		PRODUCTION_BASE_URL: 'https://probe.example.test',
 		...env,
 		PATH: `${tempDir}:${process.env.PATH}`,
 		STUB_HEADERS_LOG: env.STUB_HEADERS_LOG || join(tempDir, 'headers.log'),
@@ -245,52 +246,20 @@ esac
 		expect(result.stderr).toContain('tradingViewMcp');
 	});
 
-	it('defaults to the live Render production host, not the decommissioned Railway host', () => {
-		// The probe used to default to the retired Railway host, which answers 404.
-		// That kept this repo's only authenticated production check permanently red
-		// while probing a host that no longer exists.
+	it('requires an explicit target and does not invoke curl when it is missing', () => {
 		const curlStub = join(tempDir, 'curl');
-		const stubBody = `#!/usr/bin/env bash
-set -euo pipefail
-url=""
-out=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --write-out) shift 2 ;;
-    --output) out="$2"; shift 2 ;;
-    -H) shift; shift ;;
-    -*) shift ;;
-    *) url="$1"; shift ;;
-  esac
-done
-case "$url" in
-  */healthcheck)
-    if [ -n "$out" ]; then printf 'OK' > "$out"; fi
-    printf '%s' "200" ;;
-  */api/status)
-    if [ -n "$out" ]; then
-      printf '{"service":{"commit":"abc"},"dependencies":{},"featureFlags":{}}' > "$out"
-    fi
-    printf '%s' "200" ;;
-  *)
-    printf '%s' "404" ;;
-esac
-`;
-		writeFileSync(curlStub, stubBody);
+		writeFileSync(curlStub, '#!/usr/bin/env bash\ntouch "$STUB_INVOCATION_LOG"\nexit 7\n');
 		chmodSync(curlStub, 0o755);
 
-		const env = {
-			STUB_HEADERS_LOG: headersLog,
+		const result = runProbe({
+			_tempDir: tempDir,
 			STUB_INVOCATION_LOG: invocationLog,
-			WEBHOOK_API_KEY: 'topsecret',
-			// Explicitly unset so an ambient value cannot mask the script default.
 			PRODUCTION_BASE_URL: '',
-			PATH: tempDir,
-		};
-		const result = runProbe({ ...env, _tempDir: tempDir });
-		const combinedOutput = (result.stdout || '') + (result.stderr || '');
-		expect(combinedOutput).toContain('cabros-crypto-bot-telegram.onrender.com');
-		expect(combinedOutput).not.toContain('railway.app');
+			WEBHOOK_API_KEY: 'topsecret',
+		});
+		expect(result.status).toBe(2);
+		expect(result.stderr).toContain('TARGET_UNCONFIGURED');
+		expect(existsSync(invocationLog)).toBe(false);
 	});
 
 	it('names the probed base_url in HEALTHCHECK_FAILED so a wrong target is distinguishable', () => {
@@ -739,9 +708,9 @@ describe('Production Smoke Probe workflow YAML', () => {
 		expect(content.length).toBeGreaterThan(0);
 	});
 
-	it('schedules the probe', () => {
+	it('does not schedule the probe against an unverified production target', () => {
 		const content = readFileSync(workflowPath, 'utf8');
-		expect(content).toMatch(/schedule:\s*\n\s*-\s*cron:/);
+		expect(content).not.toMatch(/^\s*schedule:/m);
 	});
 
 	it('supports manual workflow_dispatch override', () => {
@@ -769,11 +738,9 @@ describe('Production Smoke Probe workflow YAML', () => {
 		expect(content).toMatch(/vars\.PRODUCTION_BASE_URL/);
 	});
 
-	it('defaults the base URL to the live Render host, not the retired Railway host', () => {
-		// No PRODUCTION_BASE_URL repository variable exists, so this env fallback is
-		// what actually runs; a stale value silently disables every production check.
+	it('has no legacy production URL fallback', () => {
 		const content = readFileSync(workflowPath, 'utf8');
-		expect(content).toContain('cabros-crypto-bot-telegram.onrender.com');
+		expect(content).not.toContain('onrender.com');
 		expect(content).not.toContain('cabros-bot-production.up.railway.app');
 	});
 
@@ -795,7 +762,7 @@ describe('Production Smoke Probe workflow YAML', () => {
 	});
 
 	it('does not claim a Telegram page it does not implement', () => {
-		// This workflow has no paging step: a non-zero exit fails the scheduled job
+		// This workflow has no paging step: a non-zero exit fails the job
 		// and GitHub's own notification is the alert channel. The header used to
 		// promise admin paging and the env block carried three variables nothing
 		// read, which reads as "paging is configured" to any operator scanning it.
