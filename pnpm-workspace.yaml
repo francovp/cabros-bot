@@ -71,14 +71,27 @@ allowBuilds:
 #   certificate, so the advisory's vulnerable path is unreachable here.
 # - GHSA-mhqm-9wj8-w7r4, GHSA-jmj2-9c5q-vw73, GHSA-hqgx-p3r3-2cfg,
 #   GHSA-gvrf-jx37-rjv5, GHSA-4pf9-5fpx-xmr6, GHSA-3wwj-8j6r-q339 (tar <8.0.0
-#   symlink/linkpath containment bypasses during archive extraction). tar@^7.5.21
-#   is pinned at 7.5.21 within dev-only firebase-tools' declared 7.x contract
+#   symlink/linkpath containment bypasses during archive extraction). tar
+#   is pinned at 7.5.24 within dev-only firebase-tools' declared 7.x contract
 #   (tar@8 would be a disallowed semver-major override under AGENTS.md, and
-#   firebase-tools@15.37.0 latest still requires ^7.5.21). Inside firebase-tools,
+#   firebase-tools@15.38.1 still requires ^7.5.21). Inside firebase-tools,
 #   only lib/deploy/apphosting/util.js imports tar and calls tar.create() to
 #   archive local build files; it never extracts archives (`tar.x` / `extract` /
 #   `Unpack`), and `allowBuilds.re2: false` prevents node-gyp from executing at
 #   install time, so all six extraction-only paths are unreachable here.
+# - GHSA-wpwg-r92p-fjjh, GHSA-rgjp-p5j7-w36x, GHSA-qv2w-fc3h-pm27,
+#   GHSA-mpg7-vg3p-wc3m, GHSA-ffhw-4r4q-5cwv, GHSA-7c32-79xj-j3jp,
+#   GHSA-xm6h-2993-3ch9, GHSA-9hmx-4f52-v64x, GHSA-9239-v992-p74f,
+#   GHSA-5qxq-cgm8-6j7r, GHSA-343g-5v7x-x325, GHSA-25mm-r35j-6hgm,
+#   GHSA-6wwr-g865-f46r, GHSA-98v3-7xjr-fg83, GHSA-72fp-85cc-g945:
+#   no patched 7.x release.
+#   Each requires reading, parsing or extracting an archive. The repo uses
+#   Firebase Hosting and the Firestore emulator, not Firebase App Hosting.
+#   The only Firebase CLI tar consumer is its unused App Hosting tar.create
+#   path. The other importer, node-gyp, is only under re2, whose build is
+#   blocked above. The offline test locks these assumptions. Remove these
+#   exceptions once both consumers support a patched tar version.
+#   GHSA-ph3c-p786-j4rp is fixed by the 7.5.24 upgrade and is not ignored.
 # Nothing else is suppressed: a new ignore needs the same reachability argument.
 #
 # Residual and accepted: sprintf-js GHSA-hp3w-g68c-fv3c (moderate), reached only
@@ -134,7 +147,7 @@ overrides:
   semver: ^7.5.2
   source-map-js: ^1.2.2
   superstatic>minimatch: ^6.2.2
-  tar: 7.5.21
+  tar: 7.5.24
   'test-exclude@6>minimatch': ^3.1.4
   telegraf>@tootallnate/once: ^2.0.1
   uuid: ^11.1.1
@@ -149,4 +162,19 @@ auditConfig:
     - GHSA-gvrf-jx37-rjv5
     - GHSA-4pf9-5fpx-xmr6
     - GHSA-3wwj-8j6r-q339
+    - GHSA-wpwg-r92p-fjjh
+    - GHSA-rgjp-p5j7-w36x
+    - GHSA-qv2w-fc3h-pm27
+    - GHSA-mpg7-vg3p-wc3m
+    - GHSA-ffhw-4r4q-5cwv
+    - GHSA-7c32-79xj-j3jp
+    - GHSA-xm6h-2993-3ch9
+    - GHSA-9hmx-4f52-v64x
+    - GHSA-9239-v992-p74f
+    - GHSA-5qxq-cgm8-6j7r
+    - GHSA-343g-5v7x-x325
+    - GHSA-25mm-r35j-6hgm
+    - GHSA-6wwr-g865-f46r
+    - GHSA-98v3-7xjr-fg83
+    - GHSA-72fp-85cc-g945
   ignoreCves: []
