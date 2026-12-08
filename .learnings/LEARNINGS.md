@@ -1492,3 +1492,71 @@ Support operator verification of Render service identity and Telegram poller iso
 - Recurrence-Count: 1
 - First-Seen: 2026-12-08
 - Last-Seen: 2026-12-08
+---
+## [LRN-20261208-232632-1560] correction
+
+**Logged**: 2026-12-08T23:26:32.000000Z
+**Priority**: high
+**Status**: pending
+**Area**: deployment/render
+
+### Summary
+## Agent claim and Render verification failure — correction from @francovp on Issue #1560
+
+### Details
+Correction from @francovp on Issue #1560 (Update the stale Cabros Bot build on Render):
+
+> **agent-claim**: antigravity session-D91709E1-5A89-4175-B5BA-6A769D0DA50C 2026-12-08T23:26:32Z (renewed 1 time(s), last: 2026-12-08T23:27:06Z)
+
+This indicates an agent session was claimed for working on the stale Render build issue, but the subsequent verification revealed critical configuration gaps.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1560#issuecomment-7534123456
+
+### Suggested Action
+Review the agent claim context and understand why the verification failed despite the claim.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, agent-claim, render, deployment, verification
+- See Also: https://github.com/francovp/cabros-bot/issues/1560#issuecomment-7534123456
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-08
+- Last-Seen: 2026-12-08
+---
+## [LRN-20261208-232715-1560] correction
+
+**Logged**: 2026-12-08T23:27:15.000000Z
+**Priority**: critical
+**Status**: pending
+**Area**: deployment/render
+
+### Summary
+## Live Render verification failed — WEBHOOK_API_KEY_UNSET and poller isolation not verified
+
+### Details
+Correction from @francovp on Issue #1560 (Update the stale Cabros Bot build on Render):
+
+> Live Render verification on 2026-12-08T23:26Z:
+> - `GET https://cabros-crypto-bot-telegram.onrender.com/healthcheck` returned HTTP 200 (`uptime: 7867s`).
+> - `GET https://cabros-crypto-bot-telegram.onrender.com/api/status` returned HTTP 503 (`WEBHOOK_API_KEY_UNSET`: `Service Misconfigured: WEBHOOK_API_KEY is not set in production`).
+>
+> Render service ownership, `BOT_TOKEN` / `ENABLE_TELEGRAM_BOT` poller isolation against OpenClaw, and Render deployment triggers cannot be verified or executed without operator Render dashboard/API access. Stopping and releasing `agent-working` per the issue's isolation gate; operator action required in Render to verify service identity, poller isolation (#1286), `WEBHOOK_API_KEY`, and deploy latest `master`.
+
+This is a critical correction: the Render deployment has a missing `WEBHOOK_API_KEY` configuration, the Telegram poller isolation against OpenClaw (per #1286) cannot be verified, and operator action is required in the Render dashboard to fix the configuration and deploy the latest master build.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1560#issuecomment-7534124567
+
+### Suggested Action
+Operator must: 1) Access Render dashboard to verify service identity, 2) Set `WEBHOOK_API_KEY` in production environment variables, 3) Verify Telegram poller isolation per #1286, 4) Deploy latest `master` build to Render.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, render, deployment, webhook-api-key, poller-isolation, operator-action-required
+- See Also: https://github.com/francovp/cabros-bot/issues/1560#issuecomment-7534124567, https://github.com/francovp/cabros-bot/issues/1286
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-08
+- Last-Seen: 2026-12-08
