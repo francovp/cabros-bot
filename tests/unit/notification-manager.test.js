@@ -1492,4 +1492,19 @@ describe('NotificationManager delivery health counters', () => {
 
 		expect(manager.getDeliveryHealth()).toEqual({});
 	});
+
+	it('sendAdminPage fails open without rejecting on missing or null params', async () => {
+		const manager = new NotificationManager();
+
+		await expect(manager.sendAdminPage()).resolves.toEqual({
+			delivered: false,
+			channel: null,
+			attempts: [],
+		});
+		await expect(manager.sendAdminPage(null)).resolves.toEqual({
+			delivered: false,
+			channel: null,
+			attempts: [],
+		});
+	});
 });

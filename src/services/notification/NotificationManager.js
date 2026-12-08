@@ -531,8 +531,9 @@ class NotificationManager {
 	 * @param {boolean} [params.dedupChecked=false] - Whether caller already enforced cooldown/dedup
 	 * @returns {Promise<{delivered: boolean, channel: string|null, attempts: Array}>}
 	 */
-	sendAdminPage(params) {
-		return this._dispatchAdminPage(params);
+	sendAdminPage(params = {}) {
+		const safeParams = params && typeof params === 'object' ? params : {};
+		return this._dispatchAdminPage(safeParams);
 	}
 
 	/**
@@ -550,7 +551,9 @@ class NotificationManager {
 	 * @param {string} params.pageType - Page identifier used for telemetry only
 	 * @returns {Promise<{delivered: boolean, channel: string|null, attempts: Array<{channel: string, success: boolean, error?: string, category?: string, attemptCount?: number, statusCode?: number|null}>}>}
 	 */
-	async _dispatchAdminPage({ message, pageType, pagingFingerprint, dedupChecked }) {
+	async _dispatchAdminPage(params = {}) {
+		const { message, pageType, pagingFingerprint, dedupChecked } =
+			params && typeof params === 'object' ? params : {};
 		const attempts = [];
 		const adminChatId = process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID;
 		const telegramService = this.channels.get('telegram');
