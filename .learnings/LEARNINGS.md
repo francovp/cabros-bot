@@ -1259,3 +1259,93 @@ Review the acknowledged corrections and implement the shared provenance enum, fa
 - Tags: correction, feedback, formatter, tradingview, whatsapp, telegram, provenance, trainee-acknowledgment
 - See Also: https://github.com/francovp/cabros-bot/issues/1543#issuecomment-7448291523
 - Pattern-Key: harden.feedback_response
+
+---
+## [LRN-20261208-195020-1559] correction
+
+**Logged**: 2026-12-08T19:50:20.202851Z
+**Priority**: medium
+**Status**: pending
+**Area**: ci/observability
+
+### Summary
+## Senior Dev automated evaluation on PR #1559
+
+### Details
+Automated evaluation from @gigachad-senior-dev on PR #1559 (fix(ci): retire the scheduled Render smoke probe):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **PR:** #1559 - fix(ci): retire the scheduled Render smoke probe
+>
+> ### Assessment
+> - **Priority:** priority/high
+> - **Type:** type/bug
+> - **Areas:** area/observability
+> - **Size:** size/s
+> - **Status:** status/ready
+> - **Automation Readiness:** automation/ready (Score: 75/100)
+>
+> ### Labels Applied
+> - `type/bug`
+> - `priority/high`
+> - `size/s`
+> - `status/ready`
+> - `automation/ready`
+> - `area/observability`
+>
+> ### Automation Readiness Details
+> - No special notes
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-08T19:50:20.202851+00:00*
+
+**Source URL**: https://github.com/francovp/cabros-bot/pull/1559#pullrequestreview-6247417892
+
+### Suggested Action
+Review the automated evaluation and ensure PR meets readiness criteria.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1559
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev, github, ci
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-08
+- Last-Seen: 2026-12-08
+
+---
+## [LRN-20261208-185959-1559] correction
+
+**Logged**: 2026-12-08T18:59:59.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: documentation/ci
+
+### Summary
+## Codex review correction on PR #1559 - documentation claims of scheduled smoke coverage
+
+### Details
+Correction from @chatgpt-codex-connector[bot] on PR #1559:
+
+> **P2 Badge**  Correct the remaining claims of scheduled smoke coverage
+>
+> With the cron trigger removed, `README.md:846` and the monitoring-layer table in `docs/monitoring.md:207` still tell operators that this authenticated probe runs every 15 minutes. Unlike the remaining secretless uptime monitor, this probe checks deployed commits, authenticated access, and dependency readiness, so those assurances now describe monitoring that no longer runs unattended. Update those references and the corresponding Production Enablement Verification section in AGENTS.md to describe manual dispatch and the required explicit target.
+>
+> AGENTS.md reference: [AGENTS.md:L439-L439](https://github.com/francovp/cabros-bot/blob/3d3475a26fc52505b03267c09e6a00f76df9936d/AGENTS.md#L439-L439)
+>
+> Useful? React with 👍 / 👎.
+>
+> <!-- codex-code-review-finding:v1 -->
+
+**Source URL**: https://github.com/francovp/cabros-bot/pull/1559#discussion_r4846079196
+
+### Suggested Action
+Update README.md, docs/monitoring.md, and AGENTS.md to reflect that the Render smoke probe no longer runs on a schedule and requires manual dispatch.
+
+### Metadata
+- Source: github_review
+- Related Files: README.md, docs/monitoring.md, AGENTS.md
+- Tags: correction, feedback, documentation, ci, codex-review
+- See Also: https://github.com/francovp/cabros-bot/pull/1559#discussion_r4846079196
+- Pattern-Key: harden.feedback_response
