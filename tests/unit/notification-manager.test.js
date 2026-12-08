@@ -1493,18 +1493,35 @@ describe('NotificationManager delivery health counters', () => {
 		expect(manager.getDeliveryHealth()).toEqual({});
 	});
 
-	it('sendAdminPage fails open without rejecting on missing or null params', async () => {
-		const manager = new NotificationManager();
+	it('sendAdminPage fails open without rejecting on missing, invalid, or throwing calls', async () => {
+		process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID = '-100-admin';
+		const telegramService = {
+			name: 'telegram',
+			isEnabled: jest.fn(() => true),
+			isConfigured: jest.fn(() => true),
+			send: jest.fn().mockRejectedValue(null),
+		};
+		const whatsappService = {
+			name: 'whatsapp',
+			isEnabled: jest.fn(() => true),
+			isConfigured: jest.fn(() => true),
+			send: jest.fn().mockRejectedValue('boom'),
+		};
+		const manager = new NotificationManager(telegramService, whatsappService);
 
-		await expect(manager.sendAdminPage()).resolves.toEqual({
-			delivered: false,
-			channel: null,
-			attempts: [],
-		});
-		await expect(manager.sendAdminPage(null)).resolves.toEqual({
-			delivered: false,
-			channel: null,
-			attempts: [],
-		});
+		for (const invalid of [undefined, null, 'bad', 123, { message: null }, { message: '   ' }]) {
+			await expect(manager.sendAdminPage(invalid)).resolves.toEqual({
+				delivered: false,
+				channel: null,
+				attempts: [],
+			});
+		}
+		expect(telegramService.send).not.toHaveBeenCalled();
+		expect(whatsappService.send).not.toHaveBeenCalled();
+
+		const outcome = await manager.sendAdminPage({ message: 'Remote Config degraded', pageType: 'remote-config-degraded' });
+		expect(outcome.delivered).toBe(false);
+		expect(outcome.channel).toBeNull();
+		expect(outcome.attempts).toHaveLength(2);
 	});
 });
