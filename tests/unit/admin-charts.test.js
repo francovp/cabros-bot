@@ -385,6 +385,26 @@ describe('admin chart primitives', () => {
 	});
 
 	describe('barChart', () => {
+		it('groups success and failure bars per bucket and exposes both in the data table', () => {
+			const node = charts.groupedBarChart([{ label: '2026-11-01', success: 2, failure: 1 }], {
+				label: 'Deliveries by time', keys: ['success', 'failure'],
+			});
+			const bars = byTag(node, 'rect');
+			expect(bars).toHaveLength(2);
+			expect(classesOf(bars[0])).toContain('chart-series-1');
+			expect(classesOf(bars[1])).toContain('chart-series-2');
+			expect(Number(bars[0].getAttribute('width'))).toBeGreaterThan(Number(bars[1].getAttribute('width')));
+			expect(byTag(node, 'table')[0].textContent).toContain('2026-11-01');
+			expect(byTag(node, 'table')[0].textContent).toContain('successfailure');
+			expect(svgOf(node).getAttribute('aria-label')).toContain('success');
+			expectNoBrokenNumbers(node);
+		});
+
+		it('keeps a real ISO bucket label inside the grouped chart viewport', () => {
+			const node = charts.groupedBarChart([{ label: '2026-11-01T00:00:00.000Z', success: 2, failure: 1 }], { keys: ['success', 'failure'] });
+			const label = textBoxes(node).find((box) => box.text === '2026-11-01T00:00:00.000Z');
+			expect(label.x - label.text.length * label.fontSize * 0.6).toBeGreaterThanOrEqual(0);
+		});
 		const categories = [
 			{ label: 'BTCUSDT', alerts: 42 },
 			{ label: 'ETHUSDT', alerts: 17 },

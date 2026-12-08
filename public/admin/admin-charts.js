@@ -491,8 +491,51 @@
 
 		return figure('chart-figure', [
 			scrollable(svg, label),
-			disclosure(label, ['Category', valueKey], rows.map((row) => [row.name, formatValue(row.value)])),
+			disclosure(label, options.tableHeaders || ['Category', valueKey], options.tableRows || rows.map((row) => [row.name, formatValue(row.value)])),
 		]);
+	};
+
+	const groupedBarChart = (categories, options = {}) => {
+		const list = Array.isArray(categories) ? categories : [];
+		const keys = Array.isArray(options.keys) ? options.keys : [];
+		if (!list.length || !keys.length) return emptyState(options.emptyText);
+		const label = options.label || 'Breakdown by category';
+		const rows = list.map((entry, index) => ({
+			name: categoryName(entry, index),
+			values: keys.map((key) => toFinite(entry[key])),
+		}));
+		const max = Math.max(0, extent(rows.flatMap((row) => row.values)).max);
+		const rowHeight = Math.max(34, keys.length * 16 + 8);
+		const width = 720;
+		const left = Math.max(160, Math.ceil(widestText(rows.map((row) => ellipsise(row.name)), CATEGORY_FONT_SIZE) + 14));
+		const right = 72;
+		const height = 20 + rows.length * rowHeight;
+		const descriptions = keys.map((key, index) => `${key}: ${describeExtremes(rows.map((row) => ({ value: row.values[index], at: row.name })), formatNumber)}`);
+		const svg = svgElement('svg', {
+			class: 'chart-svg chart-bar-svg', viewBox: `0 0 ${width} ${height}`, width: '100%', height,
+			role: 'img', 'aria-label': `${label}. ${descriptions.join('; ')}.`,
+		});
+		rows.forEach((row, rowIndex) => {
+			const top = 10 + rowIndex * rowHeight;
+			svg.append(svgText(ellipsise(row.name), { x: left - 8, y: top + rowHeight / 2, 'text-anchor': 'end' }, 'chart-category-text'));
+			row.values.forEach((value, index) => {
+				if (value === null) return;
+				const barWidth = max > 0 ? Math.max(0, value) / max * (width - left - right) : 0;
+				svg.append(svgElement('rect', {
+					class: `chart-group-bar ${seriesClass(index)}`, x: left, y: top + index * 16,
+					width: round(barWidth), height: 12, rx: 2,
+				}));
+				svg.append(svgText(formatNumber(value), { x: round(left + barWidth + 6), y: top + index * 16 + 10 }));
+			});
+		});
+		const legend = htmlElement('p', 'chart-legend');
+		keys.forEach((key, index) => {
+			const item = htmlElement('span', 'chart-legend-item');
+			item.append(htmlElement('span', `chart-legend-swatch ${seriesClass(index)}`), htmlElement('span', null, key));
+			legend.append(item);
+		});
+		return figure('chart-figure', [scrollable(svg, label), legend,
+			disclosure(label, ['Category', ...keys], rows.map((row) => [row.name, ...row.values.map(formatNumber)]))]);
 	};
 
 	const sliceName = (entry, index) => {
@@ -582,6 +625,7 @@
 		DEFAULT_EMPTY_TEXT,
 		SERIES_SLOTS,
 		barChart,
+		groupedBarChart,
 		donutChart,
 		lineChart,
 		sparkline,

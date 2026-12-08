@@ -311,7 +311,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		elementsById[id] = node;
 		body.append(node);
 	});
-	['overview', 'status', 'diagnostics', 'alerts', 'outcomes', 'presets', 'subscribers', 'jobs', 'orders', 'analysis', 'newsMonitor', 'whatChanged', 'trading', 'playground'].forEach((view) => {
+	['overview', 'status', 'diagnostics', 'alerts', 'analytics', 'outcomes', 'presets', 'subscribers', 'jobs', 'orders', 'analysis', 'newsMonitor', 'whatChanged', 'trading', 'playground'].forEach((view) => {
 		const button = new FakeElement('button');
 		button.dataset.view = view;
 		body.append(button);
@@ -424,6 +424,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 	[
 		'i18n.js',
 		'admin-charts.js',
+		'admin-analytics.js',
 		'admin-diagnostics.js',
 		'admin-newsmonitor.js',
 		'admin-release-notes.js',
@@ -468,6 +469,187 @@ async function selectView(browser, name) {
 }
 
 describe('admin browser client', () => {
+	it('opens the alert analytics view with a shared reporting window', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		expect(view.textContent).toContain('Analytics');
+		expect(find(view, (node) => node.name === 'from')).toBeDefined();
+		expect(find(view, (node) => node.name === 'to')).toBeDefined();
+		expect(findButton(view, 'Last 24h')).toBeDefined();
+	});
+
+	it('queries analytics with the selected shared window and invalidates old results', async () => {
+		const calls = [];
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			calls.push(url);
+			if (url === '/openapi.json') return response(contract);
+			return response({ summary: { totalAlerts: 0, window: { from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z' } } });
+		} });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		form.elements.from.value = '2026-11-01T00:00';
+		form.elements.to.value = '2026-11-02T00:00';
+		await form.dispatch('submit');
+		await flush();
+		const query = new URL(calls.find((url) => url.startsWith('/api/alerts/summary?')), 'http://localhost').searchParams;
+		expect(query.get('from')).toBe(new Date('2026-11-01T00:00').toISOString());
+		expect(query.get('to')).toBe(new Date('2026-11-02T00:00').toISOString());
+		expect(query.get('interval')).toBe('hour');
+		expect(view.textContent).toContain('No alerts in this window');
+		expect(view.textContent).toContain('2026-11-01');
+		await form.elements.from.dispatch('input');
+		expect(view.textContent).not.toContain('No alerts in this window');
+		expect(view.textContent).toContain('Filters changed');
+	});
+
+	it('applies the three analytics presets and rejects an inverted window', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		for (const [label, hours] of [['Last 24h', 24], ['Last 7d', 168], ['Last 30d', 720]]) {
+			await findButton(view, label).dispatch('click');
+			expect(new Date(form.elements.to.value) - new Date(form.elements.from.value)).toBe(hours * 3600000);
+		}
+		form.elements.from.value = '2026-11-02T00:00';
+		form.elements.to.value = '2026-11-01T00:00';
+		await form.dispatch('submit');
+		expect(view.textContent).toContain('From must be before To');
+	});
+
+	it('refreshes the analytics panels when a preset changes', async () => {
+		const calls = [];
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			if (url.startsWith('/api/alerts/summary?')) calls.push(url);
+			return response({ summary: { totalAlerts: 0 } });
+		} });
+		await flush();
+		await selectView(browser, 'analytics');
+		await findButton(browser.elementsById.view, 'Last 7d').dispatch('click');
+		await flush();
+		expect(calls).toHaveLength(1);
+		expect(new URL(calls[0], 'http://localhost').searchParams.get('interval')).toBe('day');
+		expect(browser.location.search).toContain('analytics.filters.from=');
+		expect(browser.elementsById.view.textContent).toContain('No alerts in this window');
+	});
+
+	it('rejects a shared window longer than the export limit', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		form.elements.from.value = '2026-01-01T00:00';
+		form.elements.to.value = '2026-02-02T00:00';
+		await form.dispatch('submit');
+		expect(view.textContent).toContain('31 days');
+	});
+
+	it('renders alert buckets, delivery series, metrics and coverage from one response', async () => {
+		const summary = {
+			totalAlerts: 3,
+			window: { from: '2026-11-01T00:00:00Z', to: '2026-11-02T00:00:00Z' },
+			buckets: [{ bucketStart: '2026-11-01T00:00:00Z', total: 3, success: 2, failure: 1 }],
+			delivery: { totalSuccess: 2, totalFailure: 1, byChannel: { telegram: { total: 3, success: 2, failure: 1 } } },
+			enrichment: { enrichedAlerts: 2, plainAlerts: 1, tokenUsage: { totalTokens: 120, totalCost: 0.02 }, riskMetadataCoverage: { denominator: 2, fields: { stopLoss: { populated: 1, percentage: 50 } } } },
+		};
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : { summary }) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		await find(view, (node) => node.tagName === 'FORM').dispatch('submit');
+		await flush();
+		expect(view.textContent).toContain('Total alerts');
+		expect(view.textContent).toContain('120');
+		expect(view.textContent).toContain('2026-11-01T00:00:00Z');
+		expect(view.textContent).toContain('Telegram');
+		expect(view.textContent).toContain('Stop Loss');
+		expect(view.textContent).toContain('50%');
+		expect(findAll(view, (node) => node.tagName === 'SVG')).toHaveLength(3);
+	});
+
+	it('exports with the same analytics window and filters', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			return { ...response({}), blob: async () => new Blob(['{}'], { type: 'application/jsonl' }) };
+		} });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		form.elements.from.value = '2026-11-01T00:00';
+		form.elements.to.value = '2026-11-02T00:00';
+		form.elements.source.value = 'webhook';
+		await findButton(view, 'Export alerts').dispatch('click');
+		await flush();
+		const call = browser.context.fetch.mock.calls.find(([url]) => url.startsWith('/api/alerts/export?'));
+		const query = new URL(call[0], 'http://localhost').searchParams;
+		expect(query.get('from')).toBe(new Date('2026-11-01T00:00').toISOString());
+		expect(query.get('source')).toBe('webhook');
+	});
+
+	it('does not render an analytics response after the window changes', async () => {
+		let resolveSummary;
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			if (url.startsWith('/api/alerts/summary?')) return new Promise((resolve) => { resolveSummary = resolve; });
+			return response({});
+		} });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		const pending = form.dispatch('submit');
+		await flush();
+		expect(view.textContent).toContain('Loading analytics');
+		await form.elements.from.dispatch('input');
+		resolveSummary(response({ summary: { totalAlerts: 0 } }));
+		await pending;
+		expect(view.textContent).toContain('Filters changed');
+		expect(view.textContent).not.toContain('No alerts in this window');
+	});
+
+	it('shows a sanitized analytics request failure with HTTP status', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			if (url.startsWith('/api/alerts/summary?')) return response({ error: 'test-key denied' }, 503);
+			return response({});
+		} });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		await find(view, (node) => node.tagName === 'FORM').dispatch('submit');
+		expect(view.textContent).toContain('HTTP 503');
+		expect(view.textContent).not.toContain('test-key');
+		expect(view.textContent).not.toContain('Loading analytics');
+	});
+
+	it('warns when the analytics summary reaches its scan limit', async () => {
+		const summary = { totalAlerts: 2, window: { limit: 2 }, buckets: [], delivery: {}, enrichment: {} };
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : { summary }) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		await find(view, (node) => node.tagName === 'FORM').dispatch('submit');
+		expect(view.textContent).toContain('may be incomplete');
+	});
+
+	it('marks estimated cost partial when model pricing is unknown', async () => {
+		const summary = { totalAlerts: 1, buckets: [], delivery: {}, enrichment: { tokenUsage: { totalCost: 0, pricing: { unknownModelPricing: true } } } };
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : { summary }) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		await find(view, (node) => node.tagName === 'FORM').dispatch('submit');
+		expect(view.textContent).toContain('partial');
+	});
+
 	it('renders an alert preview without dispatching a live test send', async () => {
 		const browser = createBrowser({
 			storedKey: 'test-key',
@@ -2181,8 +2363,9 @@ describe('admin browser client', () => {
 		const exportForm = findForm(browser.elementsById.view, 'GET /api/alerts/export');
 		expect(summaryForm).toBeDefined();
 		expect(exportForm).toBeDefined();
-		expect(exportForm.elements.from.required).toBe(true);
-		expect(exportForm.elements.to.required).toBe(true);
+		expect(summaryForm.elements.from.required).toBe(true);
+		expect(summaryForm.elements.to.required).toBe(true);
+		expect(exportForm.elements.from).toBeUndefined();
 		expect(exportForm.elements.includeText.checked).toBe(false);
 	});
 
@@ -2268,8 +2451,9 @@ describe('admin browser client', () => {
 
 		browser.elementsById['api-key'].value = 'session-secret';
 		const exportForm = findForm(browser.elementsById.view, 'GET /api/alerts/export');
-		exportForm.elements.from.value = '2026-08-01T00:00:00Z';
-		exportForm.elements.to.value = '2026-08-02T00:00:00Z';
+		const shared = findForm(browser.elementsById.view, 'GET /api/alerts/summary');
+		shared.elements.from.value = '2026-08-01T00:00:00Z';
+		shared.elements.to.value = '2026-08-02T00:00:00Z';
 		exportForm.elements.format.value = format;
 		await exportForm.dispatch('submit');
 		await flush();
@@ -2307,7 +2491,8 @@ describe('admin browser client', () => {
 		await selectView(browser, 'alerts');
 
 		const exportForm = findForm(browser.elementsById.view, 'GET /api/alerts/export');
-		exportForm.elements.from.value = '';
+		const summaryForm = findForm(browser.elementsById.view, 'GET /api/alerts/summary');
+		summaryForm.elements.from.value = '';
 		await exportForm.dispatch('submit');
 		await flush();
 		expect(requests).toHaveLength(0);
@@ -2315,7 +2500,6 @@ describe('admin browser client', () => {
 		expect(exportOutput.className).toContain('response-error');
 		expect(exportOutput.textContent).toContain('From and To are required');
 
-		const summaryForm = findForm(browser.elementsById.view, 'GET /api/alerts/summary');
 		await summaryForm.dispatch('submit');
 		await flush();
 		expect(requests).toHaveLength(1);
@@ -8510,7 +8694,7 @@ describe('structured analysis forms', () => {
 			expect(alertSummaryQuery(restored)).toEqual(originalQuery);
 		});
 
-		it('keeps the summary and export filter sets independent', async () => {
+		it('shares the summary filter set with export', async () => {
 			const browser = createBrowser({ fetchImpl: openApi });
 			await flush();
 			await selectView(browser, 'alerts');
@@ -8520,10 +8704,17 @@ describe('structured analysis forms', () => {
 			await summary.form.dispatch('submit');
 			await flush();
 
-			const exportFields = alertFilterFields(browser, '/api/alerts/export');
-			expect(exportFields.limit.value).not.toBe('11');
+			const exportForm = findForm(browser.elementsById.view, '/api/alerts/export');
+			expect(exportForm.elements.limit).toBeUndefined();
+			expect(exportForm.textContent).toContain('shared filters');
 			expect(browser.location.search).toContain('alerts.summary.limit=11');
 			expect(browser.location.search).not.toContain('alerts.export.limit=11');
+		});
+
+		it('restores old export links into the shared report filters', async () => {
+			const browser = createBrowser({ fetchImpl: openApi, location: { search: '?view=alerts&alerts.export.limit=23' } });
+			await flush();
+			expect(alertFilterFields(browser, '/api/alerts/summary').limit.value).toBe('23');
 		});
 
 		it('round-trips outcomes symbol and status filters', async () => {
