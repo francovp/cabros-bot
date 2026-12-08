@@ -1422,7 +1422,10 @@ describe('RemoteConfigService', () => {
 			const blueprint = fs.readFileSync(path.join(root, 'render.yaml'), 'utf8');
 
 			const blueprintValues = new Map(
-				[...blueprint.matchAll(/- key: ([A-Z0-9_]+)\n\s+value: (\S+)/g)].map((match) => [match[1], match[2]]),
+				[...blueprint.matchAll(/- key: ([A-Z0-9_]+)\n\s+value: (\S+)/g)].map((match) => [
+					match[1],
+					match[2].replace(/^(['"])(.*)\1$/, '$2'),
+				]),
 			);
 
 			for (const [key, parameter] of Object.entries(template.parameters)) {

@@ -33,14 +33,14 @@ describe('Langfuse prompt management blueprint (#1178)', () => {
 	];
 
 	it.each(PROMPT_RESOLVING_SERVICES)('enables Langfuse dynamic prompts on %s', (serviceName) => {
-		expect(serviceBlock(serviceName)).toContain('- key: ENABLE_LANGFUSE_PROMPTS\n    value: true');
+		expect(serviceBlock(serviceName)).toContain('- key: ENABLE_LANGFUSE_PROMPTS\n    value: \'true\'');
 	});
 
 	it.each(PROMPT_RESOLVING_SERVICES)('keeps Langfuse prompts off in previews on %s', (serviceName) => {
 		// Previews share the production Langfuse project and credentials, so a PR
 		// deploy would publish traces against production and spend its quota.
 		expect(serviceBlock(serviceName)).toContain(
-			'- key: ENABLE_LANGFUSE_PROMPTS\n    value: true\n    previewValue: false',
+			'- key: ENABLE_LANGFUSE_PROMPTS\n    value: \'true\'\n    previewValue: \'false\'',
 		);
 	});
 
