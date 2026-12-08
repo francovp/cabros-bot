@@ -158,7 +158,7 @@ There are no Telegram secrets for this workflow. `TELEGRAM_BOT_TOKEN`, `TELEGRAM
 Exit codes:
 
 - `0` — probe succeeded
-- `2` — `AUTH_BLOCKED` (missing `WEBHOOK_API_KEY`) or `SECRET_LEAK` (credentials in URL)
+- `2` — `AUTH_BLOCKED` (missing `WEBHOOK_API_KEY`), `TARGET_UNCONFIGURED` (missing target URL), or `SECRET_LEAK` (credentials in URL)
 - `3` — `/healthcheck` non-200
 - `4` — `/api/status` request failed or returned non-JSON
 - `5` — `service.commit` does not match the expected SHA (stale deploy)
@@ -172,7 +172,7 @@ Exit codes:
 
 A `render.yaml` Blueprint entry with `value: true` is a *declaration of intent*. Production reality is a separate fact, and until now nothing in the repository connected the two — which is how `ENABLE_TRADINGVIEW_CONFLUENCE_ENRICHMENT` could be declared `true` in the Blueprint while production reported `false` (issue #1109).
 
-Set the `PRODUCTION_REQUIRE_ENABLED_FLAGS` repository variable to a comma-separated flag list to make the declaration checkable on a schedule. It defaults to empty, so it adds no failure mode until deliberately enabled.
+Set the `PRODUCTION_REQUIRE_ENABLED_FLAGS` repository variable to a comma-separated flag list to make the declaration checkable during manual workflow dispatches or explicit operator runs. It defaults to empty, so it adds no failure mode until deliberately enabled.
 
 ```bash
 ops/production-smoke-probe.sh \
@@ -191,8 +191,10 @@ Run locally for debugging:
 
 ```bash
 WEBHOOK_API_KEY=$YOUR_KEY \
+  PRODUCTION_BASE_URL=https://your-production-origin.example \
   PRODUCTION_EXPECTED_COMMIT=$(git rev-parse origin/master) \
   ops/production-smoke-probe.sh
+```
 
 ### External Uptime Monitoring
 
@@ -204,7 +206,7 @@ The external monitor closes that gap. It runs from GitHub Actions, so it survive
 | --- | --- | --- | --- |
 | External uptime monitor (`external-uptime-monitor.yml`) | GitHub Actions, every 5 min | none | Platform-side removal, DNS/TLS failure, process death, ingress that answers 200 without the app |
 | Uptime watchdog (`external-uptime-watchdog.yml`) | GitHub Actions, every 15 min offset | `GITHUB_TOKEN` | The monitor itself stopped running (no failed run ⇒ no GitHub notification) |
-| Production smoke probe (`production-smoke-probe.yml`) | GitHub Actions, every 15 min | `WEBHOOK_API_KEY` | Stale deploy, authenticated routes, dependency readiness |
+| Production smoke probe (`production-smoke-probe.yml`) | GitHub Actions, manual dispatch (requires explicit `base_url` or `PRODUCTION_BASE_URL`) | `WEBHOOK_API_KEY` | Stale deploy, authenticated routes, dependency readiness |
 | Optional third-party SaaS monitor | Provider's own infrastructure | provider account | Hosting provider *and* GitHub Actions both unavailable |
 
 The probe script is `ops/external-uptime-monitor.js`. Run it locally with `pnpm run uptime:monitor` or `node ops/external-uptime-monitor.js --no-page`; it prints one line of JSON and exits non-zero when the target is down.

@@ -15,7 +15,8 @@
 #
 # Exit codes:
 #   0   probe succeeded (service reachable + healthy + commit matches)
-#   2   AUTH_BLOCKED — WEBHOOK_API_KEY missing or empty
+#   2   AUTH_BLOCKED (WEBHOOK_API_KEY missing), TARGET_UNCONFIGURED (base URL
+#       missing), or SECRET_LEAK (credentials embedded in base URL)
 #   3   HEALTHCHECK_FAILED — /healthcheck did not return HTTP 200
 #   4   STATUS_UNREACHABLE — /api/status failed, returned non-JSON, or returned
 #                            a non-200 other than 401/403
