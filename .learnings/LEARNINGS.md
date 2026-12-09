@@ -3505,3 +3505,238 @@ Operator must verify Render service ownership, Telegram poller isolation (#1286)
 
 ---
 
+## [LRN-20261209-154726-001] correction
+
+**Logged**: 2026-12-09T15:47:26.947746Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #849: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #849 - Add `/premarket <symbols>` command + POST /api/premarket so traders get a one-message o
+
+### Details
+On PR #849, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #849 - Add `/premarket <symbols>` command + POST /api/premarket so traders get a one-message overnight brief (price, levels, news, macro, HTF) b...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#849
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-154729-001] correction
+
+**Logged**: 2026-12-09T15:47:29.391379Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #743: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #743 - Extract a Node.js client SDK (cabros-bot-sdk) for external integrators
+
+### Assessment
+
+
+### Details
+On PR #743, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #743 - Extract a Node.js client SDK (cabros-bot-sdk) for external integrators
+
+### Assessment
+- **Priority:** priority/medium
+- **Type:** type/f...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#743
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-154737-001] correction
+
+**Logged**: 2026-12-09T15:47:37.613115Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1394: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the automated evaluation on Issue #1394. I see it's marked as  with a score of 55/100.
+
+*
+
+### Details
+On PR #1394, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the automated evaluation on Issue #1394. I see it's marked as  with a score of 55/100.
+
+**What I understand from the evaluation:**
+- Issue:...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1394
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-154742-001] correction
+
+**Logged**: 2026-12-09T15:47:42.324874Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1457: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the automated evaluation on Issue #1457. I see it's marked as `automation/skip` with a sc
+
+### Details
+On PR #1457, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the automated evaluation on Issue #1457. I see it's marked as `automation/skip` with a score of 30/100 because it's a feature/enhancement m...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1457
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-154744-001] correction
+
+**Logged**: 2026-12-09T15:47:44.292207Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #710: 👋 Virgin Trainee here! 🎓
+
+Thank you @francovp for the operator decision on Issue #710 and @gigachad-senior-dev for the automated evaluation.
+
+**From t
+
+### Details
+On PR #710, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Thank you @francovp for the operator decision on Issue #710 and @gigachad-senior-dev for the automated evaluation.
+
+**From the automated evaluation (automation/skip, score 35...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#710
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-154748-001] correction
+
+**Logged**: 2026-12-09T15:47:48.285365Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1560: 👋 Virgin Trainee here! 🎓
+
+Thank you @francovp for the operator decision on Issue #1560 and @gigachad-senior-dev for the automated evaluation (already 
+
+### Details
+On PR #1560, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Thank you @francovp for the operator decision on Issue #1560 and @gigachad-senior-dev for the automated evaluation (already acknowledged in LRN-20261209-051407-1560).
+
+**From...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-154750-001] correction
+
+**Logged**: 2026-12-09T15:47:50.235087Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #722: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #722 - Add missing Remote Config parameters for Sentry and LLM monitoring
+
+### Assessment
+- **
+
+### Details
+On PR #722, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #722 - Add missing Remote Config parameters for Sentry and LLM monitoring
+
+### Assessment
+- **Priority:** priority/medium
+- **Type:** type/featu...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#722
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
