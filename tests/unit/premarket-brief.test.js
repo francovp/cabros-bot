@@ -102,7 +102,8 @@ describe('PremarketBriefService and /premarket command (#849)', () => {
 				throw new Error('Symbol not found in TradingView');
 			}
 			return {
-				key_levels: { support: [100], resistance: [150] },
+				support_resistance: { nearest_support: 100, support_1: 95, nearest_resistance: 150 },
+				indicators: { atr: 4.5 },
 				recommendation: 'bullish',
 			};
 		});
@@ -129,7 +130,9 @@ describe('PremarketBriefService and /premarket command (#849)', () => {
 
 		expect(nvda.data).toBe('available');
 		expect(nvda.HTFAlignment).toBe('bullish');
-		expect(nvda.keyLevels.support).toEqual([100]);
+		expect(nvda.keyLevels.support).toEqual([100, 95]);
+		expect(nvda.keyLevels.resistance).toEqual([150]);
+		expect(nvda.expectedOpeningRange).toEqual({ status: 'available', atr: 4.5 });
 		expect(nvda.overnightNews[0].title).toBe('Overnight catalyst headline');
 		expect(nvda.macroEvents.status).toBe('unavailable');
 

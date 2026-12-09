@@ -207,19 +207,35 @@ async function fetchSymbolPrice(resolved, signal) {
 function extractKeyLevels(analysis1D, analysis4h) {
 	const support = [];
 	const resistance = [];
+	const pushFinite = (arr, val) => {
+		const num = typeof val === 'string' && val.trim() ? Number(val) : val;
+		if (Number.isFinite(num)) arr.push(num);
+	};
 	for (const payload of [analysis1D, analysis4h]) {
 		if (!payload || typeof payload !== 'object') continue;
+		const sr = payload.support_resistance || {};
+		if (Array.isArray(sr.supports)) sr.supports.forEach((v) => pushFinite(support, v));
+		if (Array.isArray(sr.resistances)) sr.resistances.forEach((v) => pushFinite(resistance, v));
+		pushFinite(support, sr.nearest_support);
+		pushFinite(support, sr.support_1);
+		pushFinite(support, sr.support_2);
+		pushFinite(support, sr.support);
+		pushFinite(resistance, sr.nearest_resistance);
+		pushFinite(resistance, sr.resistance_1);
+		pushFinite(resistance, sr.resistance_2);
+		pushFinite(resistance, sr.resistance);
+
 		const levels = payload.key_levels || payload.keyLevels || payload.levels || {};
-		if (Array.isArray(levels.support)) support.push(...levels.support);
-		if (Array.isArray(levels.resistance)) resistance.push(...levels.resistance);
-		if (Number.isFinite(payload.support)) support.push(payload.support);
-		if (Number.isFinite(payload.resistance)) resistance.push(payload.resistance);
+		if (Array.isArray(levels.support)) levels.support.forEach((v) => pushFinite(support, v));
+		if (Array.isArray(levels.resistance)) levels.resistance.forEach((v) => pushFinite(resistance, v));
+		pushFinite(support, payload.support);
+		pushFinite(resistance, payload.resistance);
 		const indicators = payload.indicators || {};
-		if (Number.isFinite(indicators.S1)) support.push(indicators.S1);
-		if (Number.isFinite(indicators.R1)) resistance.push(indicators.R1);
+		pushFinite(support, indicators.S1);
+		pushFinite(resistance, indicators.R1);
 	}
-	const uniqueSupport = [...new Set(support.filter((v) => v != null))].slice(0, 3);
-	const uniqueResistance = [...new Set(resistance.filter((v) => v != null))].slice(0, 3);
+	const uniqueSupport = [...new Set(support)].slice(0, 3);
+	const uniqueResistance = [...new Set(resistance)].slice(0, 3);
 	if (uniqueSupport.length === 0 && uniqueResistance.length === 0) {
 		return { status: 'unavailable', support: [], resistance: [] };
 	}
@@ -266,11 +282,13 @@ function extractExpectedOpeningRange(analysis1D, analysis4h) {
 		if (payload.expected_opening_range && typeof payload.expected_opening_range === 'object') {
 			return { status: 'available', ...payload.expected_opening_range };
 		}
-		if (Number.isFinite(payload.atr) && payload.atr > 0) {
-			return { status: 'available', atr: payload.atr };
-		}
-		if (payload.indicators && Number.isFinite(payload.indicators.ATR) && payload.indicators.ATR > 0) {
-			return { status: 'available', atr: payload.indicators.ATR };
+		const atrRaw = payload.indicators?.atr
+			?? payload.indicators?.ATR
+			?? (payload.atr && typeof payload.atr === 'object' ? payload.atr.value : payload.atr)
+			?? payload.volatility?.atr;
+		const atr = typeof atrRaw === 'string' && atrRaw.trim() ? Number(atrRaw) : atrRaw;
+		if (Number.isFinite(atr) && atr > 0) {
+			return { status: 'available', atr };
 		}
 	}
 	return {
@@ -314,11 +332,15 @@ async function fetchSymbolOvernightNews(resolved, signal) {
 	if (signal && signal.aborted) return [];
 	const cutoffIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 	try {
-		const res = await newsAnalysisStorageService.listAnalyses({
-			symbol: resolved.symbol,
-			from: cutoffIso,
-			limit: 3,
-		});
+		const res = await withSignalTimeout(
+			() => newsAnalysisStorageService.listAnalyses({
+				symbol: resolved.symbol,
+				from: cutoffIso,
+				limit: 3,
+			}),
+			5_000,
+			signal,
+		);
 		const items = Array.isArray(res && res.analyses) ? res.analyses : [];
 		return items.slice(0, 3).map((item) => ({
 			title: item.title || item.headline || item.summary || item.eventCategory || 'News update',
@@ -419,7 +441,7 @@ class PremarketBriefService {
 		};
 	}
 
-	async _readCache(cacheKey, now = Date.now()) {
+	async _readCache(cacheKey, now = Date.now(), signal = null) {
 		const memEntry = this._memoryCache.get(cacheKey);
 		if (memEntry) {
 			if (new Date(memEntry.expiresAt).getTime() > now) {
@@ -430,9 +452,15 @@ class PremarketBriefService {
 
 		if (!isFirestoreConfigured()) return null;
 		try {
-			initializeFirebaseAdminApp({ admin });
-			const db = admin.firestore();
-			const doc = await db.collection(COLLECTION_NAME).doc(cacheKey).get();
+			const doc = await withSignalTimeout(
+				async () => {
+					initializeFirebaseAdminApp({ admin });
+					const db = admin.firestore();
+					return db.collection(COLLECTION_NAME).doc(cacheKey).get();
+				},
+				3_000,
+				signal,
+			);
 			if (!doc || !doc.exists) return null;
 			const data = doc.data();
 			if (!data || !data.expiresAt) return null;
@@ -477,17 +505,6 @@ class PremarketBriefService {
 
 		const cacheKey = buildCacheKey(resolvedSymbols);
 		const now = Date.now();
-
-		if (!fresh) {
-			const cached = await this._readCache(cacheKey, now);
-			if (cached) {
-				return {
-					...cached,
-					cached: true,
-				};
-			}
-		}
-
 		const startedAt = Date.now();
 		const controller = new AbortController();
 		const onParentAbort = () => controller.abort();
@@ -516,7 +533,18 @@ class PremarketBriefService {
 		});
 
 		const results = resolvedSymbols.map((r) => unavailableFor(r, 'Deadline exceeded'));
+		let aborted = false;
 		try {
+			if (!fresh) {
+				const cached = await this._readCache(cacheKey, now, controller.signal);
+				if (cached) {
+					return {
+						...cached,
+						cached: true,
+					};
+				}
+			}
+
 			const tasks = resolvedSymbols.map((resolved, idx) =>
 				buildSymbolBrief(resolved, controller.signal)
 					.then((val) => { results[idx] = val; })
@@ -527,6 +555,7 @@ class PremarketBriefService {
 				controller.signal.addEventListener('abort', resolve, { once: true });
 			});
 			await Promise.race([Promise.allSettled(tasks), deadlinePromise]);
+			aborted = controller.signal.aborted;
 		} finally {
 			clearTimeout(timer);
 			if (parentSignal) parentSignal.removeEventListener('abort', onParentAbort);
@@ -545,7 +574,9 @@ class PremarketBriefService {
 			symbols: symbolResults,
 		};
 
-		this._persistCache(cacheKey, brief);
+		if (!aborted) {
+			this._persistCache(cacheKey, brief);
+		}
 		return brief;
 	}
 }
