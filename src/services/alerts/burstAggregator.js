@@ -355,7 +355,7 @@ function createBurstAggregator(options = {}) {
 			}
 
 			const aggregateId = generateId();
-			const aggregateText = buildBurstAggregateText(
+			const baseAggregateText = buildBurstAggregateText(
 				members.map((member) => member.parsedSignal),
 				{
 					side: bucket.side,
@@ -363,6 +363,24 @@ function createBurstAggregator(options = {}) {
 					spanMs: Math.max(0, Date.now() - bucket.openedAt),
 				},
 			);
+			const flipNotes = [];
+			const seenFlipSymbols = new Set();
+			for (const member of members) {
+				const fc = member?.alert?.flipContext;
+				if (!fc || !fc.previousDirection) continue;
+				const symbolLabel = fc.symbol || member?.parsedSignal?.symbol || 'signal';
+				if (seenFlipSymbols.has(symbolLabel)) continue;
+				seenFlipSymbols.add(symbolLabel);
+				const dirLabel = fc.previousDirection === 'BUY' ? 'COMPRA' : 'VENTA';
+				const hoursLabel = fc.hoursDelta >= 1
+					? `${Math.round(fc.hoursDelta * 10) / 10}h`
+					: `${Math.round(fc.hoursDelta * 60)}min`;
+				const tfLabel = fc.timeframe ? ` (${fc.timeframe})` : '';
+				flipNotes.push(`⚠️ ${symbolLabel}${tfLabel}: señal opuesta hace ${hoursLabel} (${dirLabel})`);
+			}
+			const aggregateText = flipNotes.length > 0
+				? `${baseAggregateText}\n${flipNotes.join('\n')}`
+				: baseAggregateText;
 
 			let aggregateResults = null;
 			try {

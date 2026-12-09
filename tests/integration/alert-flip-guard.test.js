@@ -267,4 +267,49 @@ describe('Alert flip guard endpoint behavior', () => {
 		expect(rendered).toMatch(/⚠️/);
 		expect(rendered).toMatch(/señal opuesta/);
 	});
+
+	it('preserves flip warnings when collapsing alerts into a burst', async () => {
+		const { burstAggregator } = require('../../src/services/alerts/burstAggregator');
+		const remoteConfigService = require('../../src/services/remoteConfig/RemoteConfigService');
+		process.env.ENABLE_ALERT_FLIP_GUARD = 'true';
+		burstAggregator.reset();
+
+		try {
+			// Initial SELL delivered without burst aggregation
+			await request(app)
+				.post('/api/webhook/alert')
+				.set('x-api-key', 'test-key')
+				.send({ text: SELL_TEXT })
+				.expect(200);
+
+			// Enable burst aggregation with minSignals=2, windowMs=1000 so the next 2 BUY alerts collapse
+			process.env.ENABLE_ALERT_SYNTH_BURST_AGGREGATION = 'true';
+			process.env.ALERT_BURST_MIN_SIGNALS = '2';
+			process.env.ALERT_BURST_WINDOW_MS = '1000';
+			remoteConfigService.applyRuntimeConfig();
+
+			const [b1, b2] = await Promise.all([
+				request(app)
+					.post('/api/webhook/alert')
+					.set('x-api-key', 'test-key')
+					.send({ text: BUY_TEXT })
+					.expect(200),
+				request(app)
+					.post('/api/webhook/alert')
+					.set('x-api-key', 'test-key')
+					.send({ text: 'BINANCE:BTCUSDT (4h) COMPRA — burst member 2' })
+					.expect(200),
+			]);
+			expect(b1.body.aggregated || b2.body.aggregated).toBe(true);
+			const lastCall = mockTelegramSendMessage.mock.calls.at(-1)[1];
+			expect(lastCall).toMatch(/ETHUSDT/);
+			expect(lastCall).toMatch(/señal opuesta/);
+		} finally {
+			delete process.env.ENABLE_ALERT_SYNTH_BURST_AGGREGATION;
+			delete process.env.ALERT_BURST_MIN_SIGNALS;
+			delete process.env.ALERT_BURST_WINDOW_MS;
+			remoteConfigService.applyRuntimeConfig();
+			burstAggregator.reset();
+		}
+	});
 });
