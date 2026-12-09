@@ -67,6 +67,7 @@ describe('Alert outcome-informed suppression and auto-trade gating (#587)', () =
 			OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R: '-0.25',
 			ENABLE_AUTO_TRADE: 'false',
 			AUTO_TRADE_DRY_RUN: 'true',
+			AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT: 'false',
 		});
 
 		jest.clearAllMocks();

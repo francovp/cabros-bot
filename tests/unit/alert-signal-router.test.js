@@ -42,6 +42,9 @@ const TRADING_ENV_KEYS = [
 	'AUTO_TRADE_MAX_NOTIONAL',
 	'AUTO_TRADE_MIN_ABS_SENTIMENT',
 	'AUTO_TRADE_COOLDOWN_BARS',
+	'AUTO_TRADE_RISK_PER_TRADE_QUOTE',
+	'AUTO_TRADE_MIN_RISK_REWARD',
+	'AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT',
 	'ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION',
 	'ENABLE_BINANCE_TRADING',
 	'BINANCE_API_KEY',
@@ -66,6 +69,7 @@ beforeEach(() => {
 		allowedSymbols: ['BTCUSDT', 'ETHUSDT'],
 		maxNotional: 1000,
 	};
+	process.env.AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT = 'false';
 
 	mockPlaceOrder.mockReset();
 	mockReserveAutoTrade.mockReset();
@@ -161,7 +165,7 @@ describe('buildAutoTradeKey', () => {
 });
 
 describe('deriveOrderIntent', () => {
-	const config = { dryRun: true, maxNotional: 100, minAbsSentiment: 0.3, cooldownBars: 1, requireRepeatSuppression: false };
+	const config = { dryRun: true, maxNotional: 100, minAbsSentiment: 0.3, cooldownBars: 1, requireRepeatSuppression: false, requireProtectiveExit: false };
 
 	it('derives a bounded MARKET BUY from an enriched bullish alert', () => {
 		const intent = deriveOrderIntent({ alert: buyAlert(), parsed: buyParsed(), config });
@@ -679,6 +683,168 @@ describe('routeAlertToOrder', () => {
 				enabledSpy.mockRestore();
 				annotateSpy.mockRestore();
 			}
+		});
+	});
+
+	describe('BRACKET_LIMIT OTOCO & risk sizing (#1496)', () => {
+		const bracketAlert = (overrides = {}) => ({
+			text: 'BINANCE:BTCUSDT(1h) COMPRA',
+			enriched: {
+				sentiment_score: 0.8,
+				current_price: 100,
+				invalidation_level: 95,
+				target_level: 115,
+				risk_reward_ratio: 3,
+				...overrides,
+			},
+		});
+
+		const bracketConfig = {
+			dryRun: true,
+			maxNotional: 500,
+			minAbsSentiment: 0.3,
+			cooldownBars: 1,
+			requireRepeatSuppression: false,
+			riskPerTradeQuote: 10,
+			minRiskReward: 1.5,
+			requireProtectiveExit: true,
+		};
+
+		it('defaults requireProtectiveExit to true and skips with PROTECTIVE_EXIT_UNAVAILABLE when levels are missing', () => {
+			delete process.env.AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT;
+			const cfg = getAutoTradeConfig();
+			expect(cfg.requireProtectiveExit).toBe(true);
+			expect(cfg.riskPerTradeQuote).toBe(10);
+			expect(cfg.minRiskReward).toBe(1.5);
+
+			const intent = deriveOrderIntent({
+				alert: { text: 'x', enriched: { sentiment_score: 0.8, current_price: 100 } },
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: cfg,
+			});
+			expect(intent.skip).toBe('PROTECTIVE_EXIT_UNAVAILABLE');
+		});
+
+		it('sizes position by risk, caps by maxNotional, and rounds to PRICE_FILTER/LOT_SIZE', () => {
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100.129, invalidation_level: 95.129, target_level: 115.129 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: bracketConfig,
+				symbolFilters: { tickSize: '0.01', stepSize: '0.1', minQty: '0.1', minNotional: '10' },
+			});
+
+			expect(intent.skip).toBeUndefined();
+			expect(intent.order).toEqual({
+				symbol: 'BTCUSDT',
+				side: 'BUY',
+				type: 'BRACKET_LIMIT',
+				timeInForce: 'GTC',
+				origin: 'auto_trade',
+				quantity: '2',
+				price: '100.12',
+				stopPrice: '95.12',
+				stopLimitPrice: '95.12',
+				takeProfitPrice: '115.12',
+				dryRun: true,
+			});
+			expect(intent.plan).toMatchObject({
+				entryPrice: '100.12',
+				stopPrice: '95.12',
+				takeProfitPrice: '115.12',
+				quantity: '2',
+				riskQuote: 10,
+				notionalQuote: 200.24,
+				riskRewardRatio: 3,
+			});
+		});
+
+		it('caps risk-sized quantity by maxNotional when stop is tight', () => {
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 99.9, target_level: 105, risk_reward_ratio: 50 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...bracketConfig, maxNotional: 150, riskPerTradeQuote: 50 },
+				symbolFilters: { tickSize: '0.01', stepSize: '0.01', minQty: '0.01', minNotional: '10' },
+			});
+			expect(intent.skip).toBeUndefined();
+			// rawQty = 50 / 0.1 = 500, capped by 150 / 100 = 1.5
+			expect(intent.order.quantity).toBe('1.5');
+		});
+
+		it('rejects stale/inverted risk levels where current_price <= invalidation_level or >= target_level', () => {
+			const gappedDown = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 94, invalidation_level: 95, target_level: 115 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: bracketConfig,
+			});
+			expect(gappedDown.skip).toBe('PROTECTIVE_EXIT_UNAVAILABLE');
+		});
+
+		it('rejects low risk_reward_ratio by default and falls back to MARKET when requireProtectiveExit=false', () => {
+			const lowRR = deriveOrderIntent({
+				alert: bracketAlert({ risk_reward_ratio: 1.1 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: bracketConfig,
+			});
+			expect(lowRR.skip).toBe('RISK_REWARD_BELOW_THRESHOLD');
+
+			const fallback = deriveOrderIntent({
+				alert: bracketAlert({ risk_reward_ratio: 1.1 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...bracketConfig, requireProtectiveExit: false },
+			});
+			expect(fallback.skip).toBeUndefined();
+			expect(fallback.order.type).toBe('MARKET');
+			expect(fallback.order.quoteOrderQty).toBe(500);
+		});
+
+		it('rejects when step-rounded quantity falls below minQty or minNotional', () => {
+			const belowMin = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 50, target_level: 200, risk_reward_ratio: 2 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...bracketConfig, riskPerTradeQuote: 5 },
+				symbolFilters: { tickSize: '0.01', stepSize: '0.5', minQty: '0.5', minNotional: '10' },
+			});
+			expect(belowMin.skip).toBe('RISK_QUANTITY_BELOW_MINIMUM');
+		});
+
+		it('submits BRACKET_LIMIT in routeAlertToOrder and includes plan in dry-run response', async () => {
+			process.env.ENABLE_AUTO_TRADE = 'true';
+			process.env.AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT = 'true';
+			process.env.AUTO_TRADE_RISK_PER_TRADE_QUOTE = '10';
+			process.env.AUTO_TRADE_MAX_NOTIONAL = '500';
+			const res = await routeAlertToOrder({
+				alert: bracketAlert(),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				requestId: 'r-bracket-dry',
+			});
+			expect(res).toMatchObject({
+				executed: true,
+				symbol: 'BTCUSDT',
+				side: 'BUY',
+				orderType: 'BRACKET_LIMIT',
+				dryRun: true,
+				plan: {
+					entryPrice: '100',
+					stopPrice: '95',
+					takeProfitPrice: '115',
+					quantity: '2',
+					riskQuote: 10,
+					notionalQuote: 200,
+					riskRewardRatio: 3,
+				},
+			});
+			expect(mockPlaceOrder).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: 'BRACKET_LIMIT',
+					timeInForce: 'GTC',
+					quantity: '2',
+					price: '100',
+					stopPrice: '95',
+					stopLimitPrice: '95',
+					takeProfitPrice: '115',
+				}),
+				expect.any(Object),
+			);
 		});
 	});
 });

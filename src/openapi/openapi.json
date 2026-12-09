@@ -28577,12 +28577,33 @@
               "SIGNAL_ALREADY_RESERVED",
               "ORDER_PENDING",
               "EXCHANGE_NOT_SUPPORTED",
-              "NEGATIVE_EXPECTANCY_SUPPRESSED"
+              "NEGATIVE_EXPECTANCY_SUPPRESSED",
+              "PROTECTIVE_EXIT_UNAVAILABLE",
+              "RISK_REWARD_BELOW_THRESHOLD",
+              "RISK_QUANTITY_BELOW_MINIMUM"
             ]
           },
           "symbol": {
             "type": "string",
             "description": "Binance Spot symbol the order targeted."
+          },
+          "orderType": {
+            "type": "string",
+            "enum": ["MARKET", "BRACKET_LIMIT"],
+            "description": "Binance Spot order type derived for the signal."
+          },
+          "plan": {
+            "type": "object",
+            "description": "Risk-sized OTOCO bracket plan when BRACKET_LIMIT is derived from alert risk levels.",
+            "properties": {
+              "entryPrice": { "type": "string" },
+              "stopPrice": { "type": "string" },
+              "takeProfitPrice": { "type": "string" },
+              "quantity": { "type": "string" },
+              "riskQuote": { "type": "number" },
+              "notionalQuote": { "type": "number" },
+              "riskRewardRatio": { "type": "number" }
+            }
           },
           "dryRun": {
             "type": "boolean",
