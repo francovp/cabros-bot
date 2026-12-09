@@ -1501,6 +1501,69 @@ describe('Postman collection contract', () => {
 		expect(csvSuccess.code).toBe(200);
 	});
 
+	it('matches batch CSV export example header and representative row to buildCsv() defaults (issue #1175)', () => {
+		const { buildCsv } = require('../../src/controllers/alerts/alerts');
+		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const csvExport = findItem(collection.item, 'POST Batch Export Alerts (CSV)');
+		expect(csvExport).toBeDefined();
+
+		const requestBody = JSON.parse(csvExport.request.body.raw);
+		expect(requestBody.format).toBe('csv');
+		expect(requestBody.includeText).toBe(false);
+		expect(requestBody.includeEnrichment).toBe(false);
+
+		const csvSuccess = csvExport.response.find((r) => r.code === 200 && r.name.includes('CSV'));
+		expect(csvSuccess).toBeDefined();
+
+		const expectedHeader = buildCsv([], {
+			includeText: Boolean(requestBody.includeText),
+			includeEnrichment: Boolean(requestBody.includeEnrichment),
+		});
+		const lines = csvSuccess.body.trim().split('\n');
+		expect(lines.length).toBeGreaterThanOrEqual(2);
+		expect(lines[0]).toBe(expectedHeader);
+
+		const expectedColumns = expectedHeader.split(',');
+		// Parse the CSV data row respecting quoted fields and escaped quotes
+		const parseCsvRow = (row) => {
+			const cells = [];
+			let current = '';
+			let inQuotes = false;
+			for (let i = 0; i < row.length; i += 1) {
+				const ch = row[i];
+				if (inQuotes) {
+					if (ch === '"' && row[i + 1] === '"') {
+						current += '"';
+						i += 1;
+					} else if (ch === '"') {
+						inQuotes = false;
+					} else {
+						current += ch;
+					}
+				} else if (ch === '"') {
+					inQuotes = true;
+				} else if (ch === ',') {
+					cells.push(current);
+					current = '';
+				} else {
+					current += ch;
+				}
+			}
+			cells.push(current);
+			return cells;
+		};
+
+		const rowValues = parseCsvRow(lines[1]);
+		expect(rowValues).toHaveLength(expectedColumns.length);
+		const rowByColumn = Object.fromEntries(expectedColumns.map((col, idx) => [col, rowValues[idx]]));
+		expect(rowByColumn.id).toBe('{{alertId}}');
+		expect(rowByColumn.receivedAt).toBeTruthy();
+		expect(rowByColumn.source).toBe('webhook');
+		expect(rowByColumn.signalClass).toBeTruthy();
+		expect(rowByColumn.channels).toBeTruthy();
+		expect(rowByColumn['traderIntent.side']).toBeTruthy();
+	});
+
 	it('documents populated, omitted, and unauthorized response variants for firestore write metrics', () => {
 		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
 		const item = findItem(collection.item, 'Get Status - firestore write metrics');

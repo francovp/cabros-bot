@@ -24573,7 +24573,7 @@
                   "value": "attachment; filename=\"alerts-batch-export-2026-09-12.csv\""
                 }
               ],
-              "body": "id,receivedAt,source\n\"{{alertId}}\",\"2026-09-12T00:00:00.000Z\",\"webhook\"\n"
+              "body": "id,requestId,receivedAt,source,signalClass,enriched,useTradingViewData,tradingViewEnrichmentApplied,tradingViewEnrichmentStatus,eventCategory,confidence,sentimentScore,dedupStatus,feature,channels,deliveryResults,suppressedRepeat,suppressionReason,tokenUsage,currentPrice,priceCurrency,session,traderIntent.side,traderIntent.entry,traderIntent.invalidation,traderIntent.target,traderIntent.horizon,traderIntent.notes,suppressedOutcome\n{{alertId}},req-1726214400000-abcdef,2026-09-12T00:00:00.000Z,webhook,breakout,true,true,true,applied,technical_breakout,0.85,0.72,unique,alert_webhook,\"[\"\"telegram\"\",\"\"whatsapp\"\"]\",\"[{\"\"channel\"\":\"\"telegram\"\",\"\"success\"\":true,\"\"messageId\"\":\"\"123\"\"}]\",false,,\"{\"\"inputTokens\"\":120,\"\"outputTokens\"\":85,\"\"totalTokens\"\":205,\"\"totalCost\"\":0.0004}\",65420.5,USDT,ny,LONG,65400,64800,67200,swing,Breakout above range high,false\n"
             },
             {
               "name": "400 Bad Request - Invalid export format",

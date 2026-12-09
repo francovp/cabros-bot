@@ -1755,4 +1755,5 @@ module.exports = {
 	acknowledgeAlert,
 	getAcknowledgementBreakdown,
 	VALID_SUMMARY_INTERVALS,
+	buildCsv,
 };
