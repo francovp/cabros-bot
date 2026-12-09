@@ -207,6 +207,9 @@ class MarkdownV2Formatter {
 			coreLines.push(escapeCompactLine(compact.sentimentLine));
 
 			let message = coreLines.join('\n');
+			if (compact.outcomeLine) {
+				message += `\n${escapeCompactLine(compact.outcomeLine)}`;
+			}
 			if (truncated) {
 				message += '\n_\\(Mensaje truncado por longitud\\)_';
 			}

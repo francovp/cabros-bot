@@ -176,14 +176,32 @@ describe('Telegram and WhatsApp parity and MarkdownV2 escaping', () => {
 		expect(wa).toContain('Plan: no verificado');
 	});
 
-	it('preserves caller rawTimeframe when normalization falls back (e.g. 30m)', async () => {
+	it('preserves caller rawTimeframe in header while labeling evidence with normalized analysis timeframe', async () => {
 		const wa = await new WhatsApp().formatWebhookAlert({
 			original_text: 'BINANCE:BTCUSDT (30) BUY',
 			current_price: 100,
+			insights: ['Volume confirms: YES (1.50x avg)'],
 		});
 
 		expect(wa).toContain('BINANCE:BTCUSDT (30)');
-		expect(wa).not.toContain('(1h)');
+		expect(wa).toContain('Volumen (1h): 1.50x');
+	});
+
+	it('preserves outcomeAnnotation summary outside the diagnostics gate', async () => {
+		const enrichedWithOutcome = {
+			original_text: 'BINANCE:BTCUSDT (1h) BUY',
+			current_price: 100,
+			outcomeAnnotation: { summary: 'Histórico BTCUSDT BUY: 65% acierto (20 señales)' },
+			extraText: '*Grounding*: `tradingview-mcp`\nHistórico BTCUSDT BUY: 65% acierto (20 señales)',
+		};
+
+		const wa = await new WhatsApp().formatWebhookAlert(enrichedWithOutcome);
+		const tg = unescapeMarkdownV2(new Telegram().formatWebhookAlert(enrichedWithOutcome));
+
+		expect(wa).toContain('Histórico BTCUSDT BUY: 65% acierto (20 señales)');
+		expect(wa).not.toContain('Grounding');
+		expect(tg).toContain('Histórico BTCUSDT BUY: 65% acierto (20 señales)');
+		expect(tg).not.toContain('Grounding');
 	});
 
 	it('retains ambiguous or malformed Entry trigger lines in delivered alerts', async () => {

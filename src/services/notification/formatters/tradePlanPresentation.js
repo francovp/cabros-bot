@@ -314,6 +314,7 @@ function buildCompactTradePlanAlert(enriched = {}, options = {}) {
 	const sideEs = side === 'BUY' ? 'COMPRA' : 'VENTA';
 	const symbolLabel = signal.exchange ? `${signal.exchange}:${signal.symbol}` : signal.symbol;
 	const timeframe = resolveDisplayTimeframe(signal);
+	const analysisTimeframe = signal.timeframe || timeframe;
 	const signalClass = options.signalClass || safeEnriched.signalClass;
 	const marker = formatSignalClassMarker(signalClass, { markdownV2: false });
 	const headerParts = [`${sideEmoji} ${sideEs}`, symbolLabel + (timeframe ? ` (${timeframe})` : '')];
@@ -358,7 +359,7 @@ function buildCompactTradePlanAlert(enriched = {}, options = {}) {
 	const { insights } = tradePlanPresentation(safeEnriched);
 	const rejectedTriggers = getRejectedEntryTriggerLines(safeEnriched.original_text);
 	const baseEvidence = buildTechnicalEvidenceLines(safeEnriched, {
-		timeframe,
+		timeframe: analysisTimeframe,
 		refPrice: entry,
 		insights,
 	});
@@ -366,6 +367,10 @@ function buildCompactTradePlanAlert(enriched = {}, options = {}) {
 		? [rejectedTriggers.join(' · '), ...baseEvidence].slice(0, 2)
 		: baseEvidence;
 	const sentimentLine = formatSpanishSentiment(safeEnriched.sentiment, safeEnriched.sentiment_score);
+	const rawOutcome = safeEnriched.outcomeAnnotation?.summary;
+	const outcomeLine = typeof rawOutcome === 'string' && rawOutcome.trim()
+		? rawOutcome.replace(/\s*\r?\n+\s*/g, ' ').trim()
+		: null;
 
 	return {
 		isStructured: true,
@@ -373,6 +378,7 @@ function buildCompactTradePlanAlert(enriched = {}, options = {}) {
 		planLines,
 		evidenceLines,
 		sentimentLine,
+		outcomeLine,
 	};
 }
 

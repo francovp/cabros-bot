@@ -218,6 +218,9 @@ class WhatsAppMarkdownFormatter {
 			coreLines.push(cleanWa(compact.sentimentLine));
 
 			let message = coreLines.join('\n');
+			if (compact.outcomeLine) {
+				message += `\n${cleanWa(compact.outcomeLine)}`;
+			}
 			if (truncated) {
 				message += '\n_(Mensaje truncado por longitud)_';
 			}
