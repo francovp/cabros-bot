@@ -1454,6 +1454,32 @@ describe('RemoteConfigService', () => {
 			expect(template.parameters || {}).not.toHaveProperty('RELEASE_NOTES_TELEGRAM_NOTIFY');
 		});
 
+		it('includes ENABLE_LLM_ALERT_ENRICHMENT with useInAppDefault and excludes Sentry and Cloudflare AIG controls (GH-722)', () => {
+			const fs = require('fs');
+			const path = require('path');
+			const template = JSON.parse(fs.readFileSync(path.join(__dirname, '../../firebase-remote-config-template.json'), 'utf8'));
+
+			expect(remoteConfigService.PARAMETER_SCHEMA.ENABLE_LLM_ALERT_ENRICHMENT).toEqual({
+				type: 'boolean',
+				defaultValue: false,
+			});
+			expect(template.parameters.ENABLE_LLM_ALERT_ENRICHMENT).toEqual(expect.objectContaining({
+				defaultValue: { useInAppDefault: true },
+				valueType: 'BOOLEAN',
+			}));
+
+			for (const excludedKey of [
+				'ENABLE_SENTRY',
+				'SENTRY_DSN',
+				'SENTRY_TRACES_SAMPLE_RATE',
+				'SENTRY_PROFILE_SESSION_SAMPLE_RATE',
+				'ENABLE_CLOUDFLARE_AIG',
+			]) {
+				expect(remoteConfigService.PARAMETER_SCHEMA).not.toHaveProperty(excludedKey);
+				expect(template.parameters || {}).not.toHaveProperty(excludedKey);
+			}
+		});
+
 		it('notifies registered change listeners when remote overrides change', () => {
 			const listener = jest.fn();
 			const unsubscribe = remoteConfigService.addChangeListener(listener);

@@ -125,7 +125,7 @@ The Remote Config model-selector defaults use the deployment's in-app values, pr
 #### Cloudflare AI Gateway
 
 - `MODEL_PROVIDER=cloudflare` selects Cloudflare runtime routing when the gateway credentials are configured
-- `ENABLE_CLOUDFLARE_AIG` only exposes Cloudflare readiness in status/capabilities (`true` or `false`, default: `false`); it does not select the runtime provider
+- `ENABLE_CLOUDFLARE_AIG` only exposes Cloudflare readiness in status/capabilities (`true` or `false`, default: `false`); it does not select the runtime provider (environment-only; excluded from Remote Config)
 - `CF_AIG_TOKEN` - Cloudflare AI Gateway token; keep it in a secret store
 - `CF_AIG_BASE_URL` - OpenAI-compatible Cloudflare gateway base URL
 - `CF_AIG_MODEL` - Gateway target model (default: `google-ai-studio/gemini-2.5-flash`)
@@ -638,7 +638,7 @@ For valid requests, auto-trade failures **never block alert delivery**. The aler
 - `ENABLE_TRADE_LEDGER` - Master gate for persisting Binance Spot order fills to Firestore (`tradeFills` collection, no TTL) and enabling `GET /api/trading/positions`, `GET /api/trading/pnl/summary`, and `GET /api/trading/trades` (`true` or `false`, default: `false`). Environment-only (process-startup gate; excluded from Remote Config).
 - `TRADE_LEDGER_MAX_SCAN` - Maximum durable trade fill documents scanned from Firestore when aggregating open positions, round trips, and P&L summaries (integer, default `5000`, range `1`-`20000`). Remote Config eligible; fresh valid Remote Config overrides the environment setting, and invalid values fall back to the default or environment value.
 
-- `ENABLE_LLM_ALERT_ENRICHMENT` - Enable optional secondary LLM enrichment (`true` or `false`, default: `false`)
+- `ENABLE_LLM_ALERT_ENRICHMENT` - Enable optional secondary LLM enrichment (`true` or `false`, default: `false`; Remote Config supported)
 - `AZURE_LLM_ENDPOINT` - Azure AI Inference endpoint URL (required if enrichment enabled)
 - `AZURE_LLM_KEY` - Azure AI Inference API key (required if enrichment enabled)
 - `AZURE_LLM_MODEL` - Azure AI LLM model name (e.g., `gpt-4o`, required if enrichment enabled)
@@ -654,14 +654,14 @@ Audit writes are fail-open: a failed audit write is logged as a warning and neve
 
 #### Runtime Error Monitoring (005-sentry-runtime-errors)
 
-- `ENABLE_SENTRY` - Enable Sentry error reporting (`true` or `false`, default: `false`)
-- `SENTRY_DSN` - Sentry Data Source Name (DSN) from your Sentry project settings
+- `ENABLE_SENTRY` - Enable Sentry error reporting (`true` or `false`, default: `false`; process-startup gate, environment-only and excluded from Remote Config)
+- `SENTRY_DSN` - Sentry Data Source Name (DSN) from your Sentry project settings (secret/credential, environment-only and excluded from Remote Config)
 - `SENTRY_ENVIRONMENT` - Explicit environment tag (`production`, `preview`, `development`). Auto-derived if not set
 - `SENTRY_RELEASE` - Explicit release tag (e.g., `v1.2.3`). Auto-derived from git commit if not set
 - `SENTRY_SEND_ALERT_CONTENT` - Include alert text in error events (`true` or `false`, default: `true`)
 - `SENTRY_SAMPLE_RATE_ERRORS` - Error sample rate from 0.0 to 1.0 (default: `1.0` = 100%)
-- `SENTRY_TRACES_SAMPLE_RATE` - Trace sample rate from 0.0 to 1.0 (leave unset to disable tracing and custom spans)
-- `SENTRY_PROFILE_SESSION_SAMPLE_RATE` - Profiling session sample rate from 0.0 to 1.0 (leave unset to disable profiling; requires `SENTRY_TRACES_SAMPLE_RATE` to be set)
+- `SENTRY_TRACES_SAMPLE_RATE` - Trace sample rate from 0.0 to 1.0 (leave unset to disable tracing and custom spans; startup initialization control, environment-only and excluded from Remote Config)
+- `SENTRY_PROFILE_SESSION_SAMPLE_RATE` - Profiling session sample rate from 0.0 to 1.0 (leave unset to disable profiling; requires `SENTRY_TRACES_SAMPLE_RATE` to be set; startup initialization control, environment-only and excluded from Remote Config)
 - `SENTRY_CONSOLE_LOG_LEVELS` - Comma-separated console levels sent as Sentry Logs (default: `warn,error`; allowed: `debug`, `info`, `warn`, `error`, `log`, `assert`, `trace`)
 - `ENABLE_SENTRY_DEBUG_ROUTE` - Mount `GET /debug-sentry` only for explicit local/manual validation (`true` enables it; default disabled so normal runtime returns `404`)
 - Sentry Logs are enabled automatically when `ENABLE_SENTRY=true`; configured console levels are sent as Sentry Logs.

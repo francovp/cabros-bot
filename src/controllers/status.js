@@ -436,7 +436,9 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 	const binanceTradingEnabled = isEnabled(process.env.ENABLE_BINANCE_TRADING);
 	const binanceTradingStatus = binanceOrderService.getStatus();
 	const binanceTradingKillSwitchEnabled = binanceTradingEnabled;
-	const llmAlertEnrichmentEnabled = isEnabled(process.env.ENABLE_LLM_ALERT_ENRICHMENT);
+	const llmAlertEnrichmentEnabled = typeof runtimeConfig.ENABLE_LLM_ALERT_ENRICHMENT === 'boolean'
+		? runtimeConfig.ENABLE_LLM_ALERT_ENRICHMENT
+		: isEnabled(process.env.ENABLE_LLM_ALERT_ENRICHMENT);
 	const canaryAlertEnabled = Boolean(runtimeConfig.ENABLE_CANARY_ALERT) || isEnabled(process.env.ENABLE_CANARY_ALERT);
 	const cloudflareAigEnabled = isEnabled(process.env.ENABLE_CLOUDFLARE_AIG);
 	const messageFooterMetadataEnabled = runtimeConfig.ENABLE_MESSAGE_FOOTER_METADATA;
