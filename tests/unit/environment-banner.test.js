@@ -169,10 +169,10 @@ describe('environment footer delivery formatting', () => {
 			const MarkdownV2Formatter = require('../../src/services/notification/formatters/markdownV2Formatter');
 			const WhatsAppMarkdownFormatter = require('../../src/services/notification/formatters/whatsappMarkdownFormatter');
 			const alert = { original_text: 'BTC alert', extraText: metadata };
-			const telegram = new MarkdownV2Formatter().formatEnriched(alert);
+			const telegram = new MarkdownV2Formatter().formatEnriched(alert, { includeDiagnostics: true });
 			expect(telegram).toContain('\\(env: staging\\_eu @ abcdef12\\)');
 			expect(telegram).not.toContain('(env: staging_eu');
-			expect(await new WhatsAppMarkdownFormatter().formatEnriched(alert)).toContain('(env: staging_eu @ abcdef12)');
+			expect(await new WhatsAppMarkdownFormatter().formatEnriched(alert, { includeDiagnostics: true })).toContain('(env: staging_eu @ abcdef12)');
 		} finally { spy.mockRestore(); }
 	});
 });

@@ -6,7 +6,7 @@
 
 const { formatHtfAlignment } = require('./htfAlignmentFormatter');
 const { formatSignalClassMarker } = require('./signalClassMarker');
-const { tradePlanPresentation } = require('./tradePlanPresentation');
+const { tradePlanPresentation, buildCompactTradePlanAlert } = require('./tradePlanPresentation');
 
 /**
  * WhatsAppMarkdownFormatter - Formats text for WhatsApp markdown
@@ -201,6 +201,73 @@ class WhatsAppMarkdownFormatter {
 			tokenUsage,
 		} = enriched;
 
+		const compact = buildCompactTradePlanAlert(enriched, options);
+		if (compact.isStructured) {
+			const cleanWa = text => String(text).replace(/\\([_*[\]()~`>#+\-=|{}.!])/g, '$1');
+			const coreLines = [
+				`*${cleanWa(compact.header)}*`,
+				...compact.planLines.map(cleanWa),
+			];
+			const sessionVal = options.session || enriched.session;
+			if (sessionVal) {
+				const { formatSessionLine } = require('../../storage/EquitySessionService');
+				const sessionLine = formatSessionLine(sessionVal, { markdownV2: false });
+				if (sessionLine) coreLines.push(sessionLine);
+			}
+			coreLines.push(...compact.evidenceLines.map(cleanWa));
+			coreLines.push(cleanWa(compact.sentimentLine));
+
+			let message = coreLines.join('\n');
+			if (compact.outcomeLine) {
+				message += `\n${cleanWa(compact.outcomeLine)}`;
+			}
+			if (truncated) {
+				message += '\n_(Mensaje truncado por longitud)_';
+			}
+
+			const sourceList = (sources && sources.length > 0)
+				? sources
+				: (Array.isArray(enriched.citations) ? enriched.citations : []);
+			if (sourceList && sourceList.length > 0) {
+				const urls = sourceList.map(c => c.url).filter(url => url && (url.startsWith('http://') || url.startsWith('https://')));
+				let shortenedMap = {};
+				if (this.urlShortener && urls.length > 0 && !options.signal?.aborted) {
+					try {
+						shortenedMap = options.signal
+							? await this.urlShortener.shortenUrlsParallel(urls, { signal: options.signal })
+							: await this.urlShortener.shortenUrlsParallel(urls);
+					} catch (error) {
+						if (this.logger) {
+							this.logger.warn?.(`WhatsApp formatter: URL shortening failed, falling back to title-only: ${error.message}`);
+						}
+					}
+				}
+				message += '\n\n*Sources*';
+				sourceList.forEach(({ title = '', url = '' }) => {
+					const cleanTitle = cleanWa(title);
+					if (shortenedMap[url]) {
+						message += `\n- ${cleanTitle}: ${shortenedMap[url]}`;
+					} else if (url) {
+						message += `\n- ${cleanTitle}: ${url}`;
+					} else {
+						message += `\n- ${cleanTitle}`;
+					}
+				});
+			}
+
+			if (options.includeDiagnostics === true) {
+				if (extraText) {
+					message += `\n\n${cleanWa(extraText)}`;
+				}
+				const tokenLine = this._formatTokenUsage(tokenUsage);
+				if (tokenLine) {
+					message += `\n\n_${tokenLine}_`;
+				}
+			}
+
+			return message;
+		}
+
 		// Unescape MarkdownV2 sequences to get plain text/WhatsApp markdown
 		const unescapedText = original_text.replace(
 			/\\([_*[\]()~`>#+\-=|{}.!])/g,
@@ -311,15 +378,17 @@ class WhatsAppMarkdownFormatter {
 			});
 		}
 
-		// Model metadata footer
-		if (extraText) {
-			const unescapedExtra = extraText.replace(/\\([_*[\]()~`>#+\-=|{}.!])/g, '$1');
-			message += `\n\n${unescapedExtra}`;
-		}
+		// Model metadata footer (opt-in diagnostics only)
+		if (options.includeDiagnostics === true) {
+			if (extraText) {
+				const unescapedExtra = extraText.replace(/\\([_*[\]()~`>#+\-=|{}.!])/g, '$1');
+				message += `\n\n${unescapedExtra}`;
+			}
 
-		const tokenLine = this._formatTokenUsage(tokenUsage);
-		if (tokenLine) {
-			message += `\n\n_${tokenLine}_`;
+			const tokenLine = this._formatTokenUsage(tokenUsage);
+			if (tokenLine) {
+				message += `\n\n_${tokenLine}_`;
+			}
 		}
 
 		return message;

@@ -526,12 +526,12 @@ describe('News Alert Source Formatting', () => {
 			};
 
 			const formatted = formatter.formatWebhookAlert(enrichedAlert);
-			expect(formatted).toContain('*Risk Parameters*');
-			expect(formatted).toContain('Setup: breakout');
-			expect(formatted).toContain('Reference quote: 85200\\.5');
-			expect(formatted).toContain('Invalidation: 83070\\.49');
-			expect(formatted).toContain('Target: 89460\\.52');
-			expect(formatted).toContain('Risk/Reward: 2');
+			expect(formatted).toContain('COMPRA');
+			expect(formatted).toContain('BTCUSDT');
+			expect(formatted).toContain('Referencia: 85200\\.5');
+			expect(formatted).toContain('Invalidez: 83070\\.49');
+			expect(formatted).toContain('Objetivo: 89460\\.52');
+			expect(formatted).toContain('R/R: 2');
 		});
 
 		it('should render Reference quote, Invalidation, Target, and Risk/Reward in webhook alert for WhatsAppMarkdownFormatter', async () => {
@@ -548,12 +548,12 @@ describe('News Alert Source Formatting', () => {
 			};
 
 			const formatted = await whatsappFormatter.formatWebhookAlert(enrichedAlert);
-			expect(formatted).toContain('*Risk Parameters*');
-			expect(formatted).toContain('Setup: breakout');
-			expect(formatted).toContain('Reference quote: 85200.5');
-			expect(formatted).toContain('Invalidation: 83070.49');
-			expect(formatted).toContain('Target: 89460.52');
-			expect(formatted).toContain('Risk/Reward: 2');
+			expect(formatted).toContain('COMPRA');
+			expect(formatted).toContain('BTCUSDT');
+			expect(formatted).toContain('Referencia: 85200.5');
+			expect(formatted).toContain('Invalidez: 83070.49');
+			expect(formatted).toContain('Objetivo: 89460.52');
+			expect(formatted).toContain('R/R: 2');
 		});
 
 		it('should render equity session state in MarkdownV2Formatter and WhatsAppMarkdownFormatter', async () => {

@@ -134,15 +134,14 @@ describe('Alert Min Context Integration (GH-581 / CB-269)', () => {
 
 		const telegramPayload = mockTelegramSendMessage.mock.calls[0][1];
 		// Should contain the provisional levels and provenance
-		expect(telegramPayload).toContain('Reference quote: 100');
-		expect(telegramPayload).toContain('provisional percentage');
-		expect(telegramPayload).toContain('Plan source: derived\\-quote');
-		expect(telegramPayload).not.toContain('Entry trigger:');
+		expect(telegramPayload).toContain('Referencia: 100');
+		expect(telegramPayload).toContain('Plan: provisional');
+		expect(telegramPayload).toContain('R/R: 2');
+		expect(telegramPayload).not.toContain('Entrada:');
 		expect(telegramPayload).toContain('100');
-		expect(telegramPayload).toContain('Invalidation');
-		expect(telegramPayload).toContain('Target');
-		expect(telegramPayload).toContain('Levels provisional');
-		expect(telegramPayload).toContain('fuente_precio: binance');
+		expect(telegramPayload).toContain('Invalidez: 97\\.5');
+		expect(telegramPayload).toContain('Objetivo: 105');
+		expect(telegramPayload).toContain('Plan: provisional');
 	});
 
 	it('emits sin datos tecnicos annotation when no price source is reachable', async () => {
@@ -161,7 +160,6 @@ describe('Alert Min Context Integration (GH-581 / CB-269)', () => {
 
 		const telegramPayload = mockTelegramSendMessage.mock.calls[0][1];
 		expect(telegramPayload).toContain('sin datos tecnicos');
-		expect(telegramPayload).toContain('fuente_precio: ninguno');
 	});
 
 	it('does not annotate when MCP enrichment already produced complete risk + price', async () => {
@@ -252,7 +250,7 @@ describe('Alert Min Context Integration (GH-581 / CB-269)', () => {
 
 		expect(response.body.success).toBe(true);
 		const telegramPayload = mockTelegramSendMessage.mock.calls[0][1];
-		expect(telegramPayload).toContain('provisional percentage');
-		expect(telegramPayload).toContain('Plan source: derived\\-quote');
+		expect(telegramPayload).toContain('Plan: provisional');
+		expect(telegramPayload).toContain('R/R: 2');
 	});
 });

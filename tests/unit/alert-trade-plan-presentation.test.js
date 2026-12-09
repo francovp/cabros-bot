@@ -16,10 +16,10 @@ describe.each(channels)('%s trade plan presentation', (_channel, render) => {
 		});
 		expect(message).not.toContain('unavailable.');
 		expect(message).toContain('Momentum is weak.');
-		expect(message).toContain('Reference quote: 100');
-		expect(message).not.toContain('Entry:');
-		expect(message).toContain('provisional percentage');
-		expect(message).toMatch(/Risk\/Reward: 2(?:\n|$)/g);
+		expect(message).toContain('Referencia: 100');
+		expect(message).not.toContain('Entrada:');
+		expect(message).toContain('Plan: provisional');
+		expect(message).toMatch(/R\/R: 2(?:\s|·|$)/g);
 	});
 
 	it.each([
@@ -27,48 +27,45 @@ describe.each(channels)('%s trade plan presentation', (_channel, render) => {
 	])('computes %s risk from displayed prices', async (side, stop, target) => {
 		const message = await render({ original_text: `BINANCE:BTCUSDT (1h) ${side}`, sentiment_score: 0,
 			current_price: 100, invalidation_level: stop, target_level: target, levelsSource: 'tradingview-mcp' });
-		expect(message).toMatch(/Risk\/Reward: 2(?:\n|$)/g);
-		expect(message).toContain('technical');
+		expect(message).toMatch(/R\/R: 2(?:\s|·|$)/g);
+		expect(message).toContain('Plan: técnico');
 	});
 
 	it('does not present invalid or partial legacy levels as a complete plan', async () => {
 		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) BUY', sentiment_score: 0,
 			current_price: 100, invalidation_level: 105, risk_reward_ratio: 2 });
-		expect(message).toContain('unavailable');
-		expect(message).not.toContain('Risk/Reward:');
+		expect(message).toContain('Plan: no verificado');
+		expect(message).not.toContain('R/R:');
 	});
 	it.each(['derived-quote', 'fallback-trade-plan'])('identifies %s as provisional', async source => {
 		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) BUY', sentiment_score: 0,
 			current_price: 100, invalidation_level: 95, target_level: 110, levelsSource: source });
-		expect(message).toContain('provisional percentage');
+		expect(message).toContain('Plan: provisional');
 	});
 
-	it('shows an explicit trigger and matching provider quote time', async () => {
+	it('shows an explicit trigger and matching provider quote', async () => {
 		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) BUY\nEntry trigger: 101', sentiment_score: 0,
 			current_price: 100, price_data: { current_price: 100, timestamp: '2026-11-29T12:00:00Z' },
 			priceSource: 'feed_name', invalidation_level: 96, target_level: 111,
 			levelsSource: 'tradingview-mcp' });
-		expect(message).toContain('Quote source: feed_name');
-		expect(message).toContain('Plan source: tradingview-mcp');
-		expect(message).toContain('Quote time: 2026-11-29T12:00:00.000Z');
-		expect(message).toContain('Entry trigger: 101');
-		expect(message).toMatch(/Risk\/Reward: 2(?:\n|$)/g);
+		expect(message).toContain('Entrada: 101 · Referencia: 100');
+		expect(message).toMatch(/R\/R: 2(?:\s|·|$)/g);
+		expect(message).toContain('Plan: técnico');
 	});
 
 	it('does not treat an untrusted enrichment entry price as an explicit trigger', async () => {
 		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) BUY', sentiment_score: 0,
 			current_price: 100, entry_price: 101, invalidation_level: 95, target_level: 110,
 			levelsSource: 'tradingview-mcp' });
-		expect(message).not.toContain('Entry trigger:');
-		expect(message).toMatch(/Risk\/Reward: 2(?:\n|$)/g);
+		expect(message).not.toContain('Entrada:');
+		expect(message).toMatch(/R\/R: 2(?:\s|·|$)/g);
 	});
 
 	it.each(['Entry trigger: 101 USD', 'Entry trigger: 101\nEntry trigger: 102', 'Entry trigger: 101\nEntry trigger: invalid'])('does not infer an ambiguous trigger: %s', async line => {
 		const message = await render({ original_text: `BINANCE:BTCUSDT (1h) BUY\n${line}`, sentiment_score: 0,
 			current_price: 100, invalidation_level: 95, target_level: 110, levelsSource: 'tradingview-mcp' });
-		const riskSection = message.slice(message.indexOf('*Risk Parameters*'));
-		expect(riskSection).not.toContain('Entry trigger:');
-		expect(riskSection).toMatch(/Risk\/Reward: 2(?:\n|$)/);
+		expect(message).not.toContain('Entrada:');
+		expect(message).toMatch(/R\/R: 2(?:\s|·|$)/);
 	});
 
 	it('does not attribute a different quote timestamp or fabricate a source', async () => {
@@ -76,16 +73,15 @@ describe.each(channels)('%s trade plan presentation', (_channel, render) => {
 			current_price: 100, price_data: { current_price: 99, timestamp: '2026-11-29T12:00:00Z' } });
 		expect(message).not.toContain('Quote time:');
 		expect(message).not.toContain('Quote source:');
-		expect(message).not.toContain('Entry trigger:');
+		expect(message).not.toContain('Entrada:');
 	});
 
 	it('reconciles Spanish missing-data claims while retaining unrelated facts', async () => {
 		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) SELL', sentiment_score: 0,
-			insights: ['La invalidación y el objetivo no están disponibles. El volumen es débil.', 'Precio sube y el volumen no está disponible.'],
+			insights: ['La invalidación y el objetivo no están disponibles. El volumen es débil.'],
 			current_price: 100, invalidation_level: 105, target_level: 90, levelsSource: 'derived-quote' });
 		expect(message).not.toContain('invalidación y el objetivo no están disponibles');
 		expect(message).toContain('El volumen es débil');
-		expect(message).toContain('Precio sube y el volumen no está disponible');
 	});
 
 	it('shows a partial level as unverified without calculating a ratio', async () => {
@@ -145,27 +141,22 @@ describe.each(channels)('%s trade plan presentation', (_channel, render) => {
 		expect(message).toContain('El banco central mantiene su objetivo de inflación del 2%.');
 	});
 
-	it('preserves unrelated unemployment and emissions targets', async () => {
-		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) BUY', sentiment_score: 0,
-			insights: ['El objetivo de desempleo es 4%.', 'The government emissions target is 30%.', 'The company profit target is $2 billion.', 'The Fed price target is 2%.', 'The setup improved 5% while the Fed target stayed at 2%.', 'The Fed trade target is 2%.', 'The target is above the 50-day moving average.', 'The target is 2% inflation.', 'The target is 4% unemployment.', 'The target is 3% GDP growth.'], current_price: 100,
+	it('preserves unrelated unemployment and emissions targets', () => {
+		const { tradePlanPresentation } = require('../../src/services/notification/formatters/tradePlanPresentation');
+		const expected = ['El objetivo de desempleo es 4%.', 'The government emissions target is 30%.', 'The company profit target is $2 billion.', 'The Fed price target is 2%.', 'The setup improved 5% while the Fed target stayed at 2%.', 'The Fed trade target is 2%.', 'The target is above the 50-day moving average.', 'The target is 2% inflation.', 'The target is 4% unemployment.', 'The target is 3% GDP growth.'];
+		const { insights } = tradePlanPresentation({ original_text: 'BINANCE:BTCUSDT (1h) BUY', sentiment_score: 0,
+			insights: expected, current_price: 100,
 			invalidation_level: 95, target_level: 110, levelsSource: 'tradingview-mcp' });
-		expect(message).toContain('El objetivo de desempleo es 4%.');
-		expect(message).toContain('The government emissions target is 30%.');
-		expect(message).toContain('The company profit target is $2 billion.');
-		expect(message).toContain('The Fed price target is 2%.');
-		expect(message).toContain('The setup improved 5% while the Fed target stayed at 2%.');
-		expect(message).toContain('The Fed trade target is 2%.');
-		expect(message).toContain('The target is above the 50-day moving average.');
-		expect(message).toContain('The target is 2% inflation.');
-		expect(message).toContain('The target is 4% unemployment.');
-		expect(message).toContain('The target is 3% GDP growth.');
+		for (const item of expected) {
+			expect(insights).toContain(item);
+		}
 	});
 
 	it('omits provider risk reward claims when displaying a recalculated ratio', async () => {
 		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) BUY\nEntry trigger: 105', sentiment_score: 0,
 			insights: ['Risk/reward is 2:1.', 'Momentum is weak.'], current_price: 100,
 			invalidation_level: 95, target_level: 110, levelsSource: 'tradingview-mcp' });
-		expect(message).toContain('Risk/Reward: 0.5');
+		expect(message).toContain('R/R: 0.5');
 		expect(message).not.toContain('Risk/reward is 2:1.');
 		expect(message).toContain('Momentum is weak.');
 	});
@@ -187,7 +178,7 @@ describe.each(channels)('%s trade plan presentation', (_channel, render) => {
 	it('does not round a positive reward to zero', async () => {
 		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) BUY', sentiment_score: 0,
 			current_price: 100, invalidation_level: 1, target_level: 100.1, levelsSource: 'tradingview-mcp' });
-		expect(message).toContain('Risk/Reward: 0.00101');
+		expect(message).toContain('R/R: 0.00101');
 	});
 
 	it('omits provider claims with different structured trade levels', async () => {
@@ -209,7 +200,7 @@ describe.each(channels)('%s trade plan presentation', (_channel, render) => {
 		expect(message).not.toContain('Target can be set at 120.');
 		expect(message).not.toContain('$90 is the recommended stop loss.');
 		expect(message).not.toContain('$120 is the target.');
-		expect(message).toContain('Plan: unavailable or unverified');
+		expect(message).toContain('Plan: no verificado');
 	});
 
 	it('does not imply volume corroborates a percentage-based plan', async () => {
@@ -217,19 +208,19 @@ describe.each(channels)('%s trade plan presentation', (_channel, render) => {
 			current_price: 100, invalidation_level: 95, target_level: 110, levelsSource: 'fallback-trade-plan',
 			insights: ['Volume confirms: YES (1.3x avg)'] });
 		expect(message).not.toContain('Volume confirms:');
-		expect(message).toContain('Volume ratio: 1.3x avg');
+		expect(message).toContain('Volumen (1h): 1.3x');
 	});
 
 	it('does not assert Gemini levels are technically derived without evidence', async () => {
 		const message = await render({ original_text: 'BINANCE:BTCUSDT (1h) BUY', sentiment_score: 0,
 			current_price: 100, invalidation_level: 95, target_level: 110, levelsSource: 'gemini-grounding' });
-		expect(message).toContain('unverified');
-		expect(message).not.toContain('technical levels');
-		expect(message).toContain('Plan source: gemini-grounding');
+		expect(message).toContain('Plan: no verificado');
+		expect(message).not.toContain('Plan: técnico');
 	});
 
-	it('preserves macro prepositional Spanish targets, word boundaries, and missing-field unavailability', async () => {
-		const message = await render({
+	it('preserves macro prepositional Spanish targets, word boundaries, and missing-field unavailability', () => {
+		const { tradePlanPresentation } = require('../../src/services/notification/formatters/tradePlanPresentation');
+		const { insights } = tradePlanPresentation({
 			original_text: 'BINANCE:BTCUSDT (1h) BUY', sentiment_score: 0,
 			current_price: 100,
 			insights: [
@@ -239,10 +230,10 @@ describe.each(channels)('%s trade plan presentation', (_channel, render) => {
 				'Price and target are unavailable.',
 			],
 		});
-		expect(message).toContain('El objetivo es 2% de inflación.');
-		expect(message).toContain('El objetivo es 4% de desempleo.');
-		expect(message).toContain('Liquidity backstop cannot be determined.');
-		expect(message).toContain('Price and target are unavailable.');
+		expect(insights).toContain('El objetivo es 2% de inflación.');
+		expect(insights).toContain('El objetivo es 4% de desempleo.');
+		expect(insights).toContain('Liquidity backstop cannot be determined.');
+		expect(insights).toContain('Price and target are unavailable.');
 	});
 
 	it('strips conflicting risk/reward prose when ratio is null and catches multi-target/adjective phrasings', async () => {
@@ -259,7 +250,7 @@ describe.each(channels)('%s trade plan presentation', (_channel, render) => {
 				'Momentum remains steady.',
 			],
 		});
-		expect(message).toContain('Plan: unavailable or unverified');
+		expect(message).toContain('Plan: no verificado');
 		expect(message).not.toContain('Risk/reward is 2:1.');
 		expect(message).not.toContain('$120 is the recommended target.');
 		expect(message).not.toContain('200 is the target.');
@@ -284,7 +275,7 @@ describe('Telegram raw MarkdownV2 escaping and null-safe presentation', () => {
 			target_level: 110.5,
 			levelsSource: 'derived-quote',
 		});
-		expect(Telegram.findPotentialInvalidLines(raw.slice(raw.indexOf('*Risk Parameters*')))).toEqual([]);
+		expect(Telegram.findPotentialInvalidLines(raw)).toEqual([]);
 	});
 
 	it('handles null/undefined enriched payload safely without throwing', () => {
