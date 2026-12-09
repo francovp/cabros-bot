@@ -910,6 +910,34 @@
       "description": "Maximum active price alerts allowed per Telegram chat",
       "valueType": "NUMBER"
     },
+    "ENABLE_UT_BOT_ALERTS": {
+      "defaultValue": {
+        "value": "false"
+      },
+      "description": "Enable the native UT Bot Alerts worker on closed Binance Spot 4h candles (#1567)",
+      "valueType": "BOOLEAN"
+    },
+    "UT_BOT_SYMBOLS": {
+      "defaultValue": {
+        "value": ""
+      },
+      "description": "Comma-separated Binance Spot symbol allowlist for UT Bot Alerts (max 20)",
+      "valueType": "STRING"
+    },
+    "UT_BOT_POLL_INTERVAL_MS": {
+      "defaultValue": {
+        "value": "60000"
+      },
+      "description": "UT Bot Alerts kline poll cadence in milliseconds (15000-3600000)",
+      "valueType": "NUMBER"
+    },
+    "UT_BOT_WARMUP_CANDLES": {
+      "defaultValue": {
+        "value": "200"
+      },
+      "description": "Closed 4h candles fetched for UT Bot ATR/stop warm-up (12-1000)",
+      "valueType": "NUMBER"
+    },
     "NEWS_ANALYSIS_RETENTION_DAYS": {
       "defaultValue": {
         "value": "30"

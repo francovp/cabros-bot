@@ -452,6 +452,19 @@ Alerts are stored in the server-side-only `userPriceAlerts` Firestore collection
 | `USER_PRICE_ALERT_LEASE_MS` | `120000` | Distributed sweep lease duration. |
 | `USER_PRICE_ALERT_PRICE_FETCH_CONCURRENCY` | `3` | Concurrent price lookups per sweep. |
 
+### Native UT Bot Alerts (#1567)
+
+A disabled-by-default worker evaluates the UT Bot Alerts indicator (Pine v4, Key 1, 10-period Wilder ATR, standard candles) on **closed Binance Spot 4h candles** for a bounded allowlist and emits informational `UT Long` / `UT Short` notifications. It is independent of `/alerta`, the inbound TradingView webhook and the radar, and never reaches the order pipeline. Shadow mode is the default. Status is exposed as `featureFlags.utBotAlerts` and `dependencies.utBotAlertWorker` on `GET /api/status` / `GET /api/capabilities`. See [docs/ut-bot-alerts.md](docs/ut-bot-alerts.md) for flags, warm-up, status fields and rollback.
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `ENABLE_UT_BOT_ALERTS` | `false` | Master feature gate. Remote Config eligible. |
+| `UT_BOT_MODE` | `shadow` | `shadow` (log only) or `delivery` (send notifications). Remote Config eligible. |
+| `UT_BOT_SYMBOLS` | `BTCUSDT,ETHUSDT` | Bounded comma-separated Binance Spot symbol allowlist (max 25). Remote Config eligible. |
+| `UT_BOT_POLL_INTERVAL_MS` | `300000` | Sweep cadence in ms (min `10000`, max `86400000`). Remote Config eligible. |
+| `UT_BOT_WARMUP_CANDLES` | `200` | Closed 4h candles evaluated per sweep (min `12`, max `1000`). |
+| `UT_BOT_WORKER_ROLE` | `web` | `web`, `worker`, or `disabled`. Must match the process source. |
+
 ### Async Job Backlog Depth & Operator Paging
 
 A background probe reports durable async-job backlog depth on `GET /api/status` and `GET /api/capabilities` under `dependencies.jobExecutionQueue`, and pages `TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID` when non-terminal queued jobs accumulate while workers are stalled or offline. Broker readiness alone cannot distinguish a *ready but undrained* queue from a healthy one, which is why queue "ready" is reported alongside depth rather than instead of it.
