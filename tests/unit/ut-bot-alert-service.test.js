@@ -56,12 +56,15 @@ describe('UtBotAlertService', () => {
 		for (const k of ENV_KEYS) delete process.env[k];
 	});
 
-	it('is disabled by default and does not start', () => {
+	it('is disabled by default and skips sweeps until enabled', async () => {
 		delete process.env.ENABLE_UT_BOT_ALERTS;
-		const { service } = makeService();
+		const { service, deps } = makeService();
 		expect(service.isEnabled()).toBe(false);
-		expect(service.startWorker({ source: 'web' })).toBe(false);
+		expect(await service.runOnce()).toEqual([]);
+		expect(deps.fetchKlines).not.toHaveBeenCalled();
 		expect(service.getStatus().enabled).toBe(false);
+		expect(service.startWorker({ source: 'web' })).toBe(true);
+		await service.stopWorker({ drain: true, timeoutMs: 10 });
 	});
 
 	it('bounds and normalizes the allowlist', () => {
@@ -295,6 +298,36 @@ describe('UtBotAlertService', () => {
 			jest.dontMock('binance');
 			if (originalEnv === undefined) delete process.env.BINANCE_DATA_BASE_URL;
 			else process.env.BINANCE_DATA_BASE_URL = originalEnv;
+		}
+	});
+
+	it('initializes Firebase via initializeFirebaseAdminApp before reserving a notification', async () => {
+		jest.resetModules();
+		const mockCreate = jest.fn().mockResolvedValue(undefined);
+		const mockAdmin = {
+			apps: [],
+			firestore: Object.assign(jest.fn(() => ({
+				collection: jest.fn(() => ({ doc: jest.fn(() => ({ create: mockCreate })) })),
+			})), {
+				FieldValue: { serverTimestamp: jest.fn(() => 'SERVER_TS') },
+				Timestamp: { fromMillis: jest.fn((ms) => ms) },
+			}),
+		};
+		const mockInit = jest.fn(() => ({ ok: true }));
+		jest.doMock('firebase-admin', () => mockAdmin);
+		jest.doMock('../../src/services/storage/firebaseAdminCredentials', () => ({
+			initializeFirebaseAdminApp: mockInit,
+		}));
+		try {
+			const { UtBotAlertService } = require('../../src/services/utBot/UtBotAlertService');
+			const svc = new UtBotAlertService();
+			const ok = await svc.deps.reserve('res-1', { signalId: 's1' });
+			expect(ok).toBe(true);
+			expect(mockInit).toHaveBeenCalledWith({ admin: mockAdmin });
+			expect(mockCreate).toHaveBeenCalled();
+		} finally {
+			jest.dontMock('firebase-admin');
+			jest.dontMock('../../src/services/storage/firebaseAdminCredentials');
 		}
 	});
 });

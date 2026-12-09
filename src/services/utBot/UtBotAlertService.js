@@ -123,7 +123,9 @@ function defaultFetchKlines() {
 function defaultReserve() {
 	return async (reservationId, data) => {
 		const admin = require('firebase-admin');
-		if (!admin.apps || admin.apps.length === 0) {
+		const { initializeFirebaseAdminApp } = require('../storage/firebaseAdminCredentials');
+		const initialization = initializeFirebaseAdminApp({ admin });
+		if (!initialization.ok) {
 			throw new Error('Firestore unavailable');
 		}
 		try {
@@ -440,13 +442,12 @@ class UtBotAlertService {
 	}
 
 	startWorker(options = {}) {
-		if (!this.isEnabled()) return false;
 		const source = options.source === 'worker' ? 'worker' : 'web';
 		if (this.getWorkerRole() !== source) return false;
 		if (this.running) return true;
 		this.running = true;
 		this._schedule(0);
-		console.log(`[UtBotAlertService] Worker started (mode=${this.getMode()})`);
+		console.log(`[UtBotAlertService] Worker started (enabled=${this.isEnabled()}, mode=${this.getMode()})`);
 		return true;
 	}
 
