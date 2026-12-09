@@ -1059,11 +1059,13 @@ function postAlert(botOrGetter) {
 			}
 
 			const deliverySuppressed = suppressedRepeat || suppressedOutcome;
+			let flipGuardAnnotated = false;
 			if (!deliverySuppressed) {
 				// Opt-in opposite-flip guard: annotate opposite-direction flips inside
 				// the cooldown window without blocking delivery (fail-open). Runs after
-				// suppression gates so suppressed alerts never mutate live flip state.
-				applyFlipGuard(alert, parsedSignal, { recordState: true });
+				// suppression gates so suppressed alerts never mutate live flip state;
+				// state is recorded only after delivery succeeds.
+				flipGuardAnnotated = applyFlipGuard(alert, parsedSignal, { recordState: false });
 			}
 			let results;
 			// Inline keyboard markup is opt-in: only when alert storage is
@@ -1142,6 +1144,12 @@ function postAlert(botOrGetter) {
 				throw error;
 			}
 			const deliveredChannels = deliverySuppressed ? [] : getDeliveredChannels(results);
+			if (!deliverySuppressed && deliveredChannels.length > 0 && parsedSignal && hasUsableFlipTimeframe(parsedSignal)) {
+				if (flipGuardAnnotated) {
+					signalFlipGuard.recordAnnotation();
+				}
+				recordFlipFire(parsedSignal);
+			}
 			try {
 				alertCoalescer.finish(coalesceReservation, !deliverySuppressed && requestedChannels.length > 0
 					&& requestedChannels.every(channel => deliveredChannels.includes(channel))

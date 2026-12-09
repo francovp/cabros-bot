@@ -312,4 +312,33 @@ describe('Alert flip guard endpoint behavior', () => {
 			burstAggregator.reset();
 		}
 	});
+
+	it('retains prior direction when an opposite-direction delivery fails', async () => {
+		process.env.ENABLE_ALERT_FLIP_GUARD = 'true';
+
+		await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'test-key')
+			.send({ text: SELL_TEXT })
+			.expect(200);
+
+		mockTelegramSendMessage.mockRejectedValueOnce(new Error('telegram down'));
+		const failedAttempt = await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'test-key')
+			.send({ text: BUY_TEXT })
+			.expect(200);
+		expect(failedAttempt.body.deliveredChannels).toEqual([]);
+
+		mockTelegramSendMessage.mockResolvedValueOnce({ message_id: 'retry-ok' });
+		const retry = await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'test-key')
+			.send({ text: BUY_TEXT })
+			.expect(200);
+		expect(retry.body.deliveredChannels).toEqual(['telegram']);
+		expect(retry.body.flipContext).toBeDefined();
+		expect(retry.body.flipContext.previousDirection).toBe('SELL');
+		expect(mockTelegramSendMessage.mock.calls.at(-1)[1]).toMatch(/señal opuesta/);
+	});
 });
