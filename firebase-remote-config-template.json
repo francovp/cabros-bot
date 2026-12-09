@@ -1281,14 +1281,14 @@
     },
     "ENABLE_ALERT_FLIP_GUARD": {
       "defaultValue": {
-        "value": "false"
+        "useInAppDefault": true
       },
       "description": "Annotate (fail-open) opposite-direction flips for the same exchange/symbol/timeframe within the cooldown window with a 'señal opuesta' line",
       "valueType": "BOOLEAN"
     },
     "ALERT_FLIP_COOLDOWN_HOURS": {
       "defaultValue": {
-        "value": "24"
+        "useInAppDefault": true
       },
       "description": "Cooldown length in hours for opposite-signal flip annotation (1-168)",
       "valueType": "NUMBER"

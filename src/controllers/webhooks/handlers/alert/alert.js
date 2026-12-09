@@ -590,6 +590,9 @@ function annotateAlertWithFlip(alert, verdict, parsedSignal) {
 	if (typeof alert.text === 'string') {
 		alert.text = `${alert.text}\n${note}`;
 	}
+	if (alert.enriched && typeof alert.enriched === 'object') {
+		alert.enriched.flipWarning = note;
+	}
 	alert.flipContext = {
 		previousDirection: verdict.previousDirection,
 		previousAt: new Date(verdict.previousAt).toISOString(),
@@ -612,8 +615,17 @@ function recordFlipFire(parsedSignal) {
 	}
 }
 
+function hasUsableFlipTimeframe(parsedSignal) {
+	return Boolean(
+		parsedSignal
+		&& parsedSignal.rawTimeframe
+		&& Object.prototype.hasOwnProperty.call(TIMEFRAME_MAP, parsedSignal.rawTimeframe)
+		&& TIMEFRAME_MAP[parsedSignal.rawTimeframe] === parsedSignal.timeframe,
+	);
+}
+
 function applyFlipGuard(alert, parsedSignal, { recordState = false } = {}) {
-	if (!parsedSignal) {
+	if (!parsedSignal || !hasUsableFlipTimeframe(parsedSignal)) {
 		return false;
 	}
 	const verdict = evaluateFlipContext(parsedSignal);

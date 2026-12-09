@@ -209,4 +209,62 @@ describe('Alert flip guard endpoint behavior', () => {
 		expect(stats.activeTrackedKeys).toBe(1);
 		expect(stats.lastAnnotatedAt).toBeTruthy();
 	});
+
+	it('does not conflate unsupported timeframes with 1h signals', async () => {
+		process.env.ENABLE_ALERT_FLIP_GUARD = 'true';
+
+		await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'test-key')
+			.send({ text: 'BINANCE:ETHUSDT (3M) VENTA — monthly alert' })
+			.expect(200);
+		const hourly = await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'test-key')
+			.send({ text: 'BINANCE:ETHUSDT (1H) COMPRA — hourly alert' })
+			.expect(200);
+
+		expect(hourly.body.flipContext).toBeUndefined();
+		expect(mockTelegramSendMessage).toHaveBeenCalledTimes(2);
+		expect(mockTelegramSendMessage.mock.calls[1][1]).not.toMatch(/señal opuesta/);
+	});
+
+	it('does not mutate live flip-guard state during dryRun requests', async () => {
+		process.env.ENABLE_ALERT_FLIP_GUARD = 'true';
+
+		await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'test-key')
+			.send({ text: SELL_TEXT, dryRun: true })
+			.expect(200);
+
+		expect(signalFlipGuard.getStats().activeTrackedKeys).toBe(0);
+
+		const live = await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'test-key')
+			.send({ text: BUY_TEXT })
+			.expect(200);
+
+		expect(live.body.flipContext).toBeUndefined();
+		expect(mockTelegramSendMessage).toHaveBeenCalledTimes(1);
+		expect(mockTelegramSendMessage.mock.calls[0][1]).not.toMatch(/señal opuesta/);
+	});
+
+	it('renders flip warning through the enriched notification formatter path', async () => {
+		process.env.ENABLE_ALERT_FLIP_GUARD = 'true';
+		const MarkdownV2Formatter = require('../../src/services/notification/formatters/markdownV2Formatter');
+		const formatter = new MarkdownV2Formatter();
+		const rendered = formatter.formatEnriched({
+			original_text: BUY_TEXT,
+			sentiment: 'BULLISH',
+			sentiment_score: 0.7,
+			insights: ['ETH breakout above resistance'],
+			technical_levels: { supports: [], resistances: [] },
+			sources: [],
+			flipWarning: '⚠️ señal opuesta hace 2h (VENTA)',
+		});
+		expect(rendered).toMatch(/⚠️/);
+		expect(rendered).toMatch(/señal opuesta/);
+	});
 });

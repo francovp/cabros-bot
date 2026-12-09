@@ -379,6 +379,10 @@ function buildCompactTradePlanAlert(enriched = {}, options = {}) {
 	const outcomeLine = typeof rawOutcome === 'string' && rawOutcome.trim()
 		? rawOutcome.replace(/\s*\r?\n+\s*/g, ' ').trim()
 		: null;
+	const rawFlip = safeEnriched.flipWarning;
+	const flipLine = typeof rawFlip === 'string' && rawFlip.trim()
+		? rawFlip.replace(/\s*\r?\n+\s*/g, ' ').trim()
+		: null;
 
 	return {
 		isStructured: true,
@@ -387,6 +391,7 @@ function buildCompactTradePlanAlert(enriched = {}, options = {}) {
 		evidenceLines,
 		sentimentLine,
 		outcomeLine,
+		flipLine,
 	};
 }
 
