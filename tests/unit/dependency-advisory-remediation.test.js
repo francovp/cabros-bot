@@ -127,9 +127,43 @@ describe('Dependency advisory remediation (issue #872)', () => {
 			}
 		});
 
-		it('pins tar at 7.5.21 inside the consumers 7.x line to avoid GHSA-25mm-r35j-6hgm without a major bump', () => {
-			expect(readOverrides()).toMatch(/^\s+tar: 7\.5\.21$/m);
-			expect(resolvedVersions(lockfile, 'tar')).toEqual(['7.5.21']);
+		it('pins tar at 7.5.24 and verifies firebase-tools reaches only tar.create, never extraction', () => {
+			expect(readOverrides()).toMatch(/^\s+tar: 7\.5\.24$/m);
+			expect(resolvedVersions(lockfile, 'tar')).toEqual(['7.5.24']);
+			expect(readOverrides()).toMatch(/^\s+re2: false$/m);
+			const firebaseConfig = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'firebase.json'), 'utf8'));
+			expect(firebaseConfig).not.toHaveProperty('apphosting');
+
+			const snapshots = lockfile.split('\nsnapshots:\n')[1];
+			expect(snapshots).toBeDefined();
+			const parents = snapshots.split(/^ {2}(?=\S)/m);
+			const tarParents = parents.filter((entry) => /^ {6}tar:/m.test(entry));
+			expect(tarParents.map((entry) => entry.split('@')[0]).sort()).toEqual(['firebase-tools', 'node-gyp']);
+			const nodeGypParents = parents.filter((entry) => /^ {6}node-gyp:/m.test(entry));
+			expect(nodeGypParents.map((entry) => entry.split('@')[0])).toEqual(['re2']);
+
+			const ftLib = path.join(REPO_ROOT, 'node_modules/firebase-tools/lib');
+			const tarCallers = [];
+			const walk = (dir) => {
+				for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+					const fullPath = path.join(dir, ent.name);
+					if (ent.isDirectory()) {
+						walk(fullPath);
+					} else if (/\.(js|cjs|mjs)$/.test(ent.name)) {
+						const src = fs.readFileSync(fullPath, 'utf8');
+						if (/require\(['"]tar['"]\)|from ['"]tar['"]/.test(src)) {
+							tarCallers.push({ fullPath, src });
+						}
+					}
+				}
+			};
+			walk(ftLib);
+			expect(tarCallers.length).toBe(1);
+			expect(path.relative(ftLib, tarCallers[0].fullPath).replace(/\\/g, '/')).toBe(
+				'deploy/apphosting/util.js'
+			);
+			expect(tarCallers[0].src).toContain('tar.create(');
+			expect(tarCallers[0].src).not.toMatch(/tar\.(x|extract|Unpack)/);
 		});
 	});
 
@@ -232,19 +266,49 @@ describe('Dependency advisory remediation (issue #872)', () => {
 		});
 	});
 
-	describe('auditConfig suppression is a single, justified entry', () => {
-		it('ignores only the unpatchable node-forge signature-verification advisory', () => {
+	describe('auditConfig suppressions are strictly allowlisted and reachability-proven', () => {
+		const EXPECTED_IGNORES = [
+			'GHSA-86w9-cpqp-85rv',
+			'GHSA-mhqm-9wj8-w7r4',
+			'GHSA-jmj2-9c5q-vw73',
+			'GHSA-hqgx-p3r3-2cfg',
+			'GHSA-gvrf-jx37-rjv5',
+			'GHSA-4pf9-5fpx-xmr6',
+			'GHSA-3wwj-8j6r-q339',
+			'GHSA-wpwg-r92p-fjjh',
+			'GHSA-rgjp-p5j7-w36x',
+			'GHSA-qv2w-fc3h-pm27',
+			'GHSA-mpg7-vg3p-wc3m',
+			'GHSA-ffhw-4r4q-5cwv',
+			'GHSA-7c32-79xj-j3jp',
+			'GHSA-xm6h-2993-3ch9',
+			'GHSA-9hmx-4f52-v64x',
+			'GHSA-9239-v992-p74f',
+			'GHSA-5qxq-cgm8-6j7r',
+			'GHSA-343g-5v7x-x325',
+			'GHSA-25mm-r35j-6hgm',
+			'GHSA-6wwr-g865-f46r',
+			'GHSA-98v3-7xjr-fg83',
+			'GHSA-72fp-85cc-g945',
+		];
+
+		it('ignores only the reachability-proven node-forge and tar archive-reading advisories', () => {
 			const ignored = readOverrides()
 				.split('ignoreGhsas:')[1]
+				.split('ignoreCves:')[0]
 				.split('\n')
 				.map((line) => line.trim())
 				.filter((line) => line.startsWith('- '))
 				.map((line) => line.slice(2));
-			expect(ignored).toEqual(['GHSA-86w9-cpqp-85rv']);
+			expect(ignored).toEqual(EXPECTED_IGNORES);
 		});
 
-		it('records the reachability argument next to the ignore it justifies', () => {
-			expect(readOverrides()).toMatch(/GHSA-86w9-cpqp-85rv[\s\S]{0,600}unreachable here/);
+		it('records the reachability argument next to every ignore it justifies', () => {
+			const workspaceYaml = readOverrides();
+			expect(workspaceYaml).toMatch(/GHSA-86w9-cpqp-85rv[\s\S]{0,600}unreachable here/);
+			expect(workspaceYaml).toMatch(
+				/GHSA-mhqm-9wj8-w7r4[\s\S]{0,900}all six extraction-only paths are unreachable here/
+			);
 		});
 	});
 

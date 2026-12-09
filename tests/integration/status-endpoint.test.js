@@ -40,6 +40,7 @@ const symbolAnalysisStorageService = require('../../src/services/storage/SymbolA
 const sentryService = require('../../src/services/monitoring/SentryService');
 const { getRoutes } = require('../../src/routes');
 const conditionalGet = require('../../src/lib/conditionalGet');
+const bootstrapReadiness = require('../../src/lib/bootstrapReadiness');
 const { workerHeartbeatMonitor } = require('../../src/services/workerHeartbeat/WorkerHeartbeatMonitor');
 const { assertWithinBudget } = require('../helpers/perfBudget');
 
@@ -188,6 +189,7 @@ describe('Status endpoints', () => {
 	});
 
 	afterEach(() => {
+		bootstrapReadiness.reset();
 		promptStatusSpies.forEach((spy) => spy.mockRestore());
 		promptStatusSpies = [];
 		remoteConfigService._resetForTesting();
@@ -212,6 +214,27 @@ describe('Status endpoints', () => {
 
 		expect(response.status).toBe(401);
 		expect(response.body.error).toBe('Unauthorized: Missing API key');
+	});
+
+	it('reports a Telegram polling conflict without marking outbound delivery unavailable', async () => {
+		bootstrapReadiness.begin({ telegramRequired: true });
+		bootstrapReadiness.markFailed('telegramBot', new Error('409: terminated by other getUpdates request'));
+		for (const path of ['/api/status', '/api/capabilities']) {
+			const response = await request(app).get(path).set('x-api-key', 'status-key');
+			expect(response.body.dependencies.telegram).toMatchObject({ ready: false, status: 'failed' });
+			expect(response.body.readiness.errorCode).toBe('TELEGRAM_POLLING_CONFLICT');
+			expect(response.body.deliveryChannels.telegram).toEqual({ enabled: true, status: 'ready' });
+		}
+	});
+
+	it('marks dependencies.telegram failed when bootstrap fails while telegramBot is still pending', async () => {
+		bootstrapReadiness.begin({ telegramRequired: true });
+		bootstrapReadiness.fail(new Error('Bootstrap did not complete within 60000ms'));
+		for (const path of ['/api/status', '/api/capabilities']) {
+			const response = await request(app).get(path).set('x-api-key', 'status-key');
+			expect(response.body.dependencies.telegram).toMatchObject({ ready: false, status: 'failed' });
+			expect(response.body.readiness.errorCode).toBe('BOOTSTRAP_TIMEOUT');
+		}
 	});
 
 	it('exposes persistent-write health on both status aliases without provider errors', async () => {
@@ -2561,6 +2584,37 @@ describe('Status endpoints', () => {
 			ready: false,
 			status: 'disabled',
 		});
+	});
+
+	it('syncs shared backlog alert state onto /api/status and /api/capabilities', async () => {
+		const { jobBacklogService } = require('../../src/services/jobs/JobBacklogService');
+		const syncSpy = jest.spyOn(jobBacklogService, 'syncSharedState').mockImplementation(async () => {
+			jobBacklogService.hasActiveAlert = true;
+			jobBacklogService.lastPagedAt = Date.parse('2026-12-01T20:00:00.000Z');
+			jobBacklogService.lastRecoveryAt = null;
+			jobBacklogService.isLeaseHolder = false;
+			return null;
+		});
+
+		try {
+			const statusRes = await request(app).get('/api/status').set('x-api-key', 'status-key');
+			const capRes = await request(app).get('/api/capabilities').set('x-api-key', 'status-key');
+
+			expect(statusRes.status).toBe(200);
+			expect(capRes.status).toBe(200);
+			expect(syncSpy).toHaveBeenCalledTimes(2);
+			for (const body of [statusRes.body, capRes.body]) {
+				expect(body.dependencies.jobExecutionQueue.backlogAlert).toMatchObject({
+					active: true,
+					pagedAt: '2026-12-01T20:00:00.000Z',
+					lastRecoveryAt: null,
+					isLeaseHolder: false,
+				});
+			}
+		} finally {
+			syncSpy.mockRestore();
+			jobBacklogService._resetForTesting();
+		}
 	});
 
 	it('reports Firestore job storage through the legacy alert-storage gate', async () => {

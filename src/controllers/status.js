@@ -18,6 +18,7 @@ const { getAuthKeyStatus } = require('../lib/auth');
 const { resolveRemoteOverride } = require('../services/remoteConfig/resolveRemoteOverride');
 const SignalOutcomeService = require('../services/storage/SignalOutcomeService');
 const { jobQueue } = require('../services/jobs/JobQueue');
+const { jobBacklogService } = require('../services/jobs/JobBacklogService');
 const equityMarketDataService = require('../services/storage/EquityMarketDataService');
 const remoteConfigService = require('../services/remoteConfig/RemoteConfigService');
 const { ChartRendererService } = require('../services/notification/charts/chartRenderer');
@@ -673,8 +674,9 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 		scope: 'binance-trading',
 	};
 
+	const readiness = bootstrapReadiness.getStatus();
 	return {
-		readiness: bootstrapReadiness.getStatus(),
+		readiness,
 		service: {
 			name: env.SERVICE_NAME || packageJson.name || 'cabros-bot',
 			version: packageJson.version || null,
@@ -814,7 +816,10 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			: {}),
 		dependencies: {
 			watchlist: watchlistService.getStatus(),
-			telegram,
+			telegram: (readiness.components.telegramBot.status === 'failed'
+				|| (readiness.status === 'failed' && readiness.components.telegramBot.status === 'pending'))
+				? { ...telegram, ready: false, status: 'failed' }
+				: telegram,
 			chartRenderer: getChartRendererStatus(),
 			whatsapp,
 			discord,
@@ -1094,6 +1099,13 @@ async function getApiStatus(req, res) {
 			await workerHeartbeatMonitor.getScannerPresetSchedulerStatus();
 		} catch (_) {
 			// Fail-open for status endpoint
+		}
+		if (typeof jobBacklogService?.syncSharedState === 'function') {
+			try {
+				await jobBacklogService.syncSharedState();
+			} catch (_) {
+				// Fail-open for status endpoint
+			}
 		}
 		return res.status(200).json(getStatus({ skipTelemetrySync: true }));
 	} catch (error) {
