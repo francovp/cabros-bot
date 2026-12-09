@@ -215,6 +215,7 @@ Webhook ingest uses `WEBHOOK_API_KEY`. Admin/operator routes accept Firebase ID 
 | `GET` | `/api/outcomes/{outcomeId}` | Retrieve one sanitized signal outcome | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomesoutcomeid) |
 | `GET` | `/api/outcomes/export` | Export bounded signal outcomes as JSONL or CSV | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomesexport) |
 | `GET` | `/api/pretrade-check` | Pre-trade decision-support snapshot (price + outcome hit-rate) for one symbol | [OpenAPI Spec](/openapi.json) |
+| `POST` | `/api/premarket` | Combined pre-market brief (price, levels, HTF alignment, 24h news, 24h cache) for one or more symbols | [OpenAPI Spec](/openapi.json) |
 | `GET` | `/api/portfolio/snapshot` | Implied-paper portfolio snapshot from recent alerts | [OpenAPI Spec](/openapi.json) |
 | `GET`/`POST` | `/api/alert-subscribers` | Manage outbound alert subscriber webhooks with HMAC and SSRF guards | [OpenAPI Spec](/openapi.json) |
 | `GET` | `/api/research/strategies` | Compare 6 TradingView MCP strategies (RSI, Bollinger, MACD, EMA Cross, Supertrend, Donchian) for one symbol | [OpenAPI Spec](/openapi.json) |
@@ -292,6 +293,7 @@ When the Telegram bot is enabled (`ENABLE_TELEGRAM_BOT=true`), the bot provides 
 | `/help`, `/start` | None | Displays command list and argument help. |
 | `/precio` | `<symbol...>` | Real-time crypto (Binance) or equity (Twelve Data) price quote; supports up to 10 comma- or space-separated symbols in one consolidated reply. |
 | `/check`, `/pretrade`, `/setup` | `<symbol>` | Pre-trade snapshot: current price plus 7-day outcome hit-rate for one symbol. |
+| `/premarket`, `/premercado` | `<symbols> [fresh=true]` | Combined pre-market brief (price, levels, HTF alignment, 24h news, 24h cache; daily limit `PREMARKET_DAILY_LIMIT`, default `3`). |
 | `/alerta`, `/alert` | `<symbol> <op> <price>` | Creates a user-defined price-threshold alert. Also `/alerta list` and `/alerta cancel <id>`. |
 | `/cryptobot` | `id` | Displays the current Telegram chat ID. |
 | `/analisis` | `<symbols>` | Runs quick TradingView technical analysis for specified symbols. |

@@ -222,7 +222,7 @@ describe('OpenAPI contract', () => {
 			'POST /api/jobs/{jobId}/cancel', 'POST /api/jobs/{jobId}/retry',
 			'POST /api/jobs/{jobId}/retry-failed', 'GET /api/outcomes', 'GET /api/outcomes/summary', 'GET /api/outcomes/leaderboard', 'GET /api/outcomes/cooccurrence',
 			'GET /api/outcomes/calibration', 'GET /api/outcomes/trend', 'GET /api/outcomes/export', 'GET /api/outcomes/{outcomeId}',
-			'GET /api/portfolio/snapshot', 'GET /api/pretrade-check',
+			'GET /api/portfolio/snapshot', 'GET /api/pretrade-check', 'POST /api/premarket',
 			'GET /api/symbol-analyses', 'GET /api/symbol-analyses/summary',
 			'GET /api/trading/binance/orders', 'GET /api/trading/binance/orders/audit', 'POST /api/trading/binance/orders', 'DELETE /api/trading/binance/orders',
 			'GET /api/trading/binance/pause', 'POST /api/trading/binance/pause', 'POST /api/trading/binance/resume',

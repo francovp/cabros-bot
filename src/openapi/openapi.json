@@ -4670,6 +4670,119 @@
         "x-admin-role": "admin.viewer"
       }
     },
+    "/api/premarket": {
+      "post": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Generate a combined pre-market brief for one or more symbols",
+        "description": "Resolves symbol aliases, fetches live prices, TradingView 1D/4h levels and HTF alignment, and last-24h news analyses in parallel within a 30s budget. Caches results for 24h unless `fresh: true` is passed.",
+        "operationId": "postPremarket",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "symbols"
+                ],
+                "properties": {
+                  "symbols": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "example": "NVDA,BINANCE:BTCUSDT,XAUUSD"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "example": [
+                          "NVDA",
+                          "BINANCE:BTCUSDT",
+                          "XAUUSD"
+                        ]
+                      }
+                    ]
+                  },
+                  "fresh": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "chatId": {
+                    "type": "string",
+                    "description": "Optional chat identifier for enforcing PREMARKET_DAILY_LIMIT."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pre-market brief generated or served from 24h cache",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ExpressParserError"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.operator"
+      }
+    },
     "/api/outcomes/leaderboard": {
       "get": {
         "tags": [
