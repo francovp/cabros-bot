@@ -3163,3 +3163,345 @@ Review the feedback and adjust approach accordingly.
 - Last-Seen: 2026-12-09
 
 ---
+
+## [LRN-20261209-135349-1457] correction
+
+**Logged**: 2026-12-09T13:53:49.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+## Senior Dev automated evaluation on Issue #1457 - Investigate production /healthcheck returning 503
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #1457 (Investigate production /healthcheck returning 503):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #1457 - Investigate production /healthcheck returning 503
+>
+> ### Assessment
+> - **Priority:** priority/medium
+> - **Type:** type/enhancement
+> - **Areas:** area/api
+> - **Size:** size/s
+> - **Status:** status/triage
+> - **Automation Readiness:** automation/skip (Score: 30/100)
+>
+> ### Labels Applied
+> - `type/enhancement`
+> - `priority/medium`
+> - `size/s`
+> - `status/triage`
+> - `automation/skip`
+> - `area/api`
+>
+> ### Automation Readiness Details
+> - Feature/enhancement missing acceptance criteria
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-09T04:11:28.138454+00:00*
+
+**NEGATIVE FEEDBACK**: Issue marked `automation/skip` with score 30/100 because it's a feature/enhancement missing acceptance criteria. This is a correction/negative feedback from @gigachad-senior-dev indicating the issue is NOT suitable for automation.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1457#issuecomment-7530876971
+
+### Suggested Action
+This issue requires acceptance criteria before automation can proceed. Not suitable for automation per Senior Dev evaluation.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1457
+- Tags: correction, feedback, negative, trainee, engagement, gigachad-senior-dev[bot], github, automation-skip
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+
+## [LRN-20261209-135349-1394] correction
+
+**Logged**: 2026-12-09T13:53:49.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+## Senior Dev automated evaluation on Issue #1394 - security(ci): preserve secret scanning for documentation-only changes
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #1394 (security(ci): preserve secret scanning for documentation-only changes):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #1394 - security(ci): preserve secret scanning for documentation-only changes
+>
+> ### Assessment
+> - **Priority:** priority/medium
+> - **Type:** type/enhancement
+> - **Areas:** area/api, area/telegram
+> - **Size:** size/s
+> - **Status:** status/ready
+> - **Automation Readiness:** automation/ready (Score: 55/100)
+>
+> ### Labels Applied
+> - `type/enhancement`
+> - `priority/medium`
+> - `size/s`
+> - `status/ready`
+> - `automation/ready`
+> - `area/api`
+> - `area/telegram`
+>
+> ### Automation Readiness Details
+> - No special notes
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-09T04:11:45.747913+00:00*
+
+**FEEDBACK**: Issue marked `automation/ready` with score 55/100. This is a positive evaluation indicating the issue is suitable for automation work.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1394#issuecomment-7530876972
+
+### Suggested Action
+Issue is ready for automation. Consider engaging as Virgin Trainee to implement the secret scanning preservation for documentation-only changes.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1394
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github, automation-ready
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+
+## [LRN-20261209-135349-710] correction
+
+**Logged**: 2026-12-09T13:53:49.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+## Senior Dev automated evaluation on Issue #710 - Enable durable TradingView job worker in Railway production
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #710 (Enable durable TradingView job worker in Railway production):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #710 - Enable durable TradingView job worker in Railway production
+>
+> ### Assessment
+> - **Priority:** priority/medium
+> - **Type:** type/feature
+> - **Areas:** area/trading, area/api, area/database
+> - **Size:** size/m
+> - **Status:** status/triage
+> - **Automation Readiness:** automation/skip (Score: 35/100)
+>
+> ### Labels Applied
+> - `type/feature`
+> - `priority/medium`
+> - `size/m`
+> - `status/triage`
+> - `automation/skip`
+> - `area/trading`
+> - `area/api`
+> - `area/database`
+>
+> ### Automation Readiness Details
+> - No special notes
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-09T05:14:25.629525+00:00*
+
+**NEGATIVE FEEDBACK**: Issue marked `automation/skip` with score 35/100. This is a correction/negative feedback from @gigachad-senior-dev indicating the issue is NOT suitable for automation.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/710#issuecomment-7530876973
+
+### Suggested Action
+Issue requires coordination of web + worker topology before automation. Not suitable for automation per Senior Dev evaluation.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#710
+- Tags: correction, feedback, negative, trainee, engagement, gigachad-senior-dev[bot], github, automation-skip
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+
+## [LRN-20261209-135349-710-decision] correction
+
+**Logged**: 2026-12-09T13:53:49.000000Z
+**Priority**: high
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+## Operator Decision on Issue #710 - Keep JOB_EXECUTION_MODE=local as safe default
+
+### Details
+Operator decision from @francovp on Issue #710 (Enable durable TradingView job worker in Railway production):
+
+> **Operator Decision (automated on behalf of operator)**:
+> - **Decision**: Keep `JOB_EXECUTION_MODE=local` as the safe default until the dedicated Render/OpenClaw worker service (`pnpm run start-worker`) and `JOB_EXECUTION_MODE=firestore-poller` are aligned across both web and worker processes.
+> - **Alternatives considered**: Switching web alone to `firestore-poller` without an active worker (would leave queued jobs unprocessed).
+> - **Rationale**: Reversible, fail-safe default that keeps job execution working in local mode until coordinated worker rollout.
+> - **Next action**: Operator aligns Render web + worker topology per `render.yaml` and sets `JOB_EXECUTION_MODE=firestore-poller`.
+> - **How to revert**: Deploy worker service and set `JOB_EXECUTION_MODE=firestore-poller` on both web and worker.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/710#issuecomment-7530876974
+
+### Suggested Action
+Support operator verification of Render web + worker topology alignment before enabling firestore-poller mode.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#710
+- Tags: correction, feedback, operator-decision, trainee, engagement, francovp, github, job-execution, render
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+
+## [LRN-20261209-135349-708] correction
+
+**Logged**: 2026-12-09T13:53:49.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+## Senior Dev automated evaluation on Issue #708 - Re-enable Twelve Data equity outcomes in Railway production
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #708 (Re-enable Twelve Data equity outcomes in Railway production):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #708 - Re-enable Twelve Data equity outcomes in Railway production
+>
+> ### Assessment
+> - **Priority:** priority/medium
+> - **Type:** type/enhancement
+> - **Areas:** area/trading, area/api, area/auth
+> - **Size:** size/m
+> - **Status:** status/triage
+> - **Automation Readiness:** automation/skip (Score: 20/100)
+>
+> ### Labels Applied
+> - `type/enhancement`
+> - `priority/medium`
+> - `size/m`
+> - `status/triage`
+> - `automation/skip`
+> - `area/trading`
+> - `area/api`
+> - `area/auth`
+>
+> ### Automation Readiness Details
+> - No special notes
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-09T05:14:44.122277+00:00*
+
+**NEGATIVE FEEDBACK**: Issue marked `automation/skip` with score 20/100. This is a correction/negative feedback from @gigachad-senior-dev indicating the issue is NOT suitable for automation.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/708#issuecomment-7530876975
+
+### Suggested Action
+Issue requires valid TWELVE_DATA_API_KEY provisioning before automation. Not suitable for automation per Senior Dev evaluation.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#708
+- Tags: correction, feedback, negative, trainee, engagement, gigachad-senior-dev[bot], github, automation-skip
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+
+## [LRN-20261209-135349-708-decision] correction
+
+**Logged**: 2026-12-09T13:53:49.000000Z
+**Priority**: high
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+## Operator Decision on Issue #708 - Keep ENABLE_EQUITY_MARKET_DATA=false fail-closed
+
+### Details
+Operator decision from @francovp on Issue #708 (Re-enable Twelve Data equity outcomes in Railway production):
+
+> **Operator Decision (automated on behalf of operator)**:
+> - **Decision**: Keep `ENABLE_EQUITY_MARKET_DATA=false` (fail-closed) in production until a valid `TWELVE_DATA_API_KEY` is provisioned.
+> - **Alternatives considered**: Enabling `ENABLE_EQUITY_MARKET_DATA=true` with the existing invalid/missing key (causes 401 failures on every equity outcome evaluation).
+> - **Rationale**: Conservative, reversible, fail-closed default that avoids noisy 401s and wasted quota until a valid key is configured.
+> - **Next action**: Operator provisions a valid `TWELVE_DATA_API_KEY` and sets `ENABLE_EQUITY_MARKET_DATA=true`, `EQUITY_MARKET_DATA_PROVIDER=twelve-data`.
+> - **How to revert**: Set `ENABLE_EQUITY_MARKET_DATA=true` with a valid `TWELVE_DATA_API_KEY` in Render/OpenClaw environment.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/708#issuecomment-7530876976
+
+### Suggested Action
+Support operator provisioning of valid TWELVE_DATA_API_KEY before enabling equity market data.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#708
+- Tags: correction, feedback, operator-decision, trainee, engagement, francovp, github, equity-market-data, twelve-data
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+
+## [LRN-20261209-135349-1560-decision] correction
+
+**Logged**: 2026-12-09T13:53:49.000000Z
+**Priority**: critical
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+## Operator Decision on Issue #1560 - Keep Render auto-deploy gated until verification
+
+### Details
+Operator decision from @francovp on Issue #1560 (Update the stale Cabros Bot build on Render):
+
+> **Operator Decision (automated on behalf of operator)**:
+> - **Decision**: Keep Render auto-deploy/manual deploy gated (do not trigger Render deploy from automation) until operator verifies Render service ownership for `cabros-crypto-bot-telegram.onrender.com`, confirms Telegram poller isolation against OpenClaw (#1286), and configures `WEBHOOK_API_KEY`.
+> - **Alternatives considered**: Blindly triggering a Render deploy without verifying poller isolation (risks duplicate Telegram `getUpdates` polling conflict with OpenClaw).
+> - **Rationale**: Conservative, fail-closed decision protecting live Telegram bot stability.
+> - **Next action**: Operator verifies Render service identity, poller isolation, and `WEBHOOK_API_KEY`, then deploys latest `master`.
+> - **How to revert**: Trigger manual deploy in Render dashboard once isolation and `WEBHOOK_API_KEY` are confirmed.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1560#issuecomment-7530876977
+
+### Suggested Action
+Operator must verify Render service ownership, Telegram poller isolation (#1286), and WEBHOOK_API_KEY configuration before deploying latest master build.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, operator-decision, trainee, engagement, francovp, github, render, deployment, webhook-api-key, poller-isolation
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+
