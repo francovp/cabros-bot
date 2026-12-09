@@ -29,8 +29,14 @@ function formatOutcomeMessage(outcome) {
 	const { status, symbol, side, reservationId, errorCode, order, environment } = outcome;
 	const env = environment ? ` (${environment})` : '';
 	if (status === 'submitted') {
+		const orderStatus = String(order?.status || '').toUpperCase();
+		const headline = orderStatus === 'NEW'
+			? `⏳ Auto-trade order accepted (resting)${env}`
+			: (orderStatus === 'PARTIALLY_FILLED'
+				? `🟡 Auto-trade order partially filled${env}`
+				: `✅ Auto-trade order filled${env}`);
 		return [
-			`✅ Auto-trade order filled${env}`,
+			headline,
 			`${side || ''} ${symbol}`.trim(),
 			`Executed qty: ${order?.executedQty ?? 'n/a'}`,
 			`Quote spent: ${order?.cummulativeQuoteQty ?? 'n/a'}`,
