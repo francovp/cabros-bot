@@ -301,6 +301,7 @@ async function listFeedbackEntries({ from, to, limit = 1000, source } = {}) {
 	const firestore = getFirestore();
 	if (firestore) {
 		try {
+			const firestoreAggregate = buildSummaryBucket();
 			const baseQuery = firestore
 				.collection(COLLECTION_NAME)
 				.where('verdictAt', '>=', admin.firestore.Timestamp.fromDate(new Date(fromMs)))
@@ -313,7 +314,7 @@ async function listFeedbackEntries({ from, to, limit = 1000, source } = {}) {
 					if (data.expiresAt && typeof data.expiresAt.toMillis === 'function' && data.expiresAt.toMillis() <= nowMs) {
 						continue;
 					}
-					accumulate(aggregate, data);
+					accumulate(firestoreAggregate, data);
 				}
 			} else {
 				// Page through the time-bounded window so non-matching sources do not
@@ -321,7 +322,7 @@ async function listFeedbackEntries({ from, to, limit = 1000, source } = {}) {
 				const batchSize = Math.min(1000, Math.max(window.limit, 250));
 				const maxPages = 20;
 				let lastDoc = null;
-				for (let page = 0; page < maxPages && aggregate.total < window.limit; page += 1) {
+				for (let page = 0; page < maxPages && firestoreAggregate.total < window.limit; page += 1) {
 					let query = baseQuery.orderBy('verdictAt', 'asc').limit(batchSize);
 					if (lastDoc) {
 						query = query.startAfter(lastDoc);
@@ -336,8 +337,8 @@ async function listFeedbackEntries({ from, to, limit = 1000, source } = {}) {
 						if (String(data.source || 'unknown').trim().toLowerCase() !== normalizedSource) {
 							continue;
 						}
-						accumulate(aggregate, data);
-						if (aggregate.total >= window.limit) {
+						accumulate(firestoreAggregate, data);
+						if (firestoreAggregate.total >= window.limit) {
 							break;
 						}
 					}
@@ -347,8 +348,8 @@ async function listFeedbackEntries({ from, to, limit = 1000, source } = {}) {
 					lastDoc = docs[docs.length - 1];
 				}
 			}
-			finalize(aggregate);
-			return { aggregate, window, source: 'firestore' };
+			finalize(firestoreAggregate);
+			return { aggregate: firestoreAggregate, window, source: 'firestore' };
 		} catch (error) {
 			console.warn('[AlertFeedbackStorageService] Failed to read feedback, falling back to memory:', error.message);
 		}
