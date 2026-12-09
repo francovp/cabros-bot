@@ -72,18 +72,18 @@ describe('public OpenAPI documentation', () => {
 	});
 
 	it('serves the API admin shell and external assets without an API key', async () => {
-		const page = await request(app).get('/admin');
+		const page = await request(app).get('/admin/');
 		const script = await request(app).get('/admin/admin.js');
 
 		expect(page.status).toBe(200);
 		expect(page.headers['content-type']).toMatch(/text\/html/);
 		expect(page.text).toContain('Cabros Bot Console');
-		expect(page.text).toContain('/admin/admin.js');
-		expect(page.text).toContain('/admin/i18n.js');
-		expect(page.text).toContain('/admin/admin-request.js');
-		expect(page.text).toContain('/admin/admin.css');
-		expect(page.text).toContain('/admin/vue.runtime.global.prod.js');
-		expect(page.text).toContain('/admin/admin-components.js');
+		expect(page.text).toContain('./admin.js');
+		expect(page.text).toContain('./i18n.js');
+		expect(page.text).toContain('./admin-request.js');
+		expect(page.text).toContain('./admin.css');
+		expect(page.text).toContain('./vue.runtime.global.prod.js');
+		expect(page.text).toContain('./admin-components.js');
 		expect(page.text).not.toContain('https://www.gstatic.com/firebasejs/');
 		expect(page.text).not.toMatch(/admin\.(?:js|css)\?v=/);
 		expect(page.text).not.toContain(process.env.WEBHOOK_API_KEY);
@@ -105,7 +105,7 @@ describe('public OpenAPI documentation', () => {
 	});
 
 	it('allows only the pinned Firebase Auth browser origins in the admin CSP', async () => {
-		const page = await request(app).get('/admin');
+		const page = await request(app).get('/admin/');
 		const policy = page.headers['content-security-policy'];
 
 		expect(policy).toContain('script-src \'self\' https://www.gstatic.com');
@@ -193,7 +193,7 @@ describe('public OpenAPI documentation', () => {
 			expect(docsCssResponse.status).toBe(200);
 
 			// Admin console HTML, auth config, and static JS/CSS remain accessible
-			const adminResponse = await request(app).get('/admin');
+			const adminResponse = await request(app).get('/admin/');
 			expect(adminResponse.status).toBe(200);
 
 			const adminConfigResponse = await request(app).get('/admin/auth-config');
@@ -215,7 +215,7 @@ describe('public OpenAPI documentation', () => {
 				const docs = await request(app).get('/docs');
 				expect(docs.status).toBe(200);
 
-				const admin = await request(app).get('/admin');
+				const admin = await request(app).get('/admin/');
 				expect(admin.status).toBe(200);
 			}
 

@@ -688,6 +688,23 @@ describe('admin browser client', () => {
 		expect(view.textContent).toContain('partial');
 	});
 
+	it('loads preview configuration and contract from the mounted backend prefix', async () => {
+		const browser = createBrowser({
+			location: { pathname: '/preview/admin/' },
+			fetchImpl: async (url) => response(url.endsWith('/openapi.json') ? contract : {}),
+		});
+		await flush();
+		const urls = browser.context.fetch.mock.calls.map(([url]) => url);
+		expect(urls).toContain('/preview/admin/auth-config');
+		expect(urls).toContain('/preview/openapi.json');
+	});
+
+	it('does not treat a protocol-relative path as a backend origin', async () => {
+		const browser = createBrowser({ location: { pathname: '//example.com/admin/' } });
+		await flush();
+		expect(browser.context.fetch.mock.calls.map(([url]) => url)).toContain('/openapi.json');
+	});
+
 	it('renders an alert preview without dispatching a live test send', async () => {
 		const browser = createBrowser({
 			storedKey: 'test-key',
