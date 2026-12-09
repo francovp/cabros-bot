@@ -749,13 +749,34 @@ function sellableQuantity(symbolOrParams, requestedQtyArg, optionsArg = {}) {
 		filtersMap = getFilters(params.symbolInfo, params.exchangeInfo);
 	}
 
-	const lotSizeFilter = filtersMap?.get('LOT_SIZE') || {};
-	const notionalFilter = filtersMap?.get('NOTIONAL') || filtersMap?.get('MIN_NOTIONAL') || {};
+	const orderType = params.orderType ? String(params.orderType).trim().toUpperCase() : null;
+	const baseLotFilter = filtersMap?.get('LOT_SIZE') || {};
+	const marketLotFilter = orderType === 'MARKET' ? (filtersMap?.get('MARKET_LOT_SIZE') || {}) : {};
+	const pickPositive = (primary, fallback) => (
+		primary !== undefined && primary !== null
+		&& decimalParts(String(primary).trim())
+		&& compareDecimals(String(primary).trim(), '0') > 0
+			? primary
+			: fallback
+	);
+	const notFilter = filtersMap?.get('NOTIONAL');
+	const minNotionalFilter = filtersMap?.get('MIN_NOTIONAL');
+	const notionalFilter = notFilter || minNotionalFilter || {};
 
-	const stepSize = params.stepSize ?? lotSizeFilter.stepSize ?? null;
-	const minQty = params.minQty ?? lotSizeFilter.minQty ?? null;
-	const maxQty = params.maxQty ?? lotSizeFilter.maxQty ?? null;
-	const minNotional = params.minNotional ?? notionalFilter.minNotional ?? null;
+	const stepSize = params.stepSize ?? pickPositive(marketLotFilter.stepSize, baseLotFilter.stepSize) ?? null;
+	const minQty = params.minQty ?? pickPositive(marketLotFilter.minQty, baseLotFilter.minQty) ?? null;
+	const maxQty = params.maxQty ?? pickPositive(marketLotFilter.maxQty, baseLotFilter.maxQty) ?? null;
+	const minAppliesToMarket = orderType !== 'MARKET' || (
+		notFilter ? notFilter.applyMinToMarket !== false : minNotionalFilter?.applyToMarket !== false
+	);
+	const minNotional = params.minNotional !== undefined
+		? params.minNotional
+		: (minAppliesToMarket ? (notionalFilter.minNotional ?? null) : null);
+	const minNotionalApplies = params.minNotional !== undefined ? params.minNotional !== null : minAppliesToMarket;
+	const applyMaxNotional = orderType !== 'MARKET' || notionalFilter.applyMaxToMarket !== false;
+	const exchangeMaxNotional = params.exchangeMaxNotional
+		?? (applyMaxNotional ? notionalFilter.maxNotional : null)
+		?? null;
 	const price = params.price ?? params.currentPrice ?? params.effectivePrice ?? null;
 
 	const rawRequested = params.requestedQuantity ?? params.quantity;
@@ -778,6 +799,7 @@ function sellableQuantity(symbolOrParams, requestedQtyArg, optionsArg = {}) {
 			minQty,
 			maxQty,
 			minNotional,
+			minNotionalApplies,
 			effectivePrice: price ? String(price).trim() : null,
 			estimatedNotional: '0',
 			adjusted: requestedStr !== null && requestedStr !== '0',
@@ -823,6 +845,7 @@ function sellableQuantity(symbolOrParams, requestedQtyArg, optionsArg = {}) {
 			minQty,
 			maxQty,
 			minNotional,
+			minNotionalApplies,
 			effectivePrice: price ? String(price).trim() : null,
 			estimatedNotional: '0',
 			adjusted: requestedStr !== null ? requestedStr !== '0' : false,
@@ -882,6 +905,8 @@ function sellableQuantity(symbolOrParams, requestedQtyArg, optionsArg = {}) {
 		minQty,
 		maxQty,
 		minNotional,
+		minNotionalApplies,
+		exchangeMaxNotional,
 		effectivePrice: price ? String(price).trim() : null,
 		estimatedNotional,
 		adjusted,
@@ -2676,9 +2701,21 @@ function createBinanceOrderService({
 				);
 			}
 
+			const ensureTradingControlOpen = async () => {
+				if (typeof controlService.getPauseState !== 'function') return;
+				const pauseState = await controlService.getPauseState();
+				if (pauseState && typeof pauseState.isBlocked === 'function' && pauseState.isBlocked()) {
+					throw getTradingPausedError(pauseState);
+				}
+			};
+			await ensureTradingControlOpen();
+
 			let balances = options.balances;
 			if (!balances) {
-				const balanceRes = await this.getBalances({ symbol: normalizedSymbol });
+				const balanceRes = await this.getBalances({
+					symbol: normalizedSymbol,
+					...(options.refresh ? { refresh: true } : {}),
+				});
 				balances = balanceRes.balances;
 			}
 
@@ -2718,6 +2755,104 @@ function createBinanceOrderService({
 				price,
 			});
 		},
+
+		async cancelOpenProtectiveOrders(symbol) {
+			const config = getConfig();
+			if (!config.enabled) {
+				throw new BinanceOrderRequestError('Binance trading is disabled', 'FEATURE_DISABLED', 403);
+			}
+			if (!config.configured) {
+				throw new BinanceOrderRequestError(
+					'Binance trading is enabled but not configured',
+					'BINANCE_TRADING_UNAVAILABLE',
+					503,
+				);
+			}
+
+			const normalizedSymbol = String(symbol || '').trim().toUpperCase();
+			if (!config.allowedSymbols.includes(normalizedSymbol)) {
+				throw new BinanceOrderRequestError(
+					`symbol ${normalizedSymbol} is not allowed for Binance trading`,
+					'INVALID_ORDER_REQUEST',
+					400,
+				);
+			}
+
+			const ensureTradingControlOpen = async () => {
+				if (typeof controlService.getPauseState !== 'function') return;
+				const pauseState = await controlService.getPauseState();
+				if (pauseState && typeof pauseState.isBlocked === 'function' && pauseState.isBlocked()) {
+					throw getTradingPausedError(pauseState);
+				}
+			};
+			await ensureTradingControlOpen();
+
+			let client;
+			try {
+				client = createClient(config);
+			} catch {
+				throw new BinanceOrderServiceError('Binance client could not be initialized', 'BINANCE_CLIENT_UNAVAILABLE', 503);
+			}
+
+			if (typeof client.getOpenOrders !== 'function' || typeof client.cancelOrder !== 'function') {
+				return { cancelled: 0, orders: [] };
+			}
+
+			let openOrders;
+			try {
+				openOrders = await withTimeout(client.getOpenOrders({ symbol: normalizedSymbol }), config.timeoutMs);
+			} catch (error) {
+				if (isDefinitiveBinanceRejection(error)) {
+					throw new BinanceOrderRequestError('Binance rejected open orders query', 'BINANCE_REQUEST_REJECTED', 400);
+				}
+				throw new BinanceOrderServiceError('Binance open orders query failed', 'BINANCE_QUERY_FAILED', 502);
+			}
+
+			const PROTECTIVE_TYPES = new Set([
+				'STOP_LOSS',
+				'STOP_LOSS_LIMIT',
+				'TAKE_PROFIT',
+				'TAKE_PROFIT_LIMIT',
+				'LIMIT_MAKER',
+			]);
+			const candidates = (Array.isArray(openOrders) ? openOrders : []).filter((order) => {
+				if (!order || String(order.side || '').toUpperCase() !== 'SELL') return false;
+				const type = String(order.type || '').toUpperCase();
+				const listId = Number(order.orderListId);
+				return PROTECTIVE_TYPES.has(type) || (Number.isFinite(listId) && listId > 0);
+			});
+
+			const cancelledOrders = [];
+			for (const candidate of candidates) {
+				await ensureTradingControlOpen();
+				try {
+					const response = await withTimeout(
+						client.cancelOrder({ symbol: normalizedSymbol, orderId: candidate.orderId }),
+						config.timeoutMs,
+					);
+					cancelledOrders.push(sanitizeOrderResponse(response || candidate));
+				} catch (error) {
+					if (isOrderNotFoundError(error) || isAlreadyTerminalOrderError(error)) {
+						// OCO/OTOCO sibling legs are auto-cancelled by Binance when the first leg cancels.
+						continue;
+					}
+					if (isDefinitiveBinanceRejection(error)) {
+						throw new BinanceOrderRequestError('Binance rejected protective order cancel', 'BINANCE_REQUEST_REJECTED', 400);
+					}
+					throw new BinanceOrderServiceError('Binance protective order cancel failed', 'BINANCE_QUERY_FAILED', 502);
+				}
+			}
+
+			if (cancelledOrders.length > 0) {
+				balancesCache = { timestamp: 0, environment: null, rawBalances: null };
+			}
+
+			return {
+				cancelled: cancelledOrders.length,
+				orders: cancelledOrders,
+			};
+		},
+
 		async getSymbolFilters(symbol) {
 			const config = getConfig();
 			if (!config.enabled || !config.configured || !symbol) return null;

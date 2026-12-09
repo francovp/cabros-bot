@@ -3,6 +3,8 @@
 jest.mock('binance', () => ({ MainClient: jest.fn() }));
 
 const mockPlaceOrder = jest.fn();
+const mockGetSellableQuantity = jest.fn();
+const mockCancelOpenProtectiveOrders = jest.fn();
 const mockReserveAutoTrade = jest.fn();
 const mockFinishAutoTrade = jest.fn();
 
@@ -11,10 +13,18 @@ jest.mock('../../src/services/trading/AutoTradeReservationService', () => ({
 	finishAutoTrade: (...args) => mockFinishAutoTrade(...args),
 }));
 
-jest.mock('../../src/services/trading/BinanceOrderService', () => ({
-	binanceOrderService: { placeOrder: (...args) => mockPlaceOrder(...args) },
-	getConfig: () => mockConfig,
-}));
+jest.mock('../../src/services/trading/BinanceOrderService', () => {
+	const actual = jest.requireActual('../../src/services/trading/BinanceOrderService');
+	return {
+		binanceOrderService: {
+			placeOrder: (...args) => mockPlaceOrder(...args),
+			getSellableQuantity: (...args) => mockGetSellableQuantity(...args),
+			cancelOpenProtectiveOrders: (...args) => mockCancelOpenProtectiveOrders(...args),
+		},
+		getConfig: () => mockConfig,
+		sellableQuantity: actual.sellableQuantity,
+	};
+});
 
 const mockRecordOutcome = jest.fn();
 jest.mock('../../src/services/trading/autoTradeOutcomeRecorder', () => ({
@@ -40,6 +50,7 @@ const TRADING_ENV_KEYS = [
 	'ENABLE_AUTO_TRADE',
 	'AUTO_TRADE_DRY_RUN',
 	'AUTO_TRADE_MAX_NOTIONAL',
+	'AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL',
 	'AUTO_TRADE_MIN_ABS_SENTIMENT',
 	'AUTO_TRADE_COOLDOWN_BARS',
 	'AUTO_TRADE_RISK_PER_TRADE_QUOTE',
@@ -72,12 +83,24 @@ beforeEach(() => {
 	process.env.AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT = 'false';
 
 	mockPlaceOrder.mockReset();
+	mockGetSellableQuantity.mockReset();
+	mockCancelOpenProtectiveOrders.mockReset();
 	mockReserveAutoTrade.mockReset();
 	mockFinishAutoTrade.mockReset();
 	mockRecordOutcome.mockReset();
 	mockRecordOutcome.mockResolvedValue(undefined);
 	mockReserveAutoTrade.mockResolvedValue({ state: 'reserved' });
 	mockFinishAutoTrade.mockResolvedValue(true);
+	mockCancelOpenProtectiveOrders.mockResolvedValue({ cancelled: 0, orders: [] });
+	mockGetSellableQuantity.mockResolvedValue({
+		symbol: 'BTCUSDT',
+		sellable: true,
+		quantity: '0.015',
+		freeBalance: '0.0154',
+		lockedBalance: '0',
+		stepSize: '0.001',
+		reason: null,
+	});
 	mockPlaceOrder.mockResolvedValue({
 		success: true,
 		dryRun: true,
@@ -210,13 +233,26 @@ describe('deriveOrderIntent', () => {
 		expect(intent.skip).toBe('NO_PARSED_SIDE');
 	});
 
-	it('does not auto-sell without a balance lookup', () => {
+	it('derives a balance-lookup MARKET SELL intent for bearish SELL signals', () => {
 		const intent = deriveOrderIntent({
 			alert: buyAlert({ enriched: { sentiment_score: -0.9 } }),
 			parsed: buyParsed({ side: 'SELL' }),
 			config,
 		});
-		expect(intent.skip).toBe('SELL_NOT_SUPPORTED_PENDING_BALANCE_LOOKUP');
+		expect(intent).toMatchObject({
+			symbol: 'BTCUSDT',
+			side: 'SELL',
+			needsBalanceLookup: true,
+			currentPrice: 50000,
+			maxNotional: null,
+			order: {
+				symbol: 'BTCUSDT',
+				side: 'SELL',
+				type: 'MARKET',
+				origin: 'auto_trade',
+				dryRun: true,
+			},
+		});
 	});
 
 	it('requires an observed price', () => {
@@ -433,8 +469,10 @@ describe('routeAlertToOrder', () => {
 			parsed: buyParsed({ side: 'SELL' }),
 			requestId: 'r2',
 		});
-		// SELL is refused for its own reason, proving the BUY cooldown did not match.
-		expect(flip.reason).toBe('SELL_NOT_SUPPORTED_PENDING_BALANCE_LOOKUP');
+		// SELL executes independently, proving the BUY cooldown did not match.
+		expect(flip.executed).toBe(true);
+		expect(flip.side).toBe('SELL');
+		expect(mockPlaceOrder).toHaveBeenCalledTimes(2);
 	});
 
 	it('rejects symbols outside the operator allow-list', async () => {
@@ -683,6 +721,537 @@ describe('routeAlertToOrder', () => {
 				enabledSpy.mockRestore();
 				annotateSpy.mockRestore();
 			}
+		});
+	});
+
+	describe('SELL balance-sized exits (#1495)', () => {
+		function sellAlert(overrides = {}) {
+			return buyAlert({
+				enriched: {
+					sentiment: 'BEARISH',
+					sentiment_score: -0.85,
+					current_price: 50000,
+					...(overrides.enriched || {}),
+				},
+			});
+		}
+
+		function sellParsed(overrides = {}) {
+			return buyParsed({ side: 'SELL', ...overrides });
+		}
+
+		it('executes a dry-run MARKET SELL sized to full free balance without cancelling live orders', async () => {
+			process.env.ENABLE_AUTO_TRADE = 'true';
+			mockPlaceOrder.mockResolvedValueOnce({
+				success: true,
+				dryRun: true,
+				environment: 'testnet',
+				order: { orderId: 222, symbol: 'BTCUSDT', side: 'SELL', status: 'FILLED' },
+			});
+
+			const result = await routeAlertToOrder({ alert: sellAlert(), parsed: sellParsed(), requestId: 'r-sell-dry' });
+
+			expect(result).toMatchObject({
+				executed: true,
+				symbol: 'BTCUSDT',
+				side: 'SELL',
+				dryRun: true,
+				orderId: 222,
+			});
+			expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+			expect(mockGetSellableQuantity).toHaveBeenCalledWith('BTCUSDT', undefined, {
+				price: 50000,
+				orderType: 'MARKET',
+			});
+			expect(mockPlaceOrder).toHaveBeenCalledWith(
+				expect.objectContaining({
+					symbol: 'BTCUSDT',
+					side: 'SELL',
+					type: 'MARKET',
+					quantity: '0.015',
+					dryRun: true,
+					origin: 'auto_trade',
+				}),
+				{ idempotencyKey: 'auto-trade:autotrade|BINANCE|BTCUSDT|1h|SELL' },
+			);
+			expect(mockPlaceOrder.mock.calls[0][0].quoteOrderQty).toBeUndefined();
+		});
+
+		it('caps SELL requested quantity to AUTO_TRADE_MAX_NOTIONAL using provider price when AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL=true', async () => {
+			process.env.ENABLE_AUTO_TRADE = 'true';
+			process.env.AUTO_TRADE_MAX_NOTIONAL = '250';
+			process.env.AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL = 'true';
+			mockGetSellableQuantity
+				.mockResolvedValueOnce({
+					symbol: 'BTCUSDT',
+					sellable: true,
+					quantity: '0.015',
+					freeBalance: '0.015',
+					effectivePrice: '50000',
+					reason: null,
+				})
+				.mockResolvedValueOnce({
+					symbol: 'BTCUSDT',
+					sellable: true,
+					quantity: '0.005',
+					freeBalance: '0.015',
+					effectivePrice: '50000',
+					reason: null,
+				});
+
+			await routeAlertToOrder({ alert: sellAlert(), parsed: sellParsed(), requestId: 'r-sell-cap' });
+
+			expect(mockGetSellableQuantity).toHaveBeenNthCalledWith(1, 'BTCUSDT', undefined, {
+				orderType: 'MARKET',
+			});
+			expect(mockGetSellableQuantity).toHaveBeenNthCalledWith(2, 'BTCUSDT', '0.005', {
+				price: 50000,
+				orderType: 'MARKET',
+			});
+		});
+
+		it('skips with NO_POSITION_TO_SELL when balance is zero or below step size', async () => {
+			process.env.ENABLE_AUTO_TRADE = 'true';
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: false,
+				quantity: '0',
+				freeBalance: '0',
+				reason: 'ZERO_BALANCE',
+			});
+
+			const zeroRes = await routeAlertToOrder({ alert: sellAlert(), parsed: sellParsed(), requestId: 'r-sell-zero' });
+			expect(zeroRes).toEqual({ executed: false, reason: 'NO_POSITION_TO_SELL' });
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: false,
+				quantity: '0',
+				freeBalance: '0.0004',
+				reason: 'BELOW_STEP_SIZE',
+			});
+			const dustRes = await routeAlertToOrder({ alert: sellAlert(), parsed: sellParsed(), requestId: 'r-sell-dust' });
+			expect(dustRes).toEqual({ executed: false, reason: 'NO_POSITION_TO_SELL' });
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+		});
+
+		it('skips with SELL_BELOW_MIN_NOTIONAL when position notional is below exchange minimum', async () => {
+			process.env.ENABLE_AUTO_TRADE = 'true';
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: false,
+				quantity: '0.0001',
+				freeBalance: '0.0001',
+				reason: 'BELOW_MIN_NOTIONAL',
+			});
+
+			const res = await routeAlertToOrder({ alert: sellAlert(), parsed: sellParsed(), requestId: 'r-sell-min-notional' });
+			expect(res).toEqual({ executed: false, reason: 'SELL_BELOW_MIN_NOTIONAL' });
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+		});
+
+		it('fails closed for trading and open for alert delivery when balance lookup fails', async () => {
+			process.env.ENABLE_AUTO_TRADE = 'true';
+			const err = Object.assign(new Error('Binance balance query failed'), {
+				code: 'BINANCE_BALANCE_QUERY_FAILED',
+				statusCode: 502,
+			});
+			mockGetSellableQuantity.mockRejectedValueOnce(err);
+
+			const res = await routeAlertToOrder({ alert: sellAlert(), parsed: sellParsed(), requestId: 'r-sell-bal-err' });
+			expect(res).toEqual({
+				executed: false,
+				reason: 'BALANCE_UNAVAILABLE',
+				code: 'BINANCE_BALANCE_QUERY_FAILED',
+			});
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+			// Cooldown was not recorded, so a subsequent retry can succeed.
+			const retry = await routeAlertToOrder({ alert: sellAlert(), parsed: sellParsed(), requestId: 'r-sell-bal-retry' });
+			expect(retry.executed).toBe(true);
+		});
+
+		it('enforces SELL cooldown after a successful dry-run SELL', async () => {
+			process.env.ENABLE_AUTO_TRADE = 'true';
+			const first = await routeAlertToOrder({ alert: sellAlert(), parsed: sellParsed(), requestId: 'r-sell-1' });
+			expect(first.executed).toBe(true);
+
+			const second = await routeAlertToOrder({ alert: sellAlert(), parsed: sellParsed(), requestId: 'r-sell-2' });
+			expect(second).toEqual({ executed: false, reason: 'COOLDOWN_ACTIVE' });
+			expect(mockGetSellableQuantity).toHaveBeenCalledTimes(1);
+		});
+
+		it('cancels open protective orders, refreshes balance, and submits live MARKET SELL with reservation', async () => {
+			enableLiveAutoTrade();
+			mockCancelOpenProtectiveOrders.mockResolvedValueOnce({ cancelled: 2, orders: [{ orderId: 901 }, { orderId: 902 }] });
+			mockPlaceOrder.mockResolvedValueOnce({
+				success: true,
+				dryRun: false,
+				environment: 'testnet',
+				order: { orderId: 333, symbol: 'BTCUSDT', side: 'SELL', status: 'FILLED', executedQty: '0.015', cummulativeQuoteQty: '750' },
+			});
+
+			const result = await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-live',
+				signalId: 'sig-sell-live-1',
+			});
+			expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING', symbol: 'BTCUSDT', side: 'SELL', dryRun: false });
+
+			await waitForBackgroundTasks();
+
+			expect(mockReserveAutoTrade).toHaveBeenCalledWith(
+				'sig-sell-live-1',
+				expect.any(String),
+				expect.objectContaining({ cooldownKey: 'autotrade|BINANCE|BTCUSDT|1h|SELL' }),
+			);
+			expect(mockCancelOpenProtectiveOrders).toHaveBeenCalledWith('BTCUSDT');
+			expect(mockGetSellableQuantity).toHaveBeenNthCalledWith(1, 'BTCUSDT', undefined, {
+				orderType: 'MARKET',
+				refresh: true,
+			});
+			expect(mockGetSellableQuantity).toHaveBeenNthCalledWith(2, 'BTCUSDT', undefined, {
+				orderType: 'MARKET',
+				refresh: true,
+			});
+			expect(mockPlaceOrder).toHaveBeenCalledWith(
+				expect.objectContaining({
+					symbol: 'BTCUSDT',
+					side: 'SELL',
+					type: 'MARKET',
+					quantity: '0.015',
+					dryRun: false,
+				}),
+				{ idempotencyKey: 'auto-trade:sig-sell-live-1:autotrade|BINANCE|BTCUSDT|1h|SELL' },
+			);
+			expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+				expect.objectContaining({ state: 'reserved' }),
+				'submitted',
+				{ orderId: 333 },
+			);
+			expect(mockRecordOutcome).toHaveBeenCalledWith(expect.objectContaining({ status: 'submitted' }));
+		});
+
+		it('finishes live SELL reservation as failed when balance is zero after protective order check', async () => {
+			enableLiveAutoTrade();
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: false,
+				quantity: '0',
+				freeBalance: '0',
+				reason: 'ZERO_BALANCE',
+			});
+
+			await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-live-empty',
+				signalId: 'sig-sell-live-empty',
+			});
+			await waitForBackgroundTasks();
+
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+			expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+				expect.objectContaining({ state: 'reserved' }),
+				'failed',
+				{ errorCode: 'NO_POSITION_TO_SELL' },
+			);
+			expect(mockRecordOutcome).toHaveBeenCalledWith(expect.objectContaining({
+				status: 'failed',
+				error: expect.objectContaining({ code: 'NO_POSITION_TO_SELL' }),
+			}));
+		});
+
+		it('fails early with SELL_EXCEEDS_MAX_NOTIONAL without cancelling protective orders', async () => {
+			enableLiveAutoTrade();
+			mockConfig.maxNotional = 500;
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: true,
+				quantity: '0.02',
+				freeBalance: '0.02',
+				estimatedNotional: '1000',
+				reason: null,
+			});
+
+			await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-live-max',
+				signalId: 'sig-sell-live-max',
+			});
+			await waitForBackgroundTasks();
+
+			expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+			expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+				expect.objectContaining({ state: 'reserved' }),
+				'failed',
+				{ errorCode: 'SELL_EXCEEDS_MAX_NOTIONAL' },
+			);
+		});
+
+		it('includes locked holdings in pre-cancellation maxNotional check', async () => {
+			enableLiveAutoTrade();
+			mockConfig.maxNotional = 500;
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: false,
+				quantity: '0',
+				freeBalance: '0',
+				lockedBalance: '0.02',
+				stepSize: '0.0001',
+				minNotional: '5',
+				effectivePrice: '50000',
+				reason: 'ZERO_BALANCE',
+			});
+
+			await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-locked-max',
+				signalId: 'sig-sell-locked-max',
+			});
+			await waitForBackgroundTasks();
+
+			expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+			expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+				expect.objectContaining({ state: 'reserved' }),
+				'failed',
+				{ errorCode: 'SELL_EXCEEDS_MAX_NOTIONAL' },
+			);
+		});
+
+		it('preserves open protective orders when AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL=true in live mode', async () => {
+			enableLiveAutoTrade();
+			process.env.AUTO_TRADE_MAX_NOTIONAL = '250';
+			process.env.AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL = 'true';
+			mockGetSellableQuantity
+				.mockResolvedValueOnce({
+					symbol: 'BTCUSDT',
+					sellable: true,
+					quantity: '0.015',
+					freeBalance: '0.015',
+					effectivePrice: '50000',
+					reason: null,
+				})
+				.mockResolvedValueOnce({
+					symbol: 'BTCUSDT',
+					sellable: true,
+					quantity: '0.005',
+					freeBalance: '0.015',
+					effectivePrice: '50000',
+					reason: null,
+				});
+			mockPlaceOrder.mockResolvedValueOnce({
+				success: true,
+				dryRun: false,
+				environment: 'testnet',
+				order: { orderId: 444, symbol: 'BTCUSDT', side: 'SELL', status: 'FILLED', executedQty: '0.005', cummulativeQuoteQty: '250' },
+			});
+
+			await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-live-capped',
+				signalId: 'sig-sell-live-capped',
+			});
+			await waitForBackgroundTasks();
+
+			expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).toHaveBeenCalledWith(
+				expect.objectContaining({ symbol: 'BTCUSDT', side: 'SELL', quantity: '0.005' }),
+				expect.any(Object),
+			);
+		});
+
+		it('fails early with SELL_EXCEEDS_MAX_QTY without cancelling protective orders when holdings exceed exchange maxQty', async () => {
+			enableLiveAutoTrade();
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: true,
+				quantity: '0.01',
+				freeBalance: '0.02',
+				lockedBalance: '0',
+				maxQty: '0.01',
+				exceedsMaxQty: true,
+				effectivePrice: '50000',
+				reason: null,
+			});
+
+			await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-max-qty',
+				signalId: 'sig-sell-max-qty',
+			});
+			await waitForBackgroundTasks();
+
+			expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+			expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+				expect.objectContaining({ state: 'reserved' }),
+				'failed',
+				{ errorCode: 'SELL_EXCEEDS_MAX_QTY' },
+			);
+		});
+
+		it('validates post-unlock minimums before cancelling protective orders when balance is locked', async () => {
+			enableLiveAutoTrade();
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: false,
+				quantity: '0',
+				freeBalance: '0',
+				lockedBalance: '0.0001',
+				stepSize: '0.0001',
+				minQty: '0.0001',
+				maxQty: '10',
+				minNotional: '5',
+				effectivePrice: '40000',
+				reason: 'ZERO_BALANCE',
+			});
+
+			await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-locked-min-notional',
+				signalId: 'sig-sell-locked-min-notional',
+			});
+			await waitForBackgroundTasks();
+
+			expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+			expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+				expect.objectContaining({ state: 'reserved' }),
+				'failed',
+				{ errorCode: 'SELL_BELOW_MIN_NOTIONAL' },
+			);
+		});
+
+		it('refuses to cancel locked protective orders when exchange filters are unavailable', async () => {
+			enableLiveAutoTrade();
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: false,
+				quantity: '0',
+				freeBalance: '0',
+				lockedBalance: '0.0001',
+				stepSize: null,
+				minNotional: null,
+				effectivePrice: '40000',
+				reason: 'ZERO_BALANCE',
+			});
+
+			await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-no-filters',
+				signalId: 'sig-sell-no-filters',
+			});
+			await waitForBackgroundTasks();
+
+			expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+			expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+				expect.objectContaining({ state: 'reserved' }),
+				'failed',
+				{ errorCode: 'BALANCE_UNAVAILABLE' },
+			);
+		});
+
+		it('checks exchangeMaxNotional before cancelling protective orders', async () => {
+			enableLiveAutoTrade();
+			mockConfig.maxNotional = 2000;
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: false,
+				quantity: '0',
+				freeBalance: '0',
+				lockedBalance: '0.03',
+				stepSize: '0.0001',
+				minQty: '0.0001',
+				maxQty: '10',
+				minNotional: '5',
+				exchangeMaxNotional: '1000',
+				effectivePrice: '50000',
+				reason: 'ZERO_BALANCE',
+			});
+
+			await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-exch-max-notional',
+				signalId: 'sig-sell-exch-max-notional',
+			});
+			await waitForBackgroundTasks();
+
+			expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+			expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+				expect.objectContaining({ state: 'reserved' }),
+				'failed',
+				{ errorCode: 'SELL_EXCEEDS_MAX_NOTIONAL' },
+			);
+		});
+
+		it('allows live post-unlock SELL preflight when minNotionalApplies is false', async () => {
+			enableLiveAutoTrade();
+			mockGetSellableQuantity
+				.mockResolvedValueOnce({
+					symbol: 'BTCUSDT',
+					sellable: true,
+					quantity: '0.001',
+					freeBalance: '0.001',
+					lockedBalance: '0.001',
+					stepSize: '0.0001',
+					minQty: '0.0001',
+					maxQty: '100',
+					minNotional: null,
+					minNotionalApplies: false,
+					effectivePrice: '50000',
+					estimatedNotional: '50',
+					reason: null,
+				})
+				.mockResolvedValueOnce({
+					symbol: 'BTCUSDT',
+					sellable: true,
+					quantity: '0.002',
+					freeBalance: '0.002',
+					lockedBalance: '0',
+					stepSize: '0.0001',
+					minQty: '0.0001',
+					maxQty: '100',
+					minNotional: null,
+					minNotionalApplies: false,
+					effectivePrice: '50000',
+					estimatedNotional: '100',
+					reason: null,
+				});
+			mockCancelOpenProtectiveOrders.mockResolvedValueOnce({ cancelled: 1, orders: [{ orderId: 999 }] });
+			mockPlaceOrder.mockResolvedValueOnce({
+				success: true,
+				dryRun: false,
+				environment: 'testnet',
+				order: { orderId: 444, symbol: 'BTCUSDT', side: 'SELL', status: 'FILLED', executedQty: '0.002', cummulativeQuoteQty: '100' },
+			});
+
+			const res = await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-no-min-market',
+				signalId: 'sig-sell-no-min-market-1',
+			});
+			expect(res).toMatchObject({ executed: false, reason: 'ORDER_PENDING', symbol: 'BTCUSDT', side: 'SELL' });
+			await waitForBackgroundTasks();
+			expect(mockCancelOpenProtectiveOrders).toHaveBeenCalledWith('BTCUSDT');
+			expect(mockPlaceOrder).toHaveBeenCalledWith(
+				expect.objectContaining({ symbol: 'BTCUSDT', side: 'SELL', type: 'MARKET', quantity: '0.002' }),
+				expect.any(Object),
+			);
 		});
 	});
 
