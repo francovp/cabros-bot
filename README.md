@@ -1195,6 +1195,14 @@ The cache retains only SHA-256 fingerprints and request IDs, is bounded to 10000
 
 The template uses `useInAppDefault: true` to preserve deployment fallbacks until an explicit remote value is published. This non-secret display setting controls response headers; the public snapshot and console remain available when headers are disabled. Existing `ENABLE_MESSAGE_FOOTER_METADATA` independently controls alert footer metadata, including `(env: preview @ abcdef12)` in non-production environments. Production messages keep their current footer. Credentials, authentication, security controls, destinations, and startup gates remain environment-only.
 
+### Secondary LLM alert enrichment (#722)
+
+| Remote Config parameter | Environment/default fallback | Type | Purpose |
+| --- | --- | --- | --- |
+| `ENABLE_LLM_ALERT_ENRICHMENT` | `false` | `boolean` | Enable optional secondary Azure LLM enrichment for news monitor alerts. A fresh published Remote Config value overrides the environment value (`remote ?? env`). |
+
+The template uses `useInAppDefault: true` so deployment defaults remain authoritative until an explicit remote value is published. Sentry controls (`ENABLE_SENTRY`, `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE`, `SENTRY_PROFILE_SESSION_SAMPLE_RATE`) and `ENABLE_CLOUDFLARE_AIG` remain environment-only and are excluded from Remote Config.
+
 ### Operator-Incident Snooze (#762)
 
 `/api/ops/snooze` provides a small, in-process operator surface for temporarily suppressing all outgoing alerts on a chosen set of channels (use case: flash crash, exchange incident, FOMC window). The snooze is in-process per replica by default and fails open on read/write errors. Optional Firestore cross-replica persistence is not enabled here; the in-memory map is the source of truth for the delivery short-circuit.
