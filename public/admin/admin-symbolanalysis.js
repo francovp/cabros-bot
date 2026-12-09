@@ -2,6 +2,14 @@
 
 /* global window */
 (function exposeSymbolAnalysis(root) {
+	const normalizeSymbolQuery = (rawSymbol, rawExchange) => {
+		const sym = String(rawSymbol || '').trim().toUpperCase();
+		if (!sym) return '';
+		if (sym.includes(':')) return sym;
+		const ex = String(rawExchange || '').trim().toUpperCase();
+		return ex ? `${ex}:${sym}` : sym;
+	};
+
 	const formatJsonBlock = (value) => {
 		if (value === null || value === undefined || value === '') return '—';
 		if (typeof value === 'string') return value;
@@ -67,7 +75,7 @@
 
 		const sumFrom = addField(summaryForm, 'From', 'from', { type: 'datetime-local' });
 		const sumTo = addField(summaryForm, 'To', 'to', { type: 'datetime-local' });
-		const sumSymbol = addField(summaryForm, 'Symbol', 'symbol', { placeholder: 'e.g. BTCUSDT' });
+		const sumSymbol = addField(summaryForm, 'Symbol', 'symbol', { placeholder: 'e.g. BINANCE:BTCUSDT' });
 		const sumExchange = addField(summaryForm, 'Exchange', 'exchange', { placeholder: 'e.g. BINANCE' });
 		const sumTimeframe = addField(summaryForm, 'Timeframe', 'timeframe', { placeholder: 'e.g. 4h' });
 		const sumLimit = addField(summaryForm, 'Limit', 'limit', { type: 'number', min: 1, max: 1000, value: 500 });
@@ -105,7 +113,7 @@
 					Object.entries({
 						from: start,
 						to: end,
-						symbol: sumSymbol.value.trim().toUpperCase(),
+						symbol: normalizeSymbolQuery(sumSymbol.value, sumExchange.value),
 						exchange: sumExchange.value.trim().toUpperCase(),
 						timeframe: sumTimeframe.value.trim(),
 						limit: sumLimit.value,
@@ -181,7 +189,7 @@
 		listHeader.append(listTitleWrap);
 		listForm.append(listHeader);
 
-		const symbol = addField(listForm, 'Symbol', 'symbol', { placeholder: 'e.g. BTCUSDT' });
+		const symbol = addField(listForm, 'Symbol', 'symbol', { placeholder: 'e.g. BINANCE:BTCUSDT' });
 		const exchange = addField(listForm, 'Exchange', 'exchange', { placeholder: 'e.g. BINANCE' });
 		const timeframe = addField(listForm, 'Timeframe', 'timeframe', { placeholder: 'e.g. 4h' });
 		const action = addField(listForm, 'Action', 'action', { tag: 'select' });
@@ -379,7 +387,7 @@
 				Object.entries({
 					limit: limit.value,
 					before: before.value,
-					symbol: symbol.value.trim().toUpperCase(),
+					symbol: normalizeSymbolQuery(symbol.value, exchange.value),
 					exchange: exchange.value.trim().toUpperCase(),
 					timeframe: timeframe.value.trim(),
 					action: action.value,

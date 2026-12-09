@@ -11422,9 +11422,11 @@ describe('admin symbol analysis history and summary view', () => {
 		const listForm = findAll(browser.elementsById.view, (n) => n.tagName === 'FORM')
 			.find((f) => f.textContent.includes('Load analyses'));
 		const symbolField = find(listForm, (n) => n.tagName === 'INPUT' && n.name === 'symbol');
+		const exchangeField = find(listForm, (n) => n.tagName === 'INPUT' && n.name === 'exchange');
 		const beforeField = find(listForm, (n) => n.tagName === 'INPUT' && n.name === 'before');
 
 		symbolField.value = 'btcusdt';
+		exchangeField.value = 'binance';
 		await symbolField.dispatch('input');
 		await listForm.dispatch('submit');
 		await flush();
@@ -11437,7 +11439,7 @@ describe('admin symbol analysis history and summary view', () => {
 		expect(beforeField.value).toBe('cursor-page-2');
 		expect(browser.historyCalls.at(-1).url).toContain('before=cursor-page-2');
 		const saCalls = calls.filter((u) => u.startsWith('/api/symbol-analyses'));
-		expect(saCalls[1]).toContain('symbol=BTCUSDT');
+		expect(saCalls[1]).toContain('symbol=BINANCE%3ABTCUSDT');
 		expect(saCalls[1]).toContain('before=cursor-page-2');
 
 		symbolField.value = 'ETHUSDT';
