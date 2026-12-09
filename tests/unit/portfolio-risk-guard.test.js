@@ -381,6 +381,7 @@ describe('PortfolioRiskGuardService (#1497)', () => {
 			BINANCE_API_KEY: process.env.BINANCE_API_KEY,
 			BINANCE_API_SECRET: process.env.BINANCE_API_SECRET,
 			ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION: process.env.ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION,
+			AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT: process.env.AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT,
 		};
 
 		try {
@@ -393,6 +394,7 @@ describe('PortfolioRiskGuardService (#1497)', () => {
 			process.env.BINANCE_API_KEY = 'test-key';
 			process.env.BINANCE_API_SECRET = 'test-secret';
 			process.env.ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION = 'true';
+			process.env.AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT = 'false';
 			process.env.AUTO_TRADE_MAX_OPEN_POSITIONS = '1';
 
 			const spy = jest.spyOn(portfolioRiskGuardService, 'evaluateBuyGuardrails')

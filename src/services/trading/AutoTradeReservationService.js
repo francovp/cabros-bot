@@ -185,11 +185,16 @@ async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
 						document.intent = parsed;
 						document.signalContext = {
 							signalId: String(signalId),
-							symbol: parsed.symbol,
-							side: parsed.side,
-							timeframe: parsed.timeframe,
-							exchange: parsed.exchange,
-							quoteOrderQty: parsed.quoteOrderQty,
+							...(parsed.symbol !== undefined ? { symbol: parsed.symbol } : {}),
+							...(parsed.side !== undefined ? { side: parsed.side } : {}),
+							...(parsed.timeframe !== undefined ? { timeframe: parsed.timeframe } : {}),
+							...(parsed.exchange !== undefined ? { exchange: parsed.exchange } : {}),
+							...(parsed.type !== undefined ? { type: parsed.type } : {}),
+							...(parsed.quoteOrderQty !== undefined ? { quoteOrderQty: parsed.quoteOrderQty } : {}),
+							...(parsed.quantity !== undefined ? { quantity: parsed.quantity } : {}),
+							...(parsed.price !== undefined ? { price: parsed.price } : {}),
+							...(parsed.stopPrice !== undefined ? { stopPrice: parsed.stopPrice } : {}),
+							...(parsed.takeProfitPrice !== undefined ? { takeProfitPrice: parsed.takeProfitPrice } : {}),
 						};
 					}
 				} catch {

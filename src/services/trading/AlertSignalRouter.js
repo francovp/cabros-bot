@@ -1,6 +1,6 @@
 'use strict';
 
-const { binanceOrderService, getConfig } = require('./BinanceOrderService');
+const { binanceOrderService, getConfig, roundDownToStep: binanceRoundDownToStep } = require('./BinanceOrderService');
 const { TIMEFRAME_BAR_MS } = require('../alerts/signalRepeatCooldown');
 const { TIMEFRAME_MAP } = require('../tradingview/parseTradingViewSignal');
 const { reserveAutoTrade, finishAutoTrade } = require('./AutoTradeReservationService');
@@ -13,6 +13,8 @@ const { portfolioRiskGuardService } = require('./PortfolioRiskGuardService');
 const DEFAULT_MAX_NOTIONAL = 100;
 const DEFAULT_MIN_ABS_SENTIMENT = 0.3;
 const DEFAULT_COOLDOWN_BARS = 1;
+const DEFAULT_RISK_PER_TRADE_QUOTE = 10;
+const DEFAULT_MIN_RISK_REWARD = 1.5;
 const MAX_TRACKED_ENTRIES = 500;
 
 // Process-local cooldown for auto-trade. Deliberately separate from the
@@ -60,6 +62,10 @@ function getAutoTradeConfig() {
 		maxNotional: readFloatEnv('AUTO_TRADE_MAX_NOTIONAL', DEFAULT_MAX_NOTIONAL, { min: 1e-8, max: 1000000 }),
 		minAbsSentiment: readFloatEnv('AUTO_TRADE_MIN_ABS_SENTIMENT', DEFAULT_MIN_ABS_SENTIMENT, { min: 0, max: 1 }),
 		cooldownBars: readIntEnv('AUTO_TRADE_COOLDOWN_BARS', DEFAULT_COOLDOWN_BARS, { min: 1, max: 10 }),
+		// Monetary-risk & protective-exit controls (environment-only, excluded from Remote Config).
+		riskPerTradeQuote: readFloatEnv('AUTO_TRADE_RISK_PER_TRADE_QUOTE', DEFAULT_RISK_PER_TRADE_QUOTE, { min: 1e-8, max: 1000000 }),
+		minRiskReward: readFloatEnv('AUTO_TRADE_MIN_RISK_REWARD', DEFAULT_MIN_RISK_REWARD, { min: 0, max: 100 }),
+		requireProtectiveExit: readBoolEnv('AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT', true),
 		// Preserve the alert repeat-suppression defense in depth for live mode.
 		requireRepeatSuppression: readBoolEnv('ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION', false),
 	};
@@ -107,13 +113,67 @@ function toPositiveNumber(value) {
 	return null;
 }
 
+function roundStepFallback(value, stepSize) {
+	if (!stepSize || Number(stepSize) <= 0) {
+		const num = Number(value);
+		if (!Number.isFinite(num) || num <= 0) return null;
+		return String(Number(Math.floor(num * 1e8) / 1e8));
+	}
+	if (typeof binanceRoundDownToStep === 'function') {
+		return binanceRoundDownToStep(String(value), String(stepSize));
+	}
+	const step = Number(stepSize);
+	const num = Number(value);
+	if (!Number.isFinite(num) || !Number.isFinite(step) || step <= 0) return String(value);
+	const decimals = (String(stepSize).split('.')[1] || '').length;
+	const stepped = Math.floor((num + 1e-12) / step) * step;
+	return String(Number(stepped.toFixed(decimals)));
+}
+
+function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters }) {
+	const rawStop = toPositiveNumber(enriched.invalidation_level);
+	const rawTarget = toPositiveNumber(enriched.target_level);
+	if (rawStop === null || rawTarget === null) {
+		return { valid: false, reason: 'PROTECTIVE_EXIT_UNAVAILABLE' };
+	}
+
+	const tickSize = symbolFilters && symbolFilters.tickSize ? symbolFilters.tickSize : null;
+	const entryStr = roundStepFallback(currentPrice, tickSize);
+	const stopStr = roundStepFallback(rawStop, tickSize);
+	const targetStr = roundStepFallback(rawTarget, tickSize);
+	const entryPrice = Number(entryStr);
+	const stopPrice = Number(stopStr);
+	const takeProfitPrice = Number(targetStr);
+
+	if (!Number.isFinite(entryPrice) || !Number.isFinite(stopPrice) || !Number.isFinite(takeProfitPrice)
+		|| !(stopPrice < entryPrice && entryPrice < takeProfitPrice)) {
+		return { valid: false, reason: 'PROTECTIVE_EXIT_UNAVAILABLE' };
+	}
+
+	const computedRR = Number(((takeProfitPrice - entryPrice) / (entryPrice - stopPrice)).toFixed(9));
+	if (!Number.isFinite(computedRR) || computedRR < minRiskReward) {
+		return { valid: false, reason: 'RISK_REWARD_BELOW_THRESHOLD' };
+	}
+
+	return {
+		valid: true,
+		entryStr,
+		stopStr,
+		targetStr,
+		entryPrice,
+		stopPrice,
+		takeProfitPrice,
+		riskRewardRatio: computedRR,
+	};
+}
+
 /**
  * Map an enriched alert + parsed TradingView signal to a Binance order intent.
  * Pure function: no I/O, never throws.
  *
- * @returns {{order: object, side: string, symbol: string}|{skip: string}}
+ * @returns {{order: object, side: string, symbol: string, plan?: object}|{skip: string}}
  */
-function deriveOrderIntent({ alert, parsed, config }) {
+function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 	const enriched = alert && typeof alert.enriched === 'object' && alert.enriched !== null ? alert.enriched : null;
 	if (!enriched) return { skip: 'NO_ENRICHED_ALERT' };
 
@@ -152,15 +212,86 @@ function deriveOrderIntent({ alert, parsed, config }) {
 	if (candidates.length === 0) return { skip: 'INVALID_MAX_NOTIONAL' };
 	const maxNotional = Math.min(...candidates);
 
+	const requireProtectiveExit = config.requireProtectiveExit !== false;
+	const minRiskReward = Number.isFinite(config.minRiskReward) ? config.minRiskReward : DEFAULT_MIN_RISK_REWARD;
+	const riskPerTradeQuote = Number.isFinite(config.riskPerTradeQuote) && config.riskPerTradeQuote > 0
+		? config.riskPerTradeQuote
+		: DEFAULT_RISK_PER_TRADE_QUOTE;
+
+	const riskPlan = extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters });
+	if (!riskPlan.valid) {
+		if (requireProtectiveExit) {
+			return { skip: riskPlan.reason };
+		}
+		return {
+			symbol,
+			side,
+			order: {
+				symbol,
+				side,
+				type: 'MARKET',
+				origin: 'auto_trade',
+				quoteOrderQty: maxNotional,
+				dryRun: config.dryRun,
+			},
+		};
+	}
+
+	const riskPerUnit = riskPlan.entryPrice - riskPlan.stopPrice;
+	const rawQty = riskPerTradeQuote / riskPerUnit;
+	// placeBracketOrder() enforces maxNotional on every leg (entry, stop, take-profit).
+	const maxLegPrice = Math.max(riskPlan.entryPrice, riskPlan.takeProfitPrice);
+	const maxQtyByNotional = maxNotional / maxLegPrice;
+	const cappedQty = Math.min(rawQty, maxQtyByNotional);
+	const qtyStr = roundStepFallback(cappedQty, symbolFilters && symbolFilters.stepSize ? symbolFilters.stepSize : null);
+	const quantity = Number(qtyStr);
+	const minQty = symbolFilters && symbolFilters.minQty ? Number(symbolFilters.minQty) : 0;
+	const minNotional = symbolFilters && symbolFilters.minNotional ? Number(symbolFilters.minNotional) : 0;
+
+	const minLegNotional = quantity * Math.min(riskPlan.entryPrice, riskPlan.stopPrice);
+	if (!Number.isFinite(quantity) || quantity <= 0
+		|| (minQty > 0 && quantity < minQty)
+		|| (minNotional > 0 && minLegNotional < minNotional)) {
+		if (requireProtectiveExit) {
+			return { skip: 'RISK_QUANTITY_BELOW_MINIMUM' };
+		}
+		return {
+			symbol,
+			side,
+			order: {
+				symbol,
+				side,
+				type: 'MARKET',
+				origin: 'auto_trade',
+				quoteOrderQty: maxNotional,
+				dryRun: config.dryRun,
+			},
+		};
+	}
+
 	return {
 		symbol,
 		side,
+		plan: {
+			entryPrice: riskPlan.entryStr,
+			stopPrice: riskPlan.stopStr,
+			takeProfitPrice: riskPlan.targetStr,
+			quantity: qtyStr,
+			riskQuote: Number((quantity * riskPerUnit).toFixed(8)),
+			notionalQuote: Number((quantity * riskPlan.entryPrice).toFixed(8)),
+			riskRewardRatio: Number(riskPlan.riskRewardRatio.toFixed(4)),
+		},
 		order: {
 			symbol,
 			side,
-			type: 'MARKET',
+			type: 'BRACKET_LIMIT',
+			timeInForce: 'GTC',
 			origin: 'auto_trade',
-			quoteOrderQty: maxNotional,
+			quantity: qtyStr,
+			price: riskPlan.entryStr,
+			stopPrice: riskPlan.stopStr,
+			stopLimitPrice: riskPlan.stopStr,
+			takeProfitPrice: riskPlan.targetStr,
 			dryRun: config.dryRun,
 		},
 	};
@@ -224,12 +355,21 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 		return { executed: false, reason: 'BINANCE_TRADING_NOT_CONFIGURED' };
 	}
 
-	const intent = deriveOrderIntent({ alert, parsed, config });
+	let symbolFilters = null;
+	if (parsed && typeof parsed.symbol === 'string' && typeof binanceOrderService.getSymbolFilters === 'function') {
+		try {
+			symbolFilters = await binanceOrderService.getSymbolFilters(parsed.symbol);
+		} catch (error) {
+			console.warn('[AlertSignalRouter] symbol filter lookup failed (continuing without filters):', error?.message || error);
+		}
+	}
+
+	const intent = deriveOrderIntent({ alert, parsed, config, symbolFilters });
 	if (intent.skip) {
 		return { executed: false, reason: intent.skip };
 	}
 
-	const { symbol, side, order } = intent;
+	const { symbol, side, order, plan } = intent;
 	if (!config.dryRun && parsed.exchange !== 'BINANCE') {
 		return { executed: false, reason: 'EXCHANGE_NOT_SUPPORTED' };
 	}
@@ -283,11 +423,14 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 		return { executed: false, reason: 'COOLDOWN_ACTIVE' };
 	}
 
+	const orderNotional = Number.isFinite(order.quoteOrderQty)
+		? order.quoteOrderQty
+		: (Number.isFinite(intent.plan?.notionalQuote) ? intent.plan.notionalQuote : 0);
 	let guardResult = null;
 	if (side === 'BUY') {
 		guardResult = await portfolioRiskGuardService.evaluateBuyGuardrails({
 			environment: binanceConfig.environment,
-			orderNotional: order.quoteOrderQty,
+			orderNotional,
 			dryRun: config.dryRun,
 		});
 		if (!guardResult.allowed) {
@@ -314,8 +457,17 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 
 	if (!config.dryRun) {
 		const fingerprint = JSON.stringify({
-			exchange: parsed.exchange || 'BINANCE', symbol, timeframe, side,
-			quoteOrderQty: order.quoteOrderQty, environment: binanceConfig.environment,
+			exchange: parsed.exchange || 'BINANCE',
+			symbol,
+			timeframe,
+			side,
+			type: order.type,
+			...(order.quoteOrderQty !== undefined ? { quoteOrderQty: order.quoteOrderQty } : {}),
+			...(order.quantity !== undefined ? { quantity: order.quantity } : {}),
+			...(order.price !== undefined ? { price: order.price } : {}),
+			...(order.stopPrice !== undefined ? { stopPrice: order.stopPrice } : {}),
+			...(order.takeProfitPrice !== undefined ? { takeProfitPrice: order.takeProfitPrice } : {}),
+			environment: binanceConfig.environment,
 		});
 		const reserveOptions = {
 			cooldownKey,
@@ -331,7 +483,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 			reserveOptions.portfolioCapacity = {
 				environment: binanceConfig.environment,
 				symbol,
-				orderNotional: order.quoteOrderQty,
+				orderNotional,
 				baseOpenSymbols: guardResult.metrics?.openSymbols || [],
 				baseExposureQuote: guardResult.metrics?.totalExposureQuote || 0,
 				maxOpenPositions: guardResult.limits.maxOpenPositions,
@@ -360,8 +512,13 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 			const startedAt = Date.now();
 			try {
 				const result = await binanceOrderService.placeOrder(order, { idempotencyKey });
-				await finishAutoTrade(reservation, 'submitted', { orderId: result?.order?.orderId });
-				console.info('[AlertSignalRouter] live auto-trade submitted', { symbol, side, requestId, orderId: result?.order?.orderId });
+				const orderListId = result?.orderList?.orderListId ?? null;
+				const orderId = result?.order?.orderId ?? orderListId;
+				await finishAutoTrade(reservation, 'submitted', {
+					orderId,
+					...(orderListId !== null ? { orderListId } : {}),
+				});
+				console.info('[AlertSignalRouter] live auto-trade submitted', { symbol, side, requestId, orderId, ...(orderListId !== null ? { orderListId } : {}) });
 				await recordAutoTradeOutcome({
 					status: 'submitted',
 					order,
@@ -395,7 +552,9 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 			reason: 'ORDER_PENDING',
 			symbol,
 			side,
+			orderType: order.type,
 			dryRun: false,
+			...(plan ? { plan } : {}),
 			...(expectancySnapshot ? { expectancySnapshot } : {}),
 		};
 	}
@@ -413,16 +572,19 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 			requestId: requestId || null,
 			dryRun: Boolean(result && result.dryRun),
 			environment: result && result.environment,
-			orderId: result && result.order ? result.order.orderId : null,
+			orderId: result?.order?.orderId ?? result?.orderList?.orderListId ?? null,
 		});
 
 		return {
 			executed: true,
 			symbol,
 			side,
+			orderType: order.type,
 			dryRun: Boolean(result && result.dryRun),
 			environment: result && result.environment,
-			orderId: result && result.order ? result.order.orderId : null,
+			orderId: result?.order?.orderId ?? result?.orderList?.orderListId ?? null,
+			...(result?.orderList?.orderListId !== undefined ? { orderListId: result.orderList.orderListId } : {}),
+			...(plan ? { plan } : {}),
 			...(expectancySnapshot ? { expectancySnapshot } : {}),
 		};
 	} catch (error) {
