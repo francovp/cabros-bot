@@ -901,12 +901,10 @@ describe('routeAlertToOrder', () => {
 			);
 			expect(mockCancelOpenProtectiveOrders).toHaveBeenCalledWith('BTCUSDT');
 			expect(mockGetSellableQuantity).toHaveBeenNthCalledWith(1, 'BTCUSDT', undefined, {
-				price: 50000,
 				orderType: 'MARKET',
 				refresh: true,
 			});
 			expect(mockGetSellableQuantity).toHaveBeenNthCalledWith(2, 'BTCUSDT', undefined, {
-				price: 50000,
 				orderType: 'MARKET',
 				refresh: true,
 			});
@@ -1057,6 +1055,37 @@ describe('routeAlertToOrder', () => {
 			expect(mockPlaceOrder).toHaveBeenCalledWith(
 				expect.objectContaining({ symbol: 'BTCUSDT', side: 'SELL', quantity: '0.005' }),
 				expect.any(Object),
+			);
+		});
+
+		it('fails early with SELL_EXCEEDS_MAX_QTY without cancelling protective orders when holdings exceed exchange maxQty', async () => {
+			enableLiveAutoTrade();
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: true,
+				quantity: '0.01',
+				freeBalance: '0.02',
+				lockedBalance: '0',
+				maxQty: '0.01',
+				exceedsMaxQty: true,
+				effectivePrice: '50000',
+				reason: null,
+			});
+
+			await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-max-qty',
+				signalId: 'sig-sell-max-qty',
+			});
+			await waitForBackgroundTasks();
+
+			expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+			expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+				expect.objectContaining({ state: 'reserved' }),
+				'failed',
+				{ errorCode: 'SELL_EXCEEDS_MAX_QTY' },
 			);
 		});
 	});

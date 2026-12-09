@@ -235,8 +235,8 @@ function mapUnsellableReason(reason) {
 	return 'NO_POSITION_TO_SELL';
 }
 
-async function resolveSellOrderQuantity({ symbol, intent, refresh = false }) {
-	const priceHint = intent.maxNotional ? null : intent.currentPrice;
+async function resolveSellOrderQuantity({ symbol, intent, refresh = false, useProviderPrice = false }) {
+	const priceHint = (intent.maxNotional || useProviderPrice) ? null : intent.currentPrice;
 	const options = {
 		orderType: 'MARKET',
 		...(priceHint !== null && priceHint !== undefined ? { price: priceHint } : {}),
@@ -385,7 +385,12 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 				if (intent.needsBalanceLookup) {
 					let preCheckSellable = null;
 					try {
-						preCheckSellable = await resolveSellOrderQuantity({ symbol, intent, refresh: true });
+						preCheckSellable = await resolveSellOrderQuantity({
+							symbol,
+							intent,
+							refresh: true,
+							useProviderPrice: true,
+						});
 					} catch (preBalanceError) {
 						console.warn('[AlertSignalRouter] live pre-check balance lookup failed', {
 							symbol, side, requestId, code: preBalanceError?.code,
@@ -398,8 +403,14 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 					const freeBal = toPositiveNumber(preCheckSellable?.freeBalance) || 0;
 					const lockedBal = toPositiveNumber(preCheckSellable?.lockedBalance) || 0;
 					const totalBal = freeBal + lockedBal;
-					const effectivePrice = toPositiveNumber(preCheckSellable?.effectivePrice) || intent.currentPrice;
+					const effectivePrice = toPositiveNumber(preCheckSellable?.effectivePrice);
 					const preEstNotional = toPositiveNumber(preCheckSellable?.estimatedNotional);
+					const maxQty = toPositiveNumber(preCheckSellable?.maxQty);
+
+					if (!intent.maxNotional && (preCheckSellable?.exceedsMaxQty || (maxQty !== null && totalBal > maxQty))) {
+						await failLivePreSubmit('SELL_EXCEEDS_MAX_QTY');
+						return;
+					}
 
 					if (Number.isFinite(binanceConfig.maxNotional)) {
 						if (preCheckSellable?.sellable && preEstNotional !== null && preEstNotional > binanceConfig.maxNotional) {
@@ -407,7 +418,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 							return;
 						}
 						// For full-position exits, validate post-unlock holdings (free + locked)
-						// against maxNotional BEFORE cancelling protective orders.
+						// against maxNotional using the provider price BEFORE cancelling protective orders.
 						if (!intent.maxNotional && lockedBal > 0 && totalBal > 0) {
 							if (!effectivePrice || (totalBal * effectivePrice) > binanceConfig.maxNotional) {
 								await failLivePreSubmit('SELL_EXCEEDS_MAX_NOTIONAL');
@@ -442,6 +453,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 								symbol,
 								intent,
 								refresh: true,
+								useProviderPrice: true,
 							});
 						} catch (balanceError) {
 							console.warn('[AlertSignalRouter] live balance lookup failed', {

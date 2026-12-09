@@ -28561,6 +28561,7 @@
               "SELL_BELOW_MIN_NOTIONAL",
               "BALANCE_UNAVAILABLE",
               "SELL_EXCEEDS_MAX_NOTIONAL",
+              "SELL_EXCEEDS_MAX_QTY",
               "PROTECTIVE_ORDER_CANCEL_FAILED",
               "NO_CURRENT_PRICE",
               "INVALID_MAX_NOTIONAL",

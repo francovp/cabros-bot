@@ -275,6 +275,7 @@ Telegram chats can use `/watchlist add BTCUSDT,ETHUSDT,NASDAQ:NVDA`, `/watchlist
 | `ENABLE_OUTCOME_SUPPRESSION` | Boolean | `false` | `true`/`false` | Opt-in Phase 2 outcome-informed suppression (requires `ENABLE_OUTCOME_INFORMED_DELIVERY=true`): suppresses channel/subscriber delivery (`suppressedOutcome: true`, `suppressionReason: "negative_expectancy"`) and skips `autoTrade=true` with `NEGATIVE_EXPECTANCY_SUPPRESSED` when side-specific R-bearing history meets `OUTCOME_SUPPRESSION_MIN_SAMPLE` and `expectancyR < OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R`. Missing side history, insufficient R-bearing samples, or lookup failures fail open. |
 | `OUTCOME_SUPPRESSION_MIN_SAMPLE` | Integer | `10` | `1`-`100` | Minimum evaluated outcomes with finite `rMultiple` (`expectancySampleCount`) on the matching side required before outcome-informed suppression can trigger. |
 | `OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R` | Number | `-0.25` | `-10`-`0` | Strict R-multiple expectancy ceiling below which outcome-informed suppression triggers (`expectancyR < OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R`). |
+| `AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL` | Boolean | `false` | `true`/`false` | Environment-only auto-trade sizing control (excluded from Remote Config). By default (`false`), `SELL` auto-trade exits close the full free base-asset balance (cancelling open protective `SELL` orders in live mode); set to `true` to cap `SELL` exits at `AUTO_TRADE_MAX_NOTIONAL` worth of base asset while preserving existing protective orders on the remaining position. |
 
 ---
 
