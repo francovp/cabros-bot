@@ -808,14 +808,23 @@ describe('routeAlertToOrder', () => {
 			expect(fallback.order.quoteOrderQty).toBe(500);
 		});
 
-		it('rejects when step-rounded quantity falls below minQty or minNotional', () => {
+		it('rejects when step-rounded quantity falls below minQty or minNotional (including stop leg)', () => {
 			const belowMin = deriveOrderIntent({
 				alert: bracketAlert({ current_price: 100, invalidation_level: 50, target_level: 200, risk_reward_ratio: 2 }),
-				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '60', side: 'BUY' },
 				config: { ...bracketConfig, riskPerTradeQuote: 5 },
 				symbolFilters: { tickSize: '0.01', stepSize: '0.5', minQty: '0.5', minNotional: '10' },
 			});
 			expect(belowMin.skip).toBe('RISK_QUANTITY_BELOW_MINIMUM');
+
+			const stopBelowMinNotional = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 95, target_level: 115 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '60', side: 'BUY' },
+				config: { ...bracketConfig, riskPerTradeQuote: 0.5 },
+				symbolFilters: { tickSize: '0.01', stepSize: '0.01', minQty: '0.01', minNotional: '10' },
+			});
+			// qty = 0.1 -> entry notional = 10, stop notional = 9.5 < 10
+			expect(stopBelowMinNotional.skip).toBe('RISK_QUANTITY_BELOW_MINIMUM');
 		});
 
 		it('submits BRACKET_LIMIT in routeAlertToOrder and includes plan in dry-run response', async () => {

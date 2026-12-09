@@ -247,9 +247,10 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 	const minQty = symbolFilters && symbolFilters.minQty ? Number(symbolFilters.minQty) : 0;
 	const minNotional = symbolFilters && symbolFilters.minNotional ? Number(symbolFilters.minNotional) : 0;
 
+	const minLegNotional = quantity * Math.min(riskPlan.entryPrice, riskPlan.stopPrice);
 	if (!Number.isFinite(quantity) || quantity <= 0
 		|| (minQty > 0 && quantity < minQty)
-		|| (minNotional > 0 && quantity * riskPlan.entryPrice < minNotional)) {
+		|| (minNotional > 0 && minLegNotional < minNotional)) {
 		if (requireProtectiveExit) {
 			return { skip: 'RISK_QUANTITY_BELOW_MINIMUM' };
 		}
