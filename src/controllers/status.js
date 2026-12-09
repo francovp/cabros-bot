@@ -46,6 +46,11 @@ const { getDemoStatus } = require('./demo');
 const { binanceOrderAuditService } = require('../services/trading/BinanceOrderAuditService');
 const autoTradeReservationService = require('../services/trading/AutoTradeReservationService');
 const { tradeLedgerService } = require('../services/trading/TradeLedgerService');
+const {
+	isEnabled: isAutoTradeEnabled,
+	getAutoTradeConfig,
+} = require('../services/trading/AlertSignalRouter');
+const { portfolioRiskGuardService } = require('../services/trading/PortfolioRiskGuardService');
 const symbolAnalysisStorageService = require('../services/storage/SymbolAnalysisStorageService');
 const { chatPreferenceService } = require('../services/preferences/ChatPreferenceService');
 const { watchlistService } = require('../services/watchlist/WatchlistService');
@@ -75,6 +80,7 @@ const { outcomeAnnotationService } = require('../services/alerts/outcomeAnnotati
 const { crossTimeframeCooldown } = require('../services/alerts/crossTimeframeCooldown');
 const { burstAggregator } = require('../services/alerts/burstAggregator');
 const { userPriceAlertService } = require('../services/alerts/UserPriceAlertService');
+const { utBotAlertService } = require('../services/utBot/UtBotAlertService');
 const { alertModeration } = require('../services/alerts/alertModeration');
 const { getCoalescingStatus } = require('../services/grounding/grounding');
 const conditionalGet = require('../lib/conditionalGet');
@@ -752,6 +758,7 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			environmentBanner: isEnvironmentBannerEnabled(),
 			symbolAliasResolver: aliasResolver.isEnabled(),
 			userPriceAlerts: userPriceAlertService.isEnabled(),
+			utBotAlerts: utBotAlertService.isEnabled(),
 			alertFeedback: alertFeedbackStorageService.isEnabled(),
 			symbolAnalysisStorage: symbolAnalysisStorageService.isEnabled(),
 			symbolAnalysisMultiAgent: runtimeConfig.ENABLE_SYMBOL_ANALYSIS_MULTI_AGENT,
@@ -895,6 +902,7 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			},
 			chatEnrollments: chatEnrollmentsService.getStorageStatus(),
 			userPriceAlertWorker: userPriceAlertService.getStatus(),
+			utBotAlertWorker: utBotAlertService.getStatus(),
 			newsMonitorScheduler: newsMonitorSchedulerService.getStatus(),
 			chatSubscriptionWorker: chatSubscriptionSchedulerService.getStatus(),
 			alertScheduler: alertSchedulerService.getStatus(),
@@ -1048,6 +1056,13 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 				dataset: getMarketCalendarMetadata(),
 			},
 		},
+		trading: {
+			autoTrade: {
+				enabled: isAutoTradeEnabled(),
+				dryRun: getAutoTradeConfig().dryRun,
+				riskGuards: portfolioRiskGuardService.getStatus(),
+			},
+		},
 	};
 }
 
@@ -1079,6 +1094,15 @@ async function getApiStatus(req, res) {
 		if (typeof binanceOrderService?.getPauseState === 'function') {
 			try {
 				await binanceOrderService.getPauseState();
+			} catch (_) {
+				// Fail-open for status endpoint
+			}
+		}
+		if (typeof portfolioRiskGuardService?.refreshStatus === 'function') {
+			try {
+				await portfolioRiskGuardService.refreshStatus({
+					environment: binanceOrderService?.getStatus?.()?.environment || 'testnet',
+				});
 			} catch (_) {
 				// Fail-open for status endpoint
 			}

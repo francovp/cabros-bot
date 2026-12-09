@@ -4235,6 +4235,40 @@ describe('BinanceOrderService', () => {
 			expect(fallbackRes.maxQty).toBe('0.05');
 		});
 
+		it('honors NOTIONAL.applyMinToMarket=false and MIN_NOTIONAL.applyToMarket=false for MARKET orders', () => {
+			const notionalNoMarketMin = new Map([
+				['LOT_SIZE', { filterType: 'LOT_SIZE', minQty: '0.0001', maxQty: '100', stepSize: '0.0001' }],
+				['NOTIONAL', { filterType: 'NOTIONAL', minNotional: '100', applyMinToMarket: false, maxNotional: '1000', applyMaxToMarket: true }],
+			]);
+			const res1 = sellableQuantity({
+				symbol: 'BTCUSDT',
+				freeBalance: '0.001',
+				price: '50000',
+				filters: notionalNoMarketMin,
+				orderType: 'MARKET',
+			});
+			expect(res1.sellable).toBe(true);
+			expect(res1.minNotional).toBeNull();
+			expect(res1.minNotionalApplies).toBe(false);
+			expect(res1.belowMinNotional).toBe(false);
+
+			const minNotionalNoMarket = new Map([
+				['LOT_SIZE', { filterType: 'LOT_SIZE', minQty: '0.0001', maxQty: '100', stepSize: '0.0001' }],
+				['MIN_NOTIONAL', { filterType: 'MIN_NOTIONAL', minNotional: '100', applyToMarket: false }],
+			]);
+			const res2 = sellableQuantity({
+				symbol: 'BTCUSDT',
+				freeBalance: '0.001',
+				price: '50000',
+				filters: minNotionalNoMarket,
+				orderType: 'MARKET',
+			});
+			expect(res2.sellable).toBe(true);
+			expect(res2.minNotional).toBeNull();
+			expect(res2.minNotionalApplies).toBe(false);
+			expect(res2.belowMinNotional).toBe(false);
+		});
+
 		it('cancels open SELL protective orders and ignores already-terminal OCO siblings', async () => {
 			process.env.ENABLE_BINANCE_TRADING = 'true';
 			process.env.BINANCE_API_KEY = 'k';

@@ -369,8 +369,11 @@ async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId }) {
 			executed: Boolean(outcome && outcome.executed),
 			...(outcome && outcome.reason ? { reason: outcome.reason } : {}),
 			...(outcome && outcome.symbol ? { symbol: outcome.symbol } : {}),
+			...(outcome && outcome.orderType ? { orderType: outcome.orderType } : {}),
 			...(outcome && outcome.dryRun !== undefined ? { dryRun: outcome.dryRun } : {}),
 			...(outcome && outcome.orderId ? { orderId: outcome.orderId } : {}),
+			...(outcome && outcome.orderListId !== undefined ? { orderListId: outcome.orderListId } : {}),
+			...(outcome && outcome.plan ? { plan: outcome.plan } : {}),
 			...(outcome && outcome.expectancySnapshot ? { expectancySnapshot: outcome.expectancySnapshot } : {}),
 		};
 	} catch (error) {

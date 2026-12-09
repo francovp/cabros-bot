@@ -759,12 +759,20 @@ function sellableQuantity(symbolOrParams, requestedQtyArg, optionsArg = {}) {
 			? primary
 			: fallback
 	);
-	const notionalFilter = filtersMap?.get('NOTIONAL') || filtersMap?.get('MIN_NOTIONAL') || {};
+	const notFilter = filtersMap?.get('NOTIONAL');
+	const minNotionalFilter = filtersMap?.get('MIN_NOTIONAL');
+	const notionalFilter = notFilter || minNotionalFilter || {};
 
 	const stepSize = params.stepSize ?? pickPositive(marketLotFilter.stepSize, baseLotFilter.stepSize) ?? null;
 	const minQty = params.minQty ?? pickPositive(marketLotFilter.minQty, baseLotFilter.minQty) ?? null;
 	const maxQty = params.maxQty ?? pickPositive(marketLotFilter.maxQty, baseLotFilter.maxQty) ?? null;
-	const minNotional = params.minNotional ?? notionalFilter.minNotional ?? null;
+	const minAppliesToMarket = orderType !== 'MARKET' || (
+		notFilter ? notFilter.applyMinToMarket !== false : minNotionalFilter?.applyToMarket !== false
+	);
+	const minNotional = params.minNotional !== undefined
+		? params.minNotional
+		: (minAppliesToMarket ? (notionalFilter.minNotional ?? null) : null);
+	const minNotionalApplies = params.minNotional !== undefined ? params.minNotional !== null : minAppliesToMarket;
 	const applyMaxNotional = orderType !== 'MARKET' || notionalFilter.applyMaxToMarket !== false;
 	const exchangeMaxNotional = params.exchangeMaxNotional
 		?? (applyMaxNotional ? notionalFilter.maxNotional : null)
@@ -791,6 +799,7 @@ function sellableQuantity(symbolOrParams, requestedQtyArg, optionsArg = {}) {
 			minQty,
 			maxQty,
 			minNotional,
+			minNotionalApplies,
 			effectivePrice: price ? String(price).trim() : null,
 			estimatedNotional: '0',
 			adjusted: requestedStr !== null && requestedStr !== '0',
@@ -836,6 +845,7 @@ function sellableQuantity(symbolOrParams, requestedQtyArg, optionsArg = {}) {
 			minQty,
 			maxQty,
 			minNotional,
+			minNotionalApplies,
 			effectivePrice: price ? String(price).trim() : null,
 			estimatedNotional: '0',
 			adjusted: requestedStr !== null ? requestedStr !== '0' : false,
@@ -895,6 +905,7 @@ function sellableQuantity(symbolOrParams, requestedQtyArg, optionsArg = {}) {
 		minQty,
 		maxQty,
 		minNotional,
+		minNotionalApplies,
 		exchangeMaxNotional,
 		effectivePrice: price ? String(price).trim() : null,
 		estimatedNotional,
@@ -2841,6 +2852,28 @@ function createBinanceOrderService({
 				orders: cancelledOrders,
 			};
 		},
+
+		async getSymbolFilters(symbol) {
+			const config = getConfig();
+			if (!config.enabled || !config.configured || !symbol) return null;
+			const normalizedSymbol = String(symbol).trim().toUpperCase();
+			const client = createClient(config);
+			const exchangeInfo = await withTimeout(client.getExchangeInfo({ symbol: normalizedSymbol }), config.timeoutMs);
+			const symbolInfo = getSymbolInfo(exchangeInfo, normalizedSymbol);
+			if (!symbolInfo) return null;
+			const filters = getFilters(symbolInfo, exchangeInfo);
+			const priceFilter = filters.get('PRICE_FILTER');
+			const lotFilter = filters.get('LOT_SIZE');
+			const marketLotFilter = filters.get('MARKET_LOT_SIZE');
+			const notionalFilter = filters.get('NOTIONAL') || filters.get('MIN_NOTIONAL');
+			return {
+				tickSize: priceFilter?.tickSize || null,
+				stepSize: lotFilter?.stepSize || marketLotFilter?.stepSize || null,
+				minQty: lotFilter?.minQty || marketLotFilter?.minQty || null,
+				maxQty: lotFilter?.maxQty || marketLotFilter?.maxQty || null,
+				minNotional: notionalFilter?.minNotional || null,
+			};
+		},
 	};
 
 	service.sellableQuantity = service.getSellableQuantity.bind(service);
@@ -2860,6 +2893,7 @@ module.exports = {
 	deriveClientOrderId,
 	SUPPORTED_SPOT_ORDER_TYPES,
 	sellableQuantity,
+	roundDownToStep,
 	deriveAllowedAssets,
 	deriveSymbolAssets,
 	bracketOrderStorageService: defaultBracketOrderStorageService,

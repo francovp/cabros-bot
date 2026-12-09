@@ -62,6 +62,7 @@ const { notificationRedriveService } = require('./src/services/notification/Noti
 const { whatsAppCommandBridgeService } = require('./src/services/notification/WhatsAppCommandBridgeService');
 const { scannerPresetSchedulerService } = require('./src/services/scannerPresets');
 const { userPriceAlertService } = require('./src/services/alerts/UserPriceAlertService');
+const { utBotAlertService } = require('./src/services/utBot/UtBotAlertService');
 const { burstAggregator } = require('./src/services/alerts/burstAggregator');
 const { newsMonitorSchedulerService } = require('./src/services/newsMonitorScheduler');
 const { chatSubscriptionSchedulerService } = require('./src/services/chatSubscriptions/ChatSubscriptionSchedulerService');
@@ -114,6 +115,7 @@ const lifecycle = createProcessLifecycle({
 	stopScannerPresetScheduler: (options) => scannerPresetSchedulerService.stopWorker(options),
 	stopJobBacklogMonitor: (options) => jobBacklogService.stop(options),
 	stopUserPriceAlertWorker: (options) => userPriceAlertService.stopWorker(options),
+	stopUtBotAlertWorker: (options) => utBotAlertService.stopWorker(options),
 	stopNewsMonitorScheduler: (options) => newsMonitorSchedulerService.stopWorker(options),
 	stopChatSubscriptionScheduler: (options) => chatSubscriptionSchedulerService.stopWorker(options),
 	stopAlertScheduler: (options) => alertSchedulerService.stopWorker(options),
@@ -182,6 +184,9 @@ async function bootstrapApplication() {
 			// Start background user price alert worker if enabled
 			userPriceAlertService.setBotGetter(() => bot);
 			userPriceAlertService.startWorker({ source: 'web' });
+			// Start native UT Bot Alerts worker if enabled (#1567; shadow mode by default)
+			utBotAlertService.setBotGetter(() => bot);
+			utBotAlertService.startWorker({ source: 'web' });
 			// Start background news-monitor scheduler if enabled
 			newsMonitorSchedulerService.startWorker({ source: 'web' });
 			// Start background alert scheduler (JSON-defined news + scanner schedules) if enabled

@@ -276,6 +276,10 @@ Telegram chats can use `/watchlist add BTCUSDT,ETHUSDT,NASDAQ:NVDA`, `/watchlist
 | `OUTCOME_SUPPRESSION_MIN_SAMPLE` | Integer | `10` | `1`-`100` | Minimum evaluated outcomes with finite `rMultiple` (`expectancySampleCount`) on the matching side required before outcome-informed suppression can trigger. |
 | `OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R` | Number | `-0.25` | `-10`-`0` | Strict R-multiple expectancy ceiling below which outcome-informed suppression triggers (`expectancyR < OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R`). |
 | `AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL` | Boolean | `false` | `true`/`false` | Environment-only auto-trade sizing control (excluded from Remote Config). By default (`false`), `SELL` auto-trade exits close the full free base-asset balance (cancelling open protective `SELL` orders in live mode); set to `true` to cap `SELL` exits at `AUTO_TRADE_MAX_NOTIONAL` worth of base asset while preserving existing protective orders on the remaining position. |
+| `AUTO_TRADE_MAX_OPEN_POSITIONS` | Integer | unset | `>= 1` | Optional max concurrent open auto-trade positions (`MAX_OPEN_POSITIONS_REACHED`); environment-only. |
+| `AUTO_TRADE_MAX_TOTAL_EXPOSURE` | Number | unset | `> 0` | Optional max total open auto-trade exposure in quote currency (`MAX_EXPOSURE_REACHED`); environment-only. |
+| `AUTO_TRADE_MAX_DAILY_LOSS` | Number | unset | `> 0` | Optional max realized loss per UTC day in quote currency (`DAILY_LOSS_LIMIT_REACHED`, auto-pauses trading); environment-only. |
+| `AUTO_TRADE_MAX_CONSECUTIVE_LOSSES` | Integer | unset | `>= 1` | Optional max consecutive losing round-trip trades (`LOSS_STREAK_LIMIT_REACHED`, auto-pauses trading); environment-only. |
 
 ---
 
@@ -452,6 +456,19 @@ Alerts are stored in the server-side-only `userPriceAlerts` Firestore collection
 | `USER_PRICE_ALERT_RETENTION_DAYS` | `30` | Days before an armed alert expires. |
 | `USER_PRICE_ALERT_LEASE_MS` | `120000` | Distributed sweep lease duration. |
 | `USER_PRICE_ALERT_PRICE_FETCH_CONCURRENCY` | `3` | Concurrent price lookups per sweep. |
+
+### Native UT Bot Alerts (#1567)
+
+A disabled-by-default worker evaluates the UT Bot Alerts indicator (Pine v4, Key 1, 10-period Wilder ATR, standard candles) on **closed Binance Spot 4h candles** for a bounded allowlist and emits informational `UT Long` / `UT Short` notifications. It is independent of `/alerta`, the inbound TradingView webhook and the radar, and never reaches the order pipeline. Shadow mode is the default. Status is exposed as `featureFlags.utBotAlerts` and `dependencies.utBotAlertWorker` on `GET /api/status` / `GET /api/capabilities`. See [docs/ut-bot-alerts.md](docs/ut-bot-alerts.md) for flags, warm-up, status fields and rollback.
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `ENABLE_UT_BOT_ALERTS` | `false` | Master feature gate. Remote Config eligible. |
+| `UT_BOT_MODE` | `shadow` | `shadow` (log only) or `delivery` (send notifications). Remote Config eligible. |
+| `UT_BOT_SYMBOLS` | `BTCUSDT,ETHUSDT` | Bounded comma-separated Binance Spot symbol allowlist (max 25). Remote Config eligible. |
+| `UT_BOT_POLL_INTERVAL_MS` | `300000` | Sweep cadence in ms (min `10000`, max `86400000`). Remote Config eligible. |
+| `UT_BOT_WARMUP_CANDLES` | `200` | Closed 4h candles evaluated per sweep (min `12`, max `1000`). |
+| `UT_BOT_WORKER_ROLE` | `web` | `web`, `worker`, or `disabled`. Must match the process source. |
 
 ### Async Job Backlog Depth & Operator Paging
 
