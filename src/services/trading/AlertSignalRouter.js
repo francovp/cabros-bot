@@ -399,21 +399,33 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 						return;
 					}
 
+					const freeBal = toPositiveNumber(preCheckSellable?.freeBalance) || 0;
+					const lockedBal = toPositiveNumber(preCheckSellable?.lockedBalance) || 0;
+					const totalBal = freeBal + lockedBal;
+					const effectivePrice = toPositiveNumber(preCheckSellable?.effectivePrice) || intent.currentPrice;
 					const preEstNotional = toPositiveNumber(preCheckSellable?.estimatedNotional);
-					if (
-						preCheckSellable?.sellable
-						&& Number.isFinite(binanceConfig.maxNotional)
-						&& preEstNotional !== null
-						&& preEstNotional > binanceConfig.maxNotional
-					) {
-						await failLivePreSubmit('SELL_EXCEEDS_MAX_NOTIONAL');
-						return;
+
+					if (Number.isFinite(binanceConfig.maxNotional)) {
+						if (preCheckSellable?.sellable && preEstNotional !== null && preEstNotional > binanceConfig.maxNotional) {
+							await failLivePreSubmit('SELL_EXCEEDS_MAX_NOTIONAL');
+							return;
+						}
+						// For full-position exits, validate post-unlock holdings (free + locked)
+						// against maxNotional BEFORE cancelling protective orders.
+						if (!intent.maxNotional && lockedBal > 0 && totalBal > 0) {
+							if (!effectivePrice || (totalBal * effectivePrice) > binanceConfig.maxNotional) {
+								await failLivePreSubmit('SELL_EXCEEDS_MAX_NOTIONAL');
+								return;
+							}
+						}
 					}
 
-					const hasLockedBalance = toPositiveNumber(preCheckSellable?.lockedBalance) !== null;
+					// Only full-position exits cancel open protective orders; capped partial exits
+					// preserve existing protection for the unsold remainder.
 					let cancelledCount = 0;
-					if (typeof binanceOrderService.cancelOpenProtectiveOrders === 'function'
-						&& (preCheckSellable?.sellable || hasLockedBalance)) {
+					if (!intent.maxNotional
+						&& typeof binanceOrderService.cancelOpenProtectiveOrders === 'function'
+						&& (preCheckSellable?.sellable || lockedBal > 0)) {
 						try {
 							const cancelResult = await binanceOrderService.cancelOpenProtectiveOrders(symbol);
 							cancelledCount = Number(cancelResult?.cancelled) || 0;

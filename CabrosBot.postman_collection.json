@@ -5435,6 +5435,81 @@
           ]
         },
         {
+          "name": "POST Send Alert (autoTrade SELL balance-sized exit)",
+          "request": {
+            "method": "POST",
+            "description": "Triggers a balance-sized MARKET SELL exit via the autoTrade bridge when a bearish TradingView SELL/VENTA signal arrives. Dry-run by default unless AUTO_TRADE_DRY_RUN=false.",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{apiKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"BINANCE:BTCUSDT(1h) VENTA\",\n  \"autoTrade\": true,\n  \"signalId\": \"bar-sell-123\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/webhook/alert",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "webhook",
+                "alert"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "SELL auto-trade dry-run executed",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\"success\":true,\"requestId\":\"req-sell-1\",\"results\":[{\"channel\":\"telegram\",\"success\":true,\"durationMs\":180}],\"enriched\":true,\"requestedChannels\":[\"telegram\"],\"deliveredChannels\":[\"telegram\"],\"autoTrade\":{\"requested\":true,\"executed\":true,\"symbol\":\"BTCUSDT\",\"side\":\"SELL\",\"dryRun\":true,\"orderId\":4243}}",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ]
+            },
+            {
+              "name": "SELL skipped - no position to sell",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\"success\":true,\"requestId\":\"req-sell-2\",\"results\":[{\"channel\":\"telegram\",\"success\":true,\"durationMs\":175}],\"enriched\":true,\"requestedChannels\":[\"telegram\"],\"deliveredChannels\":[\"telegram\"],\"autoTrade\":{\"requested\":true,\"executed\":false,\"reason\":\"NO_POSITION_TO_SELL\"}}",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ]
+            },
+            {
+              "name": "SELL skipped - balance unavailable (alert still delivered)",
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "body": "{\"success\":true,\"requestId\":\"req-sell-3\",\"results\":[{\"channel\":\"telegram\",\"success\":true,\"durationMs\":175}],\"enriched\":true,\"requestedChannels\":[\"telegram\"],\"deliveredChannels\":[\"telegram\"],\"autoTrade\":{\"requested\":true,\"executed\":false,\"reason\":\"BALANCE_UNAVAILABLE\",\"code\":\"BINANCE_BALANCE_QUERY_FAILED\"}}",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ]
+            }
+          ]
+        },
+        {
           "name": "POST Send Alert (invalid autoTrade body - 400)",
           "request": {
             "method": "POST",
