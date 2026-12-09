@@ -301,21 +301,51 @@ async function listFeedbackEntries({ from, to, limit = 1000, source } = {}) {
 	const firestore = getFirestore();
 	if (firestore) {
 		try {
-			const snapshot = await firestore
+			const baseQuery = firestore
 				.collection(COLLECTION_NAME)
 				.where('verdictAt', '>=', admin.firestore.Timestamp.fromDate(new Date(fromMs)))
-				.where('verdictAt', '<=', admin.firestore.Timestamp.fromDate(new Date(toMs)))
-				.limit(window.limit)
-				.get();
-			for (const doc of snapshot.docs) {
-				const data = doc.data() || {};
-				if (data.expiresAt && typeof data.expiresAt.toMillis === 'function' && data.expiresAt.toMillis() <= nowMs) {
-					continue;
+				.where('verdictAt', '<=', admin.firestore.Timestamp.fromDate(new Date(toMs)));
+
+			if (!normalizedSource) {
+				const snapshot = await baseQuery.limit(window.limit).get();
+				for (const doc of snapshot.docs) {
+					const data = doc.data() || {};
+					if (data.expiresAt && typeof data.expiresAt.toMillis === 'function' && data.expiresAt.toMillis() <= nowMs) {
+						continue;
+					}
+					accumulate(aggregate, data);
 				}
-				if (normalizedSource && String(data.source || 'unknown').trim().toLowerCase() !== normalizedSource) {
-					continue;
+			} else {
+				// Page through the time-bounded window so non-matching sources do not
+				// exhaust `window.limit` before matching entries are counted.
+				const batchSize = Math.min(1000, Math.max(window.limit, 250));
+				const maxPages = 20;
+				let lastDoc = null;
+				for (let page = 0; page < maxPages && aggregate.total < window.limit; page += 1) {
+					let query = baseQuery.orderBy('verdictAt', 'asc').limit(batchSize);
+					if (lastDoc) {
+						query = query.startAfter(lastDoc);
+					}
+					const snapshot = await query.get();
+					const docs = snapshot.docs || [];
+					for (const doc of docs) {
+						const data = doc.data() || {};
+						if (data.expiresAt && typeof data.expiresAt.toMillis === 'function' && data.expiresAt.toMillis() <= nowMs) {
+							continue;
+						}
+						if (String(data.source || 'unknown').trim().toLowerCase() !== normalizedSource) {
+							continue;
+						}
+						accumulate(aggregate, data);
+						if (aggregate.total >= window.limit) {
+							break;
+						}
+					}
+					if (docs.length < batchSize) {
+						break;
+					}
+					lastDoc = docs[docs.length - 1];
 				}
-				accumulate(aggregate, data);
 			}
 			finalize(aggregate);
 			return { aggregate, window, source: 'firestore' };
@@ -336,6 +366,9 @@ async function listFeedbackEntries({ from, to, limit = 1000, source } = {}) {
 			continue;
 		}
 		accumulate(aggregate, entry);
+		if (aggregate.total >= window.limit) {
+			break;
+		}
 	}
 	finalize(aggregate);
 	return { aggregate, window, source: 'memory' };

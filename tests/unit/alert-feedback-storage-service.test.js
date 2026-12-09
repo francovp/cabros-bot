@@ -268,6 +268,24 @@ describe('AlertFeedbackStorageService', () => {
 			expect(summary.total).toBe(1);
 			expect(summary.source).toBe('memory');
 		});
+
+		test('filters by source before applying limit in memory fallback', async () => {
+			await AlertFeedbackStorageService.saveFeedback({
+				alertId: 'a1', chatId: 'c1', verdict: 'up', source: 'webhook-alert',
+			});
+			await AlertFeedbackStorageService.saveFeedback({
+				alertId: 'a2', chatId: 'c1', verdict: 'down', source: 'webhook-alert',
+			});
+			await AlertFeedbackStorageService.saveFeedback({
+				alertId: 'a3', chatId: 'c1', verdict: 'up', source: 'scanner',
+			});
+			const result = await AlertFeedbackStorageService.listFeedbackEntries({
+				limit: 1,
+				source: 'scanner',
+			});
+			expect(result.aggregate.total).toBe(1);
+			expect(result.aggregate.bySource).toEqual({ scanner: 1 });
+		});
 	});
 
 	describe('ALERT_FEEDBACK_RETENTION_DAYS validation', () => {
