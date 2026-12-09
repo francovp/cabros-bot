@@ -62,13 +62,17 @@ describe('POST /api/premarket (#849)', () => {
 			.set('x-api-key', 'test-premarket-api-key')
 			.send({});
 		expect(res.status).toBe(400);
+		expect(res.body.success).toBe(false);
 		expect(res.body.code).toBe('INVALID_REQUEST');
+		expect(typeof res.body.requestId).toBe('string');
+		expect(res.body.retryable).toBe(false);
 
 		const objRes = await request(app)
 			.post('/api/premarket')
 			.set('x-api-key', 'test-premarket-api-key')
 			.send({ symbols: [{}] });
 		expect(objRes.status).toBe(400);
+		expect(objRes.body.success).toBe(false);
 		expect(objRes.body.code).toBe('INVALID_REQUEST');
 	});
 

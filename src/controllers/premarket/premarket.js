@@ -4,11 +4,8 @@ const {
 	premarketBriefService,
 	parseSymbolsInput,
 } = require('../../services/premarket/PremarketBriefService');
+const { sendError } = require('../../lib/errorEnvelope');
 const sentryService = require('../../services/monitoring/SentryService');
-
-function badRequest(res, message, code = 'INVALID_REQUEST') {
-	return res.status(400).json({ error: message, code });
-}
 
 function postPremarket() {
 	return async (req, res) => {
@@ -16,19 +13,35 @@ function postPremarket() {
 		const rawSymbols = body.symbols !== undefined ? body.symbols : body.symbol;
 
 		if (rawSymbols === undefined || rawSymbols === null) {
-			return badRequest(res, '`symbols` is required (string or array of strings).', 'INVALID_REQUEST');
+			return sendError(res, 400, {
+				error: '`symbols` is required (string or array of strings).',
+				code: 'INVALID_REQUEST',
+				req,
+			});
 		}
 
 		if (typeof rawSymbols !== 'string' && !Array.isArray(rawSymbols)) {
-			return badRequest(res, '`symbols` must be a comma-separated string or an array of strings.', 'INVALID_REQUEST');
+			return sendError(res, 400, {
+				error: '`symbols` must be a comma-separated string or an array of strings.',
+				code: 'INVALID_REQUEST',
+				req,
+			});
 		}
 		if (Array.isArray(rawSymbols) && rawSymbols.some((item) => typeof item !== 'string' || item.trim() === '')) {
-			return badRequest(res, 'Every element in `symbols` must be a non-empty string.', 'INVALID_REQUEST');
+			return sendError(res, 400, {
+				error: 'Every element in `symbols` must be a non-empty string.',
+				code: 'INVALID_REQUEST',
+				req,
+			});
 		}
 
 		const parsed = parseSymbolsInput(rawSymbols);
 		if (parsed.length === 0) {
-			return badRequest(res, '`symbols` must contain at least one valid symbol.', 'INVALID_REQUEST');
+			return sendError(res, 400, {
+				error: '`symbols` must contain at least one valid symbol.',
+				code: 'INVALID_REQUEST',
+				req,
+			});
 		}
 
 		const fresh = body.fresh === true
@@ -38,10 +51,11 @@ function postPremarket() {
 		if (body.chatId !== undefined && body.chatId !== null && body.chatId !== '') {
 			const quota = premarketBriefService.checkAndConsumeQuota(body.chatId);
 			if (!quota.allowed) {
-				return res.status(429).json({
+				return sendError(res, 429, {
 					error: `Premarket daily limit reached (${quota.used}/${quota.limit} in 24h).`,
 					code: 'PREMARKET_DAILY_LIMIT_REACHED',
-					quota,
+					req,
+					details: { quota },
 				});
 			}
 		}
@@ -63,9 +77,10 @@ function postPremarket() {
 			const safeMessage = statusCode < 500 && error && error.message
 				? error.message
 				: 'Failed to generate premarket brief.';
-			return res.status(statusCode).json({
+			return sendError(res, statusCode, {
 				error: safeMessage,
-				code: (error && error.code) || 'PREMARKET_ERROR',
+				code: (error && error.code) || 'INTERNAL_ERROR',
+				req,
 			});
 		}
 	};

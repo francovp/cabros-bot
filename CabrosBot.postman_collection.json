@@ -33474,6 +33474,103 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "POST Premarket Brief (400 invalid symbols)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('returns 400 standardized error envelope for missing symbols', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.response.to.have.header('X-Request-Id');",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.success).to.eql(false);",
+                  "    pm.expect(json.code).to.eql('INVALID_REQUEST');",
+                  "    pm.expect(json.error).to.be.a('string');",
+                  "    pm.expect(json.requestId).to.be.a('string');",
+                  "    pm.expect(json.retryable).to.eql(false);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "description": "Negative validation test: missing symbols returns 400 INVALID_REQUEST.",
+            "url": {
+              "raw": "{{baseUrl}}/api/premarket",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "premarket"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "POST Premarket Brief (401 unauthorized)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('returns 401 when x-api-key is omitted', function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.response.to.have.header('X-Request-Id');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"symbols\": \"NVDA\"\n}"
+            },
+            "description": "Negative auth test: missing x-api-key returns 401.",
+            "url": {
+              "raw": "{{baseUrl}}/api/premarket",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "premarket"
+              ]
+            }
+          },
+          "response": []
         }
       ]
     },

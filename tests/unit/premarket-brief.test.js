@@ -187,6 +187,26 @@ describe('PremarketBriefService and /premarket command (#849)', () => {
 		expect(chunks[1]).toContain('SYM25');
 	});
 
+	test('extracts object-shaped MTF alignment and bounds oversized headlines under 4096 chars', async () => {
+		tradingViewMcpService.callCoinAnalysis.mockResolvedValue({
+			market_structure: { trend: 'bearish' },
+		});
+		tradingViewMcpService.callMultiTimeframeAnalysis.mockResolvedValue({
+			alignment: { status: 'bullish' },
+			recommendation: { action: 'BUY' },
+		});
+		newsAnalysisStorageService.listAnalyses.mockResolvedValue({
+			analyses: [{ title: 'A'.repeat(5000), createdAt: '2026-12-09T08:00:00.000Z' }],
+		});
+
+		const brief = await premarketBriefService.generateBrief({ symbols: 'NVDA' });
+		expect(brief.symbols[0].HTFAlignment).toBe('bullish');
+
+		const messages = formatPremarketMessages(brief);
+		expect(messages).toHaveLength(1);
+		expect(messages[0].length).toBeLessThanOrEqual(4096);
+	});
+
 	test('/premarket Telegram command enforces PREMARKET_DAILY_LIMIT (default 3) per chat', async () => {
 		tradingViewMcpService.callCoinAnalysis.mockResolvedValue({ recommendation: 'bullish' });
 		tradingViewMcpService.callMultiTimeframeAnalysis.mockResolvedValue({ alignment: 'bullish' });

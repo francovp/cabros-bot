@@ -259,17 +259,31 @@ function normalizeBias(raw) {
 
 function extractHtfAlignment(mtfPayload, analysis1D, analysis4h) {
 	if (mtfPayload && typeof mtfPayload === 'object') {
-		const candidate = mtfPayload.alignment
-			|| mtfPayload.overall_trend
-			|| mtfPayload.trend
-			|| mtfPayload.bias
-			|| mtfPayload.recommendation
-			|| mtfPayload.summary;
-		const normalized = normalizeBias(candidate);
-		if (normalized) return normalized;
+		const candidates = [
+			mtfPayload.alignment && typeof mtfPayload.alignment === 'object' ? mtfPayload.alignment.status : mtfPayload.alignment,
+			mtfPayload.overall_trend && typeof mtfPayload.overall_trend === 'object' ? mtfPayload.overall_trend.status : mtfPayload.overall_trend,
+			mtfPayload.trend,
+			mtfPayload.bias,
+			mtfPayload.recommendation && typeof mtfPayload.recommendation === 'object' ? mtfPayload.recommendation.action : mtfPayload.recommendation,
+			mtfPayload.summary,
+		];
+		for (const candidate of candidates) {
+			const normalized = normalizeBias(candidate);
+			if (normalized) return normalized;
+		}
 	}
-	const bias1D = analysis1D && normalizeBias(analysis1D.recommendation || analysis1D.trend || analysis1D.bias);
-	const bias4h = analysis4h && normalizeBias(analysis4h.recommendation || analysis4h.trend || analysis4h.bias);
+	const extractAnalysisBias = (payload) => {
+		if (!payload || typeof payload !== 'object') return null;
+		const rec = payload.recommendation && typeof payload.recommendation === 'object'
+			? payload.recommendation.action
+			: payload.recommendation;
+		return normalizeBias(rec)
+			|| normalizeBias(payload.market_structure && payload.market_structure.trend)
+			|| normalizeBias(payload.trend)
+			|| normalizeBias(payload.bias);
+	};
+	const bias1D = extractAnalysisBias(analysis1D);
+	const bias4h = extractAnalysisBias(analysis4h);
 	if (bias1D && bias4h) {
 		return bias1D === bias4h ? bias1D : 'neutral';
 	}
@@ -616,7 +630,9 @@ function formatSymbolSectionMarkdownV2(item) {
 	}
 
 	if (Array.isArray(item.overnightNews) && item.overnightNews.length > 0) {
-		const topHeadline = escapeMarkdownV2(item.overnightNews[0].title);
+		const rawHeadline = String(item.overnightNews[0].title || '');
+		const clipped = rawHeadline.length > 240 ? `${rawHeadline.slice(0, 237)}...` : rawHeadline;
+		const topHeadline = escapeMarkdownV2(clipped);
 		lines.push(`• Noticia: ${topHeadline}`);
 	} else {
 		lines.push(`• Noticia: sin novedades 24h`);
@@ -626,6 +642,17 @@ function formatSymbolSectionMarkdownV2(item) {
 	return lines.join('\n');
 }
 
+function boundSectionToLength(section, maxLen) {
+	if (section.length <= maxLen) return section;
+	if (maxLen <= 16) return section.slice(0, Math.max(0, maxLen));
+	let cut = section.slice(0, maxLen - 5);
+	// Avoid leaving a dangling trailing backslash that would break MarkdownV2
+	while (cut.endsWith('\\')) {
+		cut = cut.slice(0, -1);
+	}
+	return `${cut}\\.\\.\\.`;
+}
+
 function formatPremarketMessages(brief, {
 	maxSymbolsPerMessage = MAX_SYMBOLS_PER_MESSAGE,
 	maxMessageLength = TELEGRAM_MAX_MESSAGE_LENGTH,
@@ -633,11 +660,15 @@ function formatPremarketMessages(brief, {
 	const asOfStr = escapeMarkdownV2(brief.asOf || brief.generatedAt || '');
 	const cacheTag = brief.cached ? ' \\(cache\\)' : '';
 	const header = `*Pre\\-market Brief*${cacheTag}\n_As of: ${asOfStr}_\n`;
+	const contHeader = `*Pre\\-market Brief \\(cont\\.\\)*\n`;
 
-	const sections = (Array.isArray(brief.symbols) ? brief.symbols : []).map(formatSymbolSectionMarkdownV2);
-	if (sections.length === 0) {
+	const rawSections = (Array.isArray(brief.symbols) ? brief.symbols : []).map(formatSymbolSectionMarkdownV2);
+	if (rawSections.length === 0) {
 		return [`${header}\nSin símbolos disponibles\\.`];
 	}
+
+	const maxSectionLen = Math.max(64, maxMessageLength - Math.max(header.length, contHeader.length) - 4);
+	const sections = rawSections.map((sec) => boundSectionToLength(sec, maxSectionLen));
 
 	const chunks = [];
 	let current = header;
@@ -650,7 +681,7 @@ function formatPremarketMessages(brief, {
 
 		if (exceedsCount || exceedsLen) {
 			chunks.push(current.trimEnd());
-			current = `*Pre\\-market Brief \\(cont\\.\\)*\n\n${section}\n`;
+			current = `${contHeader}\n${section}\n`;
 			countInChunk = 1;
 		} else {
 			current = candidate;
