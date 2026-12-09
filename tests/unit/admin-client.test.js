@@ -313,7 +313,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		elementsById[id] = node;
 		body.append(node);
 	});
-	['overview', 'status', 'diagnostics', 'alerts', 'analytics', 'feedback', 'outcomes', 'presets', 'subscribers', 'jobs', 'orders', 'analysis', 'newsMonitor', 'whatChanged', 'trading', 'playground'].forEach((view) => {
+	['overview', 'status', 'diagnostics', 'alerts', 'analytics', 'feedback', 'outcomes', 'presets', 'subscribers', 'jobs', 'orders', 'analysis', 'symbolAnalysis', 'newsMonitor', 'whatChanged', 'trading', 'playground'].forEach((view) => {
 		const button = new FakeElement('button');
 		button.dataset.view = view;
 		body.append(button);
@@ -431,6 +431,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		'admin-diagnostics.js',
 		'admin-newsmonitor.js',
 		'admin-release-notes.js',
+		'admin-symbolanalysis.js',
 		'admin.js',
 	].forEach((relative) => {
 		vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/admin', relative), 'utf8'), context);
@@ -11277,5 +11278,192 @@ describe('admin table responsiveness, sorting, and keyboard accessibility (issue
 		expect(detailRegion.hidden).toBe(true);
 		expect(toggleBtn.textContent).toBe('Show detail');
 		expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+	});
+});
+
+describe('admin symbol analysis history and summary view', () => {
+	it('renders summary KPI cards, history table inside .table-scroll, status badges, expiresAt, and expandable details', async () => {
+		const calls = [];
+		const browser = createBrowser({
+			storedKey: 'sa-key',
+			fetchImpl: async (url) => {
+				calls.push(url);
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/symbol-analyses/summary')) {
+					return response({
+						success: true,
+						summary: {
+							totalAnalyses: 5,
+							byAction: { BUY: 3, SELL: 1, NO_TRADE: 1 },
+							bySymbol: { BTCUSDT: { count: 5 } },
+						},
+					});
+				}
+				if (url.startsWith('/api/symbol-analyses')) {
+					return response({
+						success: true,
+						analyses: [
+							{
+								id: 'sa-1',
+								symbol: 'BTCUSDT',
+								exchange: 'BINANCE',
+								asset: 'BTC',
+								timeframe: '4h',
+								action: 'BUY',
+								price: 95000,
+								rsi: 61.5,
+								analysisStatus: 'complete',
+								recordedAt: '2026-12-09T10:00:00.000Z',
+								expiresAt: '2020-01-01T00:00:00.000Z',
+								processingTimeMs: 420,
+								decision: { action: 'BUY', confidence: 0.82 },
+								indicators: { rsi: 61.5, ema20: 94100 },
+								risk: { stopLoss: 93000 },
+								analysis: 'Bullish breakout above resistance.',
+							},
+							{
+								id: 'sa-2',
+								symbol: 'ETHUSDT',
+								exchange: 'BINANCE',
+								asset: 'ETH',
+								timeframe: '1h',
+								action: 'NO_TRADE',
+								price: 3500,
+								rsi: 49,
+								analysisStatus: 'failed',
+								recordedAt: '2026-12-09T09:00:00.000Z',
+								expiresAt: '2099-01-01T00:00:00.000Z',
+								processingTimeMs: 110,
+								decision: { action: 'NO_TRADE' },
+								indicators: {},
+								risk: {},
+								analysis: 'Provider timeout.',
+							},
+						],
+						nextCursor: 'sa-2',
+					});
+				}
+				return response({});
+			},
+		});
+
+		await selectView(browser, 'symbolAnalysis');
+		const view = browser.elementsById.view;
+		const forms = findAll(view, (n) => n.tagName === 'FORM');
+		const summaryForm = forms.find((f) => f.textContent.includes('Load summary'));
+		const listForm = forms.find((f) => f.textContent.includes('Load analyses'));
+		expect(summaryForm).toBeDefined();
+		expect(listForm).toBeDefined();
+
+		await summaryForm.dispatch('submit');
+		await flush();
+		expect(calls.some((u) => u.startsWith('/api/symbol-analyses/summary'))).toBe(true);
+		const cards = findAll(summaryForm, (n) => String(n.className || '').includes('metric-card'));
+		expect(cards.map((c) => c.textContent)).toEqual(
+			expect.arrayContaining([
+				expect.stringContaining('Total analyses'),
+				expect.stringContaining('5'),
+				expect.stringContaining('BUY'),
+				expect.stringContaining('3'),
+			]),
+		);
+
+		await listForm.dispatch('submit');
+		await flush();
+		const scroller = find(listForm, (n) => String(n.className || '').includes('table-scroll'));
+		expect(scroller).toBeDefined();
+		expect(scroller.getAttribute('role')).toBe('region');
+
+		const badges = findAll(scroller, (n) => String(n.className || '').includes('status-badge'));
+		expect(badges.some((b) => b.textContent === 'complete' && b.className.includes('status-ready'))).toBe(true);
+		expect(badges.some((b) => b.textContent === 'failed' && b.className.includes('status-misconfigured'))).toBe(true);
+		expect(badges.some((b) => b.textContent === 'Expired')).toBe(true);
+
+		const detailRow = find(scroller, (n) => String(n.className || '').includes('symbol-analysis-detail-row'));
+		expect(detailRow.hidden).toBe(true);
+		const toggleBtn = findButton(scroller, 'Show detail');
+		expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+
+		await toggleBtn.dispatch('click');
+		expect(detailRow.hidden).toBe(false);
+		expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+		expect(toggleBtn.textContent).toBe('Hide detail');
+		expect(detailRow.textContent).toContain('Bullish breakout above resistance.');
+		expect(detailRow.textContent).toContain('94100');
+		expect(detailRow.textContent).toContain('93000');
+	});
+
+	it('preserves filters across cursor paging and clears cursor when a filter changes', async () => {
+		const calls = [];
+		const browser = createBrowser({
+			storedKey: 'sa-key',
+			fetchImpl: async (url) => {
+				calls.push(url);
+				if (url === '/openapi.json') return response(contract);
+				return response({
+					success: true,
+					analyses: [
+						{
+							id: 'sa-1',
+							symbol: 'BTCUSDT',
+							exchange: 'BINANCE',
+							timeframe: '4h',
+							action: 'BUY',
+							analysisStatus: 'complete',
+							recordedAt: '2026-12-09T10:00:00.000Z',
+						},
+					],
+					nextCursor: 'cursor-page-2',
+				});
+			},
+		});
+
+		await selectView(browser, 'symbolAnalysis');
+		const listForm = findAll(browser.elementsById.view, (n) => n.tagName === 'FORM')
+			.find((f) => f.textContent.includes('Load analyses'));
+		const symbolField = find(listForm, (n) => n.tagName === 'INPUT' && n.name === 'symbol');
+		const beforeField = find(listForm, (n) => n.tagName === 'INPUT' && n.name === 'before');
+
+		symbolField.value = 'btcusdt';
+		await symbolField.dispatch('input');
+		await listForm.dispatch('submit');
+		await flush();
+
+		const nextBtn = findButton(listForm, 'Next page');
+		expect(nextBtn.disabled).toBe(false);
+		await nextBtn.dispatch('click');
+		await flush();
+
+		expect(beforeField.value).toBe('cursor-page-2');
+		const saCalls = calls.filter((u) => u.startsWith('/api/symbol-analyses'));
+		expect(saCalls[1]).toContain('symbol=BTCUSDT');
+		expect(saCalls[1]).toContain('before=cursor-page-2');
+
+		symbolField.value = 'ETHUSDT';
+		await symbolField.dispatch('input');
+		expect(beforeField.value).toBe('');
+		expect(nextBtn.disabled).toBe(true);
+	});
+
+	it('renders an empty state distinct from error state when no analyses are returned', async () => {
+		const browser = createBrowser({
+			storedKey: 'sa-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				return response({ success: true, analyses: [], nextCursor: null });
+			},
+		});
+
+		await selectView(browser, 'symbolAnalysis');
+		const listForm = findAll(browser.elementsById.view, (n) => n.tagName === 'FORM')
+			.find((f) => f.textContent.includes('Load analyses'));
+		await listForm.dispatch('submit');
+		await flush();
+
+		const empty = find(listForm, (n) => String(n.className || '').includes('empty-state'));
+		expect(empty).toBeDefined();
+		expect(empty.textContent).toContain('No analyses were recorded in this window.');
+		const output = find(listForm, (n) => String(n.className || '').includes('response-block'));
+		expect(output.className).not.toContain('error');
 	});
 });
