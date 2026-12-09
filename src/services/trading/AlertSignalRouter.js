@@ -8,6 +8,7 @@ const { trackBackgroundTask } = require('../../lib/backgroundTaskTracker');
 const sentryService = require('../monitoring/SentryService');
 const { recordAutoTradeOutcome } = require('./autoTradeOutcomeRecorder');
 const { outcomeAnnotationService } = require('../alerts/outcomeAnnotationService');
+const { portfolioRiskGuardService } = require('./PortfolioRiskGuardService');
 
 const DEFAULT_MAX_NOTIONAL = 100;
 const DEFAULT_MIN_ABS_SENTIMENT = 0.3;
@@ -280,6 +281,23 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 	const cooldownKey = buildAutoTradeKey({ exchange: parsed.exchange, symbol, timeframe, side });
 	if (config.dryRun && cooldownKey && isInCooldown(cooldownKey, config.cooldownBars)) {
 		return { executed: false, reason: 'COOLDOWN_ACTIVE' };
+	}
+
+	if (side === 'BUY') {
+		const guardResult = await portfolioRiskGuardService.evaluateBuyGuardrails({
+			environment: binanceConfig.environment,
+			orderNotional: order.quoteOrderQty,
+			dryRun: config.dryRun,
+		});
+		if (!guardResult.allowed) {
+			return {
+				executed: false,
+				reason: guardResult.reason,
+				symbol,
+				side,
+				...(expectancySnapshot ? { expectancySnapshot } : {}),
+			};
+		}
 	}
 
 	// The idempotency key MUST be derived from the signal itself, never from the

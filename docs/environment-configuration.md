@@ -606,6 +606,10 @@ Auto-trade is opt-in **twice** — the operator sets `ENABLE_AUTO_TRADE=true` an
 - `AUTO_TRADE_MAX_NOTIONAL` - Per-order quote-asset cap (default: `100`). The effective cap is the **lower** of this and `BINANCE_TRADING_MAX_NOTIONAL`, so it can only tighten the existing limit.
 - `AUTO_TRADE_MIN_ABS_SENTIMENT` - Minimum positive `sentiment_score` before a BUY may trigger an order (default: `0.3`, range `0`-`1`); missing or bearish scores are rejected.
 - `AUTO_TRADE_COOLDOWN_BARS` - Duplicate-signal cooldown in bars (default: `1`, range `1`-`10`; out-of-range integers clamp). The key includes the side, so an opposite-side flip is never suppressed.
+- `AUTO_TRADE_MAX_OPEN_POSITIONS` - Optional maximum number of concurrent open auto-trade positions (positive integer >= `1`; unset = disabled). Blocks new `BUY`s with `MAX_OPEN_POSITIONS_REACHED`.
+- `AUTO_TRADE_MAX_TOTAL_EXPOSURE` - Optional maximum total open auto-trade exposure in quote currency (positive number; unset = disabled). Blocks new `BUY`s with `MAX_EXPOSURE_REACHED`.
+- `AUTO_TRADE_MAX_DAILY_LOSS` - Optional maximum realized loss per UTC day in quote currency (positive number; unset = disabled). Breaches block new `BUY`s with `DAILY_LOSS_LIMIT_REACHED`, auto-pause trading via `TradingControlService` (`auto_risk_limit`), and notify the operator once.
+- `AUTO_TRADE_MAX_CONSECUTIVE_LOSSES` - Optional maximum consecutive losing round-trip trades (positive integer >= `1`; unset = disabled). Breaches block new `BUY`s with `LOSS_STREAK_LIMIT_REACHED`, auto-pause trading via `TradingControlService` (`auto_risk_limit`), and notify the operator once.
 
 The bridge is deliberately conservative. It only submits a `MARKET` `BUY`, and only when the alert was parsed as a TradingView signal (`EXCHANGE:SYMBOL(TIMEFRAME) COMPRA|VENTA|BUY|SELL`) and enrichment produced both a sentiment score and an observed price. It never infers trade direction from sentiment, because that would risk inverting a trader's intent.
 
@@ -613,7 +617,7 @@ The bridge is deliberately conservative. It only submits a `MARKET` `BUY`, and o
 
 Live Binance work runs as a tracked background task after the reservation. The webhook returns `200` with `autoTrade.reason: "ORDER_PENDING"` while the order is in flight; that response does not claim that Binance accepted the order. The reservation records `submitted`, `failed`, or `unknown` when the task finishes. Shutdown drains tracked tasks, and a process crash leaves a pending reservation that cannot be replayed automatically.
 
-`ENABLE_AUTO_TRADE`, `AUTO_TRADE_DRY_RUN`, `AUTO_TRADE_MAX_NOTIONAL`, `AUTO_TRADE_MIN_ABS_SENTIMENT`, and `AUTO_TRADE_COOLDOWN_BARS` remain environment-only. Each directly controls whether, when, or how much money may be ordered; remote changes to these safety controls would bypass deployment review. They are therefore excluded from Firebase Remote Config.
+`ENABLE_AUTO_TRADE`, `AUTO_TRADE_DRY_RUN`, `AUTO_TRADE_MAX_NOTIONAL`, `AUTO_TRADE_MIN_ABS_SENTIMENT`, `AUTO_TRADE_COOLDOWN_BARS`, `AUTO_TRADE_MAX_OPEN_POSITIONS`, `AUTO_TRADE_MAX_TOTAL_EXPOSURE`, `AUTO_TRADE_MAX_DAILY_LOSS`, and `AUTO_TRADE_MAX_CONSECUTIVE_LOSSES` remain environment-only. Each directly controls whether, when, or how much money may be ordered; remote changes to these safety controls would bypass deployment review. They are therefore excluded from Firebase Remote Config. When any portfolio guardrail is configured and auto-trade is live (`AUTO_TRADE_DRY_RUN=false`), `AlertSignalRouter` evaluates the trade ledger before reserving a `BUY` and fails closed with `RISK_STATE_UNAVAILABLE` if the ledger is disabled or unreadable (alert delivery is unaffected). Current limits and utilization are exposed under `GET /api/status` (`trading.autoTrade.riskGuards`).
 
 For valid requests, auto-trade failures **never block alert delivery**. The alert response remains HTTP 200 and reports a non-sensitive `autoTrade` summary instead:
 
