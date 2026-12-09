@@ -261,6 +261,7 @@ describe('UtBotAlertService', () => {
 	});
 
 	it('rechecks isEnabled() before runOnce sweeps and before _deliver', async () => {
+		process.env.UT_BOT_TELEGRAM_CHAT_IDS = '-100123';
 		const { service, deps } = makeService();
 		process.env.ENABLE_UT_BOT_ALERTS = 'false';
 		expect(await service.runOnce()).toEqual([]);
