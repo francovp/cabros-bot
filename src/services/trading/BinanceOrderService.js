@@ -2718,6 +2718,27 @@ function createBinanceOrderService({
 				price,
 			});
 		},
+		async getSymbolFilters(symbol) {
+			const config = getConfig();
+			if (!config.enabled || !config.configured || !symbol) return null;
+			const normalizedSymbol = String(symbol).trim().toUpperCase();
+			const client = createClient(config);
+			const exchangeInfo = await withTimeout(client.getExchangeInfo({ symbol: normalizedSymbol }), config.timeoutMs);
+			const symbolInfo = getSymbolInfo(exchangeInfo, normalizedSymbol);
+			if (!symbolInfo) return null;
+			const filters = getFilters(symbolInfo, exchangeInfo);
+			const priceFilter = filters.get('PRICE_FILTER');
+			const lotFilter = filters.get('LOT_SIZE');
+			const marketLotFilter = filters.get('MARKET_LOT_SIZE');
+			const notionalFilter = filters.get('NOTIONAL') || filters.get('MIN_NOTIONAL');
+			return {
+				tickSize: priceFilter?.tickSize || null,
+				stepSize: lotFilter?.stepSize || marketLotFilter?.stepSize || null,
+				minQty: lotFilter?.minQty || marketLotFilter?.minQty || null,
+				maxQty: lotFilter?.maxQty || marketLotFilter?.maxQty || null,
+				minNotional: notionalFilter?.minNotional || null,
+			};
+		},
 	};
 
 	service.sellableQuantity = service.getSellableQuantity.bind(service);
@@ -2737,6 +2758,7 @@ module.exports = {
 	deriveClientOrderId,
 	SUPPORTED_SPOT_ORDER_TYPES,
 	sellableQuantity,
+	roundDownToStep,
 	deriveAllowedAssets,
 	deriveSymbolAssets,
 	bracketOrderStorageService: defaultBracketOrderStorageService,

@@ -29,8 +29,14 @@ function formatOutcomeMessage(outcome) {
 	const { status, symbol, side, reservationId, errorCode, order, environment } = outcome;
 	const env = environment ? ` (${environment})` : '';
 	if (status === 'submitted') {
+		const orderStatus = String(order?.status || '').toUpperCase();
+		const headline = orderStatus === 'NEW'
+			? `⏳ Auto-trade order accepted (resting)${env}`
+			: (orderStatus === 'PARTIALLY_FILLED'
+				? `🟡 Auto-trade order partially filled${env}`
+				: `✅ Auto-trade order filled${env}`);
 		return [
-			`✅ Auto-trade order filled${env}`,
+			headline,
 			`${side || ''} ${symbol}`.trim(),
 			`Executed qty: ${order?.executedQty ?? 'n/a'}`,
 			`Quote spent: ${order?.cummulativeQuoteQty ?? 'n/a'}`,
@@ -90,21 +96,41 @@ async function recordAutoTradeOutcome({
 	status, order, result, error, reservation, signalId, alertId, idempotencyKey, processingMs, expectancySnapshot,
 }) {
 	try {
-		const placed = result?.order || null;
+		const orderList = result?.orderList || null;
+		const orderReports = Array.isArray(orderList?.orderReports) ? orderList.orderReports : [];
+		const entryReport = orderReports.find((r) => Number(r?.executedQty) > 0) || orderReports[0] || null;
+		const placed = result?.order || (orderList ? {
+			symbol: orderList.symbol || order?.symbol,
+			side: entryReport?.side || order?.side,
+			type: entryReport?.type || order?.type,
+			origQty: entryReport?.origQty ?? order?.quantity ?? null,
+			executedQty: entryReport?.executedQty ?? null,
+			cummulativeQuoteQty: entryReport?.cummulativeQuoteQty ?? null,
+			price: entryReport?.price ?? order?.price ?? null,
+			timeInForce: entryReport?.timeInForce ?? order?.timeInForce ?? null,
+			status: entryReport?.status || orderList.listOrderStatus || orderList.listStatusType || 'SUBMITTED',
+			orderId: entryReport?.orderId ?? orderList.orderListId ?? null,
+			clientOrderId: entryReport?.clientOrderId ?? orderList.listClientOrderId ?? null,
+		} : null);
 		const environment = result?.environment || error?.environment;
 		const provenanceAlertId = alertId || signalId || null;
 		const reservationId = reservation?.id || reservation?.docRef?.id || null;
 		const errorCode = error?.code || 'AUTO_TRADE_ORDER_FAILED';
 
 		const resolvedSetupType = result?.setupType || expectancySnapshot?.setupType || null;
-		if (status === 'submitted' && placed && !result?.dryRun) {
-			await safely('trade ledger fill recording', () => tradeLedgerService.recordOrderFills({
-				environment,
-				order: placed,
-				origin: ORIGIN,
-				alertId: provenanceAlertId,
-				setupType: resolvedSetupType,
-			}));
+		if (status === 'submitted' && !result?.dryRun) {
+			const ledgerOrders = result?.order
+				? [result.order]
+				: orderReports.filter((r) => Number(r?.executedQty) > 0 || (Array.isArray(r?.fills) && r.fills.length > 0));
+			for (const ledgerOrder of ledgerOrders) {
+				await safely('trade ledger fill recording', () => tradeLedgerService.recordOrderFills({
+					environment,
+					order: ledgerOrder,
+					origin: ORIGIN,
+					alertId: provenanceAlertId,
+					setupType: resolvedSetupType,
+				}));
+			}
 		}
 
 		await safely('order audit', () => binanceOrderAuditService.recordMutation({
@@ -115,7 +141,7 @@ async function recordAutoTradeOutcome({
 			symbol: placed?.symbol || order?.symbol,
 			side: placed?.side || order?.side || null,
 			type: placed?.type || order?.type || null,
-			quantity: placed?.origQty ?? null,
+			quantity: placed?.origQty ?? order?.quantity ?? null,
 			quoteOrderQty: placed?.quoteOrderQty ?? order?.quoteOrderQty ?? null,
 			price: placed?.price ?? null,
 			timeInForce: placed?.timeInForce ?? null,
