@@ -1456,6 +1456,14 @@ function batchExportAlerts(req, res) {
 function batchDeleteAlerts(req, res) {
 	return handleAsync(req, res, '/api/alerts/batch/delete', async () => {
 		if (!alertStorageService.isEnabled()) {
+			auditLog(
+				AUDIT_CATEGORIES.ADMIN_ACTION,
+				null,
+				'batch_alert_delete',
+				{ reason: 'feature_disabled' },
+				'failure',
+				req,
+			);
 			return sendErrorFrom(res, 403, {
 				error: 'Alert storage feature is disabled. Set ENABLE_FIRESTORE_ALERT_STORAGE=true to enable.',
 				code: 'FEATURE_DISABLED',
@@ -1470,7 +1478,34 @@ function batchDeleteAlerts(req, res) {
 			});
 		}
 
-		const result = await alertStorageService.deleteAlerts(alertIds);
+		let result;
+		try {
+			result = await alertStorageService.deleteAlerts(alertIds);
+		} catch (error) {
+			auditLog(
+				AUDIT_CATEGORIES.ADMIN_ACTION,
+				null,
+				'batch_alert_delete',
+				{
+					requestedCount: alertIds.length,
+					code: error.code || 'DELETE_FAILED',
+				},
+				'failure',
+				req,
+			);
+			throw error;
+		}
+		auditLog(
+			AUDIT_CATEGORIES.ADMIN_ACTION,
+			null,
+			'batch_alert_delete',
+			{
+				requestedCount: alertIds.length,
+				deletedCount: result.deleted,
+			},
+			'success',
+			req,
+		);
 		return res.status(200).json({
 			success: true,
 			deleted: result.deleted,
