@@ -150,9 +150,7 @@ function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters 
 	}
 
 	const computedRR = (takeProfitPrice - entryPrice) / (entryPrice - stopPrice);
-	const rawRR = toPositiveNumber(enriched.risk_reward_ratio);
-	const effectiveRR = rawRR !== null ? rawRR : computedRR;
-	if (!Number.isFinite(effectiveRR) || effectiveRR < minRiskReward) {
+	if (!Number.isFinite(computedRR) || computedRR < minRiskReward) {
 		return { valid: false, reason: 'RISK_REWARD_BELOW_THRESHOLD' };
 	}
 
@@ -164,7 +162,7 @@ function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters 
 		entryPrice,
 		stopPrice,
 		takeProfitPrice,
-		riskRewardRatio: effectiveRR,
+		riskRewardRatio: computedRR,
 	};
 }
 
@@ -240,7 +238,9 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 
 	const riskPerUnit = riskPlan.entryPrice - riskPlan.stopPrice;
 	const rawQty = riskPerTradeQuote / riskPerUnit;
-	const maxQtyByNotional = maxNotional / riskPlan.entryPrice;
+	// placeBracketOrder() enforces maxNotional on every leg (entry, stop, take-profit).
+	const maxLegPrice = Math.max(riskPlan.entryPrice, riskPlan.takeProfitPrice);
+	const maxQtyByNotional = maxNotional / maxLegPrice;
 	const cappedQty = Math.min(rawQty, maxQtyByNotional);
 	const qtyStr = roundStepFallback(cappedQty, symbolFilters && symbolFilters.stepSize ? symbolFilters.stepSize : null);
 	const quantity = Number(qtyStr);
@@ -461,8 +461,13 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 			const startedAt = Date.now();
 			try {
 				const result = await binanceOrderService.placeOrder(order, { idempotencyKey });
-				await finishAutoTrade(reservation, 'submitted', { orderId: result?.order?.orderId });
-				console.info('[AlertSignalRouter] live auto-trade submitted', { symbol, side, requestId, orderId: result?.order?.orderId });
+				const orderListId = result?.orderList?.orderListId ?? null;
+				const orderId = result?.order?.orderId ?? orderListId;
+				await finishAutoTrade(reservation, 'submitted', {
+					orderId,
+					...(orderListId !== null ? { orderListId } : {}),
+				});
+				console.info('[AlertSignalRouter] live auto-trade submitted', { symbol, side, requestId, orderId, ...(orderListId !== null ? { orderListId } : {}) });
 				await recordAutoTradeOutcome({
 					status: 'submitted',
 					order,
@@ -516,7 +521,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 			requestId: requestId || null,
 			dryRun: Boolean(result && result.dryRun),
 			environment: result && result.environment,
-			orderId: result && result.order ? result.order.orderId : null,
+			orderId: result?.order?.orderId ?? result?.orderList?.orderListId ?? null,
 		});
 
 		return {
@@ -526,7 +531,8 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 			orderType: order.type,
 			dryRun: Boolean(result && result.dryRun),
 			environment: result && result.environment,
-			orderId: result && result.order ? result.order.orderId : null,
+			orderId: result?.order?.orderId ?? result?.orderList?.orderListId ?? null,
+			...(result?.orderList?.orderListId !== undefined ? { orderListId: result.orderList.orderListId } : {}),
 			...(plan ? { plan } : {}),
 			...(expectancySnapshot ? { expectancySnapshot } : {}),
 		};

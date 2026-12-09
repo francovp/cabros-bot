@@ -5303,7 +5303,7 @@
                   ]
                 }
               },
-              "body": "{\"success\": true, \"requestId\": \"req-12345\", \"results\": [{\"channel\": \"telegram\", \"success\": true, \"durationMs\": 180}], \"enriched\": true, \"requestedChannels\": [\"telegram\"], \"deliveredChannels\": [\"telegram\"], \"autoTrade\": {\"requested\": true, \"executed\": true, \"symbol\": \"BTCUSDT\", \"dryRun\": true, \"orderId\": 4242}}",
+              "body": "{\n  \"success\": true,\n  \"requestId\": \"req-12345\",\n  \"results\": [\n    {\n      \"channel\": \"telegram\",\n      \"success\": true,\n      \"durationMs\": 180\n    }\n  ],\n  \"enriched\": true,\n  \"requestedChannels\": [\n    \"telegram\"\n  ],\n  \"deliveredChannels\": [\n    \"telegram\"\n  ],\n  \"autoTrade\": {\n    \"requested\": true,\n    \"executed\": true,\n    \"symbol\": \"BTCUSDT\",\n    \"dryRun\": true,\n    \"orderId\": 4242,\n    \"orderType\": \"BRACKET_LIMIT\",\n    \"plan\": {\n      \"entryPrice\": \"100\",\n      \"stopPrice\": \"95\",\n      \"takeProfitPrice\": \"115\",\n      \"quantity\": \"2\",\n      \"riskQuote\": 10,\n      \"notionalQuote\": 200,\n      \"riskRewardRatio\": 3\n    }\n  }\n}",
               "header": [
                 {
                   "key": "Content-Type",
@@ -5424,7 +5424,7 @@
               "name": "Body-only auto-trade dry-run executed",
               "status": "OK",
               "code": 200,
-              "body": "{\"success\": true, \"requestId\": \"req-12345\", \"results\": [{\"channel\": \"telegram\", \"success\": true, \"durationMs\": 180}], \"enriched\": true, \"requestedChannels\": [\"telegram\"], \"deliveredChannels\": [\"telegram\"], \"autoTrade\": {\"requested\": true, \"executed\": true, \"symbol\": \"BTCUSDT\", \"dryRun\": true, \"orderId\": 4242}}",
+              "body": "{\n  \"success\": true,\n  \"requestId\": \"req-12345\",\n  \"results\": [\n    {\n      \"channel\": \"telegram\",\n      \"success\": true,\n      \"durationMs\": 180\n    }\n  ],\n  \"enriched\": true,\n  \"requestedChannels\": [\n    \"telegram\"\n  ],\n  \"deliveredChannels\": [\n    \"telegram\"\n  ],\n  \"autoTrade\": {\n    \"requested\": true,\n    \"executed\": true,\n    \"symbol\": \"BTCUSDT\",\n    \"dryRun\": true,\n    \"orderId\": 4242,\n    \"orderType\": \"BRACKET_LIMIT\",\n    \"plan\": {\n      \"entryPrice\": \"100\",\n      \"stopPrice\": \"95\",\n      \"takeProfitPrice\": \"115\",\n      \"quantity\": \"2\",\n      \"riskQuote\": 10,\n      \"notionalQuote\": 200,\n      \"riskRewardRatio\": 3\n    }\n  }\n}",
               "header": [
                 {
                   "key": "Content-Type",
