@@ -750,15 +750,20 @@ function sellableQuantity(symbolOrParams, requestedQtyArg, optionsArg = {}) {
 	}
 
 	const orderType = params.orderType ? String(params.orderType).trim().toUpperCase() : null;
-	const marketLotFilter = orderType === 'MARKET' ? filtersMap?.get('MARKET_LOT_SIZE') : null;
-	const lotSizeFilter = (marketLotFilter && marketLotFilter.stepSize && compareDecimals(String(marketLotFilter.stepSize), '0') > 0)
-		? marketLotFilter
-		: (filtersMap?.get('LOT_SIZE') || marketLotFilter || {});
+	const baseLotFilter = filtersMap?.get('LOT_SIZE') || {};
+	const marketLotFilter = orderType === 'MARKET' ? (filtersMap?.get('MARKET_LOT_SIZE') || {}) : {};
+	const pickPositive = (primary, fallback) => (
+		primary !== undefined && primary !== null
+		&& decimalParts(String(primary).trim())
+		&& compareDecimals(String(primary).trim(), '0') > 0
+			? primary
+			: fallback
+	);
 	const notionalFilter = filtersMap?.get('NOTIONAL') || filtersMap?.get('MIN_NOTIONAL') || {};
 
-	const stepSize = params.stepSize ?? lotSizeFilter.stepSize ?? null;
-	const minQty = params.minQty ?? lotSizeFilter.minQty ?? null;
-	const maxQty = params.maxQty ?? lotSizeFilter.maxQty ?? null;
+	const stepSize = params.stepSize ?? pickPositive(marketLotFilter.stepSize, baseLotFilter.stepSize) ?? null;
+	const minQty = params.minQty ?? pickPositive(marketLotFilter.minQty, baseLotFilter.minQty) ?? null;
+	const maxQty = params.maxQty ?? pickPositive(marketLotFilter.maxQty, baseLotFilter.maxQty) ?? null;
 	const minNotional = params.minNotional ?? notionalFilter.minNotional ?? null;
 	const price = params.price ?? params.currentPrice ?? params.effectivePrice ?? null;
 
@@ -2680,12 +2685,14 @@ function createBinanceOrderService({
 				);
 			}
 
-			if (typeof controlService.getPauseState === 'function') {
+			const ensureTradingControlOpen = async () => {
+				if (typeof controlService.getPauseState !== 'function') return;
 				const pauseState = await controlService.getPauseState();
 				if (pauseState && typeof pauseState.isBlocked === 'function' && pauseState.isBlocked()) {
 					throw getTradingPausedError(pauseState);
 				}
-			}
+			};
+			await ensureTradingControlOpen();
 
 			let balances = options.balances;
 			if (!balances) {
@@ -2755,12 +2762,14 @@ function createBinanceOrderService({
 				);
 			}
 
-			if (typeof controlService.getPauseState === 'function') {
+			const ensureTradingControlOpen = async () => {
+				if (typeof controlService.getPauseState !== 'function') return;
 				const pauseState = await controlService.getPauseState();
 				if (pauseState && typeof pauseState.isBlocked === 'function' && pauseState.isBlocked()) {
 					throw getTradingPausedError(pauseState);
 				}
-			}
+			};
+			await ensureTradingControlOpen();
 
 			let client;
 			try {
@@ -2799,6 +2808,7 @@ function createBinanceOrderService({
 
 			const cancelledOrders = [];
 			for (const candidate of candidates) {
+				await ensureTradingControlOpen();
 				try {
 					const response = await withTimeout(
 						client.cancelOrder({ symbol: normalizedSymbol, orderId: candidate.orderId }),

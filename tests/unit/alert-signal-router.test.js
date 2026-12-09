@@ -13,14 +13,18 @@ jest.mock('../../src/services/trading/AutoTradeReservationService', () => ({
 	finishAutoTrade: (...args) => mockFinishAutoTrade(...args),
 }));
 
-jest.mock('../../src/services/trading/BinanceOrderService', () => ({
-	binanceOrderService: {
-		placeOrder: (...args) => mockPlaceOrder(...args),
-		getSellableQuantity: (...args) => mockGetSellableQuantity(...args),
-		cancelOpenProtectiveOrders: (...args) => mockCancelOpenProtectiveOrders(...args),
-	},
-	getConfig: () => mockConfig,
-}));
+jest.mock('../../src/services/trading/BinanceOrderService', () => {
+	const actual = jest.requireActual('../../src/services/trading/BinanceOrderService');
+	return {
+		binanceOrderService: {
+			placeOrder: (...args) => mockPlaceOrder(...args),
+			getSellableQuantity: (...args) => mockGetSellableQuantity(...args),
+			cancelOpenProtectiveOrders: (...args) => mockCancelOpenProtectiveOrders(...args),
+		},
+		getConfig: () => mockConfig,
+		sellableQuantity: actual.sellableQuantity,
+	};
+});
 
 const mockRecordOutcome = jest.fn();
 jest.mock('../../src/services/trading/autoTradeOutcomeRecorder', () => ({
@@ -1086,6 +1090,39 @@ describe('routeAlertToOrder', () => {
 				expect.objectContaining({ state: 'reserved' }),
 				'failed',
 				{ errorCode: 'SELL_EXCEEDS_MAX_QTY' },
+			);
+		});
+
+		it('validates post-unlock minimums before cancelling protective orders when balance is locked', async () => {
+			enableLiveAutoTrade();
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: false,
+				quantity: '0',
+				freeBalance: '0',
+				lockedBalance: '0.0001',
+				stepSize: '0.0001',
+				minQty: '0.0001',
+				maxQty: '10',
+				minNotional: '5',
+				effectivePrice: '40000',
+				reason: 'ZERO_BALANCE',
+			});
+
+			await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-locked-min-notional',
+				signalId: 'sig-sell-locked-min-notional',
+			});
+			await waitForBackgroundTasks();
+
+			expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+			expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+				expect.objectContaining({ state: 'reserved' }),
+				'failed',
+				{ errorCode: 'SELL_BELOW_MIN_NOTIONAL' },
 			);
 		});
 	});

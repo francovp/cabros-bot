@@ -4221,7 +4221,7 @@ describe('BinanceOrderService', () => {
 
 			const filtersZeroMarket = new Map([
 				['LOT_SIZE', { filterType: 'LOT_SIZE', minQty: '0.0001', maxQty: '100', stepSize: '0.001' }],
-				['MARKET_LOT_SIZE', { filterType: 'MARKET_LOT_SIZE', minQty: '0', maxQty: '0', stepSize: '0.00000000' }],
+				['MARKET_LOT_SIZE', { filterType: 'MARKET_LOT_SIZE', minQty: '0', maxQty: '0.05', stepSize: '0.00000000' }],
 			]);
 			const fallbackRes = sellableQuantity({
 				symbol: 'BTCUSDT',
@@ -4230,7 +4230,9 @@ describe('BinanceOrderService', () => {
 				orderType: 'MARKET',
 			});
 			expect(fallbackRes.sellable).toBe(true);
-			expect(fallbackRes.quantity).toBe('0.129');
+			expect(fallbackRes.exceedsMaxQty).toBe(true);
+			expect(fallbackRes.quantity).toBe('0.05');
+			expect(fallbackRes.maxQty).toBe('0.05');
 		});
 
 		it('cancels open SELL protective orders and ignores already-terminal OCO siblings', async () => {
@@ -4285,6 +4287,32 @@ describe('BinanceOrderService', () => {
 				code: 'TRADING_PAUSED',
 			});
 			expect(getOpenOrders).not.toHaveBeenCalled();
+			expect(cancelOrder).not.toHaveBeenCalled();
+		});
+
+		it('rechecks trading pause before each protective order cancellation', async () => {
+			process.env.ENABLE_BINANCE_TRADING = 'true';
+			process.env.BINANCE_API_KEY = 'k';
+			process.env.BINANCE_API_SECRET = 's';
+			process.env.BINANCE_TRADING_ALLOWED_SYMBOLS = 'BTCUSDT';
+
+			const getOpenOrders = jest.fn().mockResolvedValue([
+				{ symbol: 'BTCUSDT', orderId: 201, side: 'SELL', type: 'STOP_LOSS_LIMIT', orderListId: -1 },
+			]);
+			const cancelOrder = jest.fn();
+			const getPauseState = jest.fn()
+				.mockResolvedValueOnce({ paused: false, isBlocked: () => false })
+				.mockResolvedValueOnce({ paused: true, pausedBy: 'operator', pausedReason: 'mid-flight', isBlocked: () => true });
+
+			const service = createBinanceOrderService({
+				createClient: () => ({ getOpenOrders, cancelOrder }),
+				controlService: { getPauseState },
+			});
+
+			await expect(service.cancelOpenProtectiveOrders('BTCUSDT')).rejects.toMatchObject({
+				code: 'TRADING_PAUSED',
+			});
+			expect(getOpenOrders).toHaveBeenCalledTimes(1);
 			expect(cancelOrder).not.toHaveBeenCalled();
 		});
 	});

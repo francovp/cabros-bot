@@ -1,6 +1,6 @@
 'use strict';
 
-const { binanceOrderService, getConfig } = require('./BinanceOrderService');
+const { binanceOrderService, getConfig, sellableQuantity } = require('./BinanceOrderService');
 const { TIMEFRAME_BAR_MS } = require('../alerts/signalRepeatCooldown');
 const { TIMEFRAME_MAP } = require('../tradingview/parseTradingViewSignal');
 const { reserveAutoTrade, finishAutoTrade } = require('./AutoTradeReservationService');
@@ -410,6 +410,27 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 					if (!intent.maxNotional && (preCheckSellable?.exceedsMaxQty || (maxQty !== null && totalBal > maxQty))) {
 						await failLivePreSubmit('SELL_EXCEEDS_MAX_QTY');
 						return;
+					}
+
+					if (!intent.maxNotional && lockedBal > 0 && totalBal > 0 && typeof sellableQuantity === 'function') {
+						const postUnlock = sellableQuantity({
+							symbol,
+							freeBalance: String(totalBal),
+							stepSize: preCheckSellable?.stepSize,
+							minQty: preCheckSellable?.minQty,
+							maxQty: preCheckSellable?.maxQty,
+							minNotional: preCheckSellable?.minNotional,
+							price: effectivePrice,
+							orderType: 'MARKET',
+						});
+						if (!postUnlock.sellable) {
+							await failLivePreSubmit(mapUnsellableReason(postUnlock.reason));
+							return;
+						}
+						if (postUnlock.exceedsMaxQty) {
+							await failLivePreSubmit('SELL_EXCEEDS_MAX_QTY');
+							return;
+						}
 					}
 
 					if (Number.isFinite(binanceConfig.maxNotional)) {
