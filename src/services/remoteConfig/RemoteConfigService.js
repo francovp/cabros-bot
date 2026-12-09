@@ -3,6 +3,7 @@
 const admin = require('firebase-admin');
 const { isFirestoreConfigured } = require('../storage/firestoreConfig');
 const alertStorageService = require('../storage/AlertStorageService');
+const sentryService = require('../monitoring/SentryService');
 const { parseEntryPriceSources } = require('../../lib/signalOutcomeEntryPriceSources');
 const { createManagedInterval } = require('../../lib/backgroundTimerRegistry');
 const {
@@ -14,9 +15,14 @@ const {
 const DEFAULT_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 const DEFAULT_LOAD_TIMEOUT_MS = 10 * 1000;
 const DEFAULT_MAX_AGE_MS = 60 * 60 * 1000;
+const DEFAULT_ALERT_FAILURE_THRESHOLD = 3;
+const DEFAULT_PAGE_COOLDOWN_MS = 60 * 60 * 1000;
 const MAX_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const MAX_LOAD_TIMEOUT_MS = 30 * 1000;
 const MAX_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_ALERT_FAILURE_THRESHOLD = 100;
+const MIN_PAGE_COOLDOWN_MS = 1000;
+const MAX_PAGE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 const PARAMETER_SCHEMA = Object.freeze({
 	ENABLE_ALERT_COALESCE: { type: 'boolean', defaultValue: false },
@@ -308,6 +314,9 @@ let refreshStartGeneration = 0;
 let refreshStartAbortController = null;
 let loadingPromise = null;
 let consecutiveFailures = 0;
+let lastFailureAlertSentAt = null;
+let lastSentryAlertSentAt = null;
+let hasActiveFailureAlert = false;
 const changeListeners = new Set();
 
 function addChangeListener(fn) {
@@ -349,6 +358,7 @@ function scheduleExpirationTimer(delayMs) {
 	expirationTimer = setTimeout(() => {
 		expirationTimer = null;
 		applyRuntimeConfig();
+		maybeAlertStaleExpiration();
 	}, timeout + 1);
 	if (typeof expirationTimer.unref === 'function') {
 		expirationTimer.unref();
@@ -472,10 +482,10 @@ function buildDefaultConfig() {
 	}, {});
 }
 
-function getLoaderOption(name, fallback, max) {
+function getLoaderOption(name, fallback, max, min = 1) {
 	const raw = process.env[name];
 	const parsed = Number(raw);
-	if (!Number.isSafeInteger(parsed) || parsed < 1) {
+	if (!Number.isSafeInteger(parsed) || parsed < min) {
 		return fallback;
 	}
 	return Math.min(parsed, max);
@@ -491,6 +501,159 @@ function getLoadTimeoutMs() {
 
 function getMaxAgeMs() {
 	return getLoaderOption('FIREBASE_REMOTE_CONFIG_MAX_AGE_MS', DEFAULT_MAX_AGE_MS, MAX_MAX_AGE_MS);
+}
+
+function getAlertFailureThreshold() {
+	return getLoaderOption(
+		'FIREBASE_REMOTE_CONFIG_ALERT_FAILURE_THRESHOLD',
+		DEFAULT_ALERT_FAILURE_THRESHOLD,
+		MAX_ALERT_FAILURE_THRESHOLD,
+	);
+}
+
+function getPageCooldownMs() {
+	return getLoaderOption(
+		'FIREBASE_REMOTE_CONFIG_PAGE_COOLDOWN_MS',
+		DEFAULT_PAGE_COOLDOWN_MS,
+		MAX_PAGE_COOLDOWN_MS,
+		MIN_PAGE_COOLDOWN_MS,
+	);
+}
+
+function hasPublishedTemplate() {
+	return typeof lastSuccessfulLoad === 'string' && lastSuccessfulLoad.length > 0;
+}
+
+function dispatchOperatorPage(payload) {
+	try {
+		// Lazy-require to avoid circular startup dependency with NotificationManager/alert.js.
+		const bootstrap = require('../notification/NotificationManagerBootstrap');
+		const manager = typeof bootstrap?.getInitialized === 'function' ? bootstrap.getInitialized() : null;
+		if (!manager || typeof manager.sendAdminPage !== 'function') {
+			console.warn('[RemoteConfigService] NotificationManager not initialized; deferring operator page');
+			return false;
+		}
+		void Promise.resolve(manager.sendAdminPage(payload)).catch((err) => {
+			console.warn('[RemoteConfigService] Operator page dispatch failed:', err?.message);
+		});
+		return true;
+	} catch (err) {
+		console.warn('[RemoteConfigService] Operator page setup failed:', err?.message);
+		return false;
+	}
+}
+
+function reportExternalFailure({ category, attemptCount, message, extra }) {
+	try {
+		if (typeof sentryService?.captureExternalFailure === 'function') {
+			sentryService.captureExternalFailure({
+				channel: 'remote-config',
+				feature: 'firebase-remote-config',
+				external: {
+					provider: 'firebase-remote-config',
+					attemptCount,
+					durationMs: 0,
+					lastErrorCode: category,
+					lastErrorMessage: message,
+				},
+				extra,
+			});
+		}
+	} catch (err) {
+		console.warn('[RemoteConfigService] Sentry failure capture failed:', err?.message);
+	}
+}
+
+function maybeAlertDegraded({ pageType, category, sentryMessage, messageLines, maxAgeMs = getMaxAgeMs() }) {
+	const now = Date.now();
+	const cooldownMs = getPageCooldownMs();
+
+	if (lastSentryAlertSentAt === null || (now - lastSentryAlertSentAt) >= cooldownMs) {
+		lastSentryAlertSentAt = now;
+		reportExternalFailure({
+			category,
+			attemptCount: Math.max(1, consecutiveFailures),
+			message: sentryMessage,
+			extra: {
+				consecutiveFailures,
+				lastErrorCategory: category,
+				templatePublished: hasPublishedTemplate(),
+				lastSuccessfulLoad,
+				maxAgeMs,
+			},
+		});
+	}
+
+	if (lastFailureAlertSentAt !== null && (now - lastFailureAlertSentAt) < cooldownMs) {
+		return;
+	}
+	const dispatched = dispatchOperatorPage({
+		pageType,
+		dedupChecked: true,
+		message: messageLines.join('\n'),
+	});
+	if (dispatched) {
+		lastFailureAlertSentAt = now;
+		hasActiveFailureAlert = true;
+	}
+}
+
+function maybeAlertFailure() {
+	if (consecutiveFailures < getAlertFailureThreshold()) {
+		return;
+	}
+	const category = lastErrorCategory || 'load_failed';
+	maybeAlertDegraded({
+		pageType: 'remote-config-degraded',
+		category,
+		sentryMessage: `Remote Config load failed ${consecutiveFailures} consecutive time(s) (${category})`,
+		messageLines: [
+			'⚠️ Firebase Remote Config Load Alert',
+			`Consecutive failures: ${consecutiveFailures}`,
+			`Error category: ${category}`,
+			`Last successful load: ${lastSuccessfulLoad || 'never'}`,
+			'Failing open to environment/default configuration; remote overrides are inactive.',
+		],
+	});
+}
+
+function maybeAlertStaleExpiration() {
+	if (!isEnabled()) {
+		return;
+	}
+	const maxAgeMs = getMaxAgeMs();
+	console.warn('[RemoteConfigService] Cached Remote Config template expired; falling back to environment configuration');
+	maybeAlertDegraded({
+		pageType: 'remote-config-stale',
+		category: 'stale',
+		maxAgeMs,
+		sentryMessage: `Cached Remote Config template expired past maxAgeMs (${maxAgeMs}ms)`,
+		messageLines: [
+			'⚠️ Firebase Remote Config Stale Cache Alert',
+			`Cached template expired after maxAgeMs (${maxAgeMs}ms) without a successful refresh.`,
+			`Last successful load: ${lastSuccessfulLoad || 'unknown'}`,
+			`Consecutive failures: ${consecutiveFailures}`,
+			'Failing open to environment/default configuration; remote overrides are inactive.',
+		],
+	});
+}
+
+function maybeAlertRecovery() {
+	lastSentryAlertSentAt = null;
+	if (!hasActiveFailureAlert) {
+		return;
+	}
+	hasActiveFailureAlert = false;
+	lastFailureAlertSentAt = null;
+	dispatchOperatorPage({
+		pageType: 'remote-config-recovered',
+		dedupChecked: true,
+		message: [
+			'✅ Firebase Remote Config Recovered',
+			`Template loaded successfully (version: ${templateVersion || 'unknown'}).`,
+			`Source: ${getSource()}`,
+		].join('\n'),
+	});
 }
 
 function hasFreshRemoteConfig() {
@@ -570,7 +733,7 @@ function getStatus() {
 	// Readiness requires a proven, successful, still-fresh template load. A
 	// feature that is merely `enabled` + `configured` has loaded nothing, so it
 	// must never be reported as serving remote values (issue #598).
-	const hasSuccessfulLoad = typeof lastSuccessfulLoad === 'string' && lastSuccessfulLoad.length > 0;
+	const hasSuccessfulLoad = hasPublishedTemplate();
 	const isReady = Boolean(enabled && configured && hasSuccessfulLoad && hasFreshRemoteConfig() && !stale);
 
 	let status;
@@ -781,6 +944,7 @@ async function loadNow(options = {}) {
 			}
 			applyRuntimeConfig();
 			scheduleExpirationTimer(getMaxAgeMs());
+			maybeAlertRecovery();
 			notifyChangeListeners(prevOverrides, remoteOverrides, templateVersion);
 			return true;
 		} catch (error) {
@@ -792,6 +956,7 @@ async function loadNow(options = {}) {
 			console.warn('[RemoteConfigService] Remote Config load failed:', lastErrorCategory);
 			clearExpirationTimer();
 			applyRuntimeConfig();
+			maybeAlertFailure();
 			notifyChangeListeners(prevOverrides, remoteOverrides, null);
 			return false;
 		} finally {
@@ -918,6 +1083,9 @@ function resetForTesting() {
 	lastErrorCategory = null;
 	loadingPromise = null;
 	consecutiveFailures = 0;
+	lastFailureAlertSentAt = null;
+	lastSentryAlertSentAt = null;
+	hasActiveFailureAlert = false;
 	applyRuntimeConfig();
 }
 
@@ -940,6 +1108,9 @@ module.exports = {
 		lastSuccessfulLoad = new Date(loadedAt).toISOString();
 		lastErrorCategory = null;
 		consecutiveFailures = 0;
+		lastFailureAlertSentAt = null;
+		lastSentryAlertSentAt = null;
+		hasActiveFailureAlert = false;
 		applyRuntimeConfig();
 		const remainingMs = (loadedAt + getMaxAgeMs()) - Date.now();
 		scheduleExpirationTimer(remainingMs);

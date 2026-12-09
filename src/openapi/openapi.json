@@ -25440,6 +25440,33 @@
                     "type": "string"
                   }
                 }
+              },
+              "telegram": {
+                "type": "object",
+                "description": "Telegram command polling status; failed when bootstrap reports a Telegram failure. Outbound delivery channel status is reported separately. Consult readiness.errorCode for the sanitized failure category.",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "configured": {
+                    "type": "boolean"
+                  },
+                  "ready": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "disabled",
+                      "misconfigured",
+                      "ready",
+                      "failed"
+                    ]
+                  },
+                  "commandRateLimiting": {
+                    "type": "boolean"
+                  }
+                }
               }
             }
           }
@@ -25933,7 +25960,7 @@
       },
       "FirebaseRemoteConfigDependency": {
         "type": "object",
-        "description": "Safe runtime metadata for Firebase Remote Config server-side template loader without returning remote parameter values or secrets.",
+        "description": "Safe runtime metadata for Firebase Remote Config server-side template loader without returning remote parameter values or secrets. When consecutive load failures reach FIREBASE_REMOTE_CONFIG_ALERT_FAILURE_THRESHOLD (integer 1-100, default 3) or an active cached template expires past FIREBASE_REMOTE_CONFIG_MAX_AGE_MS, the loader emits Sentry telemetry and a cooldown-bounded operator page (FIREBASE_REMOTE_CONFIG_PAGE_COOLDOWN_MS, integer 1000-86400000, default 3600000), followed by a recovery notification on the next successful load; both alerting controls are environment-only and excluded from Remote Config so outage paging works while template loads fail.",
         "required": [
           "enabled",
           "configured",
@@ -27635,7 +27662,7 @@
           },
           "backlogAlert": {
             "type": "object",
-            "description": "Operator paging state for the durable backlog. A failed probe never clears this latch, so a transient storage error cannot emit a false all-clear.",
+            "description": "Operator paging state for the durable backlog, coordinated across web replicas via a bounded Firestore lease (`jobBacklogMonitorLocks/singleton`) and shared incident state. A failed probe never clears this latch, so a transient storage error cannot emit a false all-clear. External Telegram delivery preserves at-least-once retry semantics on ambiguous post-send crashes.",
             "properties": {
               "active": {
                 "type": "boolean",
@@ -27661,6 +27688,10 @@
                 ],
                 "format": "date-time",
                 "description": "When the last all-clear was paged, or null."
+              },
+              "isLeaseHolder": {
+                "type": "boolean",
+                "description": "Whether this replica currently holds the bounded coordinator lease for sending backlog alerts and recovery notifications."
               }
             }
           }

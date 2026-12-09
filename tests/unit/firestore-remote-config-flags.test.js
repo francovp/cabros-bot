@@ -120,7 +120,9 @@ describe('Issue #721 — Firestore storage flags in Remote Config', () => {
 			// the storage gates specifically must not carry one.
 			const { parameters } = loadTemplate();
 			const renderYaml = fs.readFileSync(path.join(__dirname, '../../render.yaml'), 'utf8');
-			FIRESTORE_FLAG_KEYS.filter((key) => renderYaml.includes(`- key: ${key}\n    value: true`))
+			FIRESTORE_FLAG_KEYS.filter((key) =>
+				new RegExp(`- key: ${key}\\s+value: ['"]?true['"]?`).test(renderYaml),
+			)
 				.forEach((key) => {
 					expect(parameters[key].defaultValue).not.toHaveProperty('value');
 				});

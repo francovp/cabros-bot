@@ -8,12 +8,29 @@ function isRailwayPreviewEnvironment(env) {
 // RENDER. They previously classified as production-like, so previews started
 // Telegram polling and shared the production WEBHOOK_API_KEY (#1296/#1286).
 function isOpenClawPreviewEnvironment(env) {
-	const name = env.OPENCLAW_PREVIEW_NAME || env.OPENCLAW_BRANCH_NAME || '';
-	if (typeof name === 'string' && /(?:^|[-_ ])pr[-_ ]?\d+/i.test(name)) {
+	const explicitName = env.OPENCLAW_PREVIEW_NAME || env.OPENCLAW_BRANCH_NAME || '';
+	if (typeof explicitName === 'string' && /(?:^|[-_ ])pr[-_ ]?\d+/i.test(explicitName)) {
 		return true;
 	}
 	if (env.OPENCLAW_PREVIEW === 'true' || env.OPENCLAW_IS_PREVIEW === 'true') {
 		return true;
+	}
+	// OpenClaw's deploy-watchdog launches PR previews under PM2 with
+	// IS_PULL_REQUEST=true, --name="cabros-bot-pr-<N>", and cwd .../pr-<N>.
+	// Require PR-specific identity alongside PM2/pull-request markers so a
+	// misconfigured production PM2 process (where pm_id is also set) is never
+	// reclassified as preview.
+	if (env.RENDER !== 'true' && env.IS_PULL_REQUEST !== 'false') {
+		const hasPm2Marker = typeof env.pm_id === 'string' && env.pm_id.length > 0;
+		const isPm2PrName = (hasPm2Marker || env.IS_PULL_REQUEST === 'true')
+			&& typeof env.name === 'string'
+			&& /(?:^|[-_ ])pr[-_ ]?\d+(?:$|[-_ ])/i.test(env.name);
+		const isPm2PrCwd = hasPm2Marker
+			&& typeof env.pm_cwd === 'string'
+			&& /(?:^|[-_/])pr[-_ ]?\d+(?:$|[-_/])/i.test(env.pm_cwd);
+		if (isPm2PrName || isPm2PrCwd) {
+			return true;
+		}
 	}
 	// OpenClaw deployments set a service/host marker alongside the generic
 	// pull-request flag. A bare IS_PULL_REQUEST without any platform marker

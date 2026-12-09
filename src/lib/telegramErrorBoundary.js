@@ -8,9 +8,8 @@
 
 const sentryService = require('../services/monitoring/SentryService');
 const MarkdownV2Formatter = require('../services/notification/formatters/markdownV2Formatter');
+const { escapeRiskFieldValue } = MarkdownV2Formatter;
 const { adminPagingDeduplicator } = require('../services/notification/adminPagingDeduplicator');
-
-const markdownFormatter = new MarkdownV2Formatter();
 
 const DEFAULT_LOG_COOLDOWN_MS = 60000;
 const DEFAULT_ADMIN_ALERT_THRESHOLD = 5;
@@ -24,6 +23,7 @@ let pollingErrorState = {
 	lastLoggedAt: 0,
 	suppressedCount: 0,
 	lastPagingAt: 0,
+	lastConflictPagingAt: 0,
 };
 
 let healthProbe = {
@@ -38,6 +38,7 @@ function resetPollingErrorState() {
 		lastLoggedAt: 0,
 		suppressedCount: 0,
 		lastPagingAt: 0,
+		lastConflictPagingAt: 0,
 	};
 }
 
@@ -184,15 +185,23 @@ async function handlePollingError(err, options = {}) {
 		}
 
 		const adminChatId = process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID;
+		const numericCode = Number(errorObj.code || errorObj.response?.error_code);
+		const isPollingConflict = (numericCode === 409 || /\b409\b/.test(errorObj.message))
+			&& /getUpdates|terminated by other/i.test(errorObj.message);
+		const lastCategoryPagingAt = isPollingConflict
+			? pollingErrorState.lastConflictPagingAt
+			: pollingErrorState.lastPagingAt;
 		if (
 			adminChatId &&
 			bot &&
 			bot.telegram &&
 			typeof bot.telegram.sendMessage === 'function' &&
-			pollingErrorState.consecutiveFailures >= adminAlertThreshold &&
-			now - pollingErrorState.lastPagingAt >= adminAlertCooldownMs
+			(isPollingConflict || pollingErrorState.consecutiveFailures >= adminAlertThreshold) &&
+			now - lastCategoryPagingAt >= adminAlertCooldownMs
 		) {
-			const errorCode = errorObj.code || (errorObj.response && errorObj.response.error_code) || 'polling_error';
+			const errorCode = isPollingConflict
+				? 409
+				: (errorObj.code || (errorObj.response && errorObj.response.error_code) || 'polling_error');
 			const fingerprint = adminPagingDeduplicator.computeFingerprint({
 				category: 'polling_error',
 				channel: 'telegram',
@@ -205,9 +214,14 @@ async function handlePollingError(err, options = {}) {
 				return;
 			}
 
-			pollingErrorState.lastPagingAt = now;
-			const safeMessage = markdownFormatter.format(errorObj.message);
-			const alertText = `⚠️ *Telegram bot sustained polling failure*\nConsecutive failures: ${pollingErrorState.consecutiveFailures}\nError: ${safeMessage}`;
+			if (isPollingConflict) {
+				pollingErrorState.lastConflictPagingAt = now;
+			} else {
+				pollingErrorState.lastPagingAt = now;
+			}
+			const safeMessage = escapeRiskFieldValue(errorObj.message);
+			const title = isPollingConflict ? 'Telegram bot polling conflict' : 'Telegram bot sustained polling failure';
+			const alertText = `⚠️ *${title}*\nConsecutive failures: ${pollingErrorState.consecutiveFailures}\nError: ${safeMessage}`;
 			try {
 				await bot.telegram.sendMessage(adminChatId, alertText, { parse_mode: 'MarkdownV2' });
 			} catch (adminSendError) {

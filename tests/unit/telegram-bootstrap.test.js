@@ -8,6 +8,9 @@ describe('getTelegramBootstrapConfig', () => {
 		delete process.env.VERCEL_ENV;
 		delete process.env.RAILWAY_ENVIRONMENT_NAME;
 		delete process.env.RAILWAY_GIT_PULL_REQUEST_NUMBER;
+		delete process.env.name;
+		delete process.env.pm_cwd;
+		delete process.env.pm_id;
 	});
 
 	afterEach(() => {
@@ -65,6 +68,22 @@ describe('getTelegramBootstrapConfig', () => {
 			shouldStartTelegramBot: false,
 			telegramBotIsEnabled: true,
 			token: undefined,
+		});
+	});
+
+	it('does not start Telegram polling in OpenClaw PM2 PR preview deployments', () => {
+		process.env.ENABLE_TELEGRAM_BOT = 'true';
+		process.env.IS_PULL_REQUEST = 'true';
+		process.env.pm_id = '12';
+		process.env.name = 'cabros-bot-pr-1556';
+		process.env.pm_cwd = '/home/ubuntu/cabros-bot-prs/pr-1556';
+		process.env.BOT_TOKEN = 'test-bot-token';
+
+		expect(getTelegramBootstrapConfig()).toEqual({
+			isPreviewEnv: true,
+			shouldStartTelegramBot: false,
+			telegramBotIsEnabled: true,
+			token: 'test-bot-token',
 		});
 	});
 
