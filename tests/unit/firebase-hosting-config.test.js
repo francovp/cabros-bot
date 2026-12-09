@@ -140,13 +140,13 @@ describe('Firebase Hosting Configuration', () => {
 
 		expect(html).toMatch(/<meta\s+http-equiv=["']Content-Security-Policy["']/i);
 		expect(html).toMatch(/<meta\s+http-equiv=["']X-Content-Type-Options["']\s+content=["']nosniff["']/i);
-		expect(html).toMatch(/<meta\s+http-equiv=["']X-Frame-Options["']\s+content=["']DENY["']/i);
+		expect(html).not.toMatch(/<meta\s+http-equiv=["']X-Frame-Options["']/i);
 		expect(html).toMatch(/<meta\s+http-equiv=["']Referrer-Policy["']\s+content=["']no-referrer["']/i);
 
 		const cspMatch = html.match(/<meta\s+http-equiv=["']Content-Security-Policy["']\s+content=(["'])([\s\S]*?)\1/i);
 		expect(cspMatch).not.toBeNull();
 		const csp = cspMatch[2];
-		expect(csp).toContain("frame-ancestors 'none'");
+		expect(csp).not.toContain('frame-ancestors');
 		expect(csp).toContain("default-src 'self'");
 		expect(csp).toContain('https://identitytoolkit.googleapis.com');
 		expect(csp).toContain('https://cabros-bot-production.up.railway.app');
@@ -162,7 +162,7 @@ describe('Firebase Hosting Configuration', () => {
 		expect(cspMatch).not.toBeNull();
 		const metaCsp = cspMatch[2];
 
-		expect(metaCsp).toBe(headerCsp);
+		expect(metaCsp).toBe(headerCsp.replace('frame-ancestors \'none\'; ', ''));
 	});
 
 	it('keeps the generated public/admin/index.html in sync with the security meta tags', () => {
@@ -180,7 +180,7 @@ describe('Firebase Hosting Configuration', () => {
 		expect(publicTags.length).toBeGreaterThan(0);
 		expect(publicTags).toEqual(srcTags);
 		expect(publicHtml).toContain('Content-Security-Policy');
-		expect(publicHtml).toContain('X-Frame-Options');
+		expect(publicHtml).not.toContain('X-Frame-Options');
 		expect(publicHtml).toContain('X-Content-Type-Options');
 		expect(publicHtml).toContain('Referrer-Policy');
 	});
@@ -192,7 +192,7 @@ describe('Firebase Hosting Configuration', () => {
 		const headContent = headMatch[1];
 
 		expect(headContent).toMatch(/<meta\s+http-equiv=["']Content-Security-Policy["']/i);
-		expect(headContent).toMatch(/<meta\s+http-equiv=["']X-Frame-Options["']/i);
+		expect(headContent).not.toMatch(/<meta\s+http-equiv=["']X-Frame-Options["']/i);
 		expect(headContent).toMatch(/<meta\s+http-equiv=["']X-Content-Type-Options["']/i);
 		expect(headContent).toMatch(/<meta\s+http-equiv=["']Referrer-Policy["']/i);
 	});
