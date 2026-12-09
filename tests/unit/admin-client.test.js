@@ -1459,6 +1459,55 @@ describe('admin browser client', () => {
 		expect(view.textContent).toContain('Alert path failure rate (%)40');
 	});
 
+	it('renders enrichment.confluence.* counters distinctly from alertPath in tradingViewMcp dependency details', async () => {
+		const status = {
+			service: { name: 'cabros-bot', environment: 'production' },
+			featureFlags: {},
+			dependencies: {
+				tradingViewMcp: {
+					status: 'ready',
+					enrichment: {
+						alertPath: {
+							windowMs: 86400000, totalCount: 5, appliedCount: 3, failedCount: 2,
+							appliedRate24h: 60, failureRate24h: 40,
+						},
+						confluence: {
+							enabled: true,
+							attemptedCount: 4,
+							appliedCount: 3,
+							failedCount: 1,
+							budgetExhaustedCount: 2,
+							lastAppliedAt: '2026-10-12T09:00:00.000Z',
+							lastFailureCategory: 'timeout',
+						},
+					},
+				},
+			},
+		};
+		const browser = createBrowser({
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/status') return response(status);
+				return response({});
+			},
+		});
+		await flush();
+		browser.elementsById['api-key'].value = 'test-key';
+		await selectView(browser, 'status');
+		await flush();
+
+		const view = browser.elementsById.view;
+		expect(view.textContent).toContain('Alert path total5');
+		expect(view.textContent).toContain('Alert path applied3');
+		expect(view.textContent).toContain('Confluence enabledtrue');
+		expect(view.textContent).toContain('Confluence attempted4');
+		expect(view.textContent).toContain('Confluence applied3');
+		expect(view.textContent).toContain('Confluence failed1');
+		expect(view.textContent).toContain('Confluence budget exhausted2');
+		expect(view.textContent).toContain('Confluence last applied');
+		expect(view.textContent).toContain('Confluence last failure categorytimeout');
+	});
+
 	it('renders the signal outcome sweep lease counters in dependency details', async () => {
 		const status = {
 			service: { name: 'cabros-bot', environment: 'production' },
