@@ -413,6 +413,10 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 					}
 
 					if (!intent.maxNotional && lockedBal > 0 && totalBal > 0 && typeof sellableQuantity === 'function') {
+						if (!preCheckSellable?.stepSize || !preCheckSellable?.minNotional) {
+							await failLivePreSubmit('BALANCE_UNAVAILABLE');
+							return;
+						}
 						const postUnlock = sellableQuantity({
 							symbol,
 							freeBalance: String(totalBal),
@@ -433,15 +437,22 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 						}
 					}
 
-					if (Number.isFinite(binanceConfig.maxNotional)) {
-						if (preCheckSellable?.sellable && preEstNotional !== null && preEstNotional > binanceConfig.maxNotional) {
+					const maxNotionalBounds = [
+						binanceConfig.maxNotional,
+						preCheckSellable?.exchangeMaxNotional,
+					].map(toPositiveNumber).filter((v) => v !== null);
+					const effectiveMaxNotional = maxNotionalBounds.length > 0 ? Math.min(...maxNotionalBounds) : null;
+
+					if (effectiveMaxNotional !== null) {
+						if (preCheckSellable?.sellable && preEstNotional !== null && preEstNotional > effectiveMaxNotional) {
 							await failLivePreSubmit('SELL_EXCEEDS_MAX_NOTIONAL');
 							return;
 						}
 						// For full-position exits, validate post-unlock holdings (free + locked)
-						// against maxNotional using the provider price BEFORE cancelling protective orders.
+						// against the lower of configured and exchange maxNotional using the provider
+						// price BEFORE cancelling protective orders.
 						if (!intent.maxNotional && lockedBal > 0 && totalBal > 0) {
-							if (!effectivePrice || (totalBal * effectivePrice) > binanceConfig.maxNotional) {
+							if (!effectivePrice || (totalBal * effectivePrice) > effectiveMaxNotional) {
 								await failLivePreSubmit('SELL_EXCEEDS_MAX_NOTIONAL');
 								return;
 							}

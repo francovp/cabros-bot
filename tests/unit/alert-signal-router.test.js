@@ -998,6 +998,8 @@ describe('routeAlertToOrder', () => {
 				quantity: '0',
 				freeBalance: '0',
 				lockedBalance: '0.02',
+				stepSize: '0.0001',
+				minNotional: '5',
 				effectivePrice: '50000',
 				reason: 'ZERO_BALANCE',
 			});
@@ -1123,6 +1125,72 @@ describe('routeAlertToOrder', () => {
 				expect.objectContaining({ state: 'reserved' }),
 				'failed',
 				{ errorCode: 'SELL_BELOW_MIN_NOTIONAL' },
+			);
+		});
+
+		it('refuses to cancel locked protective orders when exchange filters are unavailable', async () => {
+			enableLiveAutoTrade();
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: false,
+				quantity: '0',
+				freeBalance: '0',
+				lockedBalance: '0.0001',
+				stepSize: null,
+				minNotional: null,
+				effectivePrice: '40000',
+				reason: 'ZERO_BALANCE',
+			});
+
+			await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-no-filters',
+				signalId: 'sig-sell-no-filters',
+			});
+			await waitForBackgroundTasks();
+
+			expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+			expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+				expect.objectContaining({ state: 'reserved' }),
+				'failed',
+				{ errorCode: 'BALANCE_UNAVAILABLE' },
+			);
+		});
+
+		it('checks exchangeMaxNotional before cancelling protective orders', async () => {
+			enableLiveAutoTrade();
+			mockConfig.maxNotional = 2000;
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				sellable: false,
+				quantity: '0',
+				freeBalance: '0',
+				lockedBalance: '0.03',
+				stepSize: '0.0001',
+				minQty: '0.0001',
+				maxQty: '10',
+				minNotional: '5',
+				exchangeMaxNotional: '1000',
+				effectivePrice: '50000',
+				reason: 'ZERO_BALANCE',
+			});
+
+			await routeAlertToOrder({
+				alert: sellAlert(),
+				parsed: sellParsed(),
+				requestId: 'r-sell-exch-max-notional',
+				signalId: 'sig-sell-exch-max-notional',
+			});
+			await waitForBackgroundTasks();
+
+			expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+			expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+				expect.objectContaining({ state: 'reserved' }),
+				'failed',
+				{ errorCode: 'SELL_EXCEEDS_MAX_NOTIONAL' },
 			);
 		});
 	});

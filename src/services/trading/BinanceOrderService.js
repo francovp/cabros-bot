@@ -765,6 +765,10 @@ function sellableQuantity(symbolOrParams, requestedQtyArg, optionsArg = {}) {
 	const minQty = params.minQty ?? pickPositive(marketLotFilter.minQty, baseLotFilter.minQty) ?? null;
 	const maxQty = params.maxQty ?? pickPositive(marketLotFilter.maxQty, baseLotFilter.maxQty) ?? null;
 	const minNotional = params.minNotional ?? notionalFilter.minNotional ?? null;
+	const applyMaxNotional = orderType !== 'MARKET' || notionalFilter.applyMaxToMarket !== false;
+	const exchangeMaxNotional = params.exchangeMaxNotional
+		?? (applyMaxNotional ? notionalFilter.maxNotional : null)
+		?? null;
 	const price = params.price ?? params.currentPrice ?? params.effectivePrice ?? null;
 
 	const rawRequested = params.requestedQuantity ?? params.quantity;
@@ -891,6 +895,7 @@ function sellableQuantity(symbolOrParams, requestedQtyArg, optionsArg = {}) {
 		minQty,
 		maxQty,
 		minNotional,
+		exchangeMaxNotional,
 		effectivePrice: price ? String(price).trim() : null,
 		estimatedNotional,
 		adjusted,
