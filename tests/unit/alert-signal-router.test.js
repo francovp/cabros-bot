@@ -769,14 +769,34 @@ describe('routeAlertToOrder', () => {
 			expect(mockPlaceOrder.mock.calls[0][0].quoteOrderQty).toBeUndefined();
 		});
 
-		it('caps SELL requested quantity to AUTO_TRADE_MAX_NOTIONAL when AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL=true', async () => {
+		it('caps SELL requested quantity to AUTO_TRADE_MAX_NOTIONAL using provider price when AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL=true', async () => {
 			process.env.ENABLE_AUTO_TRADE = 'true';
 			process.env.AUTO_TRADE_MAX_NOTIONAL = '250';
 			process.env.AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL = 'true';
+			mockGetSellableQuantity
+				.mockResolvedValueOnce({
+					symbol: 'BTCUSDT',
+					sellable: true,
+					quantity: '0.015',
+					freeBalance: '0.015',
+					effectivePrice: '50000',
+					reason: null,
+				})
+				.mockResolvedValueOnce({
+					symbol: 'BTCUSDT',
+					sellable: true,
+					quantity: '0.005',
+					freeBalance: '0.015',
+					effectivePrice: '50000',
+					reason: null,
+				});
 
 			await routeAlertToOrder({ alert: sellAlert(), parsed: sellParsed(), requestId: 'r-sell-cap' });
 
-			expect(mockGetSellableQuantity).toHaveBeenCalledWith('BTCUSDT', '0.005', {
+			expect(mockGetSellableQuantity).toHaveBeenNthCalledWith(1, 'BTCUSDT', undefined, {
+				orderType: 'MARKET',
+			});
+			expect(mockGetSellableQuantity).toHaveBeenNthCalledWith(2, 'BTCUSDT', '0.005', {
 				price: 50000,
 				orderType: 'MARKET',
 			});
@@ -883,6 +903,7 @@ describe('routeAlertToOrder', () => {
 			expect(mockGetSellableQuantity).toHaveBeenNthCalledWith(1, 'BTCUSDT', undefined, {
 				price: 50000,
 				orderType: 'MARKET',
+				refresh: true,
 			});
 			expect(mockGetSellableQuantity).toHaveBeenNthCalledWith(2, 'BTCUSDT', undefined, {
 				price: 50000,
@@ -1000,6 +1021,23 @@ describe('routeAlertToOrder', () => {
 			enableLiveAutoTrade();
 			process.env.AUTO_TRADE_MAX_NOTIONAL = '250';
 			process.env.AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL = 'true';
+			mockGetSellableQuantity
+				.mockResolvedValueOnce({
+					symbol: 'BTCUSDT',
+					sellable: true,
+					quantity: '0.015',
+					freeBalance: '0.015',
+					effectivePrice: '50000',
+					reason: null,
+				})
+				.mockResolvedValueOnce({
+					symbol: 'BTCUSDT',
+					sellable: true,
+					quantity: '0.005',
+					freeBalance: '0.015',
+					effectivePrice: '50000',
+					reason: null,
+				});
 			mockPlaceOrder.mockResolvedValueOnce({
 				success: true,
 				dryRun: false,
@@ -1017,7 +1055,7 @@ describe('routeAlertToOrder', () => {
 
 			expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
 			expect(mockPlaceOrder).toHaveBeenCalledWith(
-				expect.objectContaining({ symbol: 'BTCUSDT', side: 'SELL', quantity: '0.015' }),
+				expect.objectContaining({ symbol: 'BTCUSDT', side: 'SELL', quantity: '0.005' }),
 				expect.any(Object),
 			);
 		});

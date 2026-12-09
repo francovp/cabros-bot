@@ -236,22 +236,18 @@ function mapUnsellableReason(reason) {
 }
 
 async function resolveSellOrderQuantity({ symbol, intent, refresh = false }) {
-	const priceHint = intent.currentPrice;
-	let requestedQuantity;
-	if (intent.maxNotional && priceHint) {
-		requestedQuantity = String(intent.maxNotional / priceHint);
-	}
+	const priceHint = intent.maxNotional ? null : intent.currentPrice;
 	const options = {
 		orderType: 'MARKET',
 		...(priceHint !== null && priceHint !== undefined ? { price: priceHint } : {}),
 		...(refresh ? { refresh: true } : {}),
 	};
-	let sellable = await binanceOrderService.getSellableQuantity(symbol, requestedQuantity, options);
-	if (intent.maxNotional && !priceHint && sellable && sellable.sellable) {
+	let sellable = await binanceOrderService.getSellableQuantity(symbol, undefined, options);
+	if (intent.maxNotional && sellable && sellable.sellable) {
 		const effectivePrice = toPositiveNumber(sellable.effectivePrice);
 		if (!effectivePrice) {
 			throw Object.assign(
-				new Error('Cannot enforce AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL without an observed price'),
+				new Error('Cannot enforce AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL without provider price'),
 				{ code: 'SELL_CAP_PRICE_UNAVAILABLE' },
 			);
 		}
@@ -389,7 +385,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 				if (intent.needsBalanceLookup) {
 					let preCheckSellable = null;
 					try {
-						preCheckSellable = await resolveSellOrderQuantity({ symbol, intent, refresh: false });
+						preCheckSellable = await resolveSellOrderQuantity({ symbol, intent, refresh: true });
 					} catch (preBalanceError) {
 						console.warn('[AlertSignalRouter] live pre-check balance lookup failed', {
 							symbol, side, requestId, code: preBalanceError?.code,
