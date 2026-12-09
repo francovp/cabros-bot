@@ -4203,4 +4203,89 @@ describe('BinanceOrderService', () => {
 			});
 		});
 	});
+
+	describe('SELL sizing and protective order cleanup (#1495)', () => {
+		it('uses MARKET_LOT_SIZE when orderType is MARKET and falls back to LOT_SIZE when stepSize is zero', () => {
+			const filtersWithMarket = new Map([
+				['LOT_SIZE', { filterType: 'LOT_SIZE', minQty: '0.0001', maxQty: '100', stepSize: '0.0001' }],
+				['MARKET_LOT_SIZE', { filterType: 'MARKET_LOT_SIZE', minQty: '0.001', maxQty: '10', stepSize: '0.01' }],
+			]);
+			const marketRes = sellableQuantity({
+				symbol: 'BTCUSDT',
+				freeBalance: '0.1299',
+				filters: filtersWithMarket,
+				orderType: 'MARKET',
+			});
+			expect(marketRes.sellable).toBe(true);
+			expect(marketRes.quantity).toBe('0.12');
+
+			const filtersZeroMarket = new Map([
+				['LOT_SIZE', { filterType: 'LOT_SIZE', minQty: '0.0001', maxQty: '100', stepSize: '0.001' }],
+				['MARKET_LOT_SIZE', { filterType: 'MARKET_LOT_SIZE', minQty: '0', maxQty: '0', stepSize: '0.00000000' }],
+			]);
+			const fallbackRes = sellableQuantity({
+				symbol: 'BTCUSDT',
+				freeBalance: '0.1299',
+				filters: filtersZeroMarket,
+				orderType: 'MARKET',
+			});
+			expect(fallbackRes.sellable).toBe(true);
+			expect(fallbackRes.quantity).toBe('0.129');
+		});
+
+		it('cancels open SELL protective orders and ignores already-terminal OCO siblings', async () => {
+			process.env.ENABLE_BINANCE_TRADING = 'true';
+			process.env.BINANCE_API_KEY = 'k';
+			process.env.BINANCE_API_SECRET = 's';
+			process.env.BINANCE_TRADING_ALLOWED_SYMBOLS = 'BTCUSDT';
+
+			const getOpenOrders = jest.fn().mockResolvedValue([
+				{ symbol: 'BTCUSDT', orderId: 101, side: 'SELL', type: 'STOP_LOSS_LIMIT', orderListId: 55 },
+				{ symbol: 'BTCUSDT', orderId: 102, side: 'SELL', type: 'LIMIT_MAKER', orderListId: 55 },
+				{ symbol: 'BTCUSDT', orderId: 103, side: 'BUY', type: 'LIMIT', orderListId: -1 },
+				{ symbol: 'BTCUSDT', orderId: 104, side: 'SELL', type: 'LIMIT', orderListId: -1 },
+			]);
+			const cancelOrder = jest.fn()
+				.mockResolvedValueOnce({ symbol: 'BTCUSDT', orderId: 101, status: 'CANCELED' })
+				.mockRejectedValueOnce(Object.assign(new Error('Unknown order sent.'), { code: -2011 }));
+
+			const service = createBinanceOrderService({
+				createClient: () => ({ getOpenOrders, cancelOrder }),
+			});
+
+			const result = await service.cancelOpenProtectiveOrders('BTCUSDT');
+			expect(result.cancelled).toBe(1);
+			expect(cancelOrder).toHaveBeenCalledTimes(2);
+			expect(cancelOrder).toHaveBeenCalledWith({ symbol: 'BTCUSDT', orderId: 101 });
+			expect(cancelOrder).toHaveBeenCalledWith({ symbol: 'BTCUSDT', orderId: 102 });
+		});
+
+		it('blocks cancelOpenProtectiveOrders when runtime kill-switch is paused', async () => {
+			process.env.ENABLE_BINANCE_TRADING = 'true';
+			process.env.BINANCE_API_KEY = 'k';
+			process.env.BINANCE_API_SECRET = 's';
+			process.env.BINANCE_TRADING_ALLOWED_SYMBOLS = 'BTCUSDT';
+
+			const getOpenOrders = jest.fn();
+			const cancelOrder = jest.fn();
+			const service = createBinanceOrderService({
+				createClient: () => ({ getOpenOrders, cancelOrder }),
+				controlService: {
+					getPauseState: async () => ({
+						paused: true,
+						pausedBy: 'operator',
+						pausedReason: 'kill-switch',
+						storage: 'memory',
+						isBlocked: () => true,
+					}),
+				},
+			});
+
+			await expect(service.cancelOpenProtectiveOrders('BTCUSDT')).rejects.toMatchObject({
+				code: 'TRADING_PAUSED',
+			});
+			expect(getOpenOrders).not.toHaveBeenCalled();
+			expect(cancelOrder).not.toHaveBeenCalled();
+		});
+	});
 });

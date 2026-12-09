@@ -57,6 +57,8 @@ function getAutoTradeConfig() {
 		// Dry-run is the safe default; live submission requires an explicit opt-out.
 		dryRun: readBoolEnv('AUTO_TRADE_DRY_RUN', true),
 		maxNotional: readFloatEnv('AUTO_TRADE_MAX_NOTIONAL', DEFAULT_MAX_NOTIONAL, { min: 1e-8, max: 1000000 }),
+		// By default SELL closes the full free balance; opt in to cap SELL to AUTO_TRADE_MAX_NOTIONAL.
+		sellCapToMaxNotional: readBoolEnv('AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL', false),
 		minAbsSentiment: readFloatEnv('AUTO_TRADE_MIN_ABS_SENTIMENT', DEFAULT_MIN_ABS_SENTIMENT, { min: 0, max: 1 }),
 		cooldownBars: readIntEnv('AUTO_TRADE_COOLDOWN_BARS', DEFAULT_COOLDOWN_BARS, { min: 1, max: 10 }),
 		// Preserve the alert repeat-suppression defense in depth for live mode.
@@ -106,6 +108,16 @@ function toPositiveNumber(value) {
 	return null;
 }
 
+function resolveEffectiveMaxNotional(config) {
+	const binanceConfig = getConfig();
+	const candidates = [
+		config.maxNotional,
+		binanceConfig.maxNotional,
+	].filter((value) => Number.isFinite(value) && value > 0);
+	if (candidates.length === 0) return null;
+	return Math.min(...candidates);
+}
+
 /**
  * Map an enriched alert + parsed TradingView signal to a Binance order intent.
  * Pure function: no I/O, never throws.
@@ -131,25 +143,37 @@ function deriveOrderIntent({ alert, parsed, config }) {
 		return { skip: 'SENTIMENT_DIRECTION_MISMATCH' };
 	}
 
-	if (side === 'SELL') {
-		// No balance/holdings lookup exists, so a SELL cannot be sized safely and
-		// could oversell. Phase 1 intentionally defers this to #955 Phase 2.
-		return { skip: 'SELL_NOT_SUPPORTED_PENDING_BALANCE_LOOKUP' };
-	}
-
-	// Require an observed price so the caller has a defensible record of the
-	// conditions that triggered execution.
 	const currentPrice = toPositiveNumber(enriched.current_price)
 		|| toPositiveNumber(enriched.price_data && enriched.price_data.current_price);
+
+	if (side === 'SELL') {
+		let maxNotional = null;
+		if (config.sellCapToMaxNotional) {
+			maxNotional = resolveEffectiveMaxNotional(config);
+			if (maxNotional === null) return { skip: 'INVALID_MAX_NOTIONAL' };
+		}
+		return {
+			symbol,
+			side,
+			needsBalanceLookup: true,
+			currentPrice,
+			maxNotional,
+			order: {
+				symbol,
+				side,
+				type: 'MARKET',
+				origin: 'auto_trade',
+				dryRun: config.dryRun,
+			},
+		};
+	}
+
+	// Require an observed price for BUY so the caller has a defensible record of the
+	// conditions that triggered execution.
 	if (currentPrice === null) return { skip: 'NO_CURRENT_PRICE' };
 
-	const binanceConfig = getConfig();
-	const candidates = [
-		config.maxNotional,
-		binanceConfig.maxNotional,
-	].filter((value) => Number.isFinite(value) && value > 0);
-	if (candidates.length === 0) return { skip: 'INVALID_MAX_NOTIONAL' };
-	const maxNotional = Math.min(...candidates);
+	const maxNotional = resolveEffectiveMaxNotional(config);
+	if (maxNotional === null) return { skip: 'INVALID_MAX_NOTIONAL' };
 
 	return {
 		symbol,
@@ -204,6 +228,40 @@ async function resolveOutcomeAnnotation({ alert, parsed, symbol, side }) {
 		console.warn('[AlertSignalRouter] outcome annotation lookup failed (fail-open):', error?.message || error);
 		return null;
 	}
+}
+
+function mapUnsellableReason(reason) {
+	if (reason === 'BELOW_MIN_NOTIONAL') return 'SELL_BELOW_MIN_NOTIONAL';
+	return 'NO_POSITION_TO_SELL';
+}
+
+async function resolveSellOrderQuantity({ symbol, intent, refresh = false }) {
+	const priceHint = intent.currentPrice;
+	let requestedQuantity;
+	if (intent.maxNotional && priceHint) {
+		requestedQuantity = String(intent.maxNotional / priceHint);
+	}
+	const options = {
+		orderType: 'MARKET',
+		...(priceHint !== null && priceHint !== undefined ? { price: priceHint } : {}),
+		...(refresh ? { refresh: true } : {}),
+	};
+	let sellable = await binanceOrderService.getSellableQuantity(symbol, requestedQuantity, options);
+	if (intent.maxNotional && !priceHint && sellable && sellable.sellable) {
+		const effectivePrice = toPositiveNumber(sellable.effectivePrice);
+		if (!effectivePrice) {
+			throw Object.assign(
+				new Error('Cannot enforce AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL without an observed price'),
+				{ code: 'SELL_CAP_PRICE_UNAVAILABLE' },
+			);
+		}
+		const cappedQty = String(intent.maxNotional / effectivePrice);
+		sellable = await binanceOrderService.getSellableQuantity(symbol, cappedQty, {
+			...options,
+			price: effectivePrice,
+		});
+	}
+	return sellable;
 }
 
 /**
@@ -296,7 +354,10 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 	if (!config.dryRun) {
 		const fingerprint = JSON.stringify({
 			exchange: parsed.exchange || 'BINANCE', symbol, timeframe, side,
-			quoteOrderQty: order.quoteOrderQty, environment: binanceConfig.environment,
+			...(intent.needsBalanceLookup
+				? { sellCapToMaxNotional: Boolean(intent.maxNotional), maxNotional: intent.maxNotional }
+				: { quoteOrderQty: order.quoteOrderQty }),
+			environment: binanceConfig.environment,
 		});
 		const reservation = await reserveAutoTrade(signalId, fingerprint, {
 			cooldownKey, cooldownMs: config.cooldownBars * TIMEFRAME_BAR_MS[timeframe],
@@ -311,7 +372,88 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 		// tracked for shutdown; retries see the claim even after a process crash.
 		const submission = (async () => {
 			const startedAt = Date.now();
+			const failLivePreSubmit = async (errorCode, error) => {
+				await finishAutoTrade(reservation, 'failed', { errorCode });
+				await recordAutoTradeOutcome({
+					status: 'failed',
+					order,
+					error: error || Object.assign(new Error(errorCode), { code: errorCode }),
+					reservation,
+					signalId,
+					idempotencyKey,
+					processingMs: Date.now() - startedAt,
+					...(expectancySnapshot ? { expectancySnapshot } : {}),
+				});
+			};
 			try {
+				if (intent.needsBalanceLookup) {
+					let preCheckSellable = null;
+					try {
+						preCheckSellable = await resolveSellOrderQuantity({ symbol, intent, refresh: false });
+					} catch (preBalanceError) {
+						console.warn('[AlertSignalRouter] live pre-check balance lookup failed', {
+							symbol, side, requestId, code: preBalanceError?.code,
+						});
+						sentryService.captureRuntimeError({ channel: 'alert-signal-router', error: preBalanceError });
+						await failLivePreSubmit('BALANCE_UNAVAILABLE', preBalanceError);
+						return;
+					}
+
+					const preEstNotional = toPositiveNumber(preCheckSellable?.estimatedNotional);
+					if (
+						preCheckSellable?.sellable
+						&& Number.isFinite(binanceConfig.maxNotional)
+						&& preEstNotional !== null
+						&& preEstNotional > binanceConfig.maxNotional
+					) {
+						await failLivePreSubmit('SELL_EXCEEDS_MAX_NOTIONAL');
+						return;
+					}
+
+					const hasLockedBalance = toPositiveNumber(preCheckSellable?.lockedBalance) !== null;
+					let cancelledCount = 0;
+					if (typeof binanceOrderService.cancelOpenProtectiveOrders === 'function'
+						&& (preCheckSellable?.sellable || hasLockedBalance)) {
+						try {
+							const cancelResult = await binanceOrderService.cancelOpenProtectiveOrders(symbol);
+							cancelledCount = Number(cancelResult?.cancelled) || 0;
+						} catch (cancelError) {
+							console.warn('[AlertSignalRouter] protective order cancel failed', {
+								symbol, side, requestId, code: cancelError?.code,
+							});
+							sentryService.captureRuntimeError({ channel: 'alert-signal-router', error: cancelError });
+							await failLivePreSubmit(cancelError?.code || 'PROTECTIVE_ORDER_CANCEL_FAILED', cancelError);
+							return;
+						}
+					}
+
+					let sellable = preCheckSellable;
+					if (cancelledCount > 0) {
+						try {
+							sellable = await resolveSellOrderQuantity({
+								symbol,
+								intent,
+								refresh: true,
+							});
+						} catch (balanceError) {
+							console.warn('[AlertSignalRouter] live balance lookup failed', {
+								symbol, side, requestId, code: balanceError?.code,
+							});
+							sentryService.captureRuntimeError({ channel: 'alert-signal-router', error: balanceError });
+							await failLivePreSubmit('BALANCE_UNAVAILABLE', balanceError);
+							return;
+						}
+					}
+
+					if (!sellable || !sellable.sellable) {
+						const reason = mapUnsellableReason(sellable?.reason);
+						await failLivePreSubmit(reason);
+						return;
+					}
+
+					order.quantity = sellable.quantity;
+				}
+
 				const result = await binanceOrderService.placeOrder(order, { idempotencyKey });
 				await finishAutoTrade(reservation, 'submitted', { orderId: result?.order?.orderId });
 				console.info('[AlertSignalRouter] live auto-trade submitted', { symbol, side, requestId, orderId: result?.order?.orderId });
@@ -351,6 +493,35 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 			dryRun: false,
 			...(expectancySnapshot ? { expectancySnapshot } : {}),
 		};
+	}
+
+	if (intent.needsBalanceLookup) {
+		let sellable;
+		try {
+			sellable = await resolveSellOrderQuantity({ symbol, intent });
+		} catch (error) {
+			console.warn('[AlertSignalRouter] dry-run balance lookup failed (fail-open)', {
+				symbol,
+				side,
+				code: error && error.code,
+				message: error && error.message,
+			});
+			sentryService.captureRuntimeError({
+				channel: 'alert-signal-router',
+				error,
+				http: {
+					endpoint: '/api/webhook/alert',
+					method: 'POST',
+					statusCode: error && error.statusCode,
+				},
+			});
+			return { executed: false, reason: 'BALANCE_UNAVAILABLE', code: error && error.code };
+		}
+
+		if (!sellable || !sellable.sellable) {
+			return { executed: false, reason: mapUnsellableReason(sellable?.reason) };
+		}
+		order.quantity = sellable.quantity;
 	}
 
 	try {
