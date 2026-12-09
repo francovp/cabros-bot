@@ -147,6 +147,7 @@ const VIEW_TITLES = {
 	diagnostics: 'Diagnostics',
 	trading: 'Trading',
 	alerts: 'Alerts',
+	analytics: 'Analytics',
 	outcomes: 'Outcomes',
 	presets: 'Presets',
 	subscribers: 'Subscribers',
@@ -171,6 +172,7 @@ const FILTER_SCOPE_VIEWS = Object.freeze({
 	'alerts.list': 'alerts',
 	'alerts.summary': 'alerts',
 	'alerts.export': 'alerts',
+	'analytics.filters': 'analytics',
 	'outcomes.list': 'outcomes',
 	'outcomes.summary': 'outcomes',
 	'outcomes.calibration': 'outcomes',
@@ -3827,7 +3829,10 @@ const applyFilterParams = (params) => {
 	if (!params) return;
 	activeFilterScopes.forEach(({ scope, fields, onRestore }) => {
 		Object.entries(fields).forEach(([name, input]) => {
-			const key = `${scope}.${name}`;
+			let key = `${scope}.${name}`;
+			if (scope === 'alerts.summary' && params.has(`alerts.export.${name}`)) {
+				key = `alerts.export.${name}`;
+			}
 			if (!input || !params.has(key)) return;
 			const value = params.get(key);
 			if (input.type === 'checkbox') input.checked = value === 'true';
@@ -4084,7 +4089,8 @@ const createAlertSummaryForm = () => {
 		element('h3', { text: definition.label }),
 		element('code', { text: `${definition.method} ${definition.path}` }),
 	);
-	const fields = addAlertReportFilters(form, { scope: 'alerts.summary' });
+	const fields = addAlertReportFilters(form, { requiredWindow: true, scope: 'alerts.summary' });
+	form.reportFields = fields;
 	const button = element('button', { text: definition.label });
 	button.type = 'submit';
 	const output = element('div', { className: 'response-block', text: 'No request sent.' });
@@ -4151,14 +4157,14 @@ const createAlertSummaryForm = () => {
 	return form;
 };
 
-const createAlertExportForm = () => {
+const createAlertExportForm = (fields) => {
 	const definition = { method: 'GET', path: '/api/alerts/export', label: 'Export alerts' };
 	const form = element('form', { className: 'operation-card' });
 	form.append(
 		element('h3', { text: definition.label }),
 		element('code', { text: `${definition.method} ${definition.path}` }),
 	);
-	const fields = addAlertReportFilters(form, { requiredWindow: true, scope: 'alerts.export' });
+	form.append(element('p', { text: 'Export uses the shared filters above.' }));
 	const format = addField(form, 'Format', 'format', { tag: 'select' });
 	[['jsonl', 'JSONL'], ['csv', 'CSV']].forEach(([value, text]) => {
 		const option = element('option', { text });
@@ -9526,8 +9532,17 @@ const renderView = async (name) => {
 		if (name === 'alerts') {
 			view.append(createAlertPreviewForm());
 			view.append(createAlertListForm());
-			view.append(createAlertSummaryForm(), createAlertExportForm());
+			const summaryForm = createAlertSummaryForm();
+			view.append(summaryForm, createAlertExportForm(summaryForm.reportFields));
 			VIEW_ACTIONS.alerts.forEach((definition) => view.append(createOperationForm(contract, definition)));
+			return;
+		}
+		if (name === 'analytics') {
+			view.append(window.CabrosAdminAnalytics.createView({
+				element, addField, sendRequest, toIsoTimestamp, toDateTimeLocal, registerFilterScope, syncConsoleUrlFromFilters,
+				createLoadingState, showError, createMetricCard, createResultTable,
+				formatJobValue, displayLabel, parseAlertExportResponse, charts: window.CabrosAdminCharts,
+			}));
 			return;
 		}
 		if (name === 'outcomes') {

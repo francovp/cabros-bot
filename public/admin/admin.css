@@ -364,6 +364,8 @@ cabros-fields, cabros-result { display: block; min-width: 0; }
 .chart-sparkline-line { fill: none; stroke: var(--chart-series-1); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .chart-sparkline-point { fill: var(--chart-series-1); }
 .chart-bar { fill: var(--chart-series-1); }
+.chart-group-bar { fill: var(--chart-series-color, var(--chart-series-1)); }
+.analytics-panels { min-width: 0; }
 .chart-bar-negative { fill: var(--chart-series-4); }
 .chart-grid-line { stroke: var(--chart-grid); stroke-width: 1; shape-rendering: crispEdges; }
 .chart-axis-line { stroke: var(--chart-axis); stroke-width: 1; shape-rendering: crispEdges; }
