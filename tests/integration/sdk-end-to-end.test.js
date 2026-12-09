@@ -139,12 +139,22 @@ describe('cabros-bot-sdk End-to-End Integration', () => {
 		expect(replayedAlert.status).toBe(200);
 		expect(replayedAlert.idempotencyReplay).toBe(true);
 
-		// 3. listAlerts
-		const alertsRes = await client.listAlerts({ limit: 5 });
+		// 3. listAlerts (with cursor -> before translation) and summarizeAlerts (with breakdown)
+		const alertsRes = await client.listAlerts({ limit: 5, cursor: '2026-12-09T00:00:00.000Z' });
 		expect(alertsRes.status).toBe(200);
-		expect(alertStorageService.listAlerts).toHaveBeenCalled();
+		expect(alertStorageService.listAlerts).toHaveBeenCalledWith(
+			expect.objectContaining({ limit: 5, before: '2026-12-09T00:00:00.000Z' }),
+		);
 		expect(Array.isArray(alertsRes.data.alerts)).toBe(true);
 		expect(alertsRes.data.alerts[0].id).toBe('alert-e2e-1');
+
+		const summaryRes = await client.summarizeAlerts({ breakdown: 'symbol' });
+		expect(summaryRes.status).toBe(200);
+		await expect(client.summarizeAlerts({ breakdown: 'invalid-breakdown' })).rejects.toMatchObject({
+			name: 'CabrosBotError',
+			status: 400,
+			code: 'INVALID_REQUEST',
+		});
 
 		// 4. replayAlert (dryRun)
 		const replayRes = await client.replayAlert(

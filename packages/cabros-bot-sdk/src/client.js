@@ -173,6 +173,7 @@ class CabrosBotClient {
 		const init = {
 			method,
 			headers,
+			redirect: 'manual',
 		};
 
 		if (body !== undefined) {
@@ -218,6 +219,18 @@ class CabrosBotClient {
 				? parsedBody.requestId
 				: null);
 
+		if (
+			response.type === 'opaqueredirect' ||
+			(response.status >= 300 && response.status < 400 && response.status !== 304)
+		) {
+			throw new CabrosBotError('HTTP redirects are blocked to protect API credentials', {
+				status: response.status || null,
+				code: 'REDIRECT_BLOCKED',
+				requestId: responseRequestId,
+				retryable: false,
+			});
+		}
+
 		if (!response.ok && response.status !== 304) {
 			const errorMessage =
 				(parsedBody && typeof parsedBody === 'object' && (parsedBody.error || parsedBody.message)) ||
@@ -254,7 +267,7 @@ class CabrosBotClient {
 	 * Deliver an alert (`POST /api/webhook/alert`).
 	 * @param {string|Record<string, unknown>} input Alert text or structured alert payload.
 	 * @param {RequestOptions & {
-	 *   dryRun?: boolean|'cost'|'estimate',
+	 *   dryRun?: boolean,
 	 *   autoTrade?: boolean,
 	 *   useTradingViewData?: boolean,
 	 *   signalClass?: string,
@@ -262,6 +275,12 @@ class CabrosBotClient {
 	 * @returns {Promise<SdkResponse<Record<string, unknown>>>}
 	 */
 	sendAlert(input, options = {}) {
+		if (options.dryRun === 'cost' || options.dryRun === 'estimate') {
+			throw new CabrosBotError(
+				'sendAlert only supports boolean dryRun; cost estimation is not supported on /api/webhook/alert',
+				{ code: 'INVALID_ARGUMENT', retryable: false },
+			);
+		}
 		const isPlainText = typeof input === 'string';
 		const query = {
 			dryRun: options.dryRun,
@@ -360,6 +379,7 @@ class CabrosBotClient {
 	 * List stored alerts (`GET /api/alerts`).
 	 * @param {{
 	 *   limit?: number,
+	 *   before?: string,
 	 *   cursor?: string,
 	 *   source?: string,
 	 *   enriched?: boolean,
@@ -372,10 +392,15 @@ class CabrosBotClient {
 	 * @returns {Promise<SdkResponse<Record<string, unknown>>>}
 	 */
 	listAlerts(input = {}, options = {}) {
+		const { cursor, before, ...rest } = input || {};
+		const query = {
+			...rest,
+			before: before !== undefined ? before : cursor,
+		};
 		return this._request({
 			method: 'GET',
 			path: '/api/alerts',
-			query: input,
+			query,
 			options,
 		});
 	}
@@ -392,7 +417,7 @@ class CabrosBotClient {
 	 *   eventCategory?: string,
 	 *   exchange?: string,
 	 *   signalClass?: string,
-	 *   outcomeBreakdown?: boolean,
+	 *   breakdown?: string,
 	 *   interval?: 'hour'|'day',
 	 *   includeDecisionRollup?: boolean,
 	 * }} [input]
@@ -400,6 +425,12 @@ class CabrosBotClient {
 	 * @returns {Promise<SdkResponse<Record<string, unknown>>>}
 	 */
 	summarizeAlerts(input = {}, options = {}) {
+		if (input && Object.prototype.hasOwnProperty.call(input, 'outcomeBreakdown')) {
+			throw new CabrosBotError(
+				'summarizeAlerts does not accept outcomeBreakdown; use breakdown ("symbol", "setup", or "symbol,setup")',
+				{ code: 'INVALID_ARGUMENT', retryable: false },
+			);
+		}
 		return this._request({
 			method: 'GET',
 			path: '/api/alerts/summary',

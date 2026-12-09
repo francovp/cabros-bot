@@ -207,12 +207,14 @@ describe('CabrosBotClient unit tests', () => {
 		await client.getJob('job-123');
 		expect(fetchImpl.mock.calls[2][0]).toBe('https://bot.example.com/api/jobs/job-123');
 
-		await client.listAlerts({ limit: 10, signalClass: 'breakout' });
-		expect(fetchImpl.mock.calls[3][0]).toBe('https://bot.example.com/api/alerts?limit=10&signalClass=breakout');
+		await client.listAlerts({ limit: 10, cursor: '2026-12-09T00:00:00.000Z', signalClass: 'breakout' });
+		expect(fetchImpl.mock.calls[3][0]).toBe(
+			'https://bot.example.com/api/alerts?limit=10&signalClass=breakout&before=2026-12-09T00%3A00%3A00.000Z',
+		);
 
-		await client.summarizeAlerts({ interval: SUMMARY_INTERVALS[1], includeDecisionRollup: true });
+		await client.summarizeAlerts({ interval: SUMMARY_INTERVALS[1], breakdown: 'symbol,setup', includeDecisionRollup: true });
 		expect(fetchImpl.mock.calls[4][0]).toBe(
-			'https://bot.example.com/api/alerts/summary?interval=day&includeDecisionRollup=true',
+			'https://bot.example.com/api/alerts/summary?interval=day&breakdown=symbol%2Csetup&includeDecisionRollup=true',
 		);
 
 		await client.getStatus();
@@ -220,5 +222,31 @@ describe('CabrosBotClient unit tests', () => {
 
 		expect(JOB_STATUSES).toContain('completed');
 		expect(DRY_RUN_MODES).toContain('cost');
+	});
+
+	test('rejects cost/estimate dryRun modes on sendAlert, rejects outcomeBreakdown, and blocks redirects', async () => {
+		const fetchImpl = jest.fn().mockResolvedValue(
+			createMockResponse({
+				status: 302,
+				body: null,
+				headers: { location: 'https://evil.example.com/steal-key' },
+			}),
+		);
+		const client = new CabrosBotClient({
+			baseUrl: 'https://bot.example.com',
+			apiKey: 'secret-key',
+			fetchImpl,
+		});
+
+		expect(() => client.sendAlert('test', { dryRun: 'cost' })).toThrow(CabrosBotError);
+		expect(() => client.sendAlert('test', { dryRun: 'estimate' })).toThrow(CabrosBotError);
+		expect(() => client.summarizeAlerts({ outcomeBreakdown: true })).toThrow(CabrosBotError);
+		expect(fetchImpl).not.toHaveBeenCalled();
+
+		await expect(client.getStatus()).rejects.toMatchObject({
+			name: 'CabrosBotError',
+			code: 'REDIRECT_BLOCKED',
+		});
+		expect(fetchImpl.mock.calls[0][1].redirect).toBe('manual');
 	});
 });
