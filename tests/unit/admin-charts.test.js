@@ -843,8 +843,9 @@ describe('admin chart primitives', () => {
 		});
 
 		it('loads as a plain defer script in the console shell before admin.js', () => {
-			expect(SHELL).toMatch(/<script src="\/admin\/admin-charts\.js" defer><\/script>/);
-			expect(SHELL.indexOf('/admin/admin-charts.js')).toBeLessThan(SHELL.indexOf('/admin/admin.js'));
+			expect(SHELL).toMatch(/<script src="\.\/admin-charts\.js" defer><\/script>/);
+			expect(SHELL.indexOf('./admin-charts.js')).toBeGreaterThanOrEqual(0);
+			expect(SHELL.indexOf('./admin-charts.js')).toBeLessThan(SHELL.indexOf('./admin.js'));
 		});
 	});
 

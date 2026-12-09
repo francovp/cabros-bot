@@ -205,6 +205,9 @@ const getApiBaseUrl = () => {
 		if (typeof window !== 'undefined' && window.location && (window.location.hostname.endsWith('web.app') || window.location.hostname.endsWith('firebaseapp.com'))) {
 			return DEFAULT_BACKEND_ORIGIN;
 		}
+		const pathname = typeof window !== 'undefined' && window.location && window.location.pathname;
+		const mount = typeof pathname === 'string' && pathname.match(/^(.*)\/admin(?:\/|$)/);
+		if (mount && mount[1] && !mount[1].startsWith('//')) return mount[1];
 	} catch (_) {
 		// Fallback safely
 	}
