@@ -3384,6 +3384,6 @@ Adds `GET /api/outcomes/leaderboard` (`adminRead`, mounted in `src/routes/index.
 
 **Coverage**: `tests/unit/outcomes-leaderboard.test.js` (worked Wilson/normal-CI checks, reliability rules, `promptSource: null` isolation, sorting/consistency, cache TTL/eviction/invalidation, coverage warnings, Remote Config toggle), `tests/unit/outcomes-controller.test.js`, `tests/integration/outcomes-endpoint.test.js`, `tests/integration/status-endpoint.test.js`, `tests/unit/telegram-commands.test.js`, `tests/unit/openapi-contract.test.js`, and `tests/unit/postman-collection.test.js` (success + runnable negative `[400]`/`[401]` requests).
 
-## Signal Outcome Entry-Candle Exclusion (Issue #1199)
+## Signal Outcome Entry & Horizon Candle Exclusion (Issues #1199, #1541)
 
-Binance outcome windows skip any candle opened before the signal entry. `firstBarPartial` indicates an entry between candle boundaries; boundary-aligned entries remain eligible. Historical outcomes are not recalculated. The 1h window uses 5-minute candles.
+Binance outcome windows only evaluate candles fully contained within `[receivedAt, targetTime]`: candles opened before `receivedAt` (`openTime < receivedAtMs`) and candles closing after `targetTime` (`openTime + intervalMs > targetTimeMs`) are excluded. `firstBarPartial` indicates an entry between candle boundaries, and `lastBarPartial` indicates a `targetTime` between candle boundaries; boundary-aligned entries remain eligible. Windows with zero fully contained candles record `no_data` and retry until expiration without fabricating values. Historical evaluated outcomes are not recalculated. The 1h window uses 5-minute candles.

@@ -1015,6 +1015,9 @@ const WINDOW_CONFIGS = {
 };
 
 function evaluateTraderPlan(sortedKlines, intent) {
+	if (!Array.isArray(sortedKlines) || sortedKlines.length === 0) {
+		return null;
+	}
 	let exitPrice = parseFloat(sortedKlines[sortedKlines.length - 1][4]);
 	let firstHit = null;
 	let firstHitTime = null;
@@ -1860,16 +1863,26 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 					}
 
 					if (data.exchange === 'BINANCE' && Array.isArray(klines)) {
+						const hasValidInterval = Number.isFinite(config.intervalMs) && config.intervalMs > 0;
 						if (Number.isFinite(receivedAtMs)) {
-							if (Number.isFinite(config.intervalMs) && config.intervalMs > 0) {
+							if (hasValidInterval) {
 								outcome.firstBarPartial = receivedAtMs % config.intervalMs !== 0;
+							}
+							if (Number.isFinite(targetTimeMs) && hasValidInterval) {
+								outcome.lastBarPartial = targetTimeMs % config.intervalMs !== 0;
 							}
 							klines = klines.filter((kline) => {
 								if (!Array.isArray(kline) || kline[0] === null || kline[0] === '' || typeof kline[0] === 'boolean') {
 									return false;
 								}
 								const openTime = Number(kline[0]);
-								return Number.isFinite(openTime) && openTime >= receivedAtMs;
+								if (!Number.isFinite(openTime) || openTime < receivedAtMs) {
+									return false;
+								}
+								if (Number.isFinite(targetTimeMs) && hasValidInterval && openTime + config.intervalMs > targetTimeMs) {
+									return false;
+								}
+								return true;
 							});
 						}
 					}
@@ -4905,6 +4918,7 @@ module.exports = {
 	recordSignal,
 	getSessionContext,
 	evaluatePendingOutcomes,
+	evaluateTraderPlan,
 	rollupOutcomesDaily,
 	getOutcomesTrend,
 	dailyRollupService,
