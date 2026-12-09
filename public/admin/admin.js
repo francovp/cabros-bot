@@ -3827,7 +3827,7 @@ const applyFilterParams = (params) => {
 	activeFilterScopes.forEach(({ scope, fields, onRestore }) => {
 		Object.entries(fields).forEach(([name, input]) => {
 			let key = `${scope}.${name}`;
-			if (scope === 'alerts.summary' && !params.has(key) && params.has(`alerts.export.${name}`)) {
+			if (scope === 'alerts.summary' && params.has(`alerts.export.${name}`)) {
 				key = `alerts.export.${name}`;
 			}
 			if (!input || !params.has(key)) return;

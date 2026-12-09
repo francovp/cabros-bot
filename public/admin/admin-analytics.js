@@ -23,8 +23,11 @@
 		output.setAttribute('aria-live', 'polite');
 		const panels = element('div', { className: 'analytics-panels' });
 		let generation = 0;
+		let inFlight = false;
+		let pending = false;
 		const invalidate = () => {
 			generation += 1;
+			pending = false;
 			button.disabled = false;
 			panels.replaceChildren();
 			output.className = 'response-block';
@@ -32,7 +35,10 @@
 		};
 		[from, to, limit, source, enriched].forEach((field) => {
 			field.addEventListener('input', invalidate);
-			field.addEventListener('change', () => { invalidate(); load(); });
+			field.addEventListener('change', () => {
+				invalidate();
+				load();
+			});
 		});
 		const setWindow = (hours) => {
 			const now = new Date();
@@ -79,7 +85,7 @@
 				});
 			} catch (error) { showError(exportOutput, error.message); }
 		});
-		const load = async () => {
+		const performLoad = async () => {
 			const current = ++generation;
 			let query;
 			try {
@@ -100,7 +106,7 @@
 			if (current !== generation) return;
 			if (!data || !data.summary) {
 				panels.replaceChildren();
-				if (data) showError(output, 'The response did not contain an analytics summary.');
+				if (data) showError(output, `${output.textContent}\nThe response did not contain an analytics summary.`);
 				return;
 			}
 			const summary = data.summary;
@@ -151,7 +157,35 @@
 				], coverageRows).scroll),
 			);
 		};
-		form.addEventListener('submit', (event) => { event.preventDefault(); return load(); });
+		const load = async () => {
+			try {
+				getQuery();
+			} catch (error) {
+				generation += 1;
+				pending = false;
+				panels.replaceChildren();
+				showError(output, error.message);
+				return;
+			}
+			if (inFlight) {
+				pending = true;
+				return;
+			}
+			inFlight = true;
+			try {
+				await performLoad();
+			} finally {
+				inFlight = false;
+				if (pending) {
+					pending = false;
+					load();
+				}
+			}
+		};
+		form.addEventListener('submit', (event) => {
+			event.preventDefault();
+			return load();
+		});
 		view.append(form);
 		return view;
 	};

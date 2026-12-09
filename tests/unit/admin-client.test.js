@@ -615,6 +615,33 @@ describe('admin browser client', () => {
 		expect(view.textContent).not.toContain('No alerts in this window');
 	});
 
+	it('coalesces rapid filter changes while an analytics request is in flight', async () => {
+		let resolveFirst;
+		const requests = [];
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			if (!url.startsWith('/api/alerts/summary?')) return response({});
+			requests.push(url);
+			if (requests.length === 1) return new Promise((resolve) => { resolveFirst = resolve; });
+			return response({ summary: { totalAlerts: 0 } });
+		} });
+		await flush();
+		await selectView(browser, 'analytics');
+		const form = find(browser.elementsById.view, (node) => node.tagName === 'FORM');
+		const first = form.dispatch('submit');
+		await flush();
+		form.elements.source.value = 'first';
+		await form.elements.source.dispatch('change');
+		form.elements.source.value = 'latest';
+		await form.elements.source.dispatch('change');
+		expect(requests).toHaveLength(1);
+		resolveFirst(response({ summary: { totalAlerts: 0 } }));
+		await first;
+		await flush();
+		expect(requests).toHaveLength(2);
+		expect(new URL(requests[1], 'http://localhost').searchParams.get('source')).toBe('latest');
+	});
+
 	it('shows a sanitized analytics request failure with HTTP status', async () => {
 		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
 			if (url === '/openapi.json') return response(contract);
@@ -628,6 +655,17 @@ describe('admin browser client', () => {
 		expect(view.textContent).toContain('HTTP 503');
 		expect(view.textContent).not.toContain('test-key');
 		expect(view.textContent).not.toContain('Loading analytics');
+	});
+
+	it('keeps request details for a successful response without a summary', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		await find(view, (node) => node.tagName === 'FORM').dispatch('submit');
+		expect(view.textContent).toContain('GET /api/alerts/summary');
+		expect(view.textContent).toContain('HTTP 200');
+		expect(view.textContent).toContain('did not contain an analytics summary');
 	});
 
 	it('warns when the analytics summary reaches its scan limit', async () => {
@@ -8715,6 +8753,15 @@ describe('structured analysis forms', () => {
 			const browser = createBrowser({ fetchImpl: openApi, location: { search: '?view=alerts&alerts.export.limit=23' } });
 			await flush();
 			expect(alertFilterFields(browser, '/api/alerts/summary').limit.value).toBe('23');
+		});
+
+		it('preserves the explicit export filters when old summary and export links disagree', async () => {
+			const browser = createBrowser({
+				fetchImpl: openApi,
+				location: { search: '?view=alerts&alerts.summary.from=2026-08-01T00%3A00&alerts.export.from=2026-09-01T00%3A00' },
+			});
+			await flush();
+			expect(alertFilterFields(browser, '/api/alerts/summary').from.value).toBe('2026-09-01T00:00');
 		});
 
 		it('round-trips outcomes symbol and status filters', async () => {
