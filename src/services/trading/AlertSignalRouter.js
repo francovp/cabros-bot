@@ -8,6 +8,7 @@ const { trackBackgroundTask } = require('../../lib/backgroundTaskTracker');
 const sentryService = require('../monitoring/SentryService');
 const { recordAutoTradeOutcome } = require('./autoTradeOutcomeRecorder');
 const { outcomeAnnotationService } = require('../alerts/outcomeAnnotationService');
+const { portfolioRiskGuardService } = require('./PortfolioRiskGuardService');
 
 const DEFAULT_MAX_NOTIONAL = 100;
 const DEFAULT_MIN_ABS_SENTIMENT = 0.3;
@@ -422,6 +423,27 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 		return { executed: false, reason: 'COOLDOWN_ACTIVE' };
 	}
 
+	const orderNotional = Number.isFinite(order.quoteOrderQty)
+		? order.quoteOrderQty
+		: (Number.isFinite(intent.plan?.notionalQuote) ? intent.plan.notionalQuote : 0);
+	let guardResult = null;
+	if (side === 'BUY') {
+		guardResult = await portfolioRiskGuardService.evaluateBuyGuardrails({
+			environment: binanceConfig.environment,
+			orderNotional,
+			dryRun: config.dryRun,
+		});
+		if (!guardResult.allowed) {
+			return {
+				executed: false,
+				reason: guardResult.reason,
+				symbol,
+				side,
+				...(expectancySnapshot ? { expectancySnapshot } : {}),
+			};
+		}
+	}
+
 	// The idempotency key MUST be derived from the signal itself, never from the
 	// per-request id. resolveRequestId() returns a fresh randomUUID() whenever the
 	// caller omits x-request-id (TradingView does not send one), so a key built
@@ -447,13 +469,41 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 			...(order.takeProfitPrice !== undefined ? { takeProfitPrice: order.takeProfitPrice } : {}),
 			environment: binanceConfig.environment,
 		});
-		const reservation = await reserveAutoTrade(signalId, fingerprint, {
-			cooldownKey, cooldownMs: config.cooldownBars * TIMEFRAME_BAR_MS[timeframe],
-		});
+		const reserveOptions = {
+			cooldownKey,
+			cooldownMs: config.cooldownBars * TIMEFRAME_BAR_MS[timeframe],
+		};
+		if (
+			side === 'BUY'
+			&& guardResult
+			&& guardResult.configured !== false
+			&& guardResult.limits
+			&& (guardResult.limits.maxOpenPositions !== null || guardResult.limits.maxTotalExposure !== null)
+		) {
+			reserveOptions.portfolioCapacity = {
+				environment: binanceConfig.environment,
+				symbol,
+				orderNotional,
+				baseOpenSymbols: guardResult.metrics?.openSymbols || [],
+				baseExposureQuote: guardResult.metrics?.totalExposureQuote || 0,
+				maxOpenPositions: guardResult.limits.maxOpenPositions,
+				maxTotalExposure: guardResult.limits.maxTotalExposure,
+			};
+		}
+		const reservation = await reserveAutoTrade(signalId, fingerprint, reserveOptions);
 		if (reservation.state === 'unavailable') return { executed: false, reason: 'DURABLE_RESERVATION_UNAVAILABLE' };
 		if (reservation.state === 'conflict') return { executed: false, reason: 'SIGNAL_ID_CONFLICT' };
 		if (reservation.state === 'duplicate') return { executed: false, reason: 'SIGNAL_ALREADY_RESERVED' };
 		if (reservation.state === 'cooldown') return { executed: false, reason: 'COOLDOWN_ACTIVE' };
+		if (reservation.state === 'risk_limit') {
+			return {
+				executed: false,
+				reason: reservation.reason,
+				symbol,
+				side,
+				...(expectancySnapshot ? { expectancySnapshot } : {}),
+			};
+		}
 		if (reservation.state !== 'reserved') return { executed: false, reason: 'DURABLE_RESERVATION_UNAVAILABLE' };
 
 		// The durable claim is committed before Binance work starts. The task is

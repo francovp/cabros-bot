@@ -4,6 +4,7 @@ const ambiguousReservationNotifier = require('../notification/ambiguousReservati
 
 const COLLECTION = 'autoTradeReservations';
 const COOLDOWN_COLLECTION = 'autoTradeCooldowns';
+const CAPACITY_COLLECTION = 'autoTradePortfolioCapacity';
 const MAX_PAGED_RESERVATIONS = 1000;
 
 const pagedReservations = new Set();
@@ -92,7 +93,7 @@ function getAmbiguousCount() {
 
 /** Atomically claim a permanent occurrence and a shared cooldown slot. */
 async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
-	const { cooldownKey, cooldownMs, context, intent } = options;
+	const { cooldownKey, cooldownMs, context, intent, portfolioCapacity } = options;
 	const firestore = getFirestore();
 	if (!firestore || typeof firestore.runTransaction !== 'function' || !cooldownKey
 		|| !Number.isFinite(cooldownMs) || cooldownMs <= 0) return { state: 'unavailable' };
@@ -100,14 +101,22 @@ async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
 	const docRef = firestore.collection(COLLECTION).doc(docId);
 	const cooldownDocId = digest(cooldownKey);
 	const cooldownRef = firestore.collection(COOLDOWN_COLLECTION).doc(cooldownDocId);
+	const enforceCapacity = Boolean(
+		portfolioCapacity
+		&& portfolioCapacity.environment
+		&& (portfolioCapacity.maxOpenPositions !== null || portfolioCapacity.maxTotalExposure !== null),
+	);
+	const capacityRef = enforceCapacity
+		? firestore.collection(CAPACITY_COLLECTION).doc(String(portfolioCapacity.environment))
+		: null;
 	const fingerprint = digest(intentFingerprint);
 	try {
 		const outcome = await firestore.runTransaction(async (transaction) => {
 			// Firestore requires all transaction reads before writes. A concurrent
 			// reservation retries against the latest cooldown document.
-			const [occurrence, cooldown] = await Promise.all([
-				transaction.get(docRef), transaction.get(cooldownRef),
-			]);
+			const reads = [transaction.get(docRef), transaction.get(cooldownRef)];
+			if (capacityRef) reads.push(transaction.get(capacityRef));
+			const [occurrence, cooldown, capacitySnap] = await Promise.all(reads);
 			if (occurrence.exists) {
 				const existing = occurrence.data();
 				return existing.fingerprint === fingerprint
@@ -117,6 +126,43 @@ async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
 			const nowMs = Date.now();
 			if (cooldown.exists && nowMs - cooldown.data().firedAtMs < cooldownMs) {
 				return { state: 'cooldown' };
+			}
+			let nextPendingReservations = null;
+			if (capacityRef) {
+				const existingCapacity = capacitySnap && capacitySnap.exists ? (capacitySnap.data() || {}) : {};
+				const pendingMap = existingCapacity.pendingReservations && typeof existingCapacity.pendingReservations === 'object'
+					? { ...existingCapacity.pendingReservations }
+					: {};
+				const pendingEntries = Object.values(pendingMap).filter((entry) => entry && typeof entry === 'object');
+				if (portfolioCapacity.maxOpenPositions !== null && portfolioCapacity.maxOpenPositions !== undefined) {
+					const openSymbols = new Set(Array.isArray(portfolioCapacity.baseOpenSymbols) ? portfolioCapacity.baseOpenSymbols : []);
+					for (const entry of pendingEntries) {
+						if (entry.symbol) openSymbols.add(entry.symbol);
+					}
+					if (openSymbols.size >= portfolioCapacity.maxOpenPositions) {
+						return { state: 'risk_limit', reason: 'MAX_OPEN_POSITIONS_REACHED' };
+					}
+				}
+				if (portfolioCapacity.maxTotalExposure !== null && portfolioCapacity.maxTotalExposure !== undefined) {
+					let pendingExposure = 0;
+					for (const entry of pendingEntries) {
+						const qty = Number(entry.quoteOrderQty);
+						if (Number.isFinite(qty) && qty > 0) pendingExposure += qty;
+					}
+					const baseExposure = Number.isFinite(portfolioCapacity.baseExposureQuote) ? portfolioCapacity.baseExposureQuote : 0;
+					const totalExposure = baseExposure + pendingExposure;
+					const orderNotional = Number.isFinite(portfolioCapacity.orderNotional) ? portfolioCapacity.orderNotional : 0;
+					if (totalExposure >= portfolioCapacity.maxTotalExposure
+						|| (orderNotional > 0 && totalExposure + orderNotional > portfolioCapacity.maxTotalExposure)) {
+						return { state: 'risk_limit', reason: 'MAX_EXPOSURE_REACHED' };
+					}
+				}
+				pendingMap[docId] = {
+					symbol: String(portfolioCapacity.symbol || ''),
+					quoteOrderQty: Number.isFinite(portfolioCapacity.orderNotional) ? portfolioCapacity.orderNotional : 0,
+					createdAtMs: nowMs,
+				};
+				nextPendingReservations = pendingMap;
 			}
 			const now = new Date(nowMs);
 			const document = {
@@ -164,10 +210,16 @@ async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
 				reservationId: docId,
 				signalId: String(signalId),
 			});
+			if (capacityRef && nextPendingReservations) {
+				transaction.set(capacityRef, {
+					pendingReservations: nextPendingReservations,
+					updatedAt: now,
+				}, { merge: true });
+			}
 			return { state: 'reserved' };
 		});
 		return outcome.state === 'reserved'
-			? { ...outcome, docRef, id: docId, signalId: String(signalId), cooldownKey }
+			? { ...outcome, docRef, id: docId, signalId: String(signalId), cooldownKey, capacityRef }
 			: outcome;
 	} catch (error) {
 		console.warn('[AutoTradeReservationService] reservation failed', { code: error?.code });
@@ -232,6 +284,24 @@ async function finishAutoTrade(reservation, status, details = {}) {
 			}).catch((err) => {
 				console.warn('[AutoTradeReservationService] admin notification failed:', err?.message || err);
 			});
+		} else if (reservation.capacityRef) {
+			const reservationId = reservation.id || reservation.docRef.id;
+			const firestore = getFirestore();
+			if (firestore && typeof firestore.runTransaction === 'function') {
+				try {
+					await firestore.runTransaction(async (tx) => {
+						const snap = await tx.get(reservation.capacityRef);
+						if (!snap.exists) return;
+						const data = snap.data() || {};
+						if (!data.pendingReservations || !Object.prototype.hasOwnProperty.call(data.pendingReservations, reservationId)) return;
+						const next = { ...data.pendingReservations };
+						delete next[reservationId];
+						tx.set(reservation.capacityRef, { pendingReservations: next, updatedAt: new Date() }, { merge: true });
+					});
+				} catch (capErr) {
+					console.warn('[AutoTradeReservationService] capacity release failed (fail-open):', capErr?.message || capErr);
+				}
+			}
 		}
 		return true;
 	} catch (error) {

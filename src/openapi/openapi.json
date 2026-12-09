@@ -25472,6 +25472,116 @@
                 "$ref": "#/components/schemas/UtBotAlertWorkerDependency"
               }
             }
+          },
+          "trading": {
+            "type": "object",
+            "description": "Auto-trade configuration and portfolio risk guardrail utilization.",
+            "properties": {
+              "autoTrade": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "dryRun": {
+                    "type": "boolean"
+                  },
+                  "riskGuards": {
+                    "type": "object",
+                    "properties": {
+                      "configured": {
+                        "type": "boolean"
+                      },
+                      "ledgerAvailable": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "limits": {
+                        "type": "object",
+                        "properties": {
+                          "maxOpenPositions": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "maxTotalExposure": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "maxDailyLoss": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "maxConsecutiveLosses": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          }
+                        }
+                      },
+                      "utilization": {
+                        "type": "object",
+                        "properties": {
+                          "openPositions": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "totalExposureQuote": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "dailyRealizedLossQuote": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "consecutiveLosses": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ]
+                          },
+                          "utcDay": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "lastEvaluatedAt": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "lastTriggeredGuard": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "autoPausedAt": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },

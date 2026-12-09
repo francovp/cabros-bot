@@ -46,6 +46,11 @@ const { getDemoStatus } = require('./demo');
 const { binanceOrderAuditService } = require('../services/trading/BinanceOrderAuditService');
 const autoTradeReservationService = require('../services/trading/AutoTradeReservationService');
 const { tradeLedgerService } = require('../services/trading/TradeLedgerService');
+const {
+	isEnabled: isAutoTradeEnabled,
+	getAutoTradeConfig,
+} = require('../services/trading/AlertSignalRouter');
+const { portfolioRiskGuardService } = require('../services/trading/PortfolioRiskGuardService');
 const symbolAnalysisStorageService = require('../services/storage/SymbolAnalysisStorageService');
 const { chatPreferenceService } = require('../services/preferences/ChatPreferenceService');
 const { watchlistService } = require('../services/watchlist/WatchlistService');
@@ -1051,6 +1056,13 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 				dataset: getMarketCalendarMetadata(),
 			},
 		},
+		trading: {
+			autoTrade: {
+				enabled: isAutoTradeEnabled(),
+				dryRun: getAutoTradeConfig().dryRun,
+				riskGuards: portfolioRiskGuardService.getStatus(),
+			},
+		},
 	};
 }
 
@@ -1082,6 +1094,15 @@ async function getApiStatus(req, res) {
 		if (typeof binanceOrderService?.getPauseState === 'function') {
 			try {
 				await binanceOrderService.getPauseState();
+			} catch (_) {
+				// Fail-open for status endpoint
+			}
+		}
+		if (typeof portfolioRiskGuardService?.refreshStatus === 'function') {
+			try {
+				await portfolioRiskGuardService.refreshStatus({
+					environment: binanceOrderService?.getStatus?.()?.environment || 'testnet',
+				});
 			} catch (_) {
 				// Fail-open for status endpoint
 			}
