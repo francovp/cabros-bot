@@ -252,4 +252,48 @@ describe('UtBotAlertService', () => {
 		await service.stopWorker({ drain: true, timeoutMs: 10 });
 		expect(service.getStatus().running).toBe(false);
 	});
+
+	it('requests warmupCandles + 1 so dropping an open candle still retains 12 closed bars', async () => {
+		process.env.UT_BOT_WARMUP_CANDLES = '12';
+		const { service, deps } = makeService();
+		await service.runOnce();
+		expect(deps.fetchKlines).toHaveBeenCalledWith({ symbol: 'BTCUSDT', interval: '4h', limit: 13 });
+	});
+
+	it('rechecks isEnabled() before runOnce sweeps and before _deliver', async () => {
+		const { service, deps } = makeService();
+		process.env.ENABLE_UT_BOT_ALERTS = 'false';
+		expect(await service.runOnce()).toEqual([]);
+		expect(deps.fetchKlines).not.toHaveBeenCalled();
+
+		process.env.ENABLE_UT_BOT_ALERTS = 'true';
+		await service._deliver({ signalId: 's1', symbol: 'BTCUSDT', direction: 'long', timeframe: '4h', candleCloseTime: '2026-01-01T00:00:00.000Z', close: 100, stop: 99, indicatorSource: 'native' });
+		expect(deps.reserve).toHaveBeenCalledTimes(1);
+
+		process.env.ENABLE_UT_BOT_ALERTS = 'false';
+		await service._deliver({ signalId: 's2', symbol: 'BTCUSDT', direction: 'long', timeframe: '4h', candleCloseTime: '2026-01-01T00:00:00.000Z', close: 100, stop: 99, indicatorSource: 'native' });
+		expect(deps.reserve).toHaveBeenCalledTimes(1);
+	});
+
+	it('passes BINANCE_DATA_BASE_URL to MainClient in defaultFetchKlines', async () => {
+		const originalEnv = process.env.BINANCE_DATA_BASE_URL;
+		process.env.BINANCE_DATA_BASE_URL = 'https://data-api.binance.vision';
+		jest.resetModules();
+		const mockGetKlines = jest.fn().mockResolvedValue([]);
+		const MockMainClient = jest.fn().mockImplementation(() => ({ getKlines: mockGetKlines }));
+		jest.doMock('binance', () => ({ MainClient: MockMainClient }));
+		try {
+			const { UtBotAlertService } = require('../../src/services/utBot/UtBotAlertService');
+			const svc = new UtBotAlertService({ now: () => 1700000000000 });
+			await svc.runOnce();
+			expect(MockMainClient).toHaveBeenCalledWith(
+				{ beautifyResponses: false, baseUrl: 'https://data-api.binance.vision' },
+				expect.any(Object),
+			);
+		} finally {
+			jest.dontMock('binance');
+			if (originalEnv === undefined) delete process.env.BINANCE_DATA_BASE_URL;
+			else process.env.BINANCE_DATA_BASE_URL = originalEnv;
+		}
+	});
 });

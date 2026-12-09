@@ -89,12 +89,32 @@ function emptyCounters() {
 	};
 }
 
+const DEFAULT_BINANCE_DATA_BASE_URL = 'https://api.binance.com';
+
+function resolveBinanceDataBaseUrl() {
+	const configured = process.env.BINANCE_DATA_BASE_URL;
+	if (!configured || !String(configured).trim()) return DEFAULT_BINANCE_DATA_BASE_URL;
+	try {
+		const parsed = new URL(String(configured).trim());
+		if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+			return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+		}
+	} catch (_) {
+		// Fall back to default host on invalid URL
+	}
+	console.warn(`[UtBotAlertService] Ignoring invalid BINANCE_DATA_BASE_URL="${configured}". Falling back to ${DEFAULT_BINANCE_DATA_BASE_URL}.`);
+	return DEFAULT_BINANCE_DATA_BASE_URL;
+}
+
 function defaultFetchKlines() {
 	let client = null;
+	let clientBaseUrl = null;
 	return async ({ symbol, interval, limit }) => {
-		if (!client) {
+		const baseUrl = resolveBinanceDataBaseUrl();
+		if (!client || clientBaseUrl !== baseUrl) {
 			const { MainClient } = require('binance');
-			client = new MainClient({ beautifyResponses: false }, { timeout: FETCH_TIMEOUT_MS });
+			client = new MainClient({ beautifyResponses: false, baseUrl }, { timeout: FETCH_TIMEOUT_MS });
+			clientBaseUrl = baseUrl;
 		}
 		return client.getKlines({ symbol, interval, limit });
 	};
@@ -251,7 +271,8 @@ class UtBotAlertService {
 	}
 
 	async _fetchWithRetry(symbol) {
-		const limit = this.getWarmupCandles();
+		// Request one extra bar so dropping the in-progress candle preserves warmupCandles closed bars.
+		const limit = Math.min(MAX_WARMUP_CANDLES, this.getWarmupCandles() + 1);
 		let lastError;
 		for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt += 1) {
 			try {
@@ -348,6 +369,7 @@ class UtBotAlertService {
 	}
 
 	async _deliver(signal) {
+		if (!this.isEnabled()) return;
 		const destinations = this.getDestinations();
 		const targets = [];
 		for (const id of destinations.telegramChatIds || []) targets.push({ channel: 'telegram', field: 'telegramChatIds', id });
@@ -400,6 +422,7 @@ class UtBotAlertService {
 	}
 
 	async runOnce() {
+		if (!this.isEnabled()) return [];
 		this.counters.ticks += 1;
 		this.lastRunAt = new Date(this.deps.now()).toISOString();
 		const results = [];
