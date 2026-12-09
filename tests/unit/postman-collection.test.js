@@ -3,7 +3,7 @@ const path = require('path');
 const { getMountedApiOperations } = require('../helpers/api-operations');
 const MarkdownV2Formatter = require('../../src/services/notification/formatters/markdownV2Formatter');
 
-const collectionPath = path.join(__dirname, '../../CabrosBot.postman_collection.json');
+const { loadPostmanCollection } = require('../../scripts/postman-collection');
 const readmePath = path.join(__dirname, '../../README.md');
 const openapiPath = path.join(__dirname, '../../src/openapi/openapi.json');
 
@@ -223,7 +223,7 @@ function collectRequestsAndSavedExamples(items, result = []) {
 
 describe('Postman collection contract', () => {
 	it('documents preset-bound destinations, invalid routes, async runs, and status readiness', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const create = findItem(collection.item, 'POST Create Scanner Preset (bound destinations)');
 		const invalid = findItem(collection.item, 'POST Create Scanner Preset (invalid destinations - 400)');
 		const update = findItem(collection.item, 'PUT Update Scanner Preset (bound destinations)');
@@ -277,7 +277,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('covers valid and invalid body-only auto-trade requests', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const valid = findItem(collection.item, 'POST Send Alert (autoTrade body only)');
 		const invalid = findItem(collection.item, 'POST Send Alert (invalid autoTrade body - 400)');
 		const invalidQuery = findItem(collection.item, 'POST Send Alert (invalid autoTrade query - 400)');
@@ -292,7 +292,7 @@ describe('Postman collection contract', () => {
 		expect(JSON.parse(invalidQuery.response[0].body)).toMatchObject({ code: 'INVALID_REQUEST', retryable: false });
 	});
 	it('documents webhook-message alert filtering with a matching response example', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'GET List Alerts (webhook-message)');
 		const customSource = findItem(collection.item, 'GET List Alerts (custom source)');
 		const invalid = findItem(collection.item, 'GET List Alerts (invalid include - 400 Bad Request)');
@@ -311,7 +311,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('adds executable response assertions to each alert decision rollup and export variant', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const names = [
 			'GET Alert Analytics Summary (decision rollup)',
 			'GET Alert Analytics Summary (invalid includeDecisionRollup)',
@@ -352,7 +352,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents Firebase admin configuration and bearer-auth status access', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const config = findItem(collection.item, 'GET Firebase Admin Auth Config');
 		const status = findItem(collection.item, 'GET Status (Firebase bearer)');
 
@@ -370,7 +370,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents build metadata in Get Status response example (issue #753)', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const status = findItem(collection.item, 'Get Status');
 		expect(status).toBeDefined();
 		const responseBody = JSON.parse(status.response[0].body);
@@ -385,7 +385,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents groundingCoalescing dependency in the Get Status response example', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const status = findItem(collection.item, 'Get Status');
 
 		expect(status).toBeDefined();
@@ -401,7 +401,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents Sentry runtime diagnostics in request-ID status examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const status = findItem(collection.item, 'Get Status');
 		const sentry = JSON.parse(status.response[0].body).dependencies.sentry;
 
@@ -414,7 +414,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents bounded Gemini quota telemetry and only reachable quota states', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const statusBody = JSON.parse(findItem(collection.item, 'Get Status').response[0].body);
 		const contract = JSON.parse(fs.readFileSync(openapiPath, 'utf8'));
 		const statusSchema = contract.components.schemas.Status;
@@ -440,7 +440,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents all external provider circuit breakers in the Get Status response example', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const status = findItem(collection.item, 'Get Status');
 		const example = JSON.parse(status.response.find((response) => response.code === 200).body);
 
@@ -461,7 +461,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents bounded startup jitter in the Get Status response example', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const status = findItem(collection.item, 'Get Status');
 		const jitterExample = findItem(collection.item, 'Get Status - startup jitter');
 
@@ -483,7 +483,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents the scanner preset scheduler floor in the primary status and capabilities examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const expectedFields = [
 			'enabled', 'configured', 'ready', 'status', 'role', 'running', 'intervalMs', 'batchLimit',
 			'lastRunAt', 'lastRunDurationMs', 'lastRunScannedCount', 'lastRunExecutedCount',
@@ -501,7 +501,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents alertScheduler feature flag and dependency in the Get Status response example', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const status = findItem(collection.item, 'Get Status');
 
 		expect(status).toBeDefined();
@@ -518,7 +518,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents marketCalendarGating feature flag and marketCalendar dependency in Get Status and Get Capabilities', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		for (const name of ['Get Status', 'Get Capabilities']) {
 			const item = findItem(collection.item, name);
 			expect(item).toBeDefined();
@@ -539,7 +539,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents entry price source chains in status and capabilities examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const status = findItem(collection.item, 'Get Status');
 		const capabilities = findItem(collection.item, 'Get Capabilities');
 
@@ -556,7 +556,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents x-idempotency-key on the alert webhook request', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const sendAlert = findItem(collection.item, 'POST Send Alert');
 
 		expect(sendAlert).toBeDefined();
@@ -569,7 +569,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents cross-timeframe duplicate collapse with the delivered baseline leg', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const collapsed = findItem(collection.item, 'POST Send Alert (cross-timeframe duplicate suppressed)');
 		expect(collapsed).toBeDefined();
 		expect(collapsed.request.method).toBe('POST');
@@ -599,14 +599,14 @@ describe('Postman collection contract', () => {
 	});
 
 	it('leaves the same-timeframe repeat suppression example without a suppression reason', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const sameTimeframe = findItem(collection.item, 'POST Send Alert (repeat suppressed)');
 		const suppressed = sameTimeframe.response.find((response) => response.code === 200);
 		expect(JSON.parse(suppressed.body).suppressionReason).toBeUndefined();
 	});
 
 	it('documents valid and invalid per-symbol alert routing variants', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const valid = findItem(collection.item, 'POST Send Alert (per-symbol routing)');
 		const invalid = findItem(collection.item, 'POST Send Alert (invalid symbol route)');
 
@@ -629,7 +629,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('makes the oversized webhook example generate padding in Postman', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const oversized = findItem(collection.item, 'POST Send Message (oversized body)');
 
 		expect(oversized).toBeDefined();
@@ -655,7 +655,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents expanded-analysis symbol deduplication as an internally consistent variant (#874)', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const variant = findItem(collection.item, 'POST Expanded Analysis Alert (duplicate symbols)');
 
 		expect(variant).toBeDefined();
@@ -686,7 +686,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('uses distinct demo keys for middleware-backed scanner requests', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const expandedAnalysis = findItem(collection.item, 'POST Expanded Analysis Alert');
 		const marketScanner = findItem(collection.item, 'POST Market Scanner Alert');
 
@@ -695,7 +695,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('uses distinct demo keys for async-job x-header requests', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const requestNames = [
 			'POST Create TradingView Analysis Job',
 			'POST Create Market Scanner Job',
@@ -714,7 +714,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('includes the required type in every x-header job example', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const job = findItem(collection.item, 'POST Create TradingView Analysis Job (x-idempotency-key header)');
 		const requests = [job.request, ...job.response.map((response) => response.originalRequest).filter(Boolean)];
 
@@ -724,7 +724,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('uses distinct keys for message and replay alternatives', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const message = findItem(collection.item, 'POST Send Message');
 		const replay = findItem(collection.item, 'POST Replay Alert (telegram)');
 
@@ -733,7 +733,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('defines the replay key used by hashed replay examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const replayKey = collection.variable.find((variable) => variable.key === 'replayIdempotencyKey');
 
 		expect(replayKey).toEqual(expect.objectContaining({
@@ -742,7 +742,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('assigns unique idempotency keys to negative replay request variants (issue #1391)', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const batchBody = findItem(collection.item, 'POST Batch Replay Alerts (invalid dryRun body)');
 		const batchQuery = findItem(collection.item, 'POST Batch Replay Alerts (invalid dryRun query)');
 		const singleBody = findItem(collection.item, 'POST Replay Alert (invalid dryRun body)');
@@ -771,7 +771,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents lastReplay in the stored alert detail response example', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const detail = findItem(collection.item, 'GET Get Alert by ID');
 
 		expect(detail.response).toEqual(expect.arrayContaining([
@@ -783,7 +783,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('stores the rate-limit response example at the Postman item level', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const alertRequest = findItem(collection.item, 'POST Send Alert (with TradingView data)');
 		const response = alertRequest.response.find((item) => item.code === 429);
 
@@ -811,7 +811,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents valid 429 examples for every OpenAPI rate-limited operation', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const contract = JSON.parse(fs.readFileSync(openapiPath, 'utf8'));
 		const requestItems = collectRequestItems(collection.item);
 		const operations = Object.entries(contract.paths).flatMap(([routePath, pathItem]) =>
@@ -848,7 +848,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('stores saved examples beside Postman requests, not inside request objects', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const nestedResponseRequests = collectRequestItems(collection.item)
 			.filter((item) => item.request.response !== undefined);
 
@@ -856,7 +856,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('includes runnable replay cursor and invalid-input variants', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const cursor = findItem(collection.item, 'GET List Replay Attempts (before cursor)');
 		const invalid = findItem(collection.item, 'GET List Replay Attempts (invalid input)');
 
@@ -867,7 +867,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('includes createdAt in both x-header job success examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const job = findItem(collection.item, 'POST Create TradingView Analysis Job (x-idempotency-key header)');
 		const success = job.response.find((response) => response.name === 'Success (x-idempotency-key header)');
 		const replay = job.response.find((response) => response.name === 'Success (idempotent replay)');
@@ -877,7 +877,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('keeps cached delivery metrics in the x-header replay example', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const sendMessage = findItem(collection.item, 'POST Send Message (x-idempotency-key header)');
 		const replay = sendMessage.response.find((response) => response.name === 'Success (idempotent replay)');
 		const replayBody = JSON.parse(replay.body);
@@ -889,7 +889,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents current_price and price_data in the TradingView dry-run example', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const sendAlert = findItem(collection.item, 'POST Send Alert Dry Run (TradingView confluence)');
 		const full = sendAlert.response.find((response) => response.name === 'Dry run - full TradingView enrichment');
 		const enrichedData = JSON.parse(full.body).payload.enrichedData;
@@ -899,7 +899,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('does not claim deterministic R:R in the alert dry-run example', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const sendAlert = findItem(collection.item, 'POST Send Alert Dry Run (risk metadata)');
 		const enrichedData = JSON.parse(sendAlert.response[0].body).payload.enrichedData;
 
@@ -907,7 +907,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('aligns Binance MARKET quantity dry-run example with request and runtime response', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const marketSell = findItem(collection.item, 'POST Binance order (valid MARKET quantity dry-run)');
 		expect(marketSell).toBeDefined();
 
@@ -933,7 +933,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('aligns Binance dry-run response shapes across LIMIT and bounded MARKET BUY examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const limitDryRun = findItem(collection.item, 'POST Binance order (dry-run LIMIT)');
 		const marketBuyDryRun = findItem(collection.item, 'POST Binance order (bounded MARKET BUY quantity dry-run)');
 
@@ -955,7 +955,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents the generic-message dry-run preview variants (issue #876)', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const queryItem = findItem(collection.item, 'POST Send Message (dry-run, query flag)');
 		const bodyItem = findItem(collection.item, 'POST Send Message (dry-run, body field)');
 
@@ -1014,7 +1014,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents Request Timeout (408) response examples with required fields', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const endpointsWithTimeout = [
 			'POST Send Alert',
 			'POST Send Message',
@@ -1044,7 +1044,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents the empty test-alert text 400 that mirrors the OpenAPI minLength', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'POST Test Alert (Invalid Input - 400 Bad Request)');
 		const example = item.response.find((response) => response.name === '400 Bad Request - Empty Text');
 
@@ -1069,7 +1069,7 @@ describe('Postman collection contract', () => {
 		// until you know it: it is the property the stale GH-1158 example broke by
 		// hand-writing an ellipsis preview. Regenerated from the documented request so
 		// the example can still detect formatter or contract drift.
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'POST Test Alert (Dry Run)');
 		const example = item.response.find((response) => response.name === '200 OK - Dry Run Preview');
 
@@ -1092,7 +1092,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents Request Timeout (408) on every affected admin request variant', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const affectedPaths = [
 			'/api/admin/test-alert',
 			'/api/alerts/batch/delete',
@@ -1121,7 +1121,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents include=enrichment_summary success and invalid 400 response in GET List Alerts', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const includeItem = findItem(collection.item, 'GET List Alerts (include=enrichment_summary)');
 		const invalidIncludeItem = findItem(collection.item, 'GET List Alerts (invalid include - 400 Bad Request)');
 
@@ -1142,7 +1142,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents chat preferences endpoints with request and response examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const getItem = findItem(collection.item, 'GET Get Chat Preferences');
 		const putItem = findItem(collection.item, 'PUT Update Chat Preferences');
 		const deleteItem = findItem(collection.item, 'DELETE Reset Chat Preferences');
@@ -1170,7 +1170,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents symbol, exchange, and eventCategory query filters in GET List Alerts and GET Alert Analytics Summary', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const listFiltered = findItem(collection.item, 'GET List Alerts (symbol, exchange, eventCategory)');
 		const listInvalid = findItem(collection.item, 'GET List Alerts (invalid symbol - 400 Bad Request)');
 		const summaryFiltered = findItem(collection.item, 'GET Alert Analytics Summary (symbol, exchange, eventCategory)');
@@ -1198,7 +1198,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents the optional summary interval series with self-consistent examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const hourly = findItem(collection.item, 'GET Alert Analytics Summary (interval=hour)');
 		const daily = findItem(collection.item, 'GET Alert Analytics Summary (interval=day)');
 		const invalid = findItem(collection.item, 'GET Alert Analytics Summary (invalid interval - 400 Bad Request)');
@@ -1270,7 +1270,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents signalClass in alert webhook and alert query/summary examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const postAlert = findItem(collection.item, 'POST Send Alert');
 		expect(postAlert).toBeDefined();
 		const body = JSON.parse(postAlert.request.body.raw);
@@ -1397,7 +1397,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents a runnable 413 example for the explicit 100kb non-webhook limit', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const oversizedJob = findItem(
 			collection.item,
 			'POST Create TradingView Analysis Job (oversized non-webhook body - 413)',
@@ -1426,7 +1426,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents symbol analysis multi-agent state in status and capabilities examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const status = findItem(collection.item, 'Get Status');
 		const capabilities = findItem(collection.item, 'Get Capabilities');
 
@@ -1435,7 +1435,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents api-only mode state in status and capabilities examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const status = findItem(collection.item, 'Get Status');
 		const capabilities = findItem(collection.item, 'Get Capabilities');
 
@@ -1444,7 +1444,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents telegram command rate limiting state in status and capabilities examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const status = findItem(collection.item, 'Get Status');
 		const capabilities = findItem(collection.item, 'Get Capabilities');
 
@@ -1453,7 +1453,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents notificationRedrive and zeroChannelBroadcasts in status and capabilities examples with workerRole, lastSweepAt, and lastSweepResult', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const status = findItem(collection.item, 'Get Status');
 		const capabilities = findItem(collection.item, 'Get Capabilities');
 
@@ -1483,7 +1483,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents both JSONL and CSV request variants and response examples for batch alert export', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const jsonlExport = findItem(collection.item, 'POST Batch Export Alerts (JSONL)') || findItem(collection.item, 'POST Batch Export Alerts');
 		const csvExport = findItem(collection.item, 'POST Batch Export Alerts (CSV)');
 
@@ -1503,7 +1503,7 @@ describe('Postman collection contract', () => {
 
 	it('matches batch CSV export example header and representative row to buildCsv() defaults (issue #1175)', () => {
 		const { buildCsv } = require('../../src/controllers/alerts/alerts');
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const csvExport = findItem(collection.item, 'POST Batch Export Alerts (CSV)');
 		expect(csvExport).toBeDefined();
 
@@ -1565,7 +1565,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents populated, omitted, and unauthorized response variants for firestore write metrics', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Status - firestore write metrics');
 
 		expect(item).toBeDefined();
@@ -1587,7 +1587,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents background timer counts in successful status examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Status - firestore write metrics');
 		const successResponses = item.response.filter((response) => response.code === 200);
 
@@ -1602,7 +1602,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents the job queue broker readiness variants for the #1117 cutover', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Capabilities - job queue broker readiness (#1117)');
 
 		expect(item).toBeDefined();
@@ -1664,7 +1664,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents unverified, ready, degraded and disabled idempotency storage variants', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Status - idempotency storage readiness (issue #1111)');
 
 		expect(item).toBeDefined();
@@ -1735,7 +1735,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents unverified, ready, degraded and disabled symbol analysis storage variants', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Status - symbol analysis storage readiness (issue #1179)');
 
 		expect(item).toBeDefined();
@@ -1809,7 +1809,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents the signal outcome sweep lease observability (issue #1110)', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Capabilities - signal outcome sweep lease (issue #1110)');
 
 		expect(item).toBeDefined();
@@ -1865,7 +1865,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents degraded, healthy, and omitted firestore read-metric variants', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Status - firestore read metrics (degraded read path)');
 
 		expect(item).toBeDefined();
@@ -1902,7 +1902,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents proven equity market-data readiness states for GET Status', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Status - equity market data readiness (issue #1116)');
 
 		expect(item).toBeDefined();
@@ -1950,7 +1950,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('ships executable Postman assertions that actually pass on every documented response', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Status - Firebase admin auth readiness (issue #1134)');
 
 		// Only the 200 variants: the script asserts on `dependencies.adminAuth`,
@@ -1970,7 +1970,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents Firebase admin auth gate and proven readiness states for GET Status', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Status - Firebase admin auth readiness (issue #1134)');
 
 		expect(item).toBeDefined();
@@ -2050,7 +2050,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents the admin auth gate in the primary status and capabilities examples', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 
 		for (const name of ['Get Status', 'Get Capabilities']) {
 			const item = findItem(collection.item, name);
@@ -2065,7 +2065,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents cloudflareAig routing states for GET Status', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Status - cloudflareAig routing (issue #1115)');
 
 		expect(item).toBeDefined();
@@ -2120,7 +2120,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents both STORAGE_UNAVAILABLE classifications for GET List Alerts', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'GET List Alerts');
 
 		const missingIndex = item.response.find((res) => res.name.includes('missing composite index'));
@@ -2148,7 +2148,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents distinct invalid query variants for GET Summarize Signal Outcomes', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const invalidLimit = findItem(collection.item, 'GET Summarize Signal Outcomes (invalid limit)');
 		const invalidStatus = findItem(collection.item, 'GET Summarize Signal Outcomes (invalid status)');
 		const invalidWindow = findItem(collection.item, 'GET Summarize Signal Outcomes (invalid window)');
@@ -2227,7 +2227,7 @@ describe('Postman collection contract', () => {
 	});
 
 	it('documents distinct invalid query variants for GET Signal Outcomes Confidence Calibration (issue #1240)', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const invalidLimit = findItem(collection.item, 'GET Signal Outcomes Confidence Calibration (invalid limit)');
 		const invalidWindow = findItem(collection.item, 'GET Signal Outcomes Confidence Calibration (invalid window)');
 		const malformedFrom = findItem(collection.item, 'GET Signal Outcomes Confidence Calibration (malformed from timestamp)');
@@ -2294,7 +2294,7 @@ describe('Postman collection contract', () => {
 		});
 	});
 	it('documents idempotency headers and replay examples for volume confirmation and symbol analysis', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const volumeConfirm = findItem(collection.item, 'POST Volume Confirmation');
 		const symbolAnalysis = findItem(collection.item, 'POST Single Symbol Analysis');
 
@@ -2330,7 +2330,7 @@ describe('Postman collection contract', () => {
 
 describe('alert analytics summary examples (issue #731)', () => {
 	it('documents complete schema-conforming outcome breakdown responses', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const contract = JSON.parse(fs.readFileSync(
 			path.join(__dirname, '../../src/openapi/openapi.json'), 'utf8'));
 		const required = contract.components.schemas.OutcomesSummary.required;
@@ -2352,7 +2352,7 @@ describe('alert analytics summary examples (issue #731)', () => {
 	});
 
 	it('documents deployments array in GET Alert Analytics Summary example (issue #1169)', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const alertSummary = findItem(collection.item, 'GET Alert Analytics Summary');
 		expect(alertSummary).toBeDefined();
 
@@ -2375,7 +2375,7 @@ describe('alert analytics summary examples (issue #731)', () => {
 
 describe('news-monitor stop/target example (GH-712)', () => {
 	it('POST News Monitor success example includes a populated stop/target alert', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const postItem = findItem(collection.item, 'POST News Monitor');
 		expect(postItem).toBeDefined();
 
@@ -2402,7 +2402,7 @@ describe('news-monitor stop/target example (GH-712)', () => {
 	});
 
 	it('POST News Monitor (dry run) example includes a populated stop/target alert', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const dryRunItem = findItem(collection.item, 'POST News Monitor (dry run)');
 		expect(dryRunItem).toBeDefined();
 
@@ -2417,7 +2417,7 @@ describe('news-monitor stop/target example (GH-712)', () => {
 	// Issue #1109. Re-validating the examples here keeps them honest against the same
 	// invariants their `pm.test` scripts assert, instead of drifting from them.
 	it('Get Status - confluence enrichment counters examples satisfy the counter invariants', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Status - confluence enrichment counters');
 		expect(item).toBeDefined();
 
@@ -2441,7 +2441,7 @@ describe('news-monitor stop/target example (GH-712)', () => {
 	});
 
 	it('Get Status documents MTF-only telemetry with the confluence gate disabled', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Status - confluence enrichment counters');
 		const example = item.response.find((response) => /multi-timeframe-only/i.test(response.name));
 		expect(example).toBeDefined();
@@ -2460,7 +2460,7 @@ describe('news-monitor stop/target example (GH-712)', () => {
 	});
 
 	it('Get Status - confluence enrichment counters asserts the block is separate from alertPath', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Status - confluence enrichment counters');
 		const script = item.event.find((entry) => entry.listen === 'test').script.exec.join('\n');
 
@@ -2473,7 +2473,7 @@ describe('news-monitor stop/target example (GH-712)', () => {
 	// the request that produced it must actually send an oversized body. The example is
 	// only runnable if it generates that body itself.
 	it('provides a runnable oversized-alert example that reproduces the truncation response', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'POST Send Alert (truncation metadata)');
 		expect(item).toBeDefined();
 
@@ -2506,7 +2506,7 @@ describe('news-monitor stop/target example (GH-712)', () => {
 	// named for and the `pm.test` invariant was never exercised against a failure. These
 	// two assertions pin the example to the case it claims to show.
 	it('exercises the budget-starved multi-timeframe case in the confluence status example', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = findItem(collection.item, 'Get Status - confluence enrichment counters');
 		const example = item.response.find((response) => /multi-timeframe call budget-starved/.test(response.name));
 		expect(example).toBeDefined();
@@ -2526,7 +2526,7 @@ describe('news-monitor stop/target example (GH-712)', () => {
 
 describe('scoped API key Postman examples', () => {
 	it('documents header-only dedicated keys and uses the scoped variable on each surface', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const status = findItem(collection.item, 'Get Status');
 		const alert = findItem(collection.item, 'POST Send Alert');
 		const order = findItem(collection.item, 'POST Binance order (dry-run LIMIT)');
@@ -2550,7 +2550,7 @@ describe('scoped API key Postman examples', () => {
 	});
 
 	it('uses the matching scoped variable for every API request and saved response example', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		for (const request of collectRequestsAndSavedExamples(collection.item)) {
 			const rawUrl = request.url?.raw || '';
 			if (!rawUrl.includes('/api/')) continue;
@@ -2570,7 +2570,7 @@ describe('scoped API key Postman examples', () => {
 
 describe('Binance Spot contingent order contracts (issue #805)', () => {
 	it('publishes dry-run examples for each new Spot order shape and validates order-list lookup', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const contract = JSON.parse(fs.readFileSync(openapiPath, 'utf8'));
 		const examples = [
 			['POST Binance order (dry-run LIMIT_MAKER)', 'LIMIT_MAKER'],
@@ -2657,7 +2657,7 @@ describe('news-monitor admin read examples (issue #1290)', () => {
 
 	readEndpoints.forEach(({ name, schema }) => {
 		it(`${name} saved 200 example carries every field its schema marks required`, () => {
-			const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+			const collection = loadPostmanCollection();
 			const openapi = JSON.parse(fs.readFileSync(
 				path.join(__dirname, '../../src/openapi/openapi.json'), 'utf8'));
 			const item = findItem(collection.item, name);
@@ -2680,7 +2680,7 @@ describe('news-monitor admin read examples (issue #1290)', () => {
 
 describe('CI coverage guards (Postman collection and README endpoints)', () => {
 	it('covers every mounted /api operation from the router and app in the Postman collection', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		expect(getMountedApiOperations()).toContain('GET /api/public/status');
 		const missing = findMissingPostmanOperations(
 			getMountedApiOperations(),
@@ -2690,7 +2690,7 @@ describe('CI coverage guards (Postman collection and README endpoints)', () => {
 	});
 
 	it('documents valid and invalid query examples for news monitor persistence endpoints', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const summary = findItem(collection.item, 'GET News Monitor Summary');
 		const invalidSummary = findItem(collection.item, 'GET News Monitor Summary (invalid threshold)');
 		const analyses = findItem(collection.item, 'GET News Monitor Analyses');
@@ -2761,7 +2761,7 @@ describe('CI coverage guards (Postman collection and README endpoints)', () => {
 	});
 
 	it('documents request-ID echo and omitted variants on every documented non-probe API operation (issue #1272)', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const openapi = JSON.parse(fs.readFileSync(openapiPath, 'utf8'));
 		const probeRoutes = ['/healthcheck', '/ready', '/livez', '/readyz'];
 
@@ -2832,7 +2832,7 @@ describe('CI coverage guards (Postman collection and README endpoints)', () => {
 	});
 
 	describe('runtime webhook request validation examples (issue #739)', () => {
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const webhooks = findItem(collection.item, 'Webhooks');
 		const examplesFolder = webhooks && findItem(webhooks.item, 'Runtime OpenAPI Request Validation');
 		const cases = [
@@ -2879,7 +2879,7 @@ describe('CI coverage guards (Postman collection and README endpoints)', () => {
 describe('enrollment Postman requests', () => {
 	it('executes success and negative status/envelope assertions', () => {
 		const vm = require('vm');
-		const collection = require('../../CabrosBot.postman_collection.json');
+		const collection = loadPostmanCollection();
 		const folder = collection.item.find((item) => item.name === 'Chat Enrollments');
 		for (const code of [200, 400, 401, 403]) {
 			const item = folder.item.find((entry) => entry.name.endsWith(`[${code}]`));
@@ -2901,7 +2901,7 @@ describe('enrollment Postman requests', () => {
 describe('outcomes leaderboard Postman requests', () => {
 	it('executes success, correlation-id, saved negative envelopes, and runnable 400/401 scripts', () => {
 		const vm = require('vm');
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const folder = collection.item.find((item) => item.name === 'Signal Outcomes');
 		expect(folder).toBeDefined();
 
@@ -2999,7 +2999,7 @@ describe('outcomes leaderboard Postman requests', () => {
 describe('outcomes co-occurrence Postman requests', () => {
 	it('executes success, filtered, correlation-id, and runnable 400/401 scripts', () => {
 		const vm = require('vm');
-		const collection = JSON.parse(fs.readFileSync(collectionPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const folder = findItem(collection.item, 'Signal Outcomes');
 		expect(folder).toBeDefined();
 

@@ -1,0 +1,1851 @@
+[
+	{
+		"name": "Scanner Presets",
+		"item": [
+			{
+				"name": "POST Create Scanner Preset",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"name\": \"Daily Scan\",\n  \"exchange\": \"BINANCE\",\n  \"timeframe\": \"4h\",\n  \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n  \"limit\": 10,\n  \"bbwThreshold\": 0.05\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Daily Scan\"\n  }\n}"
+					},
+					{
+						"name": "Error (invalid name)",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"name must be a string\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "Error (duplicate name)",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"error\": \"A scanner preset with this name already exists\",\n  \"code\": \"NAME_CONFLICT\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Daily Scan\"\n  }\n}"
+					},
+					{
+						"name": "Created with Schedule and Routing",
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Hourly Scan\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"1h\",\n    \"scans\": [\"top_gainers\", \"top_losers\"],\n    \"limit\": 5,\n    \"bbwThreshold\": 0.05,\n    \"schedule\": {\n      \"enabled\": true,\n      \"cadence\": \"1h\",\n      \"cadenceMs\": 3600000\n    },\n    \"channels\": [\"telegram\"],\n    \"lastRunAt\": null,\n    \"nextRunAt\": \"2026-08-24T18:00:00.000Z\",\n    \"lastStatus\": null,\n    \"lastError\": null,\n    \"lastDurationMs\": null,\n    \"createdAt\": \"2026-08-24T17:00:00.000Z\",\n    \"updatedAt\": \"2026-08-24T17:00:00.000Z\"\n  }\n}"
+					},
+					{
+						"name": "Created",
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Daily Scan\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"4h\",\n    \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n    \"limit\": 10,\n    \"bbwThreshold\": 0.05,\n    \"createdAt\": \"2026-06-13T04:43:15.301Z\",\n    \"updatedAt\": \"2026-06-13T04:43:15.301Z\"\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "POST Create Scanner Preset (request ID echo)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"name\": \"Daily Scan\",\n  \"exchange\": \"BINANCE\",\n  \"timeframe\": \"4h\",\n  \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n  \"limit\": 10,\n  \"bbwThreshold\": 0.05\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Daily Scan\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Error (invalid name)",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"name must be a string\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Error (duplicate name)",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"error\": \"A scanner preset with this name already exists\",\n  \"code\": \"NAME_CONFLICT\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Daily Scan\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Created with Schedule and Routing",
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Hourly Scan\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"1h\",\n    \"scans\": [\"top_gainers\", \"top_losers\"],\n    \"limit\": 5,\n    \"bbwThreshold\": 0.05,\n    \"schedule\": {\n      \"enabled\": true,\n      \"cadence\": \"1h\",\n      \"cadenceMs\": 3600000\n    },\n    \"channels\": [\"telegram\"],\n    \"lastRunAt\": null,\n    \"nextRunAt\": \"2026-08-24T18:00:00.000Z\",\n    \"lastStatus\": null,\n    \"lastError\": null,\n    \"lastDurationMs\": null,\n    \"createdAt\": \"2026-08-24T17:00:00.000Z\",\n    \"updatedAt\": \"2026-08-24T17:00:00.000Z\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Created",
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Daily Scan\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"4h\",\n    \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n    \"limit\": 10,\n    \"bbwThreshold\": 0.05,\n    \"createdAt\": \"2026-06-13T04:43:15.301Z\",\n    \"updatedAt\": \"2026-06-13T04:43:15.301Z\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Create Scanner Preset (request ID omitted)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"name\": \"Daily Scan\",\n  \"exchange\": \"BINANCE\",\n  \"timeframe\": \"4h\",\n  \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n  \"limit\": 10,\n  \"bbwThreshold\": 0.05\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Daily Scan\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Error (invalid name)",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"name must be a string\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Error (duplicate name)",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"error\": \"A scanner preset with this name already exists\",\n  \"code\": \"NAME_CONFLICT\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Daily Scan\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Created with Schedule and Routing",
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Hourly Scan\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"1h\",\n    \"scans\": [\"top_gainers\", \"top_losers\"],\n    \"limit\": 5,\n    \"bbwThreshold\": 0.05,\n    \"schedule\": {\n      \"enabled\": true,\n      \"cadence\": \"1h\",\n      \"cadenceMs\": 3600000\n    },\n    \"channels\": [\"telegram\"],\n    \"lastRunAt\": null,\n    \"nextRunAt\": \"2026-08-24T18:00:00.000Z\",\n    \"lastStatus\": null,\n    \"lastError\": null,\n    \"lastDurationMs\": null,\n    \"createdAt\": \"2026-08-24T17:00:00.000Z\",\n    \"updatedAt\": \"2026-08-24T17:00:00.000Z\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Created",
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Daily Scan\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"4h\",\n    \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n    \"limit\": 10,\n    \"bbwThreshold\": 0.05,\n    \"createdAt\": \"2026-06-13T04:43:15.301Z\",\n    \"updatedAt\": \"2026-06-13T04:43:15.301Z\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET List Scanner Presets",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"presets\": []\n}"
+					},
+					{
+						"name": "Storage degraded after a transient Firestore read failure",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": false,\n    \"status\": \"degraded\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"degraded\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 34,\n    \"operationsSucceeded\": 33,\n    \"operationsFailed\": 1,\n    \"consecutiveFailures\": 1,\n    \"lastSuccessAt\": \"2026-10-04T13:49:58.104Z\",\n    \"lastFailureAt\": \"2026-10-04T13:50:11.902Z\",\n    \"lastErrorReason\": \"firestore_unavailable\",\n    \"pendingWrites\": 1,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": \"2026-10-04T13:50:11.902Z\",\n    \"lastReadFellBack\": true\n  },\n  \"presets\": []\n}"
+					},
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"presets\": [\n    {\n      \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n      \"name\": \"Daily Scan\",\n      \"exchange\": \"BINANCE\",\n      \"timeframe\": \"4h\",\n      \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n      \"limit\": 10,\n      \"bbwThreshold\": 0.05,\n      \"createdAt\": \"2026-06-13T04:43:15.301Z\",\n      \"updatedAt\": \"2026-06-13T04:43:15.301Z\"\n    }\n  ]\n}"
+					}
+				]
+			},
+			{
+				"name": "GET List Scanner Presets (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"presets\": []\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Storage degraded after a transient Firestore read failure",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": false,\n    \"status\": \"degraded\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"degraded\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 34,\n    \"operationsSucceeded\": 33,\n    \"operationsFailed\": 1,\n    \"consecutiveFailures\": 1,\n    \"lastSuccessAt\": \"2026-10-04T13:49:58.104Z\",\n    \"lastFailureAt\": \"2026-10-04T13:50:11.902Z\",\n    \"lastErrorReason\": \"firestore_unavailable\",\n    \"pendingWrites\": 1,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": \"2026-10-04T13:50:11.902Z\",\n    \"lastReadFellBack\": true\n  },\n  \"presets\": []\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"presets\": [\n    {\n      \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n      \"name\": \"Daily Scan\",\n      \"exchange\": \"BINANCE\",\n      \"timeframe\": \"4h\",\n      \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n      \"limit\": 10,\n      \"bbwThreshold\": 0.05,\n      \"createdAt\": \"2026-06-13T04:43:15.301Z\",\n      \"updatedAt\": \"2026-06-13T04:43:15.301Z\"\n    }\n  ]\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET List Scanner Presets (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"presets\": []\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Storage degraded after a transient Firestore read failure",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": false,\n    \"status\": \"degraded\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"degraded\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 34,\n    \"operationsSucceeded\": 33,\n    \"operationsFailed\": 1,\n    \"consecutiveFailures\": 1,\n    \"lastSuccessAt\": \"2026-10-04T13:49:58.104Z\",\n    \"lastFailureAt\": \"2026-10-04T13:50:11.902Z\",\n    \"lastErrorReason\": \"firestore_unavailable\",\n    \"pendingWrites\": 1,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": \"2026-10-04T13:50:11.902Z\",\n    \"lastReadFellBack\": true\n  },\n  \"presets\": []\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"presets\": [\n    {\n      \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n      \"name\": \"Daily Scan\",\n      \"exchange\": \"BINANCE\",\n      \"timeframe\": \"4h\",\n      \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n      \"limit\": 10,\n      \"bbwThreshold\": 0.05,\n      \"createdAt\": \"2026-06-13T04:43:15.301Z\",\n      \"updatedAt\": \"2026-06-13T04:43:15.301Z\"\n    }\n  ]\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Get Scanner Preset by ID",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\"\n  }\n}"
+					},
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Daily Scan\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"4h\",\n    \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n    \"limit\": 10,\n    \"bbwThreshold\": 0.05,\n    \"createdAt\": \"2026-06-13T04:43:15.301Z\",\n    \"updatedAt\": \"2026-06-13T04:43:15.301Z\",\n    \"version\": 3\n  }\n}",
+						"header": [
+							{
+								"key": "ETag",
+								"value": "\"3\""
+							}
+						]
+					}
+				]
+			},
+			{
+				"name": "GET Get Scanner Preset by ID (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Daily Scan\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"4h\",\n    \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n    \"limit\": 10,\n    \"bbwThreshold\": 0.05,\n    \"createdAt\": \"2026-06-13T04:43:15.301Z\",\n    \"updatedAt\": \"2026-06-13T04:43:15.301Z\",\n    \"version\": 3\n  }\n}",
+						"header": [
+							{
+								"key": "ETag",
+								"value": "\"3\""
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Get Scanner Preset by ID (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Daily Scan\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"4h\",\n    \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n    \"limit\": 10,\n    \"bbwThreshold\": 0.05,\n    \"createdAt\": \"2026-06-13T04:43:15.301Z\",\n    \"updatedAt\": \"2026-06-13T04:43:15.301Z\",\n    \"version\": 3\n  }\n}",
+						"header": [
+							{
+								"key": "ETag",
+								"value": "\"3\""
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "PUT Update Scanner Preset (matching If-Match)",
+				"request": {
+					"method": "PUT",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "If-Match",
+							"value": "\"3\"",
+							"description": "Optimistic-concurrency token mirrored from the ETag response header"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"name\": \"Updated Scan\",\n  \"limit\": 15\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"version\": 4\n  }\n}",
+						"header": [
+							{
+								"key": "ETag",
+								"value": "\"4\""
+							}
+						]
+					},
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Updated Scan\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"4h\",\n    \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n    \"limit\": 15,\n    \"bbwThreshold\": 0.05,\n    \"createdAt\": \"2026-06-13T04:43:15.301Z\",\n    \"updatedAt\": \"2026-06-13T04:43:15.301Z\",\n    \"version\": 4\n  }\n}",
+						"header": [
+							{
+								"key": "ETag",
+								"value": "\"4\""
+							}
+						]
+					},
+					{
+						"name": "Stale If-Match (412 PRECONDITION_FAILED)",
+						"status": "Precondition Failed",
+						"code": 412,
+						"body": "{\n  \"success\": false,\n  \"error\": \"If-Match version does not match current preset version (4)\",\n  \"code\": \"PRECONDITION_FAILED\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"version\": 4\n  }\n}"
+					},
+					{
+						"name": "Locked preset (409 PRESET_LOCKED)",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Preset is locked by an in-flight sweep until 2026-08-30T20:00:00.000Z\",\n  \"code\": \"PRESET_LOCKED\",\n  \"lockedUntil\": \"2026-08-30T20:00:00.000Z\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"version\": 4\n  }\n}"
+					},
+					{
+						"name": "Rename to existing preset name (409 NAME_CONFLICT)",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"success\": false,\n  \"error\": \"A scanner preset with this name already exists\",\n  \"code\": \"NAME_CONFLICT\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Updated Scan\"\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "PUT Update Scanner Preset (matching If-Match) (request ID echo)",
+				"request": {
+					"method": "PUT",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "If-Match",
+							"value": "\"3\"",
+							"description": "Optimistic-concurrency token mirrored from the ETag response header"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"name\": \"Updated Scan\",\n  \"limit\": 15\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"version\": 4\n  }\n}",
+						"header": [
+							{
+								"key": "ETag",
+								"value": "\"4\""
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Updated Scan\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"4h\",\n    \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n    \"limit\": 15,\n    \"bbwThreshold\": 0.05,\n    \"createdAt\": \"2026-06-13T04:43:15.301Z\",\n    \"updatedAt\": \"2026-06-13T04:43:15.301Z\",\n    \"version\": 4\n  }\n}",
+						"header": [
+							{
+								"key": "ETag",
+								"value": "\"4\""
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Stale If-Match (412 PRECONDITION_FAILED)",
+						"status": "Precondition Failed",
+						"code": 412,
+						"body": "{\n  \"success\": false,\n  \"error\": \"If-Match version does not match current preset version (4)\",\n  \"code\": \"PRECONDITION_FAILED\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"version\": 4\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Locked preset (409 PRESET_LOCKED)",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Preset is locked by an in-flight sweep until 2026-08-30T20:00:00.000Z\",\n  \"code\": \"PRESET_LOCKED\",\n  \"lockedUntil\": \"2026-08-30T20:00:00.000Z\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"version\": 4\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Rename to existing preset name (409 NAME_CONFLICT)",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"success\": false,\n  \"error\": \"A scanner preset with this name already exists\",\n  \"code\": \"NAME_CONFLICT\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Updated Scan\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "PUT Update Scanner Preset (matching If-Match) (request ID omitted)",
+				"request": {
+					"method": "PUT",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "If-Match",
+							"value": "\"3\"",
+							"description": "Optimistic-concurrency token mirrored from the ETag response header"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"name\": \"Updated Scan\",\n  \"limit\": 15\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"version\": 4\n  }\n}",
+						"header": [
+							{
+								"key": "ETag",
+								"value": "\"4\""
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Updated Scan\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"4h\",\n    \"scans\": [\"top_gainers\", \"top_losers\", \"volume_breakout_scanner\"],\n    \"limit\": 15,\n    \"bbwThreshold\": 0.05,\n    \"createdAt\": \"2026-06-13T04:43:15.301Z\",\n    \"updatedAt\": \"2026-06-13T04:43:15.301Z\",\n    \"version\": 4\n  }\n}",
+						"header": [
+							{
+								"key": "ETag",
+								"value": "\"4\""
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Stale If-Match (412 PRECONDITION_FAILED)",
+						"status": "Precondition Failed",
+						"code": 412,
+						"body": "{\n  \"success\": false,\n  \"error\": \"If-Match version does not match current preset version (4)\",\n  \"code\": \"PRECONDITION_FAILED\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"version\": 4\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Locked preset (409 PRESET_LOCKED)",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Preset is locked by an in-flight sweep until 2026-08-30T20:00:00.000Z\",\n  \"code\": \"PRESET_LOCKED\",\n  \"lockedUntil\": \"2026-08-30T20:00:00.000Z\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"version\": 4\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Rename to existing preset name (409 NAME_CONFLICT)",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"success\": false,\n  \"error\": \"A scanner preset with this name already exists\",\n  \"code\": \"NAME_CONFLICT\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Updated Scan\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "DELETE Delete Scanner Preset",
+				"request": {
+					"method": "DELETE",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "If-Match",
+							"value": "\"4\"",
+							"description": "Optional optimistic-concurrency token mirrored from the ETag response header",
+							"disabled": true
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  }\n}"
+					},
+					{
+						"name": "Stale If-Match (412 PRECONDITION_FAILED)",
+						"status": "Precondition Failed",
+						"code": 412,
+						"body": "{\n  \"success\": false,\n  \"error\": \"If-Match version does not match current preset version (4)\",\n  \"code\": \"PRECONDITION_FAILED\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"version\": 4\n  }\n}"
+					},
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true\n}"
+					}
+				]
+			},
+			{
+				"name": "DELETE Delete Scanner Preset (request ID echo)",
+				"request": {
+					"method": "DELETE",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "If-Match",
+							"value": "\"4\"",
+							"description": "Optional optimistic-concurrency token mirrored from the ETag response header",
+							"disabled": true
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Stale If-Match (412 PRECONDITION_FAILED)",
+						"status": "Precondition Failed",
+						"code": 412,
+						"body": "{\n  \"success\": false,\n  \"error\": \"If-Match version does not match current preset version (4)\",\n  \"code\": \"PRECONDITION_FAILED\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"version\": 4\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "DELETE Delete Scanner Preset (request ID omitted)",
+				"request": {
+					"method": "DELETE",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "If-Match",
+							"value": "\"4\"",
+							"description": "Optional optimistic-concurrency token mirrored from the ETag response header",
+							"disabled": true
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Storage mode contract",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Stale If-Match (412 PRECONDITION_FAILED)",
+						"status": "Precondition Failed",
+						"code": 412,
+						"body": "{\n  \"success\": false,\n  \"error\": \"If-Match version does not match current preset version (4)\",\n  \"code\": \"PRECONDITION_FAILED\",\n  \"storage\": {\n    \"enabled\": true,\n    \"configured\": true,\n    \"ready\": true,\n    \"status\": \"ready\",\n    \"mode\": \"durable\",\n    \"backend\": \"firestore\",\n    \"failOpen\": true,\n    \"readiness\": \"verified\",\n    \"collection\": \"scannerPresets\",\n    \"operationsAttempted\": 12,\n    \"operationsSucceeded\": 12,\n    \"operationsFailed\": 0,\n    \"consecutiveFailures\": 0,\n    \"lastSuccessAt\": \"2026-10-04T13:50:12.481Z\",\n    \"lastFailureAt\": null,\n    \"lastErrorReason\": null,\n    \"pendingWrites\": 0,\n    \"inFlightWrites\": 0,\n    \"pendingDeletes\": 0,\n    \"oldestPendingWriteAt\": null,\n    \"lastReadFellBack\": false\n  },\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"version\": 4\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Run Scanner Preset",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"channels\": [\"telegram\"],\n  \"telegramChatId\": \"-1001234567890\"\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}/run",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}",
+							"run"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"presetId\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n  \"alertText\": \"📡 *SCANNER DE MERCADO — ...\",\n  \"scanResults\": [\n    {\n      \"scan\": \"top_gainers\",\n      \"status\": \"success\",\n      \"itemCount\": 3\n    }\n  ],\n  \"summary\": {\n    \"totalScans\": 1,\n    \"success\": 1,\n    \"error\": 0,\n    \"timeout\": 0,\n    \"totalItems\": 3,\n    \"delivered\": 1\n  },\n  \"timedOut\": false,\n  \"timeoutMs\": 90000,\n  \"requestId\": \"req-xyz789\",\n  \"processingTimeMs\": 1450\n}"
+					}
+				]
+			},
+			{
+				"name": "POST Run Scanner Preset (request ID echo)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"channels\": [\"telegram\"],\n  \"telegramChatId\": \"-1001234567890\"\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}/run",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}",
+							"run"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"presetId\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n  \"alertText\": \"📡 *SCANNER DE MERCADO — ...\",\n  \"scanResults\": [\n    {\n      \"scan\": \"top_gainers\",\n      \"status\": \"success\",\n      \"itemCount\": 3\n    }\n  ],\n  \"summary\": {\n    \"totalScans\": 1,\n    \"success\": 1,\n    \"error\": 0,\n    \"timeout\": 0,\n    \"totalItems\": 3,\n    \"delivered\": 1\n  },\n  \"timedOut\": false,\n  \"timeoutMs\": 90000,\n  \"requestId\": \"req-xyz789\",\n  \"processingTimeMs\": 1450\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Run Scanner Preset (request ID omitted)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"channels\": [\"telegram\"],\n  \"telegramChatId\": \"-1001234567890\"\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}/run",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}",
+							"run"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"presetId\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n  \"alertText\": \"📡 *SCANNER DE MERCADO — ...\",\n  \"scanResults\": [\n    {\n      \"scan\": \"top_gainers\",\n      \"status\": \"success\",\n      \"itemCount\": 3\n    }\n  ],\n  \"summary\": {\n    \"totalScans\": 1,\n    \"success\": 1,\n    \"error\": 0,\n    \"timeout\": 0,\n    \"totalItems\": 3,\n    \"delivered\": 1\n  },\n  \"timedOut\": false,\n  \"timeoutMs\": 90000,\n  \"requestId\": \"req-xyz789\",\n  \"processingTimeMs\": 1450\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Run Scanner Preset (dry run)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "preset-dryrun-key-123",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"dryRun\": true,\n  \"channels\": [\"telegram\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}/run?dryRun=true",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}",
+							"run"
+						],
+						"query": [
+							{
+								"key": "dryRun",
+								"value": "true"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"presetId\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Daily Scan\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"4h\",\n    \"scans\": [\n      \"top_gainers\"\n    ],\n    \"limit\": 5,\n    \"bbw_threshold\": 0.05,\n    \"ranked\": false,\n    \"includeMultiTimeframe\": false\n  },\n  \"validation\": {\n    \"ok\": true,\n    \"errors\": []\n  },\n  \"estimatedCalls\": {\n    \"coinAnalysis\": 1,\n    \"multiTimeframe\": 0\n  },\n  \"requestedChannels\": [\n    \"telegram\"\n  ],\n  \"mcpReadiness\": {\n    \"ready\": true,\n    \"lastCheckedAt\": \"2026-08-30T12:00:00.000Z\",\n    \"lastErrorCategory\": null\n  },\n  \"idempotencyKey\": \"preset-dryrun-key-123\",\n  \"requestId\": \"req-dryrun-abc\"\n}"
+					}
+				]
+			},
+			{
+				"name": "POST Create Scanner Preset (inherit broadcast default)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"name\": \"Daily Scan\",\n  \"scans\": [\n    \"top_gainers\"\n  ]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets"
+						]
+					},
+					"description": "A new preset defaults to mode=inherit and keeps the existing broadcast behavior."
+				},
+				"response": [
+					{
+						"name": "Created with inherited routing",
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"preset-inherit-1\",\n    \"name\": \"Daily Scan\",\n    \"mode\": \"inherit\",\n    \"scans\": [\n      \"top_gainers\"\n    ]\n  }\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"cookie": []
+					}
+				]
+			},
+			{
+				"name": "POST Create Scanner Preset (bound destinations)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"name\": \"Private BTC Watchlist\",\n  \"exchange\": \"BINANCE\",\n  \"timeframe\": \"4h\",\n  \"scans\": [\n    \"top_gainers\"\n  ],\n  \"mode\": \"preset\",\n  \"destinations\": {\n    \"telegramChatIds\": [\n      \"-1001234567890\"\n    ]\n  }\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets"
+						]
+					},
+					"description": "Create a preset that sends only to its saved Telegram, WhatsApp, and/or Discord destinations. Each channel accepts at most 20 destinations."
+				},
+				"response": [
+					{
+						"name": "Created with preset-bound Telegram destination",
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"preset-bound-1\",\n    \"name\": \"Private BTC Watchlist\",\n    \"mode\": \"preset\",\n    \"destinations\": {\n      \"telegramChatIds\": [\n        \"-1001234567890\"\n      ]\n    }\n  }\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"cookie": []
+					},
+					{
+						"name": "Created with Discord destination (webhook redacted)",
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"83d1a85e-d433-4aa1-96b9-e62468bf0397\",\n    \"name\": \"Discord destination preset\",\n    \"mode\": \"preset\",\n    \"destinations\": {\n      \"telegramChatIds\": [\n        \"-1001234567890\"\n      ],\n      \"discordWebhookCount\": 1\n    }\n  }\n}",
+						"header": [],
+						"cookie": []
+					}
+				]
+			},
+			{
+				"name": "POST Create Scanner Preset (invalid destinations - 400)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"name\": \"Invalid Watchlist\",\n  \"mode\": \"preset\",\n  \"destinations\": {\n    \"telegramChatIds\": [\n      \"not-numeric\"\n    ]\n  }\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets"
+						]
+					},
+					"description": "Invalid Telegram, WhatsApp, Discord, unknown, or over-limit destination arrays are rejected with 400 INVALID_DESTINATIONS."
+				},
+				"response": [
+					{
+						"name": "400 Invalid destination format",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Invalid telegramChatIds entry\",\n  \"code\": \"INVALID_DESTINATIONS\",\n  \"retryable\": false,\n  \"requestId\": \"req-preset-invalid\"\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"cookie": []
+					}
+				]
+			},
+			{
+				"name": "PUT Update Scanner Preset (bound destinations)",
+				"request": {
+					"method": "PUT",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"mode\": \"preset\",\n  \"destinations\": {\n    \"whatsappChatIds\": [\n      \"56912345678@c.us\"\n    ]\n  }\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}"
+						]
+					},
+					"description": "Update saved routing. The request may include the current If-Match ETag to prevent overwriting a concurrent preset update."
+				},
+				"response": [
+					{
+						"name": "Updated with preset-bound WhatsApp destination",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"preset\": {\n    \"id\": \"{{presetId}}\",\n    \"name\": \"Private BTC Watchlist\",\n    \"mode\": \"preset\",\n    \"destinations\": {\n      \"whatsappChatIds\": [\n        \"56912345678@c.us\"\n      ]\n    }\n  }\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"cookie": []
+					}
+				]
+			},
+			{
+				"name": "POST Run Scanner Preset (async job)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"runAsyncJob\": true\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}/run",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}",
+							"run"
+						]
+					},
+					"description": "Submit the preset through the existing market-scanner job execution mode. Synchronous execution remains the default; resolved destination values are kept in job metadata and are not returned."
+				},
+				"response": [
+					{
+						"name": "202 Accepted as market-scanner job",
+						"status": "Accepted",
+						"code": 202,
+						"body": "{\n  \"success\": true,\n  \"presetId\": \"{{presetId}}\",\n  \"jobId\": \"10000000-0000-4000-8000-000000000001\",\n  \"type\": \"market-scanner\",\n  \"status\": \"pending\",\n  \"createdAt\": \"2026-10-26T00:00:00.000Z\",\n  \"requestedChannels\": [\n    \"telegram\"\n  ],\n  \"requestId\": \"req-preset-async\"\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"cookie": []
+					}
+				]
+			},
+			{
+				"name": "POST Run Scanner Preset (unbound channel - 400)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"channels\": [\"whatsapp\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/scanner-presets/{{presetId}}/run",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"scanner-presets",
+							"{{presetId}}",
+							"run"
+						]
+					},
+					"description": "A channel filter with no matching configured preset destination fails before scan or job creation."
+				},
+				"response": [
+					{
+						"name": "400 No configured destination for selected channel",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Selected channels have no configured destinations for this preset\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"cookie": []
+					}
+				]
+			}
+		]
+	},
+	{
+		"name": "POST Create Scanner Preset (invalid name)",
+		"request": {
+			"method": "POST",
+			"header": [
+				{
+					"key": "Content-Type",
+					"value": "application/json",
+					"type": "text"
+				},
+				{
+					"key": "x-api-key",
+					"value": "{{adminApiKey}}",
+					"type": "text"
+				}
+			],
+			"body": {
+				"mode": "raw",
+				"raw": "{\n  \"name\": 123\n}"
+			},
+			"url": {
+				"raw": "{{baseUrl}}/api/scanner-presets",
+				"host": [
+					"{{baseUrl}}"
+				],
+				"path": [
+					"api",
+					"scanner-presets"
+				]
+			}
+		},
+		"response": [
+			{
+				"name": "Bad Request",
+				"status": "Bad Request",
+				"code": 400,
+				"body": "{\n  \"error\": \"name must be a string\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+			}
+		]
+	}
+]

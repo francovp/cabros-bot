@@ -140,3 +140,6 @@ backlog-report.md
 
 # Generated build-time release notes artifact
 changelog.json
+
+# Generated Postman collection (sharded under postman/)
+CabrosBot.postman_collection.json

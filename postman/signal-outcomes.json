@@ -1,0 +1,4875 @@
+[
+	{
+		"name": "Signal Outcomes",
+		"description": "Signal outcome tracking read operations. Feature is gated by ENABLE_SIGNAL_OUTCOME_TRACKING=true and requires admin.viewer authorization (via API key or Firebase Bearer token).",
+		"item": [
+			{
+				"name": "GET List Signal Outcomes",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Lists recorded signal outcomes with default limit (50).",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"outcomes\": [\n    {\n      \"id\": \"outcome-doc-1\",\n      \"receivedAt\": \"2026-08-23T12:00:00.000Z\",\n      \"observedAt\": \"2026-08-23T12:00:00.000Z\",\n      \"decisionBarClosedAt\": null,\n      \"tradableAt\": \"2026-08-23T12:00:00.000Z\",\n      \"anchorMode\": \"raw_received_at\",\n      \"anchorVersion\": \"v1\",\n      \"calendarId\": null,\n      \"calendarTimeZone\": null,\n      \"sessionContext\": \"crypto_24_7\",\n      \"measurementCohort\": \"raw_received_at\",\n      \"requestId\": \"req-1\",\n      \"source\": \"news-monitor\",\n      \"symbol\": \"BTCUSDT\",\n      \"exchange\": \"BINANCE\",\n      \"assetClass\": \"crypto\",\n      \"timeframe\": \"1h\",\n      \"setupType\": \"breakout\",\n      \"score\": 0.9,\n      \"side\": \"BUY\",\n      \"price\": 65000,\n      \"observedPrice\": 65000,\n      \"tradablePrice\": 65000,\n      \"entryPriceSource\": \"tradingview-mcp\",\n      \"stop\": 63000,\n      \"target\": 68000,\n      \"marketDataProvider\": \"binance\",\n      \"eligibilityState\": \"supported_provider\",\n      \"eligibilityReason\": null,\n      \"outcomeEvaluated\": true,\n      \"outcomes\": {\n        \"1h\": {\n          \"status\": \"evaluated\",\n          \"reason\": null,\n          \"targetTime\": \"2026-08-23T13:00:00.000Z\",\n          \"anchorMode\": \"raw_received_at\",\n          \"anchorVersion\": \"v1\",\n          \"measurementCohort\": \"raw_received_at\",\n          \"price\": 66000,\n          \"return\": 1.5385,\n          \"maxFavorableExcursion\": 2.0,\n          \"maxAdverseExcursion\": -0.2,\n          \"firstHit\": null,\n          \"targetHit\": false,\n          \"stopHit\": false,\n          \"firstHitTime\": null,\n          \"firstBarPartial\": false,\n          \"lastBarPartial\": false,\n          \"rMultiple\": 0.5\n        }\n      },\n      \"sources\": [],\n      \"tokenUsage\": {\n        \"inputTokens\": 100,\n        \"outputTokens\": 40,\n        \"totalTokens\": 140,\n        \"totalCost\": 0.00003,\n        \"pricing\": {\n          \"unknownModelPricing\": false,\n          \"unknownModels\": []\n        }\n      },\n      \"processingTimeMs\": 150\n    }\n  ],\n  \"pagination\": {\n    \"limit\": 50,\n    \"hasMore\": false,\n    \"nextBefore\": null\n  }\n}"
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}"
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}"
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET List Signal Outcomes (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"description": "Lists recorded signal outcomes with default limit (50).",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"outcomes\": [\n    {\n      \"id\": \"outcome-doc-1\",\n      \"receivedAt\": \"2026-08-23T12:00:00.000Z\",\n      \"observedAt\": \"2026-08-23T12:00:00.000Z\",\n      \"decisionBarClosedAt\": null,\n      \"tradableAt\": \"2026-08-23T12:00:00.000Z\",\n      \"anchorMode\": \"raw_received_at\",\n      \"anchorVersion\": \"v1\",\n      \"calendarId\": null,\n      \"calendarTimeZone\": null,\n      \"sessionContext\": \"crypto_24_7\",\n      \"measurementCohort\": \"raw_received_at\",\n      \"requestId\": \"req-1\",\n      \"source\": \"news-monitor\",\n      \"symbol\": \"BTCUSDT\",\n      \"exchange\": \"BINANCE\",\n      \"assetClass\": \"crypto\",\n      \"timeframe\": \"1h\",\n      \"setupType\": \"breakout\",\n      \"score\": 0.9,\n      \"side\": \"BUY\",\n      \"price\": 65000,\n      \"observedPrice\": 65000,\n      \"tradablePrice\": 65000,\n      \"entryPriceSource\": \"tradingview-mcp\",\n      \"stop\": 63000,\n      \"target\": 68000,\n      \"marketDataProvider\": \"binance\",\n      \"eligibilityState\": \"supported_provider\",\n      \"eligibilityReason\": null,\n      \"outcomeEvaluated\": true,\n      \"outcomes\": {\n        \"1h\": {\n          \"status\": \"evaluated\",\n          \"reason\": null,\n          \"targetTime\": \"2026-08-23T13:00:00.000Z\",\n          \"anchorMode\": \"raw_received_at\",\n          \"anchorVersion\": \"v1\",\n          \"measurementCohort\": \"raw_received_at\",\n          \"price\": 66000,\n          \"return\": 1.5385,\n          \"maxFavorableExcursion\": 2.0,\n          \"maxAdverseExcursion\": -0.2,\n          \"firstHit\": null,\n          \"targetHit\": false,\n          \"stopHit\": false,\n          \"firstHitTime\": null,\n          \"firstBarPartial\": false,\n          \"lastBarPartial\": false,\n          \"rMultiple\": 0.5\n        }\n      },\n      \"sources\": [],\n      \"tokenUsage\": {\n        \"inputTokens\": 100,\n        \"outputTokens\": 40,\n        \"totalTokens\": 140,\n        \"totalCost\": 0.00003,\n        \"pricing\": {\n          \"unknownModelPricing\": false,\n          \"unknownModels\": []\n        }\n      },\n      \"processingTimeMs\": 150\n    }\n  ],\n  \"pagination\": {\n    \"limit\": 50,\n    \"hasMore\": false,\n    \"nextBefore\": null\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET List Signal Outcomes (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Lists recorded signal outcomes with default limit (50).",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"outcomes\": [\n    {\n      \"id\": \"outcome-doc-1\",\n      \"receivedAt\": \"2026-08-23T12:00:00.000Z\",\n      \"observedAt\": \"2026-08-23T12:00:00.000Z\",\n      \"decisionBarClosedAt\": null,\n      \"tradableAt\": \"2026-08-23T12:00:00.000Z\",\n      \"anchorMode\": \"raw_received_at\",\n      \"anchorVersion\": \"v1\",\n      \"calendarId\": null,\n      \"calendarTimeZone\": null,\n      \"sessionContext\": \"crypto_24_7\",\n      \"measurementCohort\": \"raw_received_at\",\n      \"requestId\": \"req-1\",\n      \"source\": \"news-monitor\",\n      \"symbol\": \"BTCUSDT\",\n      \"exchange\": \"BINANCE\",\n      \"assetClass\": \"crypto\",\n      \"timeframe\": \"1h\",\n      \"setupType\": \"breakout\",\n      \"score\": 0.9,\n      \"side\": \"BUY\",\n      \"price\": 65000,\n      \"observedPrice\": 65000,\n      \"tradablePrice\": 65000,\n      \"entryPriceSource\": \"tradingview-mcp\",\n      \"stop\": 63000,\n      \"target\": 68000,\n      \"marketDataProvider\": \"binance\",\n      \"eligibilityState\": \"supported_provider\",\n      \"eligibilityReason\": null,\n      \"outcomeEvaluated\": true,\n      \"outcomes\": {\n        \"1h\": {\n          \"status\": \"evaluated\",\n          \"reason\": null,\n          \"targetTime\": \"2026-08-23T13:00:00.000Z\",\n          \"anchorMode\": \"raw_received_at\",\n          \"anchorVersion\": \"v1\",\n          \"measurementCohort\": \"raw_received_at\",\n          \"price\": 66000,\n          \"return\": 1.5385,\n          \"maxFavorableExcursion\": 2.0,\n          \"maxAdverseExcursion\": -0.2,\n          \"firstHit\": null,\n          \"targetHit\": false,\n          \"stopHit\": false,\n          \"firstHitTime\": null,\n          \"firstBarPartial\": false,\n          \"lastBarPartial\": false,\n          \"rMultiple\": 0.5\n        }\n      },\n      \"sources\": [],\n      \"tokenUsage\": {\n        \"inputTokens\": 100,\n        \"outputTokens\": 40,\n        \"totalTokens\": 140,\n        \"totalCost\": 0.00003,\n        \"pricing\": {\n          \"unknownModelPricing\": false,\n          \"unknownModels\": []\n        }\n      },\n      \"processingTimeMs\": 150\n    }\n  ],\n  \"pagination\": {\n    \"limit\": 50,\n    \"hasMore\": false,\n    \"nextBefore\": null\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET List Signal Outcomes (filtered)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Lists signal outcomes filtered by symbol, exchange, status, window, and time range.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes?symbol=BTCUSDT&exchange=BINANCE&status=evaluated&window=5m&limit=10&from=2026-08-23T00:00:00.000Z&to=2026-08-23T23:59:59.000Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "exchange",
+								"value": "BINANCE"
+							},
+							{
+								"key": "status",
+								"value": "evaluated"
+							},
+							{
+								"key": "window",
+								"value": "5m"
+							},
+							{
+								"key": "limit",
+								"value": "10"
+							},
+							{
+								"key": "from",
+								"value": "2026-08-23T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-23T23:59:59.000Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Filtered Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"outcomes\": [],\n  \"pagination\": {\n    \"limit\": 10,\n    \"hasMore\": false,\n    \"nextBefore\": null\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "GET List Signal Outcomes (Firebase bearer)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "Authorization",
+							"value": "Bearer {{firebaseIdToken}}",
+							"type": "text"
+						}
+					],
+					"description": "Lists signal outcomes authenticated with a Firebase Admin ID token (admin.viewer role).",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes?limit=25",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "25"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"outcomes\": [],\n  \"pagination\": {\n    \"limit\": 25,\n    \"hasMore\": false,\n    \"nextBefore\": null\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "GET List Signal Outcomes (invalid parameters)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing invalid limit, status, window, or dates.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes?limit=200",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "200"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Limit",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 100.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Summarizes recorded signal outcomes metrics with default limit (50) and 30-day window.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"available\": true,\n    \"totalSignalsReceived\": 50,\n    \"totalSignalsEligible\": 45,\n    \"totalSignalsEvaluated\": 40,\n    \"totalSignalsPending\": 5,\n    \"totalSignalsUnavailable\": 5,\n    \"coveragePercent\": 80,\n    \"isCoverageComplete\": false,\n    \"targetHitRatePercent\": 65.5,\n    \"stopHitRatePercent\": 25,\n    \"expectancyR\": 1.25,\n    \"populationNote\": \"Metrics represent 40 evaluated signals out of 50 total received signals (80% coverage).\",\n    \"exchangeBreakdown\": {\n      \"BINANCE\": {\n        \"received\": 40,\n        \"eligible\": 40,\n        \"evaluated\": 35,\n        \"pending\": 3,\n        \"unavailable\": 2\n      }\n    },\n    \"providerBreakdown\": {\n      \"binance\": {\n        \"received\": 40,\n        \"eligible\": 40,\n        \"evaluated\": 35,\n        \"pending\": 3,\n        \"unavailable\": 2\n      }\n    },\n    \"entryPriceSourceBreakdown\": {\n      \"tradingview-mcp\": 40\n    },\n    \"eligibilityBreakdown\": {\n      \"supported_provider\": 45\n    },\n    \"windows\": {\n      \"1h\": {\n        \"totalSignals\": 35,\n        \"hitRatePercent\": 60,\n        \"targetEligibleWindows\": 30,\n        \"stopEligibleWindows\": 30,\n        \"targetHitRatePercent\": 55,\n        \"stopHitRatePercent\": 20,\n        \"expectancyR\": 0.85,\n        \"averageRiskRewardRatio\": 2.5,\n        \"avgRrr\": 2.5,\n        \"averageReturnPercent\": 2.15,\n        \"averageMfePercent\": 3.45,\n        \"averageMaePercent\": -1.1,\n        \"maxAdverseExcursionPercent\": -4.5,\n        \"bySide\": {\n          \"BUY\": {\n            \"totalSignals\": 20,\n            \"hitRatePercent\": 65,\n            \"targetEligibleWindows\": 18,\n            \"stopEligibleWindows\": 18,\n            \"targetHitRatePercent\": 60,\n            \"stopHitRatePercent\": 22,\n            \"expectancyR\": 0.92,\n            \"averageReturnPercent\": 2.4,\n            \"averageMfePercent\": 3.6,\n            \"averageMaePercent\": -1.05,\n            \"maxAdverseExcursionPercent\": -4.2\n          },\n          \"SELL\": {\n            \"totalSignals\": 15,\n            \"hitRatePercent\": 53,\n            \"targetEligibleWindows\": 12,\n            \"stopEligibleWindows\": 12,\n            \"targetHitRatePercent\": 48,\n            \"stopHitRatePercent\": 18,\n            \"expectancyR\": 0.71,\n            \"averageReturnPercent\": 1.8,\n            \"averageMfePercent\": 3.2,\n            \"averageMaePercent\": -1.2,\n            \"maxAdverseExcursionPercent\": -4.5\n          }\n        },\n        \"bySetupType\": {\n          \"trend_continuation\": {\n            \"totalSignals\": 25,\n            \"hitRatePercent\": 68,\n            \"targetEligibleWindows\": 22,\n            \"stopEligibleWindows\": 22,\n            \"targetHitRatePercent\": 64,\n            \"stopHitRatePercent\": 18,\n            \"expectancyR\": 1.05,\n            \"averageRiskRewardRatio\": 2.65,\n            \"avgRrr\": 2.65,\n            \"averageReturnPercent\": 2.6,\n            \"averageMfePercent\": 3.8,\n            \"averageMaePercent\": -0.95,\n            \"maxAdverseExcursionPercent\": -3.8\n          },\n          \"reversal\": {\n            \"totalSignals\": 10,\n            \"hitRatePercent\": 40,\n            \"targetEligibleWindows\": 8,\n            \"stopEligibleWindows\": 8,\n            \"targetHitRatePercent\": 38,\n            \"stopHitRatePercent\": 25,\n            \"expectancyR\": 0.45,\n            \"averageRiskRewardRatio\": 1.8,\n            \"avgRrr\": 1.8,\n            \"averageReturnPercent\": 1.2,\n            \"averageMfePercent\": 2.9,\n            \"averageMaePercent\": -1.5,\n            \"maxAdverseExcursionPercent\": -4.5\n          }\n        }\n      }\n    },\n    \"drawdownProxy\": {\n      \"averageMaxAdverseExcursionPercent\": -1.85,\n      \"absoluteMaxAdverseExcursionPercent\": -7.2\n    },\n    \"falsePositiveCandidatesCount\": 0,\n    \"falsePositiveCandidates\": [],\n    \"reactions\": {\n      \"total\": 10,\n      \"approve\": 8,\n      \"reject\": 2,\n      \"approveRate\": 0.8,\n      \"weightedScore\": 0.7143\n    },\n    \"latencyCostMetadata\": {\n      \"averageProcessingTimeMs\": 450,\n      \"tokenUsage\": {\n        \"inputTokens\": 1200,\n        \"outputTokens\": 400,\n        \"totalCost\": 0.0035,\n        \"pricing\": {\n          \"unknownModelPricing\": false,\n          \"unknownModels\": []\n        }\n      }\n    },\n    \"bySession\": {\n      \"BTCUSDT\": {\n        \"regular\": 0,\n        \"pre\": 0,\n        \"post\": 0,\n        \"closed\": 0,\n        \"total\": 0\n      }\n    }\n  }\n}"
+					},
+					{
+						"name": "200 Empty / No Measurements",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"available\": false,\n    \"totalSignalsReceived\": 0,\n    \"totalSignalsEligible\": 0,\n    \"totalSignalsEvaluated\": 0,\n    \"totalSignalsPending\": 0,\n    \"totalSignalsUnavailable\": 0,\n    \"coveragePercent\": 0,\n    \"isCoverageComplete\": true,\n    \"targetHitRatePercent\": 0,\n    \"stopHitRatePercent\": 0,\n    \"expectancyR\": null,\n    \"populationNote\": \"No outcome measurements found for the requested criteria.\",\n    \"exchangeBreakdown\": {},\n    \"providerBreakdown\": {},\n    \"entryPriceSourceBreakdown\": {},\n    \"eligibilityBreakdown\": {},\n    \"windows\": {},\n    \"drawdownProxy\": {\n      \"averageMaxAdverseExcursionPercent\": 0,\n      \"absoluteMaxAdverseExcursionPercent\": 0\n    },\n    \"falsePositiveCandidatesCount\": 0,\n    \"falsePositiveCandidates\": [],\n    \"reactions\": {\n      \"total\": 0,\n      \"approve\": 0,\n      \"reject\": 0,\n      \"approveRate\": 0,\n      \"weightedScore\": null\n    },\n    \"latencyCostMetadata\": {\n      \"averageProcessingTimeMs\": null,\n      \"tokenUsage\": {\n        \"inputTokens\": 0,\n        \"outputTokens\": 0,\n        \"totalCost\": 0,\n        \"pricing\": {\n          \"unknownModelPricing\": false,\n          \"unknownModels\": []\n        }\n      }\n    },\n    \"bySession\": {}\n  }\n}"
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}"
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}"
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (includeAcknowledgments)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Opt-in acknowledgement breakdown. Without the flag the summary is unchanged (field omitted).",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?includeAcknowledgments=true",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "includeAcknowledgments",
+								"value": "true"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 OK - Summary with acknowledgement breakdown",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"available\": true,\n    \"totalSignalsReceived\": 50,\n    \"totalSignalsEligible\": 45,\n    \"totalSignalsEvaluated\": 40,\n    \"totalSignalsPending\": 5,\n    \"totalSignalsUnavailable\": 5,\n    \"coveragePercent\": 80,\n    \"isCoverageComplete\": false,\n    \"targetHitRatePercent\": 65.5,\n    \"stopHitRatePercent\": 25,\n    \"expectancyR\": 1.25,\n    \"populationNote\": \"Metrics represent 40 evaluated signals out of 50 total received signals (80% coverage).\",\n    \"exchangeBreakdown\": {\n      \"BINANCE\": {\n        \"received\": 40,\n        \"eligible\": 40,\n        \"evaluated\": 35,\n        \"pending\": 3,\n        \"unavailable\": 2\n      }\n    },\n    \"providerBreakdown\": {\n      \"binance\": {\n        \"received\": 40,\n        \"eligible\": 40,\n        \"evaluated\": 35,\n        \"pending\": 3,\n        \"unavailable\": 2\n      }\n    },\n    \"entryPriceSourceBreakdown\": {\n      \"tradingview-mcp\": 40\n    },\n    \"eligibilityBreakdown\": {\n      \"supported_provider\": 45\n    },\n    \"windows\": {\n      \"1h\": {\n        \"totalSignals\": 35,\n        \"hitRatePercent\": 60,\n        \"targetEligibleWindows\": 30,\n        \"stopEligibleWindows\": 30,\n        \"targetHitRatePercent\": 55,\n        \"stopHitRatePercent\": 20,\n        \"expectancyR\": 0.85,\n        \"averageRiskRewardRatio\": 2.5,\n        \"avgRrr\": 2.5,\n        \"averageReturnPercent\": 2.15,\n        \"averageMfePercent\": 3.45,\n        \"averageMaePercent\": -1.1,\n        \"maxAdverseExcursionPercent\": -4.5,\n        \"bySide\": {\n          \"BUY\": {\n            \"totalSignals\": 20,\n            \"hitRatePercent\": 65,\n            \"targetEligibleWindows\": 18,\n            \"stopEligibleWindows\": 18,\n            \"targetHitRatePercent\": 60,\n            \"stopHitRatePercent\": 22,\n            \"expectancyR\": 0.92,\n            \"averageReturnPercent\": 2.4,\n            \"averageMfePercent\": 3.6,\n            \"averageMaePercent\": -1.05,\n            \"maxAdverseExcursionPercent\": -4.2\n          },\n          \"SELL\": {\n            \"totalSignals\": 15,\n            \"hitRatePercent\": 53,\n            \"targetEligibleWindows\": 12,\n            \"stopEligibleWindows\": 12,\n            \"targetHitRatePercent\": 48,\n            \"stopHitRatePercent\": 18,\n            \"expectancyR\": 0.71,\n            \"averageReturnPercent\": 1.8,\n            \"averageMfePercent\": 3.2,\n            \"averageMaePercent\": -1.2,\n            \"maxAdverseExcursionPercent\": -4.5\n          }\n        },\n        \"bySetupType\": {\n          \"trend_continuation\": {\n            \"totalSignals\": 25,\n            \"hitRatePercent\": 68,\n            \"targetEligibleWindows\": 22,\n            \"stopEligibleWindows\": 22,\n            \"targetHitRatePercent\": 64,\n            \"stopHitRatePercent\": 18,\n            \"expectancyR\": 1.05,\n            \"averageRiskRewardRatio\": 2.65,\n            \"avgRrr\": 2.65,\n            \"averageReturnPercent\": 2.6,\n            \"averageMfePercent\": 3.8,\n            \"averageMaePercent\": -0.95,\n            \"maxAdverseExcursionPercent\": -3.8\n          },\n          \"reversal\": {\n            \"totalSignals\": 10,\n            \"hitRatePercent\": 40,\n            \"targetEligibleWindows\": 8,\n            \"stopEligibleWindows\": 8,\n            \"targetHitRatePercent\": 38,\n            \"stopHitRatePercent\": 25,\n            \"expectancyR\": 0.45,\n            \"averageRiskRewardRatio\": 1.8,\n            \"avgRrr\": 1.8,\n            \"averageReturnPercent\": 1.2,\n            \"averageMfePercent\": 2.9,\n            \"averageMaePercent\": -1.5,\n            \"maxAdverseExcursionPercent\": -4.5\n          }\n        }\n      }\n    },\n    \"drawdownProxy\": {\n      \"averageMaxAdverseExcursionPercent\": -1.85,\n      \"absoluteMaxAdverseExcursionPercent\": -7.2\n    },\n    \"falsePositiveCandidatesCount\": 0,\n    \"falsePositiveCandidates\": [],\n    \"reactions\": {\n      \"total\": 10,\n      \"approve\": 8,\n      \"reject\": 2,\n      \"approveRate\": 0.8,\n      \"weightedScore\": 0.7143\n    },\n    \"latencyCostMetadata\": {\n      \"averageProcessingTimeMs\": 450,\n      \"tokenUsage\": {\n        \"inputTokens\": 1200,\n        \"outputTokens\": 400,\n        \"totalCost\": 0.0035,\n        \"pricing\": {\n          \"unknownModelPricing\": false,\n          \"unknownModels\": []\n        }\n      }\n    },\n    \"bySession\": {\n      \"BTCUSDT\": {\n        \"regular\": 0,\n        \"pre\": 0,\n        \"post\": 0,\n        \"closed\": 0,\n        \"total\": 0\n      }\n    },\n    \"acknowledgementBreakdown\": {\n      \"total\": 12,\n      \"breakdown\": {\n        \"took_trade\": 6,\n        \"skipped\": 4,\n        \"no_trade_no_signal\": 1,\n        \"snoozed\": 1\n      },\n      \"bySymbol\": {\n        \"BTCUSDT\": 12\n      },\n      \"byExchange\": {\n        \"BINANCE\": 12\n      },\n      \"storage\": \"firestore\",\n      \"window\": {\n        \"from\": null,\n        \"to\": null,\n        \"limit\": 1000\n      }\n    }\n  }\n}"
+					},
+					{
+						"name": "200 Empty / No Measurements",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"available\": false,\n    \"totalSignalsReceived\": 0,\n    \"totalSignalsEligible\": 0,\n    \"totalSignalsEvaluated\": 0,\n    \"totalSignalsPending\": 0,\n    \"totalSignalsUnavailable\": 0,\n    \"coveragePercent\": 0,\n    \"isCoverageComplete\": true,\n    \"targetHitRatePercent\": 0,\n    \"stopHitRatePercent\": 0,\n    \"expectancyR\": null,\n    \"populationNote\": \"No outcome measurements found for the requested criteria.\",\n    \"exchangeBreakdown\": {},\n    \"providerBreakdown\": {},\n    \"entryPriceSourceBreakdown\": {},\n    \"eligibilityBreakdown\": {},\n    \"windows\": {},\n    \"drawdownProxy\": {\n      \"averageMaxAdverseExcursionPercent\": 0,\n      \"absoluteMaxAdverseExcursionPercent\": 0\n    },\n    \"falsePositiveCandidatesCount\": 0,\n    \"falsePositiveCandidates\": [],\n    \"reactions\": {\n      \"total\": 0,\n      \"approve\": 0,\n      \"reject\": 0,\n      \"approveRate\": 0,\n      \"weightedScore\": null\n    },\n    \"latencyCostMetadata\": {\n      \"averageProcessingTimeMs\": null,\n      \"tokenUsage\": {\n        \"inputTokens\": 0,\n        \"outputTokens\": 0,\n        \"totalCost\": 0,\n        \"pricing\": {\n          \"unknownModelPricing\": false,\n          \"unknownModels\": []\n        }\n      }\n    },\n    \"bySession\": {}\n  }\n}"
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}"
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}"
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (invalid includeAcknowledgments)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Invalid value: only true/false accepted; anything else is 400 INVALID_REQUEST.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?includeAcknowledgments=yes",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "includeAcknowledgments",
+								"value": "yes"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Bad Request - Invalid includeAcknowledgments flag",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid includeAcknowledgments flag. Use true or false.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"description": "Summarizes recorded signal outcomes metrics with default limit (50) and 30-day window.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"available\": true,\n    \"totalSignalsReceived\": 50,\n    \"totalSignalsEligible\": 45,\n    \"totalSignalsEvaluated\": 40,\n    \"totalSignalsPending\": 5,\n    \"totalSignalsUnavailable\": 5,\n    \"coveragePercent\": 80,\n    \"isCoverageComplete\": false,\n    \"targetHitRatePercent\": 65.5,\n    \"stopHitRatePercent\": 25,\n    \"expectancyR\": 1.25,\n    \"populationNote\": \"Metrics represent 40 evaluated signals out of 50 total received signals (80% coverage).\",\n    \"exchangeBreakdown\": {\n      \"BINANCE\": {\n        \"received\": 40,\n        \"eligible\": 40,\n        \"evaluated\": 35,\n        \"pending\": 3,\n        \"unavailable\": 2\n      }\n    },\n    \"providerBreakdown\": {\n      \"binance\": {\n        \"received\": 40,\n        \"eligible\": 40,\n        \"evaluated\": 35,\n        \"pending\": 3,\n        \"unavailable\": 2\n      }\n    },\n    \"entryPriceSourceBreakdown\": {\n      \"tradingview-mcp\": 40\n    },\n    \"eligibilityBreakdown\": {\n      \"supported_provider\": 45\n    },\n    \"windows\": {\n      \"1h\": {\n        \"totalSignals\": 35,\n        \"hitRatePercent\": 60,\n        \"targetEligibleWindows\": 30,\n        \"stopEligibleWindows\": 30,\n        \"targetHitRatePercent\": 55,\n        \"stopHitRatePercent\": 20,\n        \"expectancyR\": 0.85,\n        \"averageRiskRewardRatio\": 2.5,\n        \"avgRrr\": 2.5,\n        \"averageReturnPercent\": 2.15,\n        \"averageMfePercent\": 3.45,\n        \"averageMaePercent\": -1.1,\n        \"maxAdverseExcursionPercent\": -4.5,\n        \"bySide\": {\n          \"BUY\": {\n            \"totalSignals\": 20,\n            \"hitRatePercent\": 65,\n            \"targetEligibleWindows\": 18,\n            \"stopEligibleWindows\": 18,\n            \"targetHitRatePercent\": 60,\n            \"stopHitRatePercent\": 22,\n            \"expectancyR\": 0.92,\n            \"averageReturnPercent\": 2.4,\n            \"averageMfePercent\": 3.6,\n            \"averageMaePercent\": -1.05,\n            \"maxAdverseExcursionPercent\": -4.2\n          },\n          \"SELL\": {\n            \"totalSignals\": 15,\n            \"hitRatePercent\": 53,\n            \"targetEligibleWindows\": 12,\n            \"stopEligibleWindows\": 12,\n            \"targetHitRatePercent\": 48,\n            \"stopHitRatePercent\": 18,\n            \"expectancyR\": 0.71,\n            \"averageReturnPercent\": 1.8,\n            \"averageMfePercent\": 3.2,\n            \"averageMaePercent\": -1.2,\n            \"maxAdverseExcursionPercent\": -4.5\n          }\n        },\n        \"bySetupType\": {\n          \"trend_continuation\": {\n            \"totalSignals\": 25,\n            \"hitRatePercent\": 68,\n            \"targetEligibleWindows\": 22,\n            \"stopEligibleWindows\": 22,\n            \"targetHitRatePercent\": 64,\n            \"stopHitRatePercent\": 18,\n            \"expectancyR\": 1.05,\n            \"averageRiskRewardRatio\": 2.65,\n            \"avgRrr\": 2.65,\n            \"averageReturnPercent\": 2.6,\n            \"averageMfePercent\": 3.8,\n            \"averageMaePercent\": -0.95,\n            \"maxAdverseExcursionPercent\": -3.8\n          },\n          \"reversal\": {\n            \"totalSignals\": 10,\n            \"hitRatePercent\": 40,\n            \"targetEligibleWindows\": 8,\n            \"stopEligibleWindows\": 8,\n            \"targetHitRatePercent\": 38,\n            \"stopHitRatePercent\": 25,\n            \"expectancyR\": 0.45,\n            \"averageRiskRewardRatio\": 1.8,\n            \"avgRrr\": 1.8,\n            \"averageReturnPercent\": 1.2,\n            \"averageMfePercent\": 2.9,\n            \"averageMaePercent\": -1.5,\n            \"maxAdverseExcursionPercent\": -4.5\n          }\n        }\n      }\n    },\n    \"drawdownProxy\": {\n      \"averageMaxAdverseExcursionPercent\": -1.85,\n      \"absoluteMaxAdverseExcursionPercent\": -7.2\n    },\n    \"falsePositiveCandidatesCount\": 0,\n    \"falsePositiveCandidates\": [],\n    \"reactions\": {\n      \"total\": 10,\n      \"approve\": 8,\n      \"reject\": 2,\n      \"approveRate\": 0.8,\n      \"weightedScore\": 0.7143\n    },\n    \"latencyCostMetadata\": {\n      \"averageProcessingTimeMs\": 450,\n      \"tokenUsage\": {\n        \"inputTokens\": 1200,\n        \"outputTokens\": 400,\n        \"totalCost\": 0.0035,\n        \"pricing\": {\n          \"unknownModelPricing\": false,\n          \"unknownModels\": []\n        }\n      }\n    },\n    \"bySession\": {\n      \"BTCUSDT\": {\n        \"regular\": 0,\n        \"pre\": 0,\n        \"post\": 0,\n        \"closed\": 0,\n        \"total\": 0\n      }\n    }\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "200 Empty / No Measurements",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"available\": false,\n    \"totalSignalsReceived\": 0,\n    \"totalSignalsEligible\": 0,\n    \"totalSignalsEvaluated\": 0,\n    \"totalSignalsPending\": 0,\n    \"totalSignalsUnavailable\": 0,\n    \"coveragePercent\": 0,\n    \"isCoverageComplete\": true,\n    \"targetHitRatePercent\": 0,\n    \"stopHitRatePercent\": 0,\n    \"expectancyR\": null,\n    \"populationNote\": \"No outcome measurements found for the requested criteria.\",\n    \"exchangeBreakdown\": {},\n    \"providerBreakdown\": {},\n    \"entryPriceSourceBreakdown\": {},\n    \"eligibilityBreakdown\": {},\n    \"windows\": {},\n    \"drawdownProxy\": {\n      \"averageMaxAdverseExcursionPercent\": 0,\n      \"absoluteMaxAdverseExcursionPercent\": 0\n    },\n    \"falsePositiveCandidatesCount\": 0,\n    \"falsePositiveCandidates\": [],\n    \"reactions\": {\n      \"total\": 0,\n      \"approve\": 0,\n      \"reject\": 0,\n      \"approveRate\": 0,\n      \"weightedScore\": null\n    },\n    \"latencyCostMetadata\": {\n      \"averageProcessingTimeMs\": null,\n      \"tokenUsage\": {\n        \"inputTokens\": 0,\n        \"outputTokens\": 0,\n        \"totalCost\": 0,\n        \"pricing\": {\n          \"unknownModelPricing\": false,\n          \"unknownModels\": []\n        }\n      }\n    },\n    \"bySession\": {}\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Summarizes recorded signal outcomes metrics with default limit (50) and 30-day window.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"available\": true,\n    \"totalSignalsReceived\": 50,\n    \"totalSignalsEligible\": 45,\n    \"totalSignalsEvaluated\": 40,\n    \"totalSignalsPending\": 5,\n    \"totalSignalsUnavailable\": 5,\n    \"coveragePercent\": 80,\n    \"isCoverageComplete\": false,\n    \"targetHitRatePercent\": 65.5,\n    \"stopHitRatePercent\": 25,\n    \"expectancyR\": 1.25,\n    \"populationNote\": \"Metrics represent 40 evaluated signals out of 50 total received signals (80% coverage).\",\n    \"exchangeBreakdown\": {\n      \"BINANCE\": {\n        \"received\": 40,\n        \"eligible\": 40,\n        \"evaluated\": 35,\n        \"pending\": 3,\n        \"unavailable\": 2\n      }\n    },\n    \"providerBreakdown\": {\n      \"binance\": {\n        \"received\": 40,\n        \"eligible\": 40,\n        \"evaluated\": 35,\n        \"pending\": 3,\n        \"unavailable\": 2\n      }\n    },\n    \"entryPriceSourceBreakdown\": {\n      \"tradingview-mcp\": 40\n    },\n    \"eligibilityBreakdown\": {\n      \"supported_provider\": 45\n    },\n    \"windows\": {\n      \"1h\": {\n        \"totalSignals\": 35,\n        \"hitRatePercent\": 60,\n        \"targetEligibleWindows\": 30,\n        \"stopEligibleWindows\": 30,\n        \"targetHitRatePercent\": 55,\n        \"stopHitRatePercent\": 20,\n        \"expectancyR\": 0.85,\n        \"averageRiskRewardRatio\": 2.5,\n        \"avgRrr\": 2.5,\n        \"averageReturnPercent\": 2.15,\n        \"averageMfePercent\": 3.45,\n        \"averageMaePercent\": -1.1,\n        \"maxAdverseExcursionPercent\": -4.5,\n        \"bySide\": {\n          \"BUY\": {\n            \"totalSignals\": 20,\n            \"hitRatePercent\": 65,\n            \"targetEligibleWindows\": 18,\n            \"stopEligibleWindows\": 18,\n            \"targetHitRatePercent\": 60,\n            \"stopHitRatePercent\": 22,\n            \"expectancyR\": 0.92,\n            \"averageReturnPercent\": 2.4,\n            \"averageMfePercent\": 3.6,\n            \"averageMaePercent\": -1.05,\n            \"maxAdverseExcursionPercent\": -4.2\n          },\n          \"SELL\": {\n            \"totalSignals\": 15,\n            \"hitRatePercent\": 53,\n            \"targetEligibleWindows\": 12,\n            \"stopEligibleWindows\": 12,\n            \"targetHitRatePercent\": 48,\n            \"stopHitRatePercent\": 18,\n            \"expectancyR\": 0.71,\n            \"averageReturnPercent\": 1.8,\n            \"averageMfePercent\": 3.2,\n            \"averageMaePercent\": -1.2,\n            \"maxAdverseExcursionPercent\": -4.5\n          }\n        },\n        \"bySetupType\": {\n          \"trend_continuation\": {\n            \"totalSignals\": 25,\n            \"hitRatePercent\": 68,\n            \"targetEligibleWindows\": 22,\n            \"stopEligibleWindows\": 22,\n            \"targetHitRatePercent\": 64,\n            \"stopHitRatePercent\": 18,\n            \"expectancyR\": 1.05,\n            \"averageRiskRewardRatio\": 2.65,\n            \"avgRrr\": 2.65,\n            \"averageReturnPercent\": 2.6,\n            \"averageMfePercent\": 3.8,\n            \"averageMaePercent\": -0.95,\n            \"maxAdverseExcursionPercent\": -3.8\n          },\n          \"reversal\": {\n            \"totalSignals\": 10,\n            \"hitRatePercent\": 40,\n            \"targetEligibleWindows\": 8,\n            \"stopEligibleWindows\": 8,\n            \"targetHitRatePercent\": 38,\n            \"stopHitRatePercent\": 25,\n            \"expectancyR\": 0.45,\n            \"averageRiskRewardRatio\": 1.8,\n            \"avgRrr\": 1.8,\n            \"averageReturnPercent\": 1.2,\n            \"averageMfePercent\": 2.9,\n            \"averageMaePercent\": -1.5,\n            \"maxAdverseExcursionPercent\": -4.5\n          }\n        }\n      }\n    },\n    \"drawdownProxy\": {\n      \"averageMaxAdverseExcursionPercent\": -1.85,\n      \"absoluteMaxAdverseExcursionPercent\": -7.2\n    },\n    \"falsePositiveCandidatesCount\": 0,\n    \"falsePositiveCandidates\": [],\n    \"reactions\": {\n      \"total\": 10,\n      \"approve\": 8,\n      \"reject\": 2,\n      \"approveRate\": 0.8,\n      \"weightedScore\": 0.7143\n    },\n    \"latencyCostMetadata\": {\n      \"averageProcessingTimeMs\": 450,\n      \"tokenUsage\": {\n        \"inputTokens\": 1200,\n        \"outputTokens\": 400,\n        \"totalCost\": 0.0035,\n        \"pricing\": {\n          \"unknownModelPricing\": false,\n          \"unknownModels\": []\n        }\n      }\n    },\n    \"bySession\": {\n      \"BTCUSDT\": {\n        \"regular\": 0,\n        \"pre\": 0,\n        \"post\": 0,\n        \"closed\": 0,\n        \"total\": 0\n      }\n    }\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "200 Empty / No Measurements",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"available\": false,\n    \"totalSignalsReceived\": 0,\n    \"totalSignalsEligible\": 0,\n    \"totalSignalsEvaluated\": 0,\n    \"totalSignalsPending\": 0,\n    \"totalSignalsUnavailable\": 0,\n    \"coveragePercent\": 0,\n    \"isCoverageComplete\": true,\n    \"targetHitRatePercent\": 0,\n    \"stopHitRatePercent\": 0,\n    \"expectancyR\": null,\n    \"populationNote\": \"No outcome measurements found for the requested criteria.\",\n    \"exchangeBreakdown\": {},\n    \"providerBreakdown\": {},\n    \"entryPriceSourceBreakdown\": {},\n    \"eligibilityBreakdown\": {},\n    \"windows\": {},\n    \"drawdownProxy\": {\n      \"averageMaxAdverseExcursionPercent\": 0,\n      \"absoluteMaxAdverseExcursionPercent\": 0\n    },\n    \"falsePositiveCandidatesCount\": 0,\n    \"falsePositiveCandidates\": [],\n    \"reactions\": {\n      \"total\": 0,\n      \"approve\": 0,\n      \"reject\": 0,\n      \"approveRate\": 0,\n      \"weightedScore\": null\n    },\n    \"latencyCostMetadata\": {\n      \"averageProcessingTimeMs\": null,\n      \"tokenUsage\": {\n        \"inputTokens\": 0,\n        \"outputTokens\": 0,\n        \"totalCost\": 0,\n        \"pricing\": {\n          \"unknownModelPricing\": false,\n          \"unknownModels\": []\n        }\n      }\n    },\n    \"bySession\": {}\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (filtered)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Summarizes signal outcomes filtered by symbol, exchange, setupType, status, window, and time range. setupType filtering is applied before the summary limit.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?symbol=BTCUSDT&exchange=BINANCE&setupType=breakout&status=evaluated&window=1h&limit=10&from=2026-08-23T00:00:00.000Z&to=2026-08-23T23:59:59.000Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "exchange",
+								"value": "BINANCE"
+							},
+							{
+								"key": "setupType",
+								"value": "breakout"
+							},
+							{
+								"key": "status",
+								"value": "evaluated"
+							},
+							{
+								"key": "window",
+								"value": "1h"
+							},
+							{
+								"key": "limit",
+								"value": "10"
+							},
+							{
+								"key": "from",
+								"value": "2026-08-23T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-23T23:59:59.000Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Filtered Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"available\": true,\n    \"totalSignalsReceived\": 10,\n    \"totalSignalsEligible\": 10,\n    \"totalSignalsEvaluated\": 10,\n    \"totalSignalsPending\": 0,\n    \"totalSignalsUnavailable\": 0,\n    \"coveragePercent\": 100,\n    \"isCoverageComplete\": true,\n    \"targetHitRatePercent\": 70,\n    \"stopHitRatePercent\": 20,\n    \"expectancyR\": 1.1,\n    \"populationNote\": \"Metrics represent 100% of received signals.\",\n    \"exchangeBreakdown\": {\n      \"BINANCE\": {\n        \"received\": 10,\n        \"eligible\": 10,\n        \"evaluated\": 10,\n        \"pending\": 0,\n        \"unavailable\": 0\n      }\n    },\n    \"providerBreakdown\": {\n      \"binance\": {\n        \"received\": 10,\n        \"eligible\": 10,\n        \"evaluated\": 10,\n        \"pending\": 0,\n        \"unavailable\": 0\n      }\n    },\n    \"entryPriceSourceBreakdown\": {\n      \"tradingview-mcp\": 10\n    },\n    \"eligibilityBreakdown\": {\n      \"supported_provider\": 10\n    },\n    \"windows\": {\n      \"1h\": {\n        \"totalSignals\": 10,\n        \"hitRatePercent\": 70,\n        \"targetEligibleWindows\": 10,\n        \"stopEligibleWindows\": 10,\n        \"targetHitRatePercent\": 70,\n        \"stopHitRatePercent\": 20,\n        \"expectancyR\": 1.1,\n        \"averageReturnPercent\": 2.5,\n        \"averageMfePercent\": 3.8,\n        \"averageMaePercent\": -0.9,\n        \"maxAdverseExcursionPercent\": -3.2\n      }\n    },\n    \"drawdownProxy\": {\n      \"averageMaxAdverseExcursionPercent\": -1.2,\n      \"absoluteMaxAdverseExcursionPercent\": -4.5\n    },\n    \"falsePositiveCandidatesCount\": 0,\n    \"falsePositiveCandidates\": [],\n    \"latencyCostMetadata\": {\n      \"averageProcessingTimeMs\": 380,\n      \"tokenUsage\": {\n        \"inputTokens\": 300,\n        \"outputTokens\": 120,\n        \"totalCost\": 0.001,\n        \"pricing\": {\n          \"unknownModelPricing\": false,\n          \"unknownModels\": []\n        }\n      }\n    }\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (Firebase bearer)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "Authorization",
+							"value": "Bearer {{firebaseIdToken}}",
+							"type": "text"
+						}
+					],
+					"description": "Summarizes signal outcomes authenticated with a Firebase Admin ID token (admin.viewer role).",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?limit=25",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "25"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"available\": true,\n    \"totalSignalsReceived\": 25,\n    \"totalSignalsEligible\": 25,\n    \"totalSignalsEvaluated\": 25,\n    \"totalSignalsPending\": 0,\n    \"totalSignalsUnavailable\": 0,\n    \"coveragePercent\": 100,\n    \"isCoverageComplete\": true,\n    \"targetHitRatePercent\": 68,\n    \"stopHitRatePercent\": 24,\n    \"expectancyR\": 1.15,\n    \"populationNote\": \"Metrics represent 100% of received signals.\",\n    \"exchangeBreakdown\": {},\n    \"providerBreakdown\": {},\n    \"entryPriceSourceBreakdown\": {},\n    \"eligibilityBreakdown\": {},\n    \"windows\": {},\n    \"drawdownProxy\": {\n      \"averageMaxAdverseExcursionPercent\": -1.5,\n      \"absoluteMaxAdverseExcursionPercent\": -5.5\n    },\n    \"falsePositiveCandidatesCount\": 0,\n    \"falsePositiveCandidates\": [],\n    \"latencyCostMetadata\": {\n      \"averageProcessingTimeMs\": 400,\n      \"tokenUsage\": {\n        \"inputTokens\": 800,\n        \"outputTokens\": 250,\n        \"totalCost\": 0.0025,\n        \"pricing\": {\n          \"unknownModelPricing\": false,\n          \"unknownModels\": []\n        }\n      }\n    }\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (invalid limit)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing invalid limit to summarize outcomes.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?limit=200",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "200"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Limit",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 100.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Response has INVALID_REQUEST body\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (invalid status)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing an invalid status filter to summarize outcomes.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?status=invalid",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "status",
+								"value": "invalid"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Status",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid status filter. Use pending, evaluated, or unavailable.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Response has INVALID_REQUEST body\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (invalid window)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing an invalid window filter to summarize outcomes.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?window=invalid",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "window",
+								"value": "invalid"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Window",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid window filter. Use 1h, 4h, 1D, or 1W.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Response has INVALID_REQUEST body\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (malformed from timestamp)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing a malformed from timestamp to summarize outcomes.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?from=not-a-date",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "not-a-date"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid From Timestamp",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid from timestamp. Use an ISO-8601 timestamp.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Response has INVALID_REQUEST body\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (malformed to timestamp)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing a malformed to timestamp to summarize outcomes.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?to=not-a-date",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "to",
+								"value": "not-a-date"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid To Timestamp",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid to timestamp. Use an ISO-8601 timestamp.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Response has INVALID_REQUEST body\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (reversed time range)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when from timestamp is later than to timestamp.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?from=2026-08-30T00:00:00.000Z&to=2026-08-01T00:00:00.000Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "2026-08-30T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-01T00:00:00.000Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Time Window",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid time window. from must be before or equal to to.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Response has INVALID_REQUEST body\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (invalid status)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing an invalid status filter to summarize outcomes.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?status=invalid",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "status",
+								"value": "invalid"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Status",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid status filter. Use pending, evaluated, or unavailable.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (invalid window)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing an invalid window filter to summarize outcomes.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?window=invalid",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "window",
+								"value": "invalid"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Window",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid window filter. Use 1h, 4h, 1D, or 1W.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (malformed from timestamp)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing a malformed from timestamp to summarize outcomes.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?from=not-a-date",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "not-a-date"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid From Timestamp",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid from timestamp. Use an ISO-8601 timestamp.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (malformed to timestamp)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing a malformed to timestamp to summarize outcomes.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?to=not-a-date",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "to",
+								"value": "not-a-date"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid To Timestamp",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid to timestamp. Use an ISO-8601 timestamp.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (reversed time range)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when from timestamp is later than to timestamp.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?from=2026-08-30T00:00:00.000Z&to=2026-08-01T00:00:00.000Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "2026-08-30T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-01T00:00:00.000Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Time Window",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid time window. from must be before or equal to to.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Confidence Calibration",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Calculates empirical target-hit rates and average returns grouped by confidence score buckets (e.g. 0.70–0.75, 0.75–0.80, 0.80–0.85, 0.85–0.90, 0.90–1.00) over evaluated signals, suggesting an optimal confidence threshold.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/calibration",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"calibration"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"calibration\": {\n    \"available\": true,\n    \"totalScoredAlerts\": 25,\n    \"buckets\": [\n      {\n        \"range\": \"0.70-0.75\",\n        \"count\": 5,\n        \"avgReturn1h\": 0.45,\n        \"avgReturn4h\": 0.82,\n        \"targetHitRate\": 0.4\n      },\n      {\n        \"range\": \"0.75-0.80\",\n        \"count\": 8,\n        \"avgReturn1h\": 1.12,\n        \"avgReturn4h\": 1.85,\n        \"targetHitRate\": 0.625\n      },\n      {\n        \"range\": \"0.80-0.85\",\n        \"count\": 6,\n        \"avgReturn1h\": 1.45,\n        \"avgReturn4h\": 2.3,\n        \"targetHitRate\": 0.667\n      },\n      {\n        \"range\": \"0.85-0.90\",\n        \"count\": 4,\n        \"avgReturn1h\": 1.95,\n        \"avgReturn4h\": 3.1,\n        \"targetHitRate\": 0.75\n      },\n      {\n        \"range\": \"0.90-1.00\",\n        \"count\": 2,\n        \"avgReturn1h\": 2.4,\n        \"avgReturn4h\": 3.8,\n        \"targetHitRate\": 1.0\n      }\n    ],\n    \"suggestedThreshold\": 0.75,\n    \"suggestedThresholdRationale\": \"Alerts at 0.75+ show 62.5%+ target hit rate at 4h window\"\n  }\n}"
+					},
+					{
+						"name": "200 Insufficient Data (<20 alerts)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"calibration\": {\n    \"available\": false,\n    \"totalScoredAlerts\": 5,\n    \"buckets\": [],\n    \"suggestedThreshold\": null,\n    \"suggestedThresholdRationale\": \"Insufficient sample size (<20 scored alerts) to recommend a confidence threshold\"\n  }\n}"
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}"
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}"
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Confidence Calibration (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"description": "Calculates empirical target-hit rates and average returns grouped by confidence score buckets (e.g. 0.70–0.75, 0.75–0.80, 0.80–0.85, 0.85–0.90, 0.90–1.00) over evaluated signals, suggesting an optimal confidence threshold.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/calibration",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"calibration"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"calibration\": {\n    \"available\": true,\n    \"totalScoredAlerts\": 25,\n    \"buckets\": [\n      {\n        \"range\": \"0.70-0.75\",\n        \"count\": 5,\n        \"avgReturn1h\": 0.45,\n        \"avgReturn4h\": 0.82,\n        \"targetHitRate\": 0.4\n      },\n      {\n        \"range\": \"0.75-0.80\",\n        \"count\": 8,\n        \"avgReturn1h\": 1.12,\n        \"avgReturn4h\": 1.85,\n        \"targetHitRate\": 0.625\n      },\n      {\n        \"range\": \"0.80-0.85\",\n        \"count\": 6,\n        \"avgReturn1h\": 1.45,\n        \"avgReturn4h\": 2.3,\n        \"targetHitRate\": 0.667\n      },\n      {\n        \"range\": \"0.85-0.90\",\n        \"count\": 4,\n        \"avgReturn1h\": 1.95,\n        \"avgReturn4h\": 3.1,\n        \"targetHitRate\": 0.75\n      },\n      {\n        \"range\": \"0.90-1.00\",\n        \"count\": 2,\n        \"avgReturn1h\": 2.4,\n        \"avgReturn4h\": 3.8,\n        \"targetHitRate\": 1.0\n      }\n    ],\n    \"suggestedThreshold\": 0.75,\n    \"suggestedThresholdRationale\": \"Alerts at 0.75+ show 62.5%+ target hit rate at 4h window\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "200 Insufficient Data (<20 alerts)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"calibration\": {\n    \"available\": false,\n    \"totalScoredAlerts\": 5,\n    \"buckets\": [],\n    \"suggestedThreshold\": null,\n    \"suggestedThresholdRationale\": \"Insufficient sample size (<20 scored alerts) to recommend a confidence threshold\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Confidence Calibration (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Calculates empirical target-hit rates and average returns grouped by confidence score buckets (e.g. 0.70–0.75, 0.75–0.80, 0.80–0.85, 0.85–0.90, 0.90–1.00) over evaluated signals, suggesting an optimal confidence threshold.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/calibration",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"calibration"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"calibration\": {\n    \"available\": true,\n    \"totalScoredAlerts\": 25,\n    \"buckets\": [\n      {\n        \"range\": \"0.70-0.75\",\n        \"count\": 5,\n        \"avgReturn1h\": 0.45,\n        \"avgReturn4h\": 0.82,\n        \"targetHitRate\": 0.4\n      },\n      {\n        \"range\": \"0.75-0.80\",\n        \"count\": 8,\n        \"avgReturn1h\": 1.12,\n        \"avgReturn4h\": 1.85,\n        \"targetHitRate\": 0.625\n      },\n      {\n        \"range\": \"0.80-0.85\",\n        \"count\": 6,\n        \"avgReturn1h\": 1.45,\n        \"avgReturn4h\": 2.3,\n        \"targetHitRate\": 0.667\n      },\n      {\n        \"range\": \"0.85-0.90\",\n        \"count\": 4,\n        \"avgReturn1h\": 1.95,\n        \"avgReturn4h\": 3.1,\n        \"targetHitRate\": 0.75\n      },\n      {\n        \"range\": \"0.90-1.00\",\n        \"count\": 2,\n        \"avgReturn1h\": 2.4,\n        \"avgReturn4h\": 3.8,\n        \"targetHitRate\": 1.0\n      }\n    ],\n    \"suggestedThreshold\": 0.75,\n    \"suggestedThresholdRationale\": \"Alerts at 0.75+ show 62.5%+ target hit rate at 4h window\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "200 Insufficient Data (<20 alerts)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"calibration\": {\n    \"available\": false,\n    \"totalScoredAlerts\": 5,\n    \"buckets\": [],\n    \"suggestedThreshold\": null,\n    \"suggestedThresholdRationale\": \"Insufficient sample size (<20 scored alerts) to recommend a confidence threshold\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Confidence Calibration (filtered)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Calculates confidence calibration filtered by symbol, exchange, window, limit, and date range.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/calibration?symbol=BTCUSDT&exchange=BINANCE&window=1h&limit=500&from=2026-08-23T00:00:00.000Z&to=2026-08-23T23:59:59.000Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"calibration"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "exchange",
+								"value": "BINANCE"
+							},
+							{
+								"key": "window",
+								"value": "1h"
+							},
+							{
+								"key": "limit",
+								"value": "500"
+							},
+							{
+								"key": "from",
+								"value": "2026-08-23T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-23T23:59:59.000Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Filtered Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"calibration\": {\n    \"available\": true,\n    \"totalScoredAlerts\": 20,\n    \"buckets\": [\n      {\n        \"range\": \"0.75-0.80\",\n        \"count\": 10,\n        \"avgReturn1h\": 1.2,\n        \"avgReturn4h\": 1.9,\n        \"targetHitRate\": 0.6\n      },\n      {\n        \"range\": \"0.80-0.85\",\n        \"count\": 10,\n        \"avgReturn1h\": 1.6,\n        \"avgReturn4h\": 2.5,\n        \"targetHitRate\": 0.7\n      }\n    ],\n    \"suggestedThreshold\": 0.75,\n    \"suggestedThresholdRationale\": \"Alerts at 0.75+ show 60%+ target hit rate at 1h window\"\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Confidence Calibration (Firebase bearer)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "Authorization",
+							"value": "Bearer {{firebaseIdToken}}",
+							"type": "text"
+						}
+					],
+					"description": "Retrieves confidence calibration authenticated with a Firebase Admin ID token (admin.viewer role).",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/calibration?limit=1000",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"calibration"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "1000"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"calibration\": {\n    \"available\": true,\n    \"totalScoredAlerts\": 30,\n    \"buckets\": [],\n    \"suggestedThreshold\": 0.75,\n    \"suggestedThresholdRationale\": \"Alerts at 0.75+ show 60%+ target hit rate at 4h window\"\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Confidence Calibration (invalid limit)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing invalid limit to calibration.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/calibration?limit=2000",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"calibration"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "2000"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Limit",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 1000.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Response has INVALID_REQUEST body\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Confidence Calibration (invalid window)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing an invalid window filter to calibration.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/calibration?window=invalid",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"calibration"
+						],
+						"query": [
+							{
+								"key": "window",
+								"value": "invalid"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Window",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid window filter. Use 1h, 4h, 1D, or 1W.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Response has INVALID_REQUEST body\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Confidence Calibration (malformed from timestamp)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing a malformed from timestamp to calibration.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/calibration?from=not-a-date",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"calibration"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "not-a-date"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid From Timestamp",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid from timestamp. Use an ISO-8601 timestamp.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Response has INVALID_REQUEST body\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Confidence Calibration (malformed to timestamp)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing a malformed to timestamp to calibration.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/calibration?to=not-a-date",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"calibration"
+						],
+						"query": [
+							{
+								"key": "to",
+								"value": "not-a-date"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid To Timestamp",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid to timestamp. Use an ISO-8601 timestamp.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Response has INVALID_REQUEST body\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Confidence Calibration (reversed time range)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when from timestamp is later than to timestamp.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/calibration?from=2026-08-30T00:00:00.000Z&to=2026-08-01T00:00:00.000Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"calibration"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "2026-08-30T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-01T00:00:00.000Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Time Window",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid time window. from must be before or equal to to.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Response has INVALID_REQUEST body\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (invalid parameters)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing invalid limit, status, window, or dates to summarize outcomes.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?limit=200",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "200"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Limit",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 100.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (breakdowns)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Returns optional per-symbol and per-setup coverage, barrier-aware hit rates, and per-window MFE/MAE. Each requested grouping is capped at 100 buckets.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?breakdown=symbol,setup",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "breakdown",
+								"value": "symbol,setup"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success (breakdowns)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"totalSignalsReceived\": 10,\n    \"totalSignalsEligible\": 9,\n    \"totalSignalsEvaluated\": 8,\n    \"totalSignalsPending\": 1,\n    \"totalSignalsUnavailable\": 1,\n    \"coveragePercent\": 80,\n    \"isCoverageComplete\": false,\n    \"targetHitRatePercent\": 57.14,\n    \"stopHitRatePercent\": 14.29,\n    \"expectancyR\": 1.2,\n    \"populationNote\": \"Metrics represent 8 evaluated signals out of 10 total received signals (80% coverage).\",\n    \"exchangeBreakdown\": {\n      \"BINANCE\": {\n        \"received\": 10,\n        \"eligible\": 9,\n        \"evaluated\": 8,\n        \"pending\": 1,\n        \"unavailable\": 1\n      }\n    },\n    \"providerBreakdown\": {\n      \"binance\": {\n        \"received\": 10,\n        \"eligible\": 9,\n        \"evaluated\": 8,\n        \"pending\": 1,\n        \"unavailable\": 1\n      }\n    },\n    \"entryPriceSourceBreakdown\": {\n      \"binance\": 9\n    },\n    \"eligibilityBreakdown\": {\n      \"supported_provider\": 9\n    },\n    \"barrierSourceBreakdown\": {\n      \"derived\": {\n        \"received\": 3,\n        \"eligible\": 3,\n        \"targetEligible\": 3,\n        \"stopEligible\": 3,\n        \"targetHits\": 2,\n        \"stopHits\": 0,\n        \"targetHitRatePercent\": 66.67,\n        \"stopHitRatePercent\": 0\n      },\n      \"marketContext\": {\n        \"received\": 4,\n        \"eligible\": 4,\n        \"targetEligible\": 4,\n        \"stopEligible\": 4,\n        \"targetHits\": 2,\n        \"stopHits\": 1,\n        \"targetHitRatePercent\": 50,\n        \"stopHitRatePercent\": 25\n      },\n      \"none\": {\n        \"received\": 3,\n        \"eligible\": 2,\n        \"targetEligible\": 0,\n        \"stopEligible\": 0,\n        \"targetHits\": 0,\n        \"stopHits\": 0,\n        \"targetHitRatePercent\": 0,\n        \"stopHitRatePercent\": 0\n      }\n    },\n    \"windows\": {\n      \"1h\": {\n        \"totalSignals\": 8,\n        \"hitRatePercent\": 50,\n        \"targetEligibleWindows\": 7,\n        \"stopEligibleWindows\": 7,\n        \"targetHitRatePercent\": 57.14,\n        \"stopHitRatePercent\": 14.29,\n        \"expectancyR\": 1.2,\n        \"averageReturnPercent\": 1.6,\n        \"averageMfePercent\": 2.15,\n        \"averageMaePercent\": -0.8,\n        \"maxAdverseExcursionPercent\": -3.5\n      }\n    },\n    \"drawdownProxy\": {\n      \"averageMaxAdverseExcursionPercent\": -0.8,\n      \"absoluteMaxAdverseExcursionPercent\": -3.5\n    },\n    \"falsePositiveCandidatesCount\": 0,\n    \"falsePositiveCandidates\": [],\n    \"reactions\": {\n      \"total\": 0,\n      \"approve\": 0,\n      \"reject\": 0,\n      \"approveRate\": 0,\n      \"weightedScore\": null\n    },\n    \"latencyCostMetadata\": {\n      \"averageProcessingTimeMs\": 350,\n      \"tokenUsage\": {\n        \"inputTokens\": 1000,\n        \"outputTokens\": 250,\n        \"totalCost\": 0.00125\n      }\n    },\n    \"symbolBreakdown\": [\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"exchange\": \"BINANCE\",\n        \"received\": 10,\n        \"eligible\": 9,\n        \"evaluated\": 8,\n        \"pending\": 1,\n        \"unavailable\": 1,\n        \"targetEligibleWindows\": 7,\n        \"stopEligibleWindows\": 7,\n        \"targetHitRate\": 0.5714,\n        \"stopHitRate\": 0.1429,\n        \"windows\": {\n          \"1h\": {\n            \"evaluatedWindows\": 8,\n            \"targetEligibleWindows\": 7,\n            \"stopEligibleWindows\": 7,\n            \"targetHitRate\": 0.5714,\n            \"stopHitRate\": 0.1429,\n            \"barrierEligibleWindows\": 7,\n            \"averageMfePercent\": 2.15,\n            \"averageMaePercent\": -0.8\n          }\n        }\n      }\n    ],\n    \"setupBreakdown\": [\n      {\n        \"setupType\": \"breakout\",\n        \"exchange\": \"BINANCE\",\n        \"received\": 10,\n        \"eligible\": 9,\n        \"evaluated\": 8,\n        \"pending\": 1,\n        \"unavailable\": 1,\n        \"targetEligibleWindows\": 7,\n        \"stopEligibleWindows\": 7,\n        \"targetHitRate\": 0.5714,\n        \"stopHitRate\": 0.1429,\n        \"windows\": {\n          \"1h\": {\n            \"evaluatedWindows\": 8,\n            \"targetEligibleWindows\": 7,\n            \"stopEligibleWindows\": 7,\n            \"targetHitRate\": 0.5714,\n            \"stopHitRate\": 0.1429,\n            \"barrierEligibleWindows\": 7,\n            \"averageMfePercent\": 2.15,\n            \"averageMaePercent\": -0.8\n          }\n        }\n      }\n    ],\n    \"truncated\": false,\n    \"available\": true\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (invalid breakdown)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST when breakdown contains an unsupported value.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?breakdown=symbol,unknown",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "breakdown",
+								"value": "symbol,unknown"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Breakdown",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid breakdown parameter. Allowed values: symbol, setup.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (repeated breakdown)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST when breakdown is supplied in repeated query parameters.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?breakdown=symbol&breakdown=setup",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "breakdown",
+								"value": "symbol"
+							},
+							{
+								"key": "breakdown",
+								"value": "setup"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Query",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid breakdown parameter. Allowed values: symbol, setup.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (repeated setupType)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST when setupType is supplied in repeated query parameters.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?setupType=breakout&setupType=mean-reversion",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "setupType",
+								"value": "breakout"
+							},
+							{
+								"key": "setupType",
+								"value": "mean-reversion"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Query",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid setupType parameter. Use a single non-empty value.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (empty setupType)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST when setupType is explicitly empty.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?setupType=",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "setupType",
+								"value": ""
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Query",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid setupType parameter. Use a single non-empty value.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (groupBy=setupType)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Groups signal outcomes by setupType, returning per-setup buckets with hit-rate/expectancyR and a low/medium/high confidence label based on bucket size.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?groupBy=setupType&limit=100",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "groupBy",
+								"value": "setupType"
+							},
+							{
+								"key": "limit",
+								"value": "100"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Grouped Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"available\": true,\n    \"totalSignalsReceived\": 120,\n    \"totalSignalsEvaluated\": 105,\n    \"coveragePercent\": 87.5,\n    \"buckets\": [\n      {\n        \"groupKey\": {\n          \"setupType\": \"breakout\"\n        },\n        \"count\": 70,\n        \"evaluatedCount\": 60,\n        \"coveragePercent\": 85.71,\n        \"confidence\": \"low\",\n        \"targetHitRatePercent\": 65,\n        \"stopHitRatePercent\": 22,\n        \"expectancyR\": 0.92,\n        \"hitRatePercent\": 58,\n        \"targetEligibleWindows\": 55,\n        \"stopEligibleWindows\": 55,\n        \"populationNote\": null\n      },\n      {\n        \"groupKey\": {\n          \"setupType\": \"reversal\"\n        },\n        \"count\": 50,\n        \"evaluatedCount\": 45,\n        \"coveragePercent\": 90,\n        \"confidence\": \"low\",\n        \"targetHitRatePercent\": 42,\n        \"stopHitRatePercent\": 35,\n        \"expectancyR\": 0.18,\n        \"hitRatePercent\": 45,\n        \"targetEligibleWindows\": 42,\n        \"stopEligibleWindows\": 42,\n        \"populationNote\": null\n      }\n    ]\n  }\n}"
+					},
+					{
+						"name": "400 Invalid groupBy",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid groupBy. Provide one or two axes from: setupType, timeframe, exchange, window.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Summarize Signal Outcomes (groupBy=setupType&groupBy=timeframe, compare=last7d)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "2D groupBy (setupType x timeframe) with compare=last7d to surface per-bucket delta against the previous 7 days. Note that compare is mutually exclusive with from/to.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/summary?groupBy=setupType&groupBy=timeframe&compare=last7d&limit=100",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "groupBy",
+								"value": "setupType"
+							},
+							{
+								"key": "groupBy",
+								"value": "timeframe"
+							},
+							{
+								"key": "compare",
+								"value": "last7d"
+							},
+							{
+								"key": "limit",
+								"value": "100"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 2D Grouped With Delta",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"available\": true,\n    \"totalSignalsReceived\": 80,\n    \"totalSignalsEvaluated\": 70,\n    \"coveragePercent\": 87.5,\n    \"comparisonWindow\": {\n      \"current\": {\n        \"from\": \"2026-08-27T00:00:00.000Z\",\n        \"to\": \"2026-09-03T00:00:00.000Z\",\n        \"durationMs\": 604800000\n      },\n      \"baseline\": {\n        \"from\": \"2026-08-20T00:00:00.000Z\",\n        \"to\": \"2026-08-27T00:00:00.000Z\",\n        \"durationMs\": 604800000\n      }\n    },\n    \"buckets\": [\n      {\n        \"groupKey\": {\n          \"setupType\": \"breakout\",\n          \"timeframe\": \"4h\"\n        },\n        \"count\": 30,\n        \"evaluatedCount\": 28,\n        \"coveragePercent\": 93.33,\n        \"confidence\": \"low\",\n        \"targetHitRatePercent\": 70,\n        \"stopHitRatePercent\": 18,\n        \"expectancyR\": 1.1,\n        \"hitRatePercent\": 64,\n        \"targetEligibleWindows\": 25,\n        \"stopEligibleWindows\": 25,\n        \"populationNote\": null,\n        \"delta\": {\n          \"count\": 5,\n          \"targetHitRatePercent\": 3.5,\n          \"stopHitRatePercent\": -2,\n          \"expectancyR\": 0.15\n        }\n      }\n    ]\n  }\n}"
+					},
+					{
+						"name": "400 Mutually Exclusive compare and from/to",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"compare=last7d cannot be combined with from/to filters; pick one or the other so the baseline window stays unambiguous.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Leaderboard",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Returns a ranked leaderboard of signal outcome cohorts with Wilson 95% hit-rate intervals and normal-approximation 95% expectancy-R intervals.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/leaderboard?groupBy=setupType&window=1D&minTrades=10&sort=expectancy&order=desc&limit=20",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"leaderboard"
+						],
+						"query": [
+							{
+								"key": "groupBy",
+								"value": "setupType"
+							},
+							{
+								"key": "window",
+								"value": "1D"
+							},
+							{
+								"key": "minTrades",
+								"value": "10"
+							},
+							{
+								"key": "sort",
+								"value": "expectancy"
+							},
+							{
+								"key": "order",
+								"value": "desc"
+							},
+							{
+								"key": "limit",
+								"value": "20"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"groupBy\": [\n    \"setupType\"\n  ],\n  \"window\": \"1D\",\n  \"from\": \"2026-08-21T00:00:00.000Z\",\n  \"to\": \"2026-08-28T00:00:00.000Z\",\n  \"minTradesApplied\": 10,\n  \"sort\": \"expectancy\",\n  \"order\": \"desc\",\n  \"limit\": 20,\n  \"ranked\": [\n    {\n      \"rank\": 1,\n      \"key\": \"pullback\",\n      \"components\": {\n        \"setupType\": \"pullback\"\n      },\n      \"trades\": 42,\n      \"wins\": 28,\n      \"losses\": 12,\n      \"breakeven\": 2,\n      \"hitRate\": 0.6667,\n      \"hitRateCI95\": {\n        \"lower\": 0.5155,\n        \"upper\": 0.7899\n      },\n      \"expectancyR\": 0.42,\n      \"expectancyRCI95\": {\n        \"lower\": 0.12,\n        \"upper\": 0.72\n      },\n      \"averageMAEPercent\": -1.8,\n      \"averageMFEPercent\": 3.1,\n      \"averageReturnPercent\": 1.6,\n      \"firstHitBreakdown\": {\n        \"target\": 28,\n        \"stop\": 12,\n        \"neither\": 2\n      },\n      \"isStatisticallyReliable\": true,\n      \"reliabilityNote\": \"n=42 >= 30; normal 95% CI excludes zero (net-positive).\"\n    }\n  ],\n  \"excludedBelowThreshold\": 1,\n  \"unreliableCohorts\": [\n    {\n      \"key\": \"scalp\",\n      \"components\": {\n        \"setupType\": \"scalp\"\n      },\n      \"trades\": 4,\n      \"reason\": \"below minTrades=10\"\n    }\n  ],\n  \"coverage\": {\n    \"scannedDocs\": 46,\n    \"docsWithEvaluatedWindow\": 46,\n    \"docsWithoutEvaluatedWindow\": 0,\n    \"totalCohorts\": 2,\n    \"unreliableCohortsCount\": 1,\n    \"maxScanDocs\": 1000,\n    \"truncatedByScanLimit\": false\n  },\n  \"warnings\": [],\n  \"requestId\": \"gh826-sample-1\"\n}"
+					},
+					{
+						"name": "400 Invalid Parameters",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid minTrades. Expected an integer between 1 and 1000.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh826-sample-1\",\n  \"retryable\": false\n}"
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\",\n  \"success\": false,\n  \"requestId\": \"gh826-sample-1\",\n  \"retryable\": false\n}"
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\",\n  \"success\": false,\n  \"requestId\": \"gh826-sample-1\",\n  \"retryable\": false\n}"
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\",\n  \"success\": false,\n  \"requestId\": \"gh826-sample-1\",\n  \"retryable\": true\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"Ranked array is present\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.ranked).to.be.an(\"array\");",
+								"    pm.expect(jsonData.unreliableCohorts).to.be.an(\"array\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Leaderboard (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"description": "Query ranked outcome cohorts with client-supplied X-Request-Id echoed back.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/leaderboard?groupBy=setupType&window=1D",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"leaderboard"
+						],
+						"query": [
+							{
+								"key": "groupBy",
+								"value": "setupType"
+							},
+							{
+								"key": "window",
+								"value": "1D"
+							}
+						]
+					}
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Leaderboard (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Query ranked outcome cohorts without X-Request-Id so the server generates and returns a correlation ID.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/leaderboard?groupBy=setupType&window=1D",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"leaderboard"
+						],
+						"query": [
+							{
+								"key": "groupBy",
+								"value": "setupType"
+							},
+							{
+								"key": "window",
+								"value": "1D"
+							}
+						]
+					}
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Leaderboard - invalid minTrades [400]",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh826-sample-1",
+							"type": "text"
+						}
+					],
+					"description": "Negative validation example confirming minTrades=0 is rejected with HTTP 400 and the standardized error envelope.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/leaderboard?minTrades=0",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"leaderboard"
+						],
+						"query": [
+							{
+								"key": "minTrades",
+								"value": "0"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid minTrades",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid minTrades. Expected an integer between 1 and 1000.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh826-sample-1\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 400\", function () {",
+								"  pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});",
+								"pm.test(\"X-Request-Id is present\", function () {",
+								"  const requestId = pm.response.headers.get(\"X-Request-Id\");",
+								"  if (typeof requestId !== \"string\" || requestId.length === 0) {",
+								"    throw new Error(\"Missing X-Request-Id response header\");",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Leaderboard - invalid window [400]",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh826-sample-1",
+							"type": "text"
+						}
+					],
+					"description": "Negative validation example confirming an unsupported window value (2D) is rejected with HTTP 400 and the standardized error envelope.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/leaderboard?window=2D",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"leaderboard"
+						],
+						"query": [
+							{
+								"key": "window",
+								"value": "2D"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid window",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid window '2D'. Supported values: 1h, 4h, 1D, 1W.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh826-sample-1\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 400\", function () {",
+								"  pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});",
+								"pm.test(\"X-Request-Id is present\", function () {",
+								"  const requestId = pm.response.headers.get(\"X-Request-Id\");",
+								"  if (typeof requestId !== \"string\" || requestId.length === 0) {",
+								"    throw new Error(\"Missing X-Request-Id response header\");",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Leaderboard - reversed date range [400]",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh826-sample-1",
+							"type": "text"
+						}
+					],
+					"description": "Negative validation example confirming from > to is rejected with HTTP 400 and the standardized error envelope.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/leaderboard?from=2026-08-10T00:00:00Z&to=2026-08-01T00:00:00Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"leaderboard"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "2026-08-10T00:00:00Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-01T00:00:00Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Reversed date range",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"from must be before or equal to to.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh826-sample-1\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 400\", function () {",
+								"  pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});",
+								"pm.test(\"X-Request-Id is present\", function () {",
+								"  const requestId = pm.response.headers.get(\"X-Request-Id\");",
+								"  if (typeof requestId !== \"string\" || requestId.length === 0) {",
+								"    throw new Error(\"Missing X-Request-Id response header\");",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Leaderboard - missing authentication [401]",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "X-Request-Id",
+							"value": "gh826-sample-1",
+							"type": "text"
+						}
+					],
+					"auth": {
+						"type": "noauth"
+					},
+					"description": "Negative authentication example confirming missing API key and Bearer token returns HTTP 401 with the standardized UNAUTHORIZED envelope.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/leaderboard?groupBy=setupType&window=1D",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"leaderboard"
+						],
+						"query": [
+							{
+								"key": "groupBy",
+								"value": "setupType"
+							},
+							{
+								"key": "window",
+								"value": "1D"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\",\n  \"success\": false,\n  \"requestId\": \"gh826-sample-1\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 401\", function () {",
+								"  pm.response.to.have.status(401);",
+								"});",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"UNAUTHORIZED\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 401 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});",
+								"pm.test(\"X-Request-Id is present\", function () {",
+								"  const requestId = pm.response.headers.get(\"X-Request-Id\");",
+								"  if (typeof requestId !== \"string\" || requestId.length === 0) {",
+								"    throw new Error(\"Missing X-Request-Id response header\");",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Co-occurrence",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Compute source-pair co-occurrence, agreement rate, aligned/contradicted hit rates, and lift ordered by lift desc.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/cooccurrence?window=1D&bucketMinutes=5&minSamples=20&limit=10",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"cooccurrence"
+						],
+						"query": [
+							{
+								"key": "window",
+								"value": "1D"
+							},
+							{
+								"key": "bucketMinutes",
+								"value": "5"
+							},
+							{
+								"key": "minSamples",
+								"value": "20"
+							},
+							{
+								"key": "limit",
+								"value": "10"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"window\": \"1D\",\n  \"bucketMinutes\": 5,\n  \"from\": \"2026-10-29T12:00:00.000Z\",\n  \"to\": \"2026-11-28T12:00:00.000Z\",\n  \"minSamplesApplied\": 20,\n  \"overallHitRate\": 0.54,\n  \"cooccurrence\": [\n    {\n      \"sourceA\": \"market-scanner\",\n      \"sourceB\": \"webhook-alert\",\n      \"pair\": \"market-scanner + webhook-alert\",\n      \"alignedCount\": 18,\n      \"contradictedCount\": 4,\n      \"sampleCount\": 22,\n      \"agreementRate\": 0.8182,\n      \"alignedEvaluatedCount\": 18,\n      \"contradictedEvaluatedCount\": 4,\n      \"hitRateWhenAligned\": 0.7222,\n      \"hitRateWhenContradicted\": 0.25,\n      \"overallHitRate\": 0.54,\n      \"lift\": 1.3374\n    }\n  ],\n  \"excludedBelowThreshold\": 1,\n  \"pagination\": {\n    \"limit\": 10,\n    \"offset\": 0,\n    \"totalPairs\": 1,\n    \"returnedPairs\": 1,\n    \"hasMore\": false,\n    \"nextOffset\": null\n  },\n  \"coverage\": {\n    \"scannedDocs\": 48,\n    \"filteredDocs\": 48,\n    \"docsParticipatingInBuckets\": 44,\n    \"bucketsEvaluated\": 24,\n    \"multiSourceBuckets\": 22,\n    \"overallEvaluated\": 48,\n    \"maxScanDocs\": 1000,\n    \"truncatedByScanLimit\": false\n  },\n  \"warnings\": [],\n  \"requestId\": \"gh829-sample-1\"\n}"
+					},
+					{
+						"name": "400 Invalid Parameters",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid minSamples. Expected an integer between 1 and 1000.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": true\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"Cooccurrence array and bucketMinutes are present\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.cooccurrence).to.be.an(\"array\");",
+								"    pm.expect(jsonData.bucketMinutes).to.eql(5);",
+								"});",
+								"pm.test(\"X-Request-Id is present\", function () {",
+								"    var reqId = pm.response.headers.get(\"X-Request-Id\");",
+								"    if (typeof reqId !== \"string\" || reqId.length === 0) {",
+								"        throw new Error(\"Missing X-Request-Id response header\");",
+								"    }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Co-occurrence (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh829-echo-001",
+							"type": "text"
+						}
+					],
+					"description": "Verify X-Request-Id correlation header is echoed on /api/outcomes/cooccurrence.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/cooccurrence?window=1D&minSamples=20",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"cooccurrence"
+						],
+						"query": [
+							{
+								"key": "window",
+								"value": "1D"
+							},
+							{
+								"key": "minSamples",
+								"value": "20"
+							}
+						]
+					}
+				},
+				"response": [],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"X-Request-Id is echoed\", function () {",
+								"    pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh829-echo-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Co-occurrence (Filtered & Paginated)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Filtered and paginated co-occurrence query exercising bucketMinutes, source, enriched, symbol, exchange, limit, offset, and from/to bounds.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/cooccurrence?window=1D&bucketMinutes=15&minSamples=20&limit=5&offset=0&source=webhook-alert&enriched=true&symbol=BTCUSDT&exchange=BINANCE&from=2026-10-29T12:00:00.000Z&to=2026-11-28T12:00:00.000Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"cooccurrence"
+						],
+						"query": [
+							{
+								"key": "window",
+								"value": "1D"
+							},
+							{
+								"key": "bucketMinutes",
+								"value": "15"
+							},
+							{
+								"key": "minSamples",
+								"value": "20"
+							},
+							{
+								"key": "limit",
+								"value": "5"
+							},
+							{
+								"key": "offset",
+								"value": "0"
+							},
+							{
+								"key": "source",
+								"value": "webhook-alert"
+							},
+							{
+								"key": "enriched",
+								"value": "true"
+							},
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "exchange",
+								"value": "BINANCE"
+							},
+							{
+								"key": "from",
+								"value": "2026-10-29T12:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-11-28T12:00:00.000Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Filtered Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"window\": \"1D\",\n  \"bucketMinutes\": 15,\n  \"from\": \"2026-10-29T12:00:00.000Z\",\n  \"to\": \"2026-11-28T12:00:00.000Z\",\n  \"minSamplesApplied\": 20,\n  \"overallHitRate\": 0.54,\n  \"cooccurrence\": [\n    {\n      \"sourceA\": \"market-scanner\",\n      \"sourceB\": \"webhook-alert\",\n      \"pair\": \"market-scanner + webhook-alert\",\n      \"alignedCount\": 18,\n      \"contradictedCount\": 4,\n      \"sampleCount\": 22,\n      \"agreementRate\": 0.8182,\n      \"alignedEvaluatedCount\": 18,\n      \"contradictedEvaluatedCount\": 4,\n      \"hitRateWhenAligned\": 0.7222,\n      \"hitRateWhenContradicted\": 0.25,\n      \"overallHitRate\": 0.54,\n      \"lift\": 1.3374\n    }\n  ],\n  \"excludedBelowThreshold\": 0,\n  \"pagination\": {\n    \"limit\": 5,\n    \"offset\": 0,\n    \"totalPairs\": 1,\n    \"returnedPairs\": 1,\n    \"hasMore\": false,\n    \"nextOffset\": null\n  },\n  \"coverage\": {\n    \"scannedDocs\": 48,\n    \"filteredDocs\": 32,\n    \"docsParticipatingInBuckets\": 30,\n    \"bucketsEvaluated\": 20,\n    \"multiSourceBuckets\": 18,\n    \"overallEvaluated\": 32,\n    \"maxScanDocs\": 1000,\n    \"truncatedByScanLimit\": false\n  },\n  \"warnings\": [],\n  \"requestId\": \"gh829-filtered-1\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+								"pm.test(\"Filtered cooccurrence and pagination contract\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.cooccurrence).to.be.an(\"array\");",
+								"    pm.expect(jsonData.bucketMinutes).to.eql(15);",
+								"    pm.expect(jsonData.pagination.limit).to.eql(5);",
+								"    pm.expect(jsonData.pagination.offset).to.eql(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Co-occurrence (Invalid window=2D)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative validation example confirming window=2D returns HTTP 400 INVALID_REQUEST.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/cooccurrence?window=2D",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"cooccurrence"
+						],
+						"query": [
+							{
+								"key": "window",
+								"value": "2D"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 INVALID_REQUEST",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid window '2D'. Supported values: 1h, 4h, 1D, 1W.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Co-occurrence (Invalid limit=51)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative validation example confirming limit=51 returns HTTP 400 INVALID_REQUEST.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/cooccurrence?limit=51",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"cooccurrence"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "51"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 INVALID_REQUEST",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid limit. Expected an integer between 1 and 50.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Co-occurrence (Invalid offset=1001)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative validation example confirming offset=1001 returns HTTP 400 INVALID_REQUEST.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/cooccurrence?offset=1001",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"cooccurrence"
+						],
+						"query": [
+							{
+								"key": "offset",
+								"value": "1001"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 INVALID_REQUEST",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid offset. Expected an integer between 0 and 1000.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Co-occurrence (Invalid enriched=maybe)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative validation example confirming enriched=maybe returns HTTP 400 INVALID_REQUEST.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/cooccurrence?enriched=maybe",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"cooccurrence"
+						],
+						"query": [
+							{
+								"key": "enriched",
+								"value": "maybe"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 INVALID_REQUEST",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid enriched filter. Use true or false.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Co-occurrence (Malformed timestamp)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative validation example confirming from=not-a-date returns HTTP 400 INVALID_REQUEST.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/cooccurrence?from=not-a-date",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"cooccurrence"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "not-a-date"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 INVALID_REQUEST",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid from timestamp. Use ISO-8601 format.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Co-occurrence (Reversed date range)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative validation example confirming from=2026-11-10T00:00:00.000Z&to=2026-11-01T00:00:00.000Z returns HTTP 400 INVALID_REQUEST.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/cooccurrence?from=2026-11-10T00:00:00.000Z&to=2026-11-01T00:00:00.000Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"cooccurrence"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "2026-11-10T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-11-01T00:00:00.000Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 INVALID_REQUEST",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid time window. from must be before or equal to to.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Co-occurrence (Range exceeds 31 days)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative validation example confirming from=2026-10-01T00:00:00.000Z&to=2026-11-05T00:00:00.000Z returns HTTP 400 INVALID_REQUEST.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/cooccurrence?from=2026-10-01T00:00:00.000Z&to=2026-11-05T00:00:00.000Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"cooccurrence"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "2026-10-01T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-11-05T00:00:00.000Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 INVALID_REQUEST",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Date range cannot exceed 31 days.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Co-occurrence (Invalid minSamples=0)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh829-invalid-min-samples",
+							"type": "text"
+						}
+					],
+					"description": "Negative validation example confirming minSamples=0 returns HTTP 400 INVALID_REQUEST.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/cooccurrence?minSamples=0",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"cooccurrence"
+						],
+						"query": [
+							{
+								"key": "minSamples",
+								"value": "0"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid minSamples",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid minSamples. Expected an integer between 1 and 1000.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-invalid-min-samples\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Co-occurrence (Invalid bucketMinutes=61)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative validation example confirming bucketMinutes above 60 returns HTTP 400 INVALID_REQUEST.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/cooccurrence?bucketMinutes=61",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"cooccurrence"
+						],
+						"query": [
+							{
+								"key": "bucketMinutes",
+								"value": "61"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid bucketMinutes",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid bucketMinutes. Expected an integer between 1 and 60.\",\n  \"code\": \"INVALID_REQUEST\",\n  \"success\": false,\n  \"requestId\": \"gh829-sample-1\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"INVALID_REQUEST\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 400 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Co-occurrence (Unauthorized)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "X-Request-Id",
+							"value": "gh829-unauth",
+							"type": "text"
+						}
+					],
+					"auth": {
+						"type": "noauth"
+					},
+					"description": "Negative authentication example confirming missing API key returns HTTP 401 UNAUTHORIZED.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/cooccurrence?window=1D",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"cooccurrence"
+						],
+						"query": [
+							{
+								"key": "window",
+								"value": "1D"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\",\n  \"success\": false,\n  \"requestId\": \"gh829-unauth\",\n  \"retryable\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"HTTP 401\", function () { pm.response.to.have.status(401); });",
+								"pm.test(\"Standard error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== \"UNAUTHORIZED\" || typeof body.error !== \"string\" || !body.error || typeof body.requestId !== \"string\" || !body.requestId || body.retryable !== false) {",
+								"    throw new Error(\"Unexpected 401 error envelope: \" + JSON.stringify(body));",
+								"  }",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Trend",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Query daily outcome snapshot metrics (hit rate, wins, losses, MFE, MAE) over time for a given evaluation window (1h, 4h, 1D, 1W) and date range (up to 180 days).",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/trend?window=1D&bucket=all&from=2026-08-01&to=2026-08-20",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"trend"
+						],
+						"query": [
+							{
+								"key": "window",
+								"value": "1D",
+								"description": "Evaluation window (1h, 4h, 1D, 1W). Default is 1D."
+							},
+							{
+								"key": "bucket",
+								"value": "all",
+								"description": "Signal bucket (all, crypto, stocks, or setup type). Default is all."
+							},
+							{
+								"key": "from",
+								"value": "2026-08-01",
+								"description": "Start date in YYYY-MM-DD format (inclusive). Default is 30 days before 'to'."
+							},
+							{
+								"key": "to",
+								"value": "2026-08-20",
+								"description": "End date in YYYY-MM-DD format (inclusive). Default is today (UTC)."
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"window\": \"1D\",\n  \"bucket\": \"all\",\n  \"from\": \"2026-08-01\",\n  \"to\": \"2026-08-20\",\n  \"totalDays\": 2,\n  \"totalPoints\": 2,\n  \"points\": [\n    {\n      \"date\": \"2026-08-19\",\n      \"bucket\": \"all\",\n      \"evaluationWindow\": \"1D\",\n      \"window\": \"1D\",\n      \"signals\": 12,\n      \"sampleSize\": 12,\n      \"wins\": 8,\n      \"losses\": 4,\n      \"invalidated\": 0,\n      \"pending\": 0,\n      \"hitRatePercent\": 66.67,\n      \"avgMfe\": 2.45,\n      \"avgMae\": -0.85,\n      \"avgReturnPercent\": 1.15,\n      \"finalized\": true,\n      \"updatedAt\": \"2026-08-21T01:00:00.000Z\"\n    },\n    {\n      \"date\": \"2026-08-20\",\n      \"bucket\": \"all\",\n      \"evaluationWindow\": \"1D\",\n      \"window\": \"1D\",\n      \"signals\": 10,\n      \"sampleSize\": 10,\n      \"wins\": 7,\n      \"losses\": 3,\n      \"invalidated\": 0,\n      \"pending\": 0,\n      \"hitRatePercent\": 70.0,\n      \"avgMfe\": 2.8,\n      \"avgMae\": -0.65,\n      \"avgReturnPercent\": 1.45,\n      \"finalized\": true,\n      \"updatedAt\": \"2026-08-22T01:00:00.000Z\"\n    }\n  ],\n  \"trend\": [\n    {\n      \"date\": \"2026-08-19\",\n      \"bucket\": \"all\",\n      \"evaluationWindow\": \"1D\",\n      \"window\": \"1D\",\n      \"signals\": 12,\n      \"sampleSize\": 12,\n      \"wins\": 8,\n      \"losses\": 4,\n      \"invalidated\": 0,\n      \"pending\": 0,\n      \"hitRatePercent\": 66.67,\n      \"avgMfe\": 2.45,\n      \"avgMae\": -0.85,\n      \"avgReturnPercent\": 1.15,\n      \"finalized\": true,\n      \"updatedAt\": \"2026-08-21T01:00:00.000Z\"\n    },\n    {\n      \"date\": \"2026-08-20\",\n      \"bucket\": \"all\",\n      \"evaluationWindow\": \"1D\",\n      \"window\": \"1D\",\n      \"signals\": 10,\n      \"sampleSize\": 10,\n      \"wins\": 7,\n      \"losses\": 3,\n      \"invalidated\": 0,\n      \"pending\": 0,\n      \"hitRatePercent\": 70.0,\n      \"avgMfe\": 2.8,\n      \"avgMae\": -0.65,\n      \"avgReturnPercent\": 1.45,\n      \"finalized\": true,\n      \"updatedAt\": \"2026-08-22T01:00:00.000Z\"\n    }\n  ]\n}"
+					},
+					{
+						"name": "400 Invalid Window",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid window. Allowed values: 1h, 4h, 1D, 1W.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}"
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}"
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"Response has success true\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.success).to.be.true;",
+								"});",
+								"pm.test(\"Trend array is present\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.trend).to.be.an(\"array\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Trend (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"description": "Query daily outcome snapshot metrics with request ID echo.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/trend?window=1D&bucket=all",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"trend"
+						],
+						"query": [
+							{
+								"key": "window",
+								"value": "1D"
+							},
+							{
+								"key": "bucket",
+								"value": "all"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"window\": \"1D\",\n  \"bucket\": \"all\",\n  \"from\": \"2026-08-01\",\n  \"to\": \"2026-08-20\",\n  \"totalDays\": 0,\n  \"trend\": []\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Trend (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Query daily outcome snapshot metrics with omitted request ID (server generated).",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/trend?window=1D&bucket=all",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"trend"
+						],
+						"query": [
+							{
+								"key": "window",
+								"value": "1D"
+							},
+							{
+								"key": "bucket",
+								"value": "all"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"window\": \"1D\",\n  \"bucket\": \"all\",\n  \"from\": \"2026-08-01\",\n  \"to\": \"2026-08-20\",\n  \"totalDays\": 0,\n  \"trend\": []\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "403 Feature Disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"error\": \"Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Trend (invalid window - 400 Bad Request)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when passing an unsupported window parameter.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/trend?window=invalid",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"trend"
+						],
+						"query": [
+							{
+								"key": "window",
+								"value": "invalid"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Window",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid window. Allowed values: 1h, 4h, 1D, 1W.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Response has INVALID_REQUEST body\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Signal Outcomes Trend (reversed time range)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when from date is after to date.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/trend?from=2026-08-30&to=2026-08-01",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"trend"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "2026-08-30"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-01"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid Time Window",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid time range. 'from' date must be before or equal to 'to' date.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"Status code is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"Response has INVALID_REQUEST body\", function () {",
+								"    var jsonData = pm.response.json();",
+								"    pm.expect(jsonData.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Get Signal Outcome by ID",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Returns a single sanitized signal outcome document by its Firestore document id. 404 when the id is unknown or retention-expired; 503 when Firestore is unavailable. Same response shape and fields as GET /api/outcomes.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/outcome-123",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"outcome-123"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 OK",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"outcome\": {\n    \"id\": \"outcome-123\",\n    \"receivedAt\": \"2026-08-23T12:00:00.000Z\",\n    \"requestId\": \"req-1\",\n    \"source\": \"news-monitor\",\n    \"symbol\": \"BTCUSDT\",\n    \"exchange\": \"BINANCE\",\n    \"assetClass\": \"crypto\",\n    \"timeframe\": \"1h\",\n    \"setupType\": \"breakout\",\n    \"score\": 0.9,\n    \"side\": \"BUY\",\n    \"price\": 65000,\n    \"entryPriceSource\": \"tradingview-mcp\",\n    \"stop\": 63000,\n    \"target\": 68000,\n    \"marketDataProvider\": \"binance\",\n    \"eligibilityState\": \"supported_provider\",\n    \"eligibilityReason\": null,\n    \"outcomeEvaluated\": true,\n    \"outcomes\": {\n      \"1h\": {\n        \"status\": \"evaluated\",\n        \"return\": 1.5385,\n        \"maxFavorableExcursion\": 2.0,\n        \"maxAdverseExcursion\": -0.2,\n        \"targetHit\": false,\n        \"stopHit\": false,\n        \"firstBarPartial\": false,\n        \"lastBarPartial\": false,\n        \"rMultiple\": 0.5\n      }\n    },\n    \"sources\": [],\n    \"tokenUsage\": {\n      \"inputTokens\": 100,\n      \"outputTokens\": 40,\n      \"totalTokens\": 140,\n      \"totalCost\": 0.00003\n    },\n    \"processingTimeMs\": 150\n  }\n}"
+					},
+					{
+						"name": "404 Not Found",
+						"status": "Not Found",
+						"code": 404,
+						"body": "{\n  \"error\": \"Outcome not found\",\n  \"code\": \"NOT_FOUND\"\n}"
+					},
+					{
+						"name": "503 Storage Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome tracking is enabled but Firestore is unavailable. Check Firestore credentials and project configuration.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Get Signal Outcome by ID (Firebase bearer)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "Authorization",
+							"value": "Bearer {{firebaseIdToken}}",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Returns a single signal outcome authenticated with a Firebase Admin ID token (admin.viewer role).",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/outcome-123",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"outcome-123"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 OK",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"outcome\": {\n    \"id\": \"outcome-123\",\n    \"receivedAt\": \"2026-08-23T12:00:00.000Z\",\n    \"symbol\": \"BTCUSDT\",\n    \"exchange\": \"BINANCE\",\n    \"side\": \"BUY\"\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Export Signal Outcomes (JSONL)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Exports bounded recorded signal outcomes as JSON Lines. Requires both `from` and `to` ISO-8601 timestamps, validates x-api-key, caps the window at 31 days and `limit` at 1000, and scans at most 10,000 documents per request. If the scan cannot collect the requested number of filtered rows, narrow the time range or add a filter and retry. The export never includes rawMcpPayload, prompt text, provider responses, or credentials.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/export?format=jsonl&from=2026-08-23T00:00:00.000Z&to=2026-08-24T00:00:00.000Z&limit=100&symbol=BTCUSDT&exchange=BINANCE",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"export"
+						],
+						"query": [
+							{
+								"key": "format",
+								"value": "jsonl"
+							},
+							{
+								"key": "from",
+								"value": "2026-08-23T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-24T00:00:00.000Z"
+							},
+							{
+								"key": "limit",
+								"value": "100"
+							},
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "exchange",
+								"value": "BINANCE"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 OK",
+						"status": "OK",
+						"code": 200,
+						"header": [
+							{
+								"key": "Content-Disposition",
+								"value": "attachment; filename=\"outcomes-2026-08-23-2026-08-24.jsonl\""
+							}
+						],
+						"body": "{\"id\":\"outcome-1\",\"receivedAt\":\"2026-08-23T12:00:00.000Z\",\"source\":\"webhook\",\"symbol\":\"BTCUSDT\",\"exchange\":\"BINANCE\",\"side\":\"BUY\",\"price\":65000,\"setupType\":\"breakout\",\"score\":0.9,\"outcomes\":{\"1h\":{\"status\":\"evaluated\",\"return\":1.5}}}\n"
+					}
+				]
+			},
+			{
+				"name": "GET Export Signal Outcomes (CSV)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Exports bounded recorded signal outcomes as CSV with the same filters and bounds as the JSONL export. Formula-leading ASCII and full-width prefixes (`=`, `+`, `-`, `@`, `＝`, `＋`, `－`, `＠`, plus tab/CR/LF prefixes) are prefixed with an apostrophe for spreadsheet safety; commas, quotes, and newlines inside string values are escaped per RFC 4180.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/export?format=csv&from=2026-08-23T00:00:00.000Z&to=2026-08-24T00:00:00.000Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"export"
+						],
+						"query": [
+							{
+								"key": "format",
+								"value": "csv"
+							},
+							{
+								"key": "from",
+								"value": "2026-08-23T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-24T00:00:00.000Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 OK",
+						"status": "OK",
+						"code": 200,
+						"header": [
+							{
+								"key": "Content-Disposition",
+								"value": "attachment; filename=\"outcomes-2026-08-23-2026-08-24.csv\""
+							}
+						],
+						"body": "id,receivedAt,source,symbol,exchange,side,price,setupType,score,outcomes\noutcome-1,2026-08-23T12:00:00.000Z,webhook,BTCUSDT,BINANCE,BUY,65000,breakout,0.9,\"{ \"\"1h\"\": { \"\"status\"\": \"\"evaluated\"\" } }\"\n"
+					}
+				]
+			},
+			{
+				"name": "GET Export Signal Outcomes (missing bounds)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Example of 400 INVALID_REQUEST response when the request omits either `from` or `to`.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/export?format=jsonl",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"export"
+						],
+						"query": [
+							{
+								"key": "format",
+								"value": "jsonl"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Missing Bounds",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Export requests require bounded from and to ISO-8601 timestamps.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Get Signal Outcome by ID (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "outcome-detail-echo-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"description": "GET Get Signal Outcome by ID with a client-supplied X-Request-Id header.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/outcome-123",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"outcome-123"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\"success\":true,\"outcome\":{\"id\":\"outcome-123\",\"symbol\":\"BTCUSDT\",\"exchange\":\"BINANCE\"}}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json; charset=utf-8"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "outcome-detail-echo-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Get Signal Outcome by ID (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "GET Get Signal Outcome by ID with no X-Request-Id header.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/outcome-123",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"outcome-123"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\"success\":true,\"outcome\":{\"id\":\"outcome-123\",\"symbol\":\"BTCUSDT\",\"exchange\":\"BINANCE\"}}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json; charset=utf-8"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "generated-request-id"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Export Signal Outcomes (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "outcome-detail-echo-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"description": "GET Export Signal Outcomes with a client-supplied X-Request-Id header.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/export?format=jsonl&from=2026-08-23T00%3A00%3A00.000Z&to=2026-08-24T00%3A00%3A00.000Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"export"
+						],
+						"query": [
+							{
+								"key": "format",
+								"value": "jsonl"
+							},
+							{
+								"key": "from",
+								"value": "2026-08-23T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-24T00:00:00.000Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\"id\":\"outcome-123\",\"symbol\":\"BTCUSDT\",\"exchange\":\"BINANCE\"}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/x-ndjson; charset=utf-8"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "outcome-detail-echo-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Export Signal Outcomes (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "GET Export Signal Outcomes with no X-Request-Id header.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/export?format=jsonl&from=2026-08-23T00%3A00%3A00.000Z&to=2026-08-24T00%3A00%3A00.000Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"export"
+						],
+						"query": [
+							{
+								"key": "format",
+								"value": "jsonl"
+							},
+							{
+								"key": "from",
+								"value": "2026-08-23T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-24T00:00:00.000Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\"id\":\"outcome-123\",\"symbol\":\"BTCUSDT\",\"exchange\":\"BINANCE\"}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/x-ndjson; charset=utf-8"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "generated-request-id"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Export Signal Outcomes (invalid format)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Exports bounded recorded signal outcomes as JSON Lines. Requires both `from` and `to` ISO-8601 timestamps, validates x-api-key, caps the window at 31 days and `limit` at 1000, and scans at most 10,000 documents per request. If the scan cannot collect the requested number of filtered rows, narrow the time range or add a filter and retry. The export never includes rawMcpPayload, prompt text, provider responses, or credentials.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/export?format=xml&from=2026-08-23T00%3A00%3A00.000Z&to=2026-08-24T00%3A00%3A00.000Z",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"export"
+						],
+						"query": [
+							{
+								"key": "format",
+								"value": "xml"
+							},
+							{
+								"key": "from",
+								"value": "2026-08-23T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-24T00:00:00.000Z"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid request",
+						"status": "Bad Request",
+						"code": 400,
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json; charset=utf-8"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "example-request-id"
+							}
+						],
+						"body": "{\"success\":false,\"error\":\"Invalid export format. Use jsonl or csv.\",\"code\":\"INVALID_REQUEST\",\"requestId\":\"example-request-id\",\"retryable\":false}"
+					}
+				]
+			},
+			{
+				"name": "GET Export Signal Outcomes (invalid limit)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Exports bounded recorded signal outcomes as JSON Lines. Requires both `from` and `to` ISO-8601 timestamps, validates x-api-key, caps the window at 31 days and `limit` at 1000, and scans at most 10,000 documents per request. If the scan cannot collect the requested number of filtered rows, narrow the time range or add a filter and retry. The export never includes rawMcpPayload, prompt text, provider responses, or credentials.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/export?format=jsonl&from=2026-08-23T00%3A00%3A00.000Z&to=2026-08-24T00%3A00%3A00.000Z&limit=1001",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"export"
+						],
+						"query": [
+							{
+								"key": "format",
+								"value": "jsonl"
+							},
+							{
+								"key": "from",
+								"value": "2026-08-23T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-24T00:00:00.000Z"
+							},
+							{
+								"key": "limit",
+								"value": "1001"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid request",
+						"status": "Bad Request",
+						"code": 400,
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json; charset=utf-8"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "example-request-id"
+							}
+						],
+						"body": "{\"success\":false,\"error\":\"Invalid limit. Use an integer between 1 and 1000.\",\"code\":\"INVALID_REQUEST\",\"requestId\":\"example-request-id\",\"retryable\":false}"
+					}
+				]
+			},
+			{
+				"name": "GET Export Signal Outcomes (scan limit reached)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Shows the explicit incomplete-export response when more than 10,000 documents must be scanned before the requested number of filtered rows is found. Narrow the time range or add a filter and retry.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/export?format=jsonl&from=2026-08-23T00%3A00%3A00.000Z&to=2026-08-24T00%3A00%3A00.000Z&limit=100&symbol=RARE-SYMBOL",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"export"
+						],
+						"query": [
+							{
+								"key": "format",
+								"value": "jsonl"
+							},
+							{
+								"key": "from",
+								"value": "2026-08-23T00:00:00.000Z"
+							},
+							{
+								"key": "to",
+								"value": "2026-08-24T00:00:00.000Z"
+							},
+							{
+								"key": "limit",
+								"value": "100"
+							},
+							{
+								"key": "symbol",
+								"value": "RARE-SYMBOL"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Incomplete export",
+						"status": "Bad Request",
+						"code": 400,
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json; charset=utf-8"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "example-request-id"
+							}
+						],
+						"body": "{\"success\":false,\"error\":\"Outcome export could not complete within the 10000-document scan limit. Narrow the time range or add a filter and retry.\",\"code\":\"INVALID_REQUEST\",\"requestId\":\"example-request-id\",\"retryable\":false}"
+					}
+				]
+			}
+		]
+	}
+]

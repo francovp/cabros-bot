@@ -1,0 +1,695 @@
+[
+	{
+		"name": "Chat Preferences",
+		"item": [
+			{
+				"name": "GET Get Chat Preferences",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/preferences/telegram/123456789",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"preferences",
+							"telegram",
+							"123456789"
+						]
+					},
+					"description": "Fetch per-chat alert preferences. Returns default configuration if no custom preferences are stored."
+				},
+				"response": [
+					{
+						"name": "200 OK - Preferences Found",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"data\": {\n    \"chatId\": \"123456789\",\n    \"channel\": \"telegram\",\n    \"symbolFilter\": [\"BTCUSDT\", \"ETHUSDT\"],\n    \"symbolExclude\": [\"DOGEUSDT\"],\n    \"categories\": [\"scanner\", \"news\"],\n    \"minConfidence\": 0.7,\n    \"quietHoursStart\": 22,\n    \"quietHoursEnd\": 8,\n    \"timezone\": \"America/Santiago\",\n    \"updatedAt\": \"2026-09-12T12:00:00.000Z\",\n    \"expiresAt\": \"2026-12-11T12:00:00.000Z\"\n  }\n}"
+					},
+					{
+						"name": "400 Bad Request - Invalid Channel",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Canal inválido. Soportados: telegram, whatsapp, discord\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Get Chat Preferences (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/preferences/telegram/123456789",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"preferences",
+							"telegram",
+							"123456789"
+						]
+					},
+					"description": "Fetch per-chat alert preferences. Returns default configuration if no custom preferences are stored."
+				},
+				"response": [
+					{
+						"name": "200 OK - Preferences Found",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"data\": {\n    \"chatId\": \"123456789\",\n    \"channel\": \"telegram\",\n    \"symbolFilter\": [\"BTCUSDT\", \"ETHUSDT\"],\n    \"symbolExclude\": [\"DOGEUSDT\"],\n    \"categories\": [\"scanner\", \"news\"],\n    \"minConfidence\": 0.7,\n    \"quietHoursStart\": 22,\n    \"quietHoursEnd\": 8,\n    \"timezone\": \"America/Santiago\",\n    \"updatedAt\": \"2026-09-12T12:00:00.000Z\",\n    \"expiresAt\": \"2026-12-11T12:00:00.000Z\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "400 Bad Request - Invalid Channel",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Canal inválido. Soportados: telegram, whatsapp, discord\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Get Chat Preferences (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/preferences/telegram/123456789",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"preferences",
+							"telegram",
+							"123456789"
+						]
+					},
+					"description": "Fetch per-chat alert preferences. Returns default configuration if no custom preferences are stored."
+				},
+				"response": [
+					{
+						"name": "200 OK - Preferences Found",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"data\": {\n    \"chatId\": \"123456789\",\n    \"channel\": \"telegram\",\n    \"symbolFilter\": [\"BTCUSDT\", \"ETHUSDT\"],\n    \"symbolExclude\": [\"DOGEUSDT\"],\n    \"categories\": [\"scanner\", \"news\"],\n    \"minConfidence\": 0.7,\n    \"quietHoursStart\": 22,\n    \"quietHoursEnd\": 8,\n    \"timezone\": \"America/Santiago\",\n    \"updatedAt\": \"2026-09-12T12:00:00.000Z\",\n    \"expiresAt\": \"2026-12-11T12:00:00.000Z\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "400 Bad Request - Invalid Channel",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Canal inválido. Soportados: telegram, whatsapp, discord\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing or invalid API key.\",\n  \"code\": \"UNAUTHORIZED\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Get Chat Preferences (Firebase bearer)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "Authorization",
+							"value": "Bearer {{firebaseIdToken}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/preferences/telegram/123456789",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"preferences",
+							"telegram",
+							"123456789"
+						]
+					},
+					"description": "Fetch per-chat alert preferences using Firebase bearer token authentication (admin.viewer role)."
+				},
+				"response": [
+					{
+						"name": "200 OK",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"data\": {\n    \"chatId\": \"123456789\",\n    \"channel\": \"telegram\",\n    \"symbolFilter\": [],\n    \"symbolExclude\": [],\n    \"categories\": [\"alerts\", \"scanner\", \"news\"],\n    \"minConfidence\": 0,\n    \"quietHoursStart\": null,\n    \"quietHoursEnd\": null,\n    \"timezone\": \"UTC\"\n  }\n}"
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized\",\n  \"code\": \"ADMIN_AUTH_REQUIRED\"\n}"
+					}
+				]
+			},
+			{
+				"name": "PUT Update Chat Preferences",
+				"request": {
+					"method": "PUT",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbolFilter\": [\"BTCUSDT\", \"ETHUSDT\"],\n  \"symbolExclude\": [\"DOGEUSDT\"],\n  \"minConfidence\": 0.75,\n  \"quietHoursStart\": 22,\n  \"quietHoursEnd\": 8,\n  \"timezone\": \"America/Santiago\",\n  \"categories\": [\"scanner\", \"news\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/preferences/telegram/123456789",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"preferences",
+							"telegram",
+							"123456789"
+						]
+					},
+					"description": "Update per-chat alert preferences. Missing fields retain existing values or safe defaults."
+				},
+				"response": [
+					{
+						"name": "200 OK - Preferences Updated",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"data\": {\n    \"chatId\": \"123456789\",\n    \"channel\": \"telegram\",\n    \"symbolFilter\": [\"BTCUSDT\", \"ETHUSDT\"],\n    \"symbolExclude\": [\"DOGEUSDT\"],\n    \"categories\": [\"scanner\", \"news\"],\n    \"minConfidence\": 0.75,\n    \"quietHoursStart\": 22,\n    \"quietHoursEnd\": 8,\n    \"timezone\": \"America/Santiago\",\n    \"updatedAt\": \"2026-09-12T12:00:00.000Z\",\n    \"expiresAt\": \"2026-12-11T12:00:00.000Z\"\n  }\n}"
+					},
+					{
+						"name": "400 Bad Request - Invalid minConfidence",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"minConfidence debe ser un número entre 0 y 1\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "400 Bad Request - Invalid Quiet Hours",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"quietHoursStart y quietHoursEnd deben ser enteros entre 0 y 23\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "PUT Update Chat Preferences (request ID echo)",
+				"request": {
+					"method": "PUT",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbolFilter\": [\"BTCUSDT\", \"ETHUSDT\"],\n  \"symbolExclude\": [\"DOGEUSDT\"],\n  \"minConfidence\": 0.75,\n  \"quietHoursStart\": 22,\n  \"quietHoursEnd\": 8,\n  \"timezone\": \"America/Santiago\",\n  \"categories\": [\"scanner\", \"news\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/preferences/telegram/123456789",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"preferences",
+							"telegram",
+							"123456789"
+						]
+					},
+					"description": "Update per-chat alert preferences. Missing fields retain existing values or safe defaults."
+				},
+				"response": [
+					{
+						"name": "200 OK - Preferences Updated",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"data\": {\n    \"chatId\": \"123456789\",\n    \"channel\": \"telegram\",\n    \"symbolFilter\": [\"BTCUSDT\", \"ETHUSDT\"],\n    \"symbolExclude\": [\"DOGEUSDT\"],\n    \"categories\": [\"scanner\", \"news\"],\n    \"minConfidence\": 0.75,\n    \"quietHoursStart\": 22,\n    \"quietHoursEnd\": 8,\n    \"timezone\": \"America/Santiago\",\n    \"updatedAt\": \"2026-09-12T12:00:00.000Z\",\n    \"expiresAt\": \"2026-12-11T12:00:00.000Z\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "400 Bad Request - Invalid minConfidence",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"minConfidence debe ser un número entre 0 y 1\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "400 Bad Request - Invalid Quiet Hours",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"quietHoursStart y quietHoursEnd deben ser enteros entre 0 y 23\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "PUT Update Chat Preferences (request ID omitted)",
+				"request": {
+					"method": "PUT",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbolFilter\": [\"BTCUSDT\", \"ETHUSDT\"],\n  \"symbolExclude\": [\"DOGEUSDT\"],\n  \"minConfidence\": 0.75,\n  \"quietHoursStart\": 22,\n  \"quietHoursEnd\": 8,\n  \"timezone\": \"America/Santiago\",\n  \"categories\": [\"scanner\", \"news\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/preferences/telegram/123456789",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"preferences",
+							"telegram",
+							"123456789"
+						]
+					},
+					"description": "Update per-chat alert preferences. Missing fields retain existing values or safe defaults."
+				},
+				"response": [
+					{
+						"name": "200 OK - Preferences Updated",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"data\": {\n    \"chatId\": \"123456789\",\n    \"channel\": \"telegram\",\n    \"symbolFilter\": [\"BTCUSDT\", \"ETHUSDT\"],\n    \"symbolExclude\": [\"DOGEUSDT\"],\n    \"categories\": [\"scanner\", \"news\"],\n    \"minConfidence\": 0.75,\n    \"quietHoursStart\": 22,\n    \"quietHoursEnd\": 8,\n    \"timezone\": \"America/Santiago\",\n    \"updatedAt\": \"2026-09-12T12:00:00.000Z\",\n    \"expiresAt\": \"2026-12-11T12:00:00.000Z\"\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "400 Bad Request - Invalid minConfidence",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"minConfidence debe ser un número entre 0 y 1\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "400 Bad Request - Invalid Quiet Hours",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"quietHoursStart y quietHoursEnd deben ser enteros entre 0 y 23\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "DELETE Reset Chat Preferences",
+				"request": {
+					"method": "DELETE",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/preferences/telegram/123456789",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"preferences",
+							"telegram",
+							"123456789"
+						]
+					},
+					"description": "Delete stored per-chat preferences, resetting the chat to default settings."
+				},
+				"response": [
+					{
+						"name": "200 OK - Reset to Defaults",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"message\": \"Preferencias eliminadas. Se usarán valores por defecto.\"\n}"
+					},
+					{
+						"name": "400 Bad Request - Invalid Channel",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Canal inválido. Soportados: telegram, whatsapp, discord\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "DELETE Reset Chat Preferences (request ID echo)",
+				"request": {
+					"method": "DELETE",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/preferences/telegram/123456789",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"preferences",
+							"telegram",
+							"123456789"
+						]
+					},
+					"description": "Delete stored per-chat preferences, resetting the chat to default settings."
+				},
+				"response": [
+					{
+						"name": "200 OK - Reset to Defaults",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"message\": \"Preferencias eliminadas. Se usarán valores por defecto.\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "400 Bad Request - Invalid Channel",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Canal inválido. Soportados: telegram, whatsapp, discord\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "DELETE Reset Chat Preferences (request ID omitted)",
+				"request": {
+					"method": "DELETE",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/preferences/telegram/123456789",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"preferences",
+							"telegram",
+							"123456789"
+						]
+					},
+					"description": "Delete stored per-chat preferences, resetting the chat to default settings."
+				},
+				"response": [
+					{
+						"name": "200 OK - Reset to Defaults",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"message\": \"Preferencias eliminadas. Se usarán valores por defecto.\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "400 Bad Request - Invalid Channel",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Canal inválido. Soportados: telegram, whatsapp, discord\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			}
+		]
+	}
+]

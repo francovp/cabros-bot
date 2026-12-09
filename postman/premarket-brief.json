@@ -1,0 +1,224 @@
+[
+	{
+		"name": "Premarket Brief",
+		"description": "POST /api/premarket generates a combined pre-market brief (price, levels, HTF alignment, 24h news, 24h cache) for one or more symbols. Requires admin.operator authorization.",
+		"item": [
+			{
+				"name": "POST Premarket Brief (valid, with X-Request-Id)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"exec": [
+								"pm.test('echoes X-Request-Id header', function () {",
+								"    pm.response.to.have.header('X-Request-Id');",
+								"    pm.expect(pm.response.headers.get('X-Request-Id')).to.eql('gh849-premarket-001');",
+								"});"
+							],
+							"type": "text/javascript"
+						}
+					}
+				],
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh849-premarket-001",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbols\": \"NVDA,BINANCE:BTCUSDT,XAUUSD\",\n  \"fresh\": false\n}"
+					},
+					"description": "Generates or returns a 24h-cached pre-market brief for multiple symbols with alias resolution.",
+					"url": {
+						"raw": "{{baseUrl}}/api/premarket",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"premarket"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"ok\": true,\n  \"cached\": false,\n  \"generatedAt\": \"2026-12-09T12:00:00.000Z\",\n  \"asOf\": \"2026-12-09T12:00:00.000Z\",\n  \"expiresAt\": \"2026-12-10T12:00:00.000Z\",\n  \"durationMs\": 245,\n  \"symbols\": [\n    {\n      \"requested\": \"NVDA\",\n      \"canonical\": \"NASDAQ:NVDA\",\n      \"data\": \"available\",\n      \"lastPrice\": 142.5,\n      \"HTFAlignment\": \"bullish\"\n    }\n  ]\n}"
+					},
+					{
+						"name": "400 Invalid Symbols",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"`symbols` is required (string or array of strings).\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "429 Daily Limit Reached",
+						"status": "Too Many Requests",
+						"code": 429,
+						"body": "{\n  \"error\": \"Premarket daily limit reached (3/3 in 24h).\",\n  \"code\": \"PREMARKET_DAILY_LIMIT_REACHED\"\n}"
+					}
+				]
+			},
+			{
+				"name": "POST Premarket Brief (omitted X-Request-Id)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"exec": [
+								"pm.test('generates X-Request-Id header when omitted', function () {",
+								"    pm.response.to.have.header('X-Request-Id');",
+								"});"
+							],
+							"type": "text/javascript"
+						}
+					}
+				],
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbols\": [\"NVDA\", \"BINANCE:BTCUSDT\"],\n  \"fresh\": true\n}"
+					},
+					"description": "Generates a fresh pre-market brief without X-Request-Id.",
+					"url": {
+						"raw": "{{baseUrl}}/api/premarket",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"premarket"
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "POST Premarket Brief (400 invalid symbols)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"exec": [
+								"pm.test('returns 400 standardized error envelope for missing symbols', function () {",
+								"    pm.response.to.have.status(400);",
+								"    pm.response.to.have.header('X-Request-Id');",
+								"    var json = pm.response.json();",
+								"    pm.expect(json.success).to.eql(false);",
+								"    pm.expect(json.code).to.eql('INVALID_REQUEST');",
+								"    pm.expect(json.error).to.be.a('string');",
+								"    pm.expect(json.requestId).to.be.a('string');",
+								"    pm.expect(json.retryable).to.eql(false);",
+								"});"
+							],
+							"type": "text/javascript"
+						}
+					}
+				],
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{}"
+					},
+					"description": "Negative validation test: missing symbols returns 400 INVALID_REQUEST.",
+					"url": {
+						"raw": "{{baseUrl}}/api/premarket",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"premarket"
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "POST Premarket Brief (401 unauthorized)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"exec": [
+								"pm.test('returns 401 when x-api-key is omitted', function () {",
+								"    pm.response.to.have.status(401);",
+								"    pm.response.to.have.header('X-Request-Id');",
+								"});"
+							],
+							"type": "text/javascript"
+						}
+					}
+				],
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbols\": \"NVDA\"\n}"
+					},
+					"description": "Negative auth test: missing x-api-key returns 401.",
+					"url": {
+						"raw": "{{baseUrl}}/api/premarket",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"premarket"
+						]
+					}
+				},
+				"response": []
+			}
+		]
+	}
+]
