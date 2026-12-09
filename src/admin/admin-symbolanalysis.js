@@ -479,6 +479,7 @@
 				if (!succeeded) return;
 				backCursors.push(entry);
 				prevButton.disabled = !backCursors.length;
+				syncConsoleUrlFromFilters();
 			});
 		});
 
@@ -489,6 +490,7 @@
 				if (!succeeded) return;
 				backCursors.pop();
 				prevButton.disabled = !backCursors.length;
+				syncConsoleUrlFromFilters();
 			});
 		});
 

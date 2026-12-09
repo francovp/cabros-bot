@@ -11435,6 +11435,7 @@ describe('admin symbol analysis history and summary view', () => {
 		await flush();
 
 		expect(beforeField.value).toBe('cursor-page-2');
+		expect(browser.historyCalls.at(-1).url).toContain('before=cursor-page-2');
 		const saCalls = calls.filter((u) => u.startsWith('/api/symbol-analyses'));
 		expect(saCalls[1]).toContain('symbol=BTCUSDT');
 		expect(saCalls[1]).toContain('before=cursor-page-2');
