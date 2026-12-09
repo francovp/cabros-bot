@@ -17,7 +17,9 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const { EXIT_CODES } = require('../../ops/external-uptime-monitor.js');
 
@@ -195,6 +197,174 @@ describe('external uptime watchdog workflow', () => {
 	it('reports the last run in the step summary for triage', () => {
 		expect(content).toContain('Monitor last run:');
 		expect(content).toContain('html_url');
+	});
+
+	it('filters the monitor run query to status=completed', () => {
+		const code = stripComments(content);
+		expect(code).toMatch(/external-uptime-monitor\.yml\/runs\?[^\s"']*status=completed/);
+	});
+
+	describe('completed-run freshness behavior', () => {
+		function extractWatchdogRunScript(workflowContent) {
+			const marker = '        run: |\n';
+			const start = workflowContent.indexOf(marker);
+			if (start === -1) {
+				throw new Error('Could not locate run block in external-uptime-watchdog.yml');
+			}
+			const rawLines = workflowContent.slice(start + marker.length).split('\n');
+			const scriptLines = [];
+			for (const line of rawLines) {
+				if (line.trim() !== '' && !line.startsWith('          ')) {
+					break;
+				}
+				scriptLines.push(line.startsWith('          ') ? line.slice(10) : line);
+			}
+			return scriptLines.join('\n').replace(/\$\{\{\s*github\.repository\s*\}\}/g, 'francovp/cabros-bot');
+		}
+
+		function runWatchdogWithMockRuns(runs, maxAgeMinutes = '30') {
+			const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchdog-test-'));
+			try {
+				const binDir = path.join(tmpDir, 'bin');
+				fs.mkdirSync(binDir);
+				const summaryFile = path.join(tmpDir, 'summary.md');
+				const runsFile = path.join(tmpDir, 'runs.json');
+				fs.writeFileSync(runsFile, JSON.stringify(runs));
+
+				// Fake `gh` simulating GitHub Actions `/runs` query semantics, honoring `status` and `per_page`.
+				const ghMockPath = path.join(binDir, 'gh');
+				fs.writeFileSync(
+					ghMockPath,
+					[
+						'#!/usr/bin/env node',
+						'const fs = require("fs");',
+						'const url = process.argv.slice(3).find((arg) => !arg.startsWith("-")) || "";',
+						'const query = url.split("?")[1] || "";',
+						'const params = new URLSearchParams(query);',
+						'let items = JSON.parse(fs.readFileSync(process.env.MOCK_RUNS_FILE, "utf8"));',
+						'if (params.get("status")) {',
+						'  const wanted = params.get("status");',
+						'  items = items.filter((r) => r.status === wanted);',
+						'}',
+						'const perPage = Number(params.get("per_page"));',
+						'if (Number.isFinite(perPage) && perPage > 0) {',
+						'  items = items.slice(0, perPage);',
+						'}',
+						'process.stdout.write(JSON.stringify({ workflow_runs: items }));',
+					].join('\n'),
+					{ mode: 0o755 },
+				);
+
+				// Provide a portable `date` wrapper so `date -u -d <iso> +%s` works identically on macOS and Linux.
+				const dateMockPath = path.join(binDir, 'date');
+				fs.writeFileSync(
+					dateMockPath,
+					[
+						'#!/usr/bin/env node',
+						'const args = process.argv.slice(2);',
+						'const dIdx = args.indexOf("-d");',
+						'if (dIdx !== -1 && args[dIdx + 1]) {',
+						'  const ms = Date.parse(args[dIdx + 1]);',
+						'  if (Number.isNaN(ms)) {',
+						'    process.stderr.write(`invalid date: ${args[dIdx + 1]}\\n`);',
+						'    process.exit(1);',
+						'  }',
+						'  process.stdout.write(`${Math.floor(ms / 1000)}\\n`);',
+						'  process.exit(0);',
+						'}',
+						'process.stdout.write(`${Math.floor(Date.now() / 1000)}\\n`);',
+					].join('\n'),
+					{ mode: 0o755 },
+				);
+
+				const script = extractWatchdogRunScript(content);
+				const env = {
+					...process.env,
+					PATH: `${binDir}:${process.env.PATH || ''}`,
+					GH_TOKEN: 'test-token',
+					MAX_AGE_MINUTES: maxAgeMinutes,
+					GITHUB_STEP_SUMMARY: summaryFile,
+					MOCK_RUNS_FILE: runsFile,
+				};
+
+				try {
+					const stdout = execFileSync('bash', ['-c', script], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+					return { status: 0, output: stdout, summary: fs.readFileSync(summaryFile, 'utf8') };
+				} catch (error) {
+					return {
+						status: error.status || 1,
+						output: `${error.stdout || ''}${error.stderr || ''}`,
+						summary: fs.existsSync(summaryFile) ? fs.readFileSync(summaryFile, 'utf8') : '',
+					};
+				}
+			} finally {
+				fs.rmSync(tmpDir, { recursive: true, force: true });
+			}
+		}
+
+		it.each(['in_progress', 'queued'])(
+			'fails when only a fresh %s run and a stale completed run exist',
+			(activeStatus) => {
+				const now = Date.now();
+				const runs = [
+					{
+						status: activeStatus,
+						conclusion: null,
+						created_at: new Date(now - 2 * 60 * 1000).toISOString(),
+						html_url: 'https://github.com/francovp/cabros-bot/actions/runs/200',
+					},
+					{
+						status: 'completed',
+						conclusion: 'success',
+						created_at: new Date(now - 45 * 60 * 1000).toISOString(),
+						html_url: 'https://github.com/francovp/cabros-bot/actions/runs/100',
+					},
+				];
+
+				const result = runWatchdogWithMockRuns(runs, '30');
+				expect(result.status).not.toBe(0);
+				expect(result.output).toContain('::error::');
+				expect(result.summary).toContain('runs/100');
+			},
+		);
+
+		it('fails when only an in_progress run exists and no completed run has been recorded', () => {
+			const now = Date.now();
+			const runs = [
+				{
+					status: 'in_progress',
+					conclusion: null,
+					created_at: new Date(now - 1 * 60 * 1000).toISOString(),
+					html_url: 'https://github.com/francovp/cabros-bot/actions/runs/201',
+				},
+			];
+
+			const result = runWatchdogWithMockRuns(runs, '30');
+			expect(result.status).not.toBe(0);
+			expect(result.output).toContain('::error::');
+		});
+
+		it('passes when a recent completed run exists even if a newer in_progress run is active or the completed run failed', () => {
+			const now = Date.now();
+			const runs = [
+				{
+					status: 'in_progress',
+					conclusion: null,
+					created_at: new Date(now - 1 * 60 * 1000).toISOString(),
+					html_url: 'https://github.com/francovp/cabros-bot/actions/runs/202',
+				},
+				{
+					status: 'completed',
+					conclusion: 'failure',
+					created_at: new Date(now - 5 * 60 * 1000).toISOString(),
+					html_url: 'https://github.com/francovp/cabros-bot/actions/runs/102',
+				},
+			];
+
+			const result = runWatchdogWithMockRuns(runs, '30');
+			expect(result.status).toBe(0);
+			expect(result.summary).toContain('runs/102');
+		});
 	});
 });
 
