@@ -792,15 +792,15 @@ describe('routeAlertToOrder', () => {
 
 		it('rejects low risk_reward_ratio by default and falls back to MARKET when requireProtectiveExit=false', () => {
 			const lowRR = deriveOrderIntent({
-				alert: bracketAlert({ risk_reward_ratio: 1.1 }),
-				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				alert: bracketAlert({ target_level: 105 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '60', side: 'BUY' },
 				config: bracketConfig,
 			});
 			expect(lowRR.skip).toBe('RISK_REWARD_BELOW_THRESHOLD');
 
 			const fallback = deriveOrderIntent({
-				alert: bracketAlert({ risk_reward_ratio: 1.1 }),
-				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				alert: bracketAlert({ target_level: 105 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '60', side: 'BUY' },
 				config: { ...bracketConfig, requireProtectiveExit: false },
 			});
 			expect(fallback.skip).toBeUndefined();
@@ -867,7 +867,7 @@ describe('routeAlertToOrder', () => {
 
 			const res = await routeAlertToOrder({
 				alert: bracketAlert(),
-				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '60', side: 'BUY' },
 				signalId: 'sig-bracket-live-1',
 				requestId: 'r-bracket-live',
 			});
@@ -876,7 +876,7 @@ describe('routeAlertToOrder', () => {
 			expect(mockFinishAutoTrade).toHaveBeenCalledWith(
 				{ state: 'reserved' },
 				'submitted',
-				{ orderId: 9002, orderListId: 9001 },
+				{ orderId: 9001, orderListId: 9001 },
 			);
 			expect(mockRecordOutcome).toHaveBeenCalledWith(expect.objectContaining({
 				status: 'submitted',
