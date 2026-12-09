@@ -139,10 +139,10 @@
 				return section(title, createEmptyState(`No ${title.toLowerCase()} entries in this window.`));
 			}
 			const { scroll } = createResultTable(caption, [
-				[keyHeader, ([name]) => formatKey(name)],
-				['Count', ([, count]) => formatJobValue(count)],
-				['Share', ([, count]) => formatShare(count, total)],
-			], entries);
+				[keyHeader, ([name]) => formatKey(name), ([name]) => formatKey(name)],
+				['Count', ([, count]) => formatJobValue(count), ([, count]) => (Number.isFinite(Number(count)) ? Number(count) : null)],
+				['Share', ([, count]) => formatShare(count, total), ([, count]) => (Number.isFinite(Number(count)) ? Number(count) : null)],
+			], entries, 'data-table', { sortable: true });
 			return section(title, scroll);
 		};
 

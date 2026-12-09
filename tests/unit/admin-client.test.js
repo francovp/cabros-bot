@@ -84,11 +84,13 @@ class FakeElement {
 	// is the only proxy for "the form did not navigate" here: the fake cannot perform
 	// a native GET, and an unhandled submit is exactly how a password would reach the
 	// URL.
-	async dispatch(type) {
+	async dispatch(type, extra = {}) {
 		const event = {
 			type,
+			target: this,
 			defaultPrevented: false,
 			preventDefault() { this.defaultPrevented = true; },
+			...extra,
 		};
 		for (const listener of this.listeners[type] || []) await listener(event);
 		return event;
@@ -11036,5 +11038,244 @@ describe('admin feedback analytics view', () => {
 		const errorBlock = find(view, (node) => typeof node.className === 'string' && node.className.includes('response-error'));
 		expect(errorBlock).toBeDefined();
 		expect(find(view, (node) => node.className === 'empty-state')).toBeUndefined();
+	});
+});
+
+describe('admin table responsiveness, sorting, and keyboard accessibility (issue #1293)', () => {
+	const assertWrappedTables = (root) => {
+		const tables = findAll(root, (node) => node.tagName === 'TABLE' && String(node.className || '').split(/\s+/).includes('data-table'));
+		expect(tables.length).toBeGreaterThan(0);
+		for (const table of tables) {
+			const wrapper = table.parentNode;
+			expect(wrapper).toBeDefined();
+			expect(wrapper.className).toBe('table-scroll');
+			expect(wrapper.getAttribute('tabindex')).toBe('0');
+			expect(wrapper.getAttribute('role')).toBe('region');
+			expect(String(wrapper.getAttribute('aria-label') || '').trim().length).toBeGreaterThan(0);
+		}
+		return tables;
+	};
+
+	it('wraps Performance by window in .table-scroll and sorts numeric columns numerically without server round trips', async () => {
+		let outcomesCalls = 0;
+		const browser = createBrowser({
+			storedKey: 'sort-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/outcomes/summary')) {
+					outcomesCalls += 1;
+					return response({
+						success: true,
+						summary: {
+							totalSignals: 17,
+							evaluatedCount: 17,
+							windows: {
+								'24h': { evaluatedCount: 10, hitRatePercent: 9.5, targetHitRatePercent: 20, stopHitRatePercent: 80, expectancyR: -0.2, averageReturnPercent: -1.5, averageMfePercent: 2.1, averageMaePercent: 3.4 },
+								'1h': { evaluatedCount: 2, hitRatePercent: 100, targetHitRatePercent: 100, stopHitRatePercent: 0, expectancyR: 1.5, averageReturnPercent: 4.2, averageMfePercent: 5.0, averageMaePercent: 0.5 },
+								'4h': { evaluatedCount: 5, hitRatePercent: 40, targetHitRatePercent: 40, stopHitRatePercent: 60, expectancyR: 0.1, averageReturnPercent: 0.8, averageMfePercent: 3.0, averageMaePercent: 1.2 },
+							},
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'outcomes');
+		const view = browser.elementsById.view;
+		const summaryForm = findAll(view, (node) => node.tagName === 'FORM')
+			.find((form) => form.textContent.includes('Load outcomes summary'));
+		await summaryForm.dispatch('submit');
+		await flush();
+
+		const callsBeforeSort = outcomesCalls;
+		const [table] = assertWrappedTables(view);
+		const headers = findAll(table, (node) => node.tagName === 'TH');
+		expect(headers.length).toBe(9);
+		headers.forEach((th) => {
+			expect(th.getAttribute('aria-sort')).toBe('none');
+		});
+
+		const evaluatedBtn = find(headers[1], (node) => node.tagName === 'BUTTON');
+		expect(evaluatedBtn).toBeDefined();
+		await evaluatedBtn.dispatch('click');
+
+		expect(headers[1].getAttribute('aria-sort')).toBe('ascending');
+		expect(headers[0].getAttribute('aria-sort')).toBe('none');
+		let rows = findAll(find(table, (n) => n.tagName === 'TBODY'), (n) => n.tagName === 'TR');
+		expect(rows.map((r) => r.children[0].textContent)).toEqual(['1h', '4h', '24h']);
+
+		await evaluatedBtn.dispatch('click');
+		expect(headers[1].getAttribute('aria-sort')).toBe('descending');
+		rows = findAll(find(table, (n) => n.tagName === 'TBODY'), (n) => n.tagName === 'TR');
+		expect(rows.map((r) => r.children[0].textContent)).toEqual(['24h', '4h', '1h']);
+
+		const hitRateBtn = find(headers[2], (node) => node.tagName === 'BUTTON');
+		await hitRateBtn.dispatch('click');
+		expect(headers[2].getAttribute('aria-sort')).toBe('ascending');
+		expect(headers[1].getAttribute('aria-sort')).toBe('none');
+		rows = findAll(find(table, (n) => n.tagName === 'TBODY'), (n) => n.tagName === 'TR');
+		expect(rows.map((r) => r.children[0].textContent)).toEqual(['24h', '4h', '1h']);
+		expect(outcomesCalls).toBe(callsBeforeSort);
+	});
+
+	it('wraps and sorts alert summary channel and coverage tables numerically', async () => {
+		const browser = createBrowser({
+			storedKey: 'alerts-sort-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts/summary')) {
+					return response({
+						success: true,
+						summary: {
+							totalAlerts: 15,
+							window: { from: '2026-11-01T00:00:00Z', to: '2026-11-02T00:00:00Z' },
+							delivery: {
+								totalSuccess: 13,
+								totalFailure: 2,
+								byChannel: {
+									telegram: { total: 10, success: 9, failure: 1 },
+									whatsapp: { total: 2, success: 2, failure: 0 },
+									discord: { total: 3, success: 2, failure: 1 },
+								},
+							},
+							enrichment: {
+								enrichedAlerts: 12,
+								plainAlerts: 3,
+								tokenUsage: { totalTokens: 1000, totalCost: 0.01 },
+								riskMetadataCoverage: {
+									denominator: 12,
+									fields: {
+										stopLoss: { populated: 10, percentage: 83.3 },
+										entryPrice: { populated: 2, percentage: 16.7 },
+										takeProfit: { populated: 9, percentage: 75 },
+									},
+								},
+							},
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'alerts');
+		const view = browser.elementsById.view;
+		const analyticsForm = findAll(view, (node) => node.tagName === 'FORM')
+			.find((form) => form.textContent.includes('Load alert analytics'));
+		await analyticsForm.dispatch('submit');
+		await flush();
+
+		const tables = assertWrappedTables(view);
+		const channelTable = tables.find((t) => t.textContent.includes('Channel'));
+		const coverageTable = tables.find((t) => t.textContent.includes('Coverage'));
+		expect(channelTable).toBeDefined();
+		expect(coverageTable).toBeDefined();
+
+		const channelHeaders = findAll(channelTable, (n) => n.tagName === 'TH');
+		await find(channelHeaders[1], (n) => n.tagName === 'BUTTON').dispatch('click');
+		const channelRows = findAll(find(channelTable, (n) => n.tagName === 'TBODY'), (n) => n.tagName === 'TR');
+		expect(channelRows.map((r) => r.children[1].textContent)).toEqual(['2', '3', '10']);
+
+		const covHeaders = findAll(coverageTable, (n) => n.tagName === 'TH');
+		await find(covHeaders[1], (n) => n.tagName === 'BUTTON').dispatch('click');
+		const covRows = findAll(find(coverageTable, (n) => n.tagName === 'TBODY'), (n) => n.tagName === 'TR');
+		expect(covRows.map((r) => r.children[1].textContent)).toEqual(['2 / 12', '9 / 12', '10 / 12']);
+	});
+
+	it('wraps and sorts feedback breakdown tables numerically', async () => {
+		const browser = createBrowser({
+			storedKey: 'fb-sort-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts/feedback/summary')) {
+					return response({
+						success: true,
+						feedback: {
+							total: 15,
+							up: 10,
+							down: 5,
+							ratio: 0.667,
+							bySource: { scanner: 10, webhook: 2, manual: 3 },
+							bySymbol: { BTCUSDT: 10, ETHUSDT: 2, SOLUSDT: 3 },
+							byExchange: { BINANCE: 12, BYBIT: 3 },
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'feedback');
+		const view = browser.elementsById.view;
+		await find(view, (n) => n.tagName === 'FORM').dispatch('submit');
+		await flush();
+
+		const tables = assertWrappedTables(view);
+		expect(tables.length).toBeGreaterThanOrEqual(3);
+		for (const table of tables) {
+			const headers = findAll(table, (n) => n.tagName === 'TH');
+			const countBtn = find(headers[1], (n) => n.tagName === 'BUTTON');
+			expect(countBtn).toBeDefined();
+			await countBtn.dispatch('click');
+			const rows = findAll(find(table, (n) => n.tagName === 'TBODY'), (n) => n.tagName === 'TR');
+			const counts = rows.map((r) => Number(r.children[1].textContent));
+			const sorted = [...counts].sort((a, b) => a - b);
+			expect(counts).toEqual(sorted);
+		}
+	});
+
+	it('makes alert cards focusable with Enter toggle and exposes disclosure state via aria-expanded and aria-controls', async () => {
+		const browser = createBrowser({
+			storedKey: 'alert-a11y-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts?')) {
+					return response({
+						success: true,
+						alerts: [
+							{ id: 'alert-a11y-1', source: 'webhook', text: 'BUY BTCUSDT', enriched: false, deliveryResults: [] },
+						],
+						pagination: { hasMore: false },
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'alerts');
+		const view = browser.elementsById.view;
+		const listForm = findAll(view, (n) => n.tagName === 'FORM')
+			.find((form) => form.textContent.includes('Load alerts'));
+		await listForm.dispatch('submit');
+		await flush();
+
+		const card = find(view, (n) => String(n.className || '').includes('alert-card'));
+		expect(card).toBeDefined();
+		expect(card.tabIndex).toBe(0);
+
+		const toggleBtn = findButton(card, 'Show detail');
+		expect(toggleBtn).toBeDefined();
+		expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+		const controlsId = toggleBtn.getAttribute('aria-controls');
+		expect(String(controlsId || '').length).toBeGreaterThan(0);
+
+		const detailRegion = find(card, (n) => n.id === controlsId);
+		expect(detailRegion).toBeDefined();
+		expect(detailRegion.getAttribute('role')).toBe('region');
+		expect(detailRegion.hidden).toBe(true);
+
+		await card.dispatch('keydown', { key: 'Enter', target: card });
+		expect(detailRegion.hidden).toBe(false);
+		expect(toggleBtn.textContent).toBe('Hide detail');
+		expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+
+		await card.dispatch('keydown', { key: 'Enter', target: toggleBtn });
+		expect(detailRegion.hidden).toBe(false);
+
+		await card.dispatch('keydown', { key: 'Enter', target: card });
+		expect(detailRegion.hidden).toBe(true);
+		expect(toggleBtn.textContent).toBe('Show detail');
+		expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
 	});
 });
