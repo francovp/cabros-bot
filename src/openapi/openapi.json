@@ -19377,6 +19377,9 @@
           "suppressedRepeat": {
             "type": "boolean"
           },
+          "flipContext": {
+            "$ref": "#/components/schemas/FlipContext"
+          },
           "suppressedOutcome": {
             "type": "boolean"
           },
@@ -19863,6 +19866,36 @@
             "properties": {
               "enrichedAlerts": {
                 "type": "integer"
+              },
+              "flipRate": {
+                "type": "object",
+                "properties": {
+                  "totalAlerts": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "flippedAlerts": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "flipRatePercent": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "byPreviousDirection": {
+                    "type": "object",
+                    "properties": {
+                      "BUY": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "SELL": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
               },
               "plainAlerts": {
                 "type": "integer"
@@ -23345,6 +23378,36 @@
           }
         }
       },
+      "FlipContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "previousDirection": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ]
+          },
+          "previousAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "hoursDelta": {
+            "type": "number",
+            "minimum": 0
+          },
+          "timeframe": {
+            "type": "string"
+          },
+          "exchange": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          }
+        }
+      },
       "DeliveryResult": {
         "type": "object",
         "properties": {
@@ -23683,6 +23746,9 @@
               "originalRequestId": {
                 "type": "string",
                 "description": "Canonical original request ID; present when coalesced is true."
+              },
+              "flipContext": {
+                "$ref": "#/components/schemas/FlipContext"
               }
             }
           }

@@ -27,6 +27,7 @@ const { resolveDryRun } = require('../../../../lib/dryRunRequest');
 const { validateTraderIntent } = require('../../../../lib/traderIntent');
 const { parseTradingViewSignal, TIMEFRAME_MAP } = require('../../../../services/tradingview/parseTradingViewSignal');
 const { signalRepeatCooldown, oppositeKeyOf, buildSignalKey } = require('../../../../services/alerts/signalRepeatCooldown');
+const { signalFlipGuard } = require('../../../../services/alerts/signalFlipGuard');
 const {
 	buildMinAlertContext,
 	applyMinAlertContext,
@@ -565,6 +566,71 @@ function getCooldownChannelIdentityForDestination(channel, destination) {
 	return `${channel}:${fingerprint}`;
 }
 
+function evaluateFlipContext(parsedSignal) {
+	if (!parsedSignal || !signalFlipGuard.isEnabled()) {
+		return null;
+	}
+	try {
+		return signalFlipGuard.evaluate(parsedSignal);
+	} catch (error) {
+		console.warn('[Alert] Flip guard evaluation failed, failing open:', error.message);
+		return null;
+	}
+}
+
+function annotateAlertWithFlip(alert, verdict, parsedSignal) {
+	if (!alert || !verdict || !verdict.annotated) {
+		return alert;
+	}
+	const directionLabel = verdict.previousDirection === 'BUY' ? 'COMPRA' : 'VENTA';
+	const hoursLabel = verdict.hoursDelta >= 1
+		? `${Math.round(verdict.hoursDelta * 10) / 10}h`
+		: `${Math.round(verdict.hoursDelta * 60)}min`;
+	const note = `⚠️ señal opuesta hace ${hoursLabel} (${directionLabel})`;
+	if (typeof alert.text === 'string') {
+		alert.text = `${alert.text}\n${note}`;
+	}
+	alert.flipContext = {
+		previousDirection: verdict.previousDirection,
+		previousAt: new Date(verdict.previousAt).toISOString(),
+		hoursDelta: verdict.hoursDelta,
+		...(parsedSignal && parsedSignal.timeframe ? { timeframe: parsedSignal.timeframe } : {}),
+		...(parsedSignal && parsedSignal.exchange ? { exchange: parsedSignal.exchange } : {}),
+		...(parsedSignal && parsedSignal.symbol ? { symbol: parsedSignal.symbol } : {}),
+	};
+	return alert;
+}
+
+function recordFlipFire(parsedSignal) {
+	if (!parsedSignal || !signalFlipGuard.isEnabled()) {
+		return;
+	}
+	try {
+		signalFlipGuard.recordFire(parsedSignal);
+	} catch (error) {
+		console.warn('[Alert] Flip guard recordFire failed, failing open:', error.message);
+	}
+}
+
+function applyFlipGuard(alert, parsedSignal, { recordState = false } = {}) {
+	if (!parsedSignal) {
+		return false;
+	}
+	const verdict = evaluateFlipContext(parsedSignal);
+	let annotated = false;
+	if (verdict && verdict.annotated) {
+		annotateAlertWithFlip(alert, verdict, parsedSignal);
+		annotated = true;
+		if (recordState) {
+			signalFlipGuard.recordAnnotation();
+		}
+	}
+	if (recordState) {
+		recordFlipFire(parsedSignal);
+	}
+	return annotated;
+}
+
 function getChannelName(identity) {
 	return String(identity).split(':', 1)[0];
 }
@@ -786,6 +852,7 @@ function postAlert(botOrGetter) {
 
 			if (dryRun) {
 				console.debug('[Alert] Dry-run mode: skipping delivery; decision persistence is opt-in');
+				applyFlipGuard(alert, parsedSignal, { recordState: false });
 				const dryRunNotificationManager = notificationManager || bootstrapGetInitialized();
 				const dryRunRequestedChannels = getRequestedChannels(dryRunNotificationManager, routing, alert.text);
 				const requestedChannelMode = getRequestedChannelMode(routing, alert.text);
@@ -810,6 +877,7 @@ function postAlert(botOrGetter) {
 						signalClass: alert.signalClass,
 						...(alert.traderIntent ? { traderIntent: alert.traderIntent } : {}),
 					},
+					flipContext: alert.flipContext || undefined,
 					tokenUsage: tokenUsageJSON,
 					requestId,
 				});
@@ -830,6 +898,7 @@ function postAlert(botOrGetter) {
 						tradingViewEnrichmentApplied: Boolean(alert.enriched && alert.enriched.tradingViewEnrichmentApplied === true),
 						tradingViewEnrichmentStatus: alert.tradingViewEnrichmentStatus,
 						source: alert.source,
+						flipContext: alert.flipContext || undefined,
 						decision: dryRunDecision,
 					});
 					trackBackgroundTask(Promise.resolve(dryRunPersistence).catch(() => {}));
@@ -978,6 +1047,12 @@ function postAlert(botOrGetter) {
 			}
 
 			const deliverySuppressed = suppressedRepeat || suppressedOutcome;
+			if (!deliverySuppressed) {
+				// Opt-in opposite-flip guard: annotate opposite-direction flips inside
+				// the cooldown window without blocking delivery (fail-open). Runs after
+				// suppression gates so suppressed alerts never mutate live flip state.
+				applyFlipGuard(alert, parsedSignal, { recordState: true });
+			}
 			let results;
 			// Inline keyboard markup is opt-in: only when alert storage is
 			// enabled (so /api/alerts/:alertId/replay can resolve the alert
@@ -1177,6 +1252,7 @@ function postAlert(botOrGetter) {
 				...truncation,
 				enriched,
 				suppressedRepeat: suppressedRepeat || undefined,
+				flipContext: alert.flipContext || undefined,
 				suppressedOutcome: suppressedOutcome || undefined,
 				suppressionReason: suppressionReason || undefined,
 				aggregated: aggregated || undefined,
@@ -1221,6 +1297,7 @@ function postAlert(botOrGetter) {
 				tradingViewEnrichmentStatus: alert.tradingViewEnrichmentStatus,
 				outcomeAnnotation: serializeOutcomeAnnotation(outcomeAnnotation),
 				suppressedRepeat,
+				flipContext: alert.flipContext || undefined,
 				suppressedOutcome,
 				suppressionReason,
 				signalClass: alert.signalClass,
