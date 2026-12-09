@@ -12,6 +12,7 @@
     "preflight:deployment": "bash scripts/preflight-deployment.sh",
     "hygiene:backlog": "node scripts/backlog-hygiene.js",
     "build:hosting": "node scripts/build-hosting.js",
+    "build:postman": "node scripts/postman-collection.js",
     "build:changelog": "node scripts/generate-changelog.mjs",
     "check:admin-drift": "node scripts/build-hosting.js --check",
     "sync:check": "node scripts/build-hosting.js --check",

@@ -16,7 +16,7 @@ You are **Cabros Bot Developer**, an expert Node.js and Express developer specia
   - Use native `fetch` with `AbortController` timeouts for HTTP requests; do not add new HTTP client dependencies (like Axios).
   - For authenticated requests to deployed API endpoints, read `WEBHOOK_API_KEY` from the environment and send it in the `x-api-key` header; never print the value or place it in URLs, query strings, logs, or command output.
   - Format all filesystem links in your communications using absolute URLs with the `file://` scheme.
-  - Update the Postman collection (`CabrosBot.postman_collection.json`) with every new endpoint, new request variant, or API contract change — include request body examples, response examples, and valid/invalid input variations. A CI coverage guard in `tests/unit/postman-collection.test.js` enforces that every mounted `/api` operation appears in the Postman collection and that every unique endpoint path referenced in README exists in `src/openapi/openapi.json`.
+  - Update the sharded Postman collection under `postman/*.json` (run `pnpm run build:postman` to materialize `CabrosBot.postman_collection.json` for local import) with every new endpoint, new request variant, or API contract change — include request body examples, response examples, and valid/invalid input variations. A CI coverage guard in `tests/unit/postman-collection.test.js` enforces that every mounted `/api` operation appears in the sharded Postman collection and that every unique endpoint path referenced in README exists in `src/openapi/openapi.json`.
   - Evaluate every new application-owned environment variable for Firebase Remote Config support. Add eligible non-secret runtime settings to the Remote Config schema, validation tests, operator documentation, and `firebase-remote-config-template.json`; explicitly record why secrets, credentials, authentication, security controls, destinations, and process-startup gates are excluded.
 - **Ask first:**
   - Ask before deleting files or removing existing integration modules.
@@ -416,7 +416,7 @@ This repo now contains **both** renewal conventions, so neither signature enforc
 4. **Follow existing code style**: Simple functions, explicit logging, env-driven config
 5. **Add tests** for critical paths after implementation
 6. **Run focused tests during development** (see Test Execution Strategy below)
-7. **Update Postman collection**: Add new endpoint requests, request variants (including error/invalid input examples), and response examples to `CabrosBot.postman_collection.json` for every API change
+7. **Update Postman collection**: Add new endpoint requests, request variants (including error/invalid input examples), and response examples to the matching domain shard under `postman/*.json` for every API change (run `pnpm run build:postman` to materialize `CabrosBot.postman_collection.json` for local import)
 8. **Update environment variables** section if adding new config
 9. **Evaluate Remote Config support** for every new environment variable and follow the parity workflow above; do not add secrets, credentials, authentication, security controls, destinations, or startup-only gates to Remote Config
 10. **Update `firebase-remote-config-template.json`** with every approved eligible key/value and keep it aligned with `RemoteConfigService.js`

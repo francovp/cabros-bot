@@ -952,8 +952,9 @@ describe('OpenAPI contract', () => {
 	});
 });
 
+const { loadPostmanCollection } = require('../../scripts/postman-collection');
+
 describe('status dependency contract drift', () => {
-	const postmanPath = path.join(__dirname, '../../CabrosBot.postman_collection.json');
 	const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'));
 
 	function collectRequestLeaves(node, acc = []) {
@@ -970,7 +971,7 @@ describe('status dependency contract drift', () => {
 	}
 
 	function getStatusExamples() {
-		const collection = JSON.parse(fs.readFileSync(postmanPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		return collectRequestLeaves(collection.item)
 			.filter((request) => typeof request.name === 'string' && request.name.startsWith('Get Status'))
 			.flatMap((request) => (request.response || [])
@@ -1009,7 +1010,7 @@ describe('status dependency contract drift', () => {
 			}),
 		]));
 
-		const collection = JSON.parse(fs.readFileSync(postmanPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = collectRequestLeaves(collection.item)
 			.find((request) => request.name === 'Get Status - confluence enrichment counters');
 		const mtfOnlyExample = item.response.find((response) => /multi-timeframe-only/i.test(response.name));

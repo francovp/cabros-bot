@@ -1,0 +1,2308 @@
+[
+	{
+		"name": "Async Jobs",
+		"item": [
+			{
+				"name": "GET List Jobs",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Lists recent sanitized jobs. Optional filters: status, type, and limit (1-100).",
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs?status=completed&type=expanded-analysis&limit=20",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs"
+						],
+						"query": [
+							{
+								"key": "status",
+								"value": "completed"
+							},
+							{
+								"key": "type",
+								"value": "expanded-analysis"
+							},
+							{
+								"key": "limit",
+								"value": "20"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"jobs\": [\n    {\n      \"jobId\": \"8f8ef192-349f-4318-8547-0e6d628bf739\",\n      \"type\": \"expanded-analysis\",\n      \"status\": \"completed\",\n      \"progress\": {\"total\": 1, \"current\": 1},\n      \"createdAt\": \"2026-05-25T01:30:00.000Z\",\n      \"updatedAt\": \"2026-05-25T01:30:12.000Z\",\n      \"totalDurationMs\": 12053\n    }\n  ]\n}"
+					},
+					{
+						"name": "Invalid limit",
+						"originalRequest": {
+							"method": "GET",
+							"header": [
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs?limit=0",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs"
+								],
+								"query": [
+									{
+										"key": "limit",
+										"value": "0"
+									}
+								]
+							}
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 100.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET List Jobs (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"description": "Lists recent sanitized jobs. Optional filters: status, type, and limit (1-100).",
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs?status=completed&type=expanded-analysis&limit=20",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs"
+						],
+						"query": [
+							{
+								"key": "status",
+								"value": "completed"
+							},
+							{
+								"key": "type",
+								"value": "expanded-analysis"
+							},
+							{
+								"key": "limit",
+								"value": "20"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"jobs\": [\n    {\n      \"jobId\": \"8f8ef192-349f-4318-8547-0e6d628bf739\",\n      \"type\": \"expanded-analysis\",\n      \"status\": \"completed\",\n      \"progress\": {\"total\": 1, \"current\": 1},\n      \"createdAt\": \"2026-05-25T01:30:00.000Z\",\n      \"updatedAt\": \"2026-05-25T01:30:12.000Z\",\n      \"totalDurationMs\": 12053\n    }\n  ]\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Invalid limit",
+						"originalRequest": {
+							"method": "GET",
+							"header": [
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs?limit=0",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs"
+								],
+								"query": [
+									{
+										"key": "limit",
+										"value": "0"
+									}
+								]
+							}
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 100.\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET List Jobs (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Lists recent sanitized jobs. Optional filters: status, type, and limit (1-100).",
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs?status=completed&type=expanded-analysis&limit=20",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs"
+						],
+						"query": [
+							{
+								"key": "status",
+								"value": "completed"
+							},
+							{
+								"key": "type",
+								"value": "expanded-analysis"
+							},
+							{
+								"key": "limit",
+								"value": "20"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"jobs\": [\n    {\n      \"jobId\": \"8f8ef192-349f-4318-8547-0e6d628bf739\",\n      \"type\": \"expanded-analysis\",\n      \"status\": \"completed\",\n      \"progress\": {\"total\": 1, \"current\": 1},\n      \"createdAt\": \"2026-05-25T01:30:00.000Z\",\n      \"updatedAt\": \"2026-05-25T01:30:12.000Z\",\n      \"totalDurationMs\": 12053\n    }\n  ]\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Invalid limit",
+						"originalRequest": {
+							"method": "GET",
+							"header": [
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs?limit=0",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs"
+								],
+								"query": [
+									{
+										"key": "limit",
+										"value": "0"
+									}
+								]
+							}
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 100.\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Create TradingView Analysis Job",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "idempotency-key",
+							"value": "{{jobCreateIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "x-idempotency-key",
+							"value": "job-create-key-1",
+							"type": "text",
+							"description": "Alternative x-prefixed idempotency header variant",
+							"disabled": true
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"timeframe\": \"1D\",\n  \"includeMultiTimeframe\": true,\n  \"channels\": [\"telegram\"],\n  \"telegramChatId\": \"-1001234567890\"\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"tradingview-analysis"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Idempotency Replay",
+						"status": "Created",
+						"code": 201,
+						"header": [
+							{
+								"key": "Idempotency-Replay",
+								"value": "true"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"jobId\": \"job-uuid-123\",\n  \"status\": \"processing\",\n  \"idempotencyReplayed\": true\n}"
+					},
+					{
+						"name": "Idempotency Key Conflict",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"error\": \"Idempotency key was reused with a different payload\",\n  \"code\": \"IDEMPOTENCY_CONFLICT\"\n}"
+					},
+					{
+						"name": "Render Worker Queue Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"The asynchronous job queue is unavailable.\",\n  \"code\": \"JOB_QUEUE_UNAVAILABLE\"\n}"
+					},
+					{
+						"name": "Render Worker Queue Acceptance Unknown",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"The queue acceptance state could not be determined.\",\n  \"code\": \"JOB_QUEUE_ACCEPTANCE_UNKNOWN\",\n  \"jobId\": \"8f8ef192-349f-4318-8547-0e6d628bf739\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					},
+					{
+						"name": "Create Job with Callback",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"callbackUrl\": \"https://example.com/api/callback\",\n  \"callbackSecret\": \"my-signature-secret\",\n  \"callbackEvents\": [\"processing\", \"completed\"]\n}"
+							},
+							"description": "Callback verification: reject stale x-callback-timestamp values, deduplicate x-callback-delivery-id, and verify x-callback-signature as HMAC-SHA256(secret, timestamp + \\\"\\n\\\" + event + \\\"\\n\\\" + delivery-id + \\\"\\n\\\" + raw JSON body). Before delivery, all DNS answers are checked for private addresses and the connection is pinned to the validated public answers for that attempt, preventing hostname rebinding; retries use a new delivery ID and signature. ALLOW_PRIVATE_CALLBACKS=true is an explicit server-side override.",
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						},
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"jobId\": \"job-uuid-123\",\n  \"status\": \"processing\",\n  \"createdAt\": \"2026-06-19T12:00:00.000Z\",\n  \"callbackStatus\": {\n    \"status\": \"success\",\n    \"attempts\": [\n      {\n        \"attempt\": 1,\n        \"event\": \"processing\",\n        \"timestamp\": \"2026-06-19T12:00:01.000Z\",\n        \"statusCode\": 200\n      }\n    ],\n    \"events\": {\n      \"processing\": {\n        \"status\": \"success\",\n        \"attempts\": [\n          {\n            \"attempt\": 1,\n            \"event\": \"processing\",\n            \"timestamp\": \"2026-06-19T12:00:01.000Z\",\n            \"statusCode\": 200\n          }\n        ]\n      }\n    }\n  }\n}"
+					},
+					{
+						"name": "Create Job with Invalid Callback URL (HTTP)",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"callbackUrl\": \"http://example.com/api/callback\"\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"callbackUrl must be a valid HTTPS URL (HTTP only allowed for local development)\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "Create Job with Private Callback URL (SSRF Blocked)",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"callbackUrl\": \"https://169.254.169.254/api/callback\"\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"callbackUrl must be a valid HTTPS URL (HTTP only allowed for local development)\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				],
+				"event": []
+			},
+			{
+				"name": "POST Create TradingView Analysis Job (oversized non-webhook body - 413)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "idempotency-key",
+							"value": "{{jobCreateIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "x-idempotency-key",
+							"value": "job-create-key-1",
+							"type": "text",
+							"description": "Alternative x-prefixed idempotency header variant",
+							"disabled": true
+						},
+						{
+							"key": "x-request-id",
+							"value": "req-job-body-size-001",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"_padding\": \"{{oversizedNonWebhookPadding}}\"\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"tradingview-analysis"
+						]
+					},
+					"description": "Reproducible oversized non-webhook body: generated padding exceeds the explicit 100 KiB fallback parser limit and should return 413 before job validation or queueing."
+				},
+				"event": [
+					{
+						"listen": "prerequest",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// Fallback parsers outside webhook/news paths use an explicit 100 KiB limit.",
+								"pm.variables.set('oversizedNonWebhookPadding', 'X'.repeat(100 * 1024 + 1024));"
+							]
+						}
+					},
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('Non-webhook body over 100 KiB returns structured 413', function () {",
+								"  pm.response.to.have.status(413);",
+								"  const body = pm.response.json();",
+								"  pm.expect(body.code).to.eql('PAYLOAD_TOO_LARGE');",
+								"  pm.expect(body.retryable).to.eql(false);",
+								"  pm.expect(pm.response.headers.get('X-Request-Id')).to.eql('req-job-body-size-001');",
+								"});"
+							]
+						}
+					}
+				],
+				"response": [
+					{
+						"name": "413 Payload too large",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								},
+								{
+									"key": "idempotency-key",
+									"value": "{{jobCreateIdempotencyKey}}",
+									"type": "text"
+								},
+								{
+									"key": "x-idempotency-key",
+									"value": "job-create-key-1",
+									"type": "text",
+									"description": "Alternative x-prefixed idempotency header variant",
+									"disabled": true
+								},
+								{
+									"key": "x-request-id",
+									"value": "req-job-body-size-001",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"_padding\": \"{{oversizedNonWebhookPadding}}\"\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							},
+							"description": "Reproducible oversized non-webhook body: generated padding exceeds the explicit 100 KiB fallback parser limit and should return 413 before job validation or queueing."
+						},
+						"status": "Payload Too Large",
+						"code": 413,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-job-body-size-001"
+							}
+						],
+						"body": "{\n  \"success\": false,\n  \"error\": \"Request body exceeds maximum size\",\n  \"code\": \"PAYLOAD_TOO_LARGE\",\n  \"requestId\": \"req-job-body-size-001\",\n  \"retryable\": false\n}"
+					}
+				]
+			},
+			{
+				"name": "POST Create TradingView Analysis Job (request ID echo)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "idempotency-key",
+							"value": "{{jobCreateIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "x-idempotency-key",
+							"value": "job-create-key-1",
+							"type": "text",
+							"description": "Alternative x-prefixed idempotency header variant",
+							"disabled": true
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"timeframe\": \"1D\",\n  \"includeMultiTimeframe\": true,\n  \"channels\": [\"telegram\"],\n  \"telegramChatId\": \"-1001234567890\"\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"tradingview-analysis"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Idempotency Replay",
+						"status": "Created",
+						"code": 201,
+						"header": [
+							{
+								"key": "Idempotency-Replay",
+								"value": "true"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"jobId\": \"job-uuid-123\",\n  \"status\": \"processing\",\n  \"idempotencyReplayed\": true\n}"
+					},
+					{
+						"name": "Idempotency Key Conflict",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"error\": \"Idempotency key was reused with a different payload\",\n  \"code\": \"IDEMPOTENCY_CONFLICT\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Render Worker Queue Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"The asynchronous job queue is unavailable.\",\n  \"code\": \"JOB_QUEUE_UNAVAILABLE\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Render Worker Queue Acceptance Unknown",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"The queue acceptance state could not be determined.\",\n  \"code\": \"JOB_QUEUE_ACCEPTANCE_UNKNOWN\",\n  \"jobId\": \"8f8ef192-349f-4318-8547-0e6d628bf739\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					},
+					{
+						"name": "Create Job with Callback",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"callbackUrl\": \"https://example.com/api/callback\",\n  \"callbackSecret\": \"my-signature-secret\",\n  \"callbackEvents\": [\"processing\", \"completed\"]\n}"
+							},
+							"description": "Callback verification: reject stale x-callback-timestamp values, deduplicate x-callback-delivery-id, and verify x-callback-signature as HMAC-SHA256(secret, timestamp + \\\"\\n\\\" + event + \\\"\\n\\\" + delivery-id + \\\"\\n\\\" + raw JSON body). Before delivery, all DNS answers are checked for private addresses and the connection is pinned to the validated public answers for that attempt, preventing hostname rebinding; retries use a new delivery ID and signature. ALLOW_PRIVATE_CALLBACKS=true is an explicit server-side override.",
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						},
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"jobId\": \"job-uuid-123\",\n  \"status\": \"processing\",\n  \"createdAt\": \"2026-06-19T12:00:00.000Z\",\n  \"callbackStatus\": {\n    \"status\": \"success\",\n    \"attempts\": [\n      {\n        \"attempt\": 1,\n        \"event\": \"processing\",\n        \"timestamp\": \"2026-06-19T12:00:01.000Z\",\n        \"statusCode\": 200\n      }\n    ],\n    \"events\": {\n      \"processing\": {\n        \"status\": \"success\",\n        \"attempts\": [\n          {\n            \"attempt\": 1,\n            \"event\": \"processing\",\n            \"timestamp\": \"2026-06-19T12:00:01.000Z\",\n            \"statusCode\": 200\n          }\n        ]\n      }\n    }\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Create Job with Invalid Callback URL (HTTP)",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"callbackUrl\": \"http://example.com/api/callback\"\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"callbackUrl must be a valid HTTPS URL (HTTP only allowed for local development)\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					},
+					{
+						"name": "Create Job with Private Callback URL (SSRF Blocked)",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"callbackUrl\": \"https://169.254.169.254/api/callback\"\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"callbackUrl must be a valid HTTPS URL (HTTP only allowed for local development)\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Create TradingView Analysis Job (request ID omitted)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "idempotency-key",
+							"value": "{{jobCreateIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "x-idempotency-key",
+							"value": "job-create-key-1",
+							"type": "text",
+							"description": "Alternative x-prefixed idempotency header variant",
+							"disabled": true
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"timeframe\": \"1D\",\n  \"includeMultiTimeframe\": true,\n  \"channels\": [\"telegram\"],\n  \"telegramChatId\": \"-1001234567890\"\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"tradingview-analysis"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Idempotency Replay",
+						"status": "Created",
+						"code": 201,
+						"header": [
+							{
+								"key": "Idempotency-Replay",
+								"value": "true"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"jobId\": \"job-uuid-123\",\n  \"status\": \"processing\",\n  \"idempotencyReplayed\": true\n}"
+					},
+					{
+						"name": "Idempotency Key Conflict",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"error\": \"Idempotency key was reused with a different payload\",\n  \"code\": \"IDEMPOTENCY_CONFLICT\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Render Worker Queue Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"The asynchronous job queue is unavailable.\",\n  \"code\": \"JOB_QUEUE_UNAVAILABLE\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Render Worker Queue Acceptance Unknown",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"The queue acceptance state could not be determined.\",\n  \"code\": \"JOB_QUEUE_ACCEPTANCE_UNKNOWN\",\n  \"jobId\": \"8f8ef192-349f-4318-8547-0e6d628bf739\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					},
+					{
+						"name": "Create Job with Callback",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"callbackUrl\": \"https://example.com/api/callback\",\n  \"callbackSecret\": \"my-signature-secret\",\n  \"callbackEvents\": [\"processing\", \"completed\"]\n}"
+							},
+							"description": "Callback verification: reject stale x-callback-timestamp values, deduplicate x-callback-delivery-id, and verify x-callback-signature as HMAC-SHA256(secret, timestamp + \\\"\\n\\\" + event + \\\"\\n\\\" + delivery-id + \\\"\\n\\\" + raw JSON body). Before delivery, all DNS answers are checked for private addresses and the connection is pinned to the validated public answers for that attempt, preventing hostname rebinding; retries use a new delivery ID and signature. ALLOW_PRIVATE_CALLBACKS=true is an explicit server-side override.",
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						},
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"jobId\": \"job-uuid-123\",\n  \"status\": \"processing\",\n  \"createdAt\": \"2026-06-19T12:00:00.000Z\",\n  \"callbackStatus\": {\n    \"status\": \"success\",\n    \"attempts\": [\n      {\n        \"attempt\": 1,\n        \"event\": \"processing\",\n        \"timestamp\": \"2026-06-19T12:00:01.000Z\",\n        \"statusCode\": 200\n      }\n    ],\n    \"events\": {\n      \"processing\": {\n        \"status\": \"success\",\n        \"attempts\": [\n          {\n            \"attempt\": 1,\n            \"event\": \"processing\",\n            \"timestamp\": \"2026-06-19T12:00:01.000Z\",\n            \"statusCode\": 200\n          }\n        ]\n      }\n    }\n  }\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Create Job with Invalid Callback URL (HTTP)",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"callbackUrl\": \"http://example.com/api/callback\"\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"callbackUrl must be a valid HTTPS URL (HTTP only allowed for local development)\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					},
+					{
+						"name": "Create Job with Private Callback URL (SSRF Blocked)",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"callbackUrl\": \"https://169.254.169.254/api/callback\"\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"callbackUrl must be a valid HTTPS URL (HTTP only allowed for local development)\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Create TradingView Analysis Job (with Callback)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "idempotency-key",
+							"value": "{{jobCreateCallbackIdempotencyKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\n    \"BINANCE:BTCUSDT\",\n    \"NASDAQ:NVDA\"\n  ],\n  \"timeframe\": \"4h\",\n  \"callbackUrl\": \"https://myapp.example.com/job-done\",\n  \"callbackSecret\": \"my-shared-secret\",\n  \"callbackEvents\": [\n    \"completed\",\n    \"failed\"\n  ],\n  \"timeoutMs\": 120000\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"tradingview-analysis"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Create Job with Callback",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"callbackUrl\": \"https://example.com/api/callback\",\n  \"callbackSecret\": \"my-signature-secret\",\n  \"callbackEvents\": [\"processing\", \"completed\"]\n}"
+							},
+							"description": "Callback verification: reject stale x-callback-timestamp values, deduplicate x-callback-delivery-id, and verify x-callback-signature as HMAC-SHA256(secret, timestamp + \\\"\\n\\\" + event + \\\"\\n\\\" + delivery-id + \\\"\\n\\\" + raw JSON body). Retries use a new delivery ID and signature.",
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						},
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"jobId\": \"job-uuid-123\",\n  \"status\": \"processing\",\n  \"createdAt\": \"2026-06-19T12:00:00.000Z\",\n  \"callbackStatus\": {\n    \"status\": \"success\",\n    \"attempts\": [\n      {\n        \"attempt\": 1,\n        \"event\": \"processing\",\n        \"timestamp\": \"2026-06-19T12:00:01.000Z\",\n        \"statusCode\": 200\n      }\n    ],\n    \"events\": {\n      \"processing\": {\n        \"status\": \"success\",\n        \"attempts\": [\n          {\n            \"attempt\": 1,\n            \"event\": \"processing\",\n            \"timestamp\": \"2026-06-19T12:00:01.000Z\",\n            \"statusCode\": 200\n          }\n        ]\n      }\n    }\n  }\n}"
+					},
+					{
+						"name": "Create Job with Invalid Callback URL (HTTP)",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"callbackUrl\": \"http://example.com/api/callback\"\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"callbackUrl must be a valid HTTPS URL (HTTP only allowed for local development)\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "Create Job with Private Callback URL (SSRF Blocked)",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"],\n  \"callbackUrl\": \"https://169.254.169.254/api/callback\"\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"callbackUrl must be a valid HTTPS URL (HTTP only allowed for local development)\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "POST Create Market Scanner Job",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "idempotency-key",
+							"value": "{{jobScannerIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "x-idempotency-key",
+							"value": "job-scanner-key-1",
+							"type": "text",
+							"description": "Alternative x-prefixed idempotency header variant",
+							"disabled": true
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"type\": \"market-scanner\",\n  \"exchange\": \"BINANCE\",\n  \"timeframe\": \"4h\",\n  \"scans\": [\"top_gainers\", \"top_losers\"],\n  \"limit\": 5,\n  \"ranked\": true,\n  \"includeMultiTimeframe\": true,\n  \"channels\": [\"telegram\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"tradingview-analysis"
+						]
+					}
+				}
+			},
+			{
+				"name": "POST Create Market Scanner Job (with Callback)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "idempotency-key",
+							"value": "{{jobScannerCallbackIdempotencyKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"type\": \"market-scanner\",\n  \"exchange\": \"BINANCE\",\n  \"timeframe\": \"4h\",\n  \"scans\": [\n    \"top_gainers\",\n    \"volume_breakout_scanner\"\n  ],\n  \"callbackUrl\": \"https://myapp.example.com/scan-done\",\n  \"callbackEvents\": [\n    \"completed\",\n    \"failed\",\n    \"timed_out\"\n  ]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"tradingview-analysis"
+						]
+					}
+				}
+			},
+			{
+				"name": "GET Get Job Status",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/{{jobId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"{{jobId}}"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Completed ranked market scanner job",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"body": "{\n  \"success\": true,\n  \"jobId\": \"job-uuid-123\",\n  \"type\": \"market-scanner\",\n  \"status\": \"completed\",\n  \"scanResults\": [{\n    \"scan\": \"top_gainers\",\n    \"status\": \"success\",\n    \"itemCount\": 1,\n    \"scores\": [{ \"symbol\": \"BINANCE:BTCUSDT\", \"score\": 80, \"reason\": \"+3.5% · RSI 62.0 · Vol 1.8x · HTF aligned +10\", \"trendConfluence\": { \"status\": \"aligned\", \"direction\": \"bullish\", \"confidence\": 82, \"adjustment\": 10 } }]\n  }]\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Get Job Status (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/{{jobId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"{{jobId}}"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Completed ranked market scanner job",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"body": "{\n  \"success\": true,\n  \"jobId\": \"job-uuid-123\",\n  \"type\": \"market-scanner\",\n  \"status\": \"completed\",\n  \"scanResults\": [{\n    \"scan\": \"top_gainers\",\n    \"status\": \"success\",\n    \"itemCount\": 1,\n    \"scores\": [{ \"symbol\": \"BINANCE:BTCUSDT\", \"score\": 80, \"reason\": \"+3.5% · RSI 62.0 · Vol 1.8x · HTF aligned +10\", \"trendConfluence\": { \"status\": \"aligned\", \"direction\": \"bullish\", \"confidence\": 82, \"adjustment\": 10 } }]\n  }]\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Get Job Status (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/{{jobId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"{{jobId}}"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Completed ranked market scanner job",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"body": "{\n  \"success\": true,\n  \"jobId\": \"job-uuid-123\",\n  \"type\": \"market-scanner\",\n  \"status\": \"completed\",\n  \"scanResults\": [{\n    \"scan\": \"top_gainers\",\n    \"status\": \"success\",\n    \"itemCount\": 1,\n    \"scores\": [{ \"symbol\": \"BINANCE:BTCUSDT\", \"score\": 80, \"reason\": \"+3.5% · RSI 62.0 · Vol 1.8x · HTF aligned +10\", \"trendConfluence\": { \"status\": \"aligned\", \"direction\": \"bullish\", \"confidence\": 82, \"adjustment\": 10 } }]\n  }]\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Cancel Job",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/{{jobId}}/cancel",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"{{jobId}}",
+							"cancel"
+						]
+					}
+				}
+			},
+			{
+				"name": "POST Cancel Job (request ID echo)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/{{jobId}}/cancel",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"{{jobId}}",
+							"cancel"
+						]
+					}
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Cancel Job (request ID omitted)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/{{jobId}}/cancel",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"{{jobId}}",
+							"cancel"
+						]
+					}
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Retry Job",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "idempotency-key",
+							"value": "{{jobRetryIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "x-idempotency-key",
+							"value": "job-retry-key-1",
+							"type": "text",
+							"description": "Alternative x-prefixed idempotency header variant",
+							"disabled": true
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/{{jobId}}/retry",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"{{jobId}}",
+							"retry"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Retry Replay",
+						"status": "Created",
+						"code": 201,
+						"header": [
+							{
+								"key": "Idempotency-Replay",
+								"value": "true"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"oldJobId\": \"job-uuid-123\",\n  \"newJobId\": \"job-uuid-456\",\n  \"status\": \"processing\",\n  \"idempotencyReplayed\": true\n}"
+					},
+					{
+						"name": "Retry Idempotency Conflict",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"error\": \"Idempotency key was reused with a different payload\",\n  \"code\": \"IDEMPOTENCY_CONFLICT\"\n}"
+					}
+				]
+			},
+			{
+				"name": "POST Retry Job (request ID echo)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "idempotency-key",
+							"value": "{{jobRetryIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "x-idempotency-key",
+							"value": "job-retry-key-1",
+							"type": "text",
+							"description": "Alternative x-prefixed idempotency header variant",
+							"disabled": true
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/{{jobId}}/retry",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"{{jobId}}",
+							"retry"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Retry Replay",
+						"status": "Created",
+						"code": 201,
+						"header": [
+							{
+								"key": "Idempotency-Replay",
+								"value": "true"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"oldJobId\": \"job-uuid-123\",\n  \"newJobId\": \"job-uuid-456\",\n  \"status\": \"processing\",\n  \"idempotencyReplayed\": true\n}"
+					},
+					{
+						"name": "Retry Idempotency Conflict",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"error\": \"Idempotency key was reused with a different payload\",\n  \"code\": \"IDEMPOTENCY_CONFLICT\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Retry Job (request ID omitted)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "idempotency-key",
+							"value": "{{jobRetryIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "x-idempotency-key",
+							"value": "job-retry-key-1",
+							"type": "text",
+							"description": "Alternative x-prefixed idempotency header variant",
+							"disabled": true
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/{{jobId}}/retry",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"{{jobId}}",
+							"retry"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Retry Replay",
+						"status": "Created",
+						"code": 201,
+						"header": [
+							{
+								"key": "Idempotency-Replay",
+								"value": "true"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"oldJobId\": \"job-uuid-123\",\n  \"newJobId\": \"job-uuid-456\",\n  \"status\": \"processing\",\n  \"idempotencyReplayed\": true\n}"
+					},
+					{
+						"name": "Retry Idempotency Conflict",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"error\": \"Idempotency key was reused with a different payload\",\n  \"code\": \"IDEMPOTENCY_CONFLICT\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Retry Failed Job",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "idempotency-key",
+							"value": "{{jobRetryFailedIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "x-idempotency-key",
+							"value": "job-retry-failed-key-1",
+							"type": "text",
+							"description": "Alternative x-prefixed idempotency header variant",
+							"disabled": true
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/{{jobId}}/retry-failed",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"{{jobId}}",
+							"retry-failed"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Retry Failed Replay",
+						"status": "Created",
+						"code": 201,
+						"header": [
+							{
+								"key": "Idempotency-Replay",
+								"value": "true"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"oldJobId\": \"job-uuid-123\",\n  \"newJobId\": \"job-uuid-789\",\n  \"status\": \"processing\",\n  \"idempotencyReplayed\": true\n}"
+					},
+					{
+						"name": "Retry Failed Idempotency Conflict",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"error\": \"Idempotency key was reused with a different payload\",\n  \"code\": \"IDEMPOTENCY_CONFLICT\"\n}"
+					}
+				]
+			},
+			{
+				"name": "POST Retry Failed Job (request ID echo)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "idempotency-key",
+							"value": "{{jobRetryFailedIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "x-idempotency-key",
+							"value": "job-retry-failed-key-1",
+							"type": "text",
+							"description": "Alternative x-prefixed idempotency header variant",
+							"disabled": true
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/{{jobId}}/retry-failed",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"{{jobId}}",
+							"retry-failed"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Retry Failed Replay",
+						"status": "Created",
+						"code": 201,
+						"header": [
+							{
+								"key": "Idempotency-Replay",
+								"value": "true"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"oldJobId\": \"job-uuid-123\",\n  \"newJobId\": \"job-uuid-789\",\n  \"status\": \"processing\",\n  \"idempotencyReplayed\": true\n}"
+					},
+					{
+						"name": "Retry Failed Idempotency Conflict",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"error\": \"Idempotency key was reused with a different payload\",\n  \"code\": \"IDEMPOTENCY_CONFLICT\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Retry Failed Job (request ID omitted)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "idempotency-key",
+							"value": "{{jobRetryFailedIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "x-idempotency-key",
+							"value": "job-retry-failed-key-1",
+							"type": "text",
+							"description": "Alternative x-prefixed idempotency header variant",
+							"disabled": true
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/{{jobId}}/retry-failed",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"{{jobId}}",
+							"retry-failed"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Retry Failed Replay",
+						"status": "Created",
+						"code": 201,
+						"header": [
+							{
+								"key": "Idempotency-Replay",
+								"value": "true"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"oldJobId\": \"job-uuid-123\",\n  \"newJobId\": \"job-uuid-789\",\n  \"status\": \"processing\",\n  \"idempotencyReplayed\": true\n}"
+					},
+					{
+						"name": "Retry Failed Idempotency Conflict",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"error\": \"Idempotency key was reused with a different payload\",\n  \"code\": \"IDEMPOTENCY_CONFLICT\"\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						]
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Create TradingView Analysis Job (x-idempotency-key header)",
+				"request": {
+					"method": "POST",
+					"description": "Creates an async job using the x-idempotency-key header variant.",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "x-idempotency-key",
+							"value": "job-xheader-key-1",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"jobs",
+							"tradingview-analysis"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success (x-idempotency-key header)",
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"jobId\": \"job-uuid-123\",\n  \"status\": \"processing\",\n  \"createdAt\": \"2026-06-19T12:00:00.000Z\"\n}",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								},
+								{
+									"key": "x-idempotency-key",
+									"value": "job-xheader-key-1",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"]\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						}
+					},
+					{
+						"name": "Success (idempotent replay)",
+						"status": "Created",
+						"code": 201,
+						"header": [
+							{
+								"key": "Idempotency-Replay",
+								"value": "true"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"jobId\": \"job-uuid-123\",\n  \"status\": \"processing\",\n  \"createdAt\": \"2026-06-19T12:00:00.000Z\",\n  \"idempotencyReplayed\": true\n}",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								},
+								{
+									"key": "x-idempotency-key",
+									"value": "job-xheader-key-1",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:BTCUSDT\"]\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						}
+					},
+					{
+						"name": "Error (idempotency conflict)",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"error\": \"Idempotency key was reused with a different payload\",\n  \"code\": \"IDEMPOTENCY_CONFLICT\"\n}",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								},
+								{
+									"key": "x-idempotency-key",
+									"value": "job-xheader-key-1",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\"BINANCE:ETHUSDT\"]\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/jobs/tradingview-analysis",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"jobs",
+									"tradingview-analysis"
+								]
+							}
+						}
+					}
+				]
+			}
+		]
+	}
+]
