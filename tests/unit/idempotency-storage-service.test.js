@@ -232,8 +232,8 @@ describe('IdempotencyStorageService', () => {
 
 		expect(result).toMatchObject({ state: 'fresh', claimToken: expect.any(String) });
 		expect(transactionMock.set).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-		claimToken: result.claimToken,
-	}));
+			claimToken: result.claimToken,
+		}));
 	});
 
 	test('setEntry should ignore a late completion after the reservation token was reclaimed', async () => {

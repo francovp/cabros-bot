@@ -33,11 +33,11 @@ const WELCOME_COPY = {
 		generic: '¡Hola! Soy Cabros Bot. Estoy listo para ayudarte con señales y precios.',
 	},
 	en: {
-		enrolled: "All set! You're registered as a new Cabros Bot chat.",
+		enrolled: 'All set! You\'re registered as a new Cabros Bot chat.',
 		languageUpdated: 'Language updated to English.',
 		watchUpdated: 'Your watchlist is now {symbols}.',
 		refRecorded: 'Referral recorded.',
-		generic: "Hi! I'm Cabros Bot. Ready to help with signals and prices.",
+		generic: 'Hi! I\'m Cabros Bot. Ready to help with signals and prices.',
 	},
 };
 
@@ -202,9 +202,11 @@ function buildWelcomeMessage(parsedResult, preferredLanguage) {
 	let headline = copy.generic;
 	if (parsedResult && !parsedResult.invalid && Array.isArray(parsedResult.tokens) && parsedResult.tokens.length > 0) {
 		const kinds = new Set(parsedResult.tokens.map((token) => token.kind));
-		if (kinds.has('enroll')) headline = copy.enrolled;
-		else if (kinds.has('lang')) headline = copy.languageUpdated;
-		else if (kinds.has('watch')) {
+		if (kinds.has('enroll')) {
+			headline = copy.enrolled;
+		} else if (kinds.has('lang')) {
+			headline = copy.languageUpdated;
+		} else if (kinds.has('watch')) {
 			const symbols = (parsedResult.watchlist || []).join(', ');
 			headline = copy.watchUpdated.replace('{symbols}', symbols);
 		} else if (kinds.has('ref')) {

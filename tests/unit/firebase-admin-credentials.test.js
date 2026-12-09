@@ -407,13 +407,12 @@ describe('firebaseAdminCredentials helper', () => {
 			delete FAKE_ADMIN.credential.applicationDefault;
 
 			let thrown;
-			let appOptions;
 			try {
 				helper.loadFirebaseAdminCredentials();
 			} catch (error) {
 				thrown = error;
 			}
-			appOptions = helper.buildFirebaseAppOptions();
+			const appOptions = helper.buildFirebaseAppOptions();
 			FAKE_ADMIN.credential.applicationDefault = original;
 			fs.unlinkSync(tmpFile);
 
@@ -661,7 +660,7 @@ describe('firebaseAdminCredentials helper', () => {
 
 			expect(result.ok).toBe(true);
 			expect(FAKE_ADMIN.initializeApp).toHaveBeenCalledWith(
-				expect.objectContaining({ credential: expect.anything(), projectId: 'demo-project' })
+				expect.objectContaining({ credential: expect.anything(), projectId: 'demo-project' }),
 			);
 		});
 

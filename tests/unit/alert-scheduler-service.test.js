@@ -381,7 +381,7 @@ describe('AlertSchedulerService', () => {
 				expect.any(String),
 				null,
 				{ channels: ['telegram'] },
-				expect.any(Object)
+				expect.any(Object),
 			);
 		});
 
@@ -419,7 +419,7 @@ describe('AlertSchedulerService', () => {
 			);
 			expect(buildReportSpy).toHaveBeenCalledWith(
 				expect.any(Array),
-				expect.objectContaining({ ranked: true })
+				expect.objectContaining({ ranked: true }),
 			);
 			expect(sendSpy).toHaveBeenCalledWith(
 				expect.any(Object),

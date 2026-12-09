@@ -283,7 +283,7 @@ function createEmptyWarmupTelemetry(options = {}) {
 		lastSuccessAt: null,
 		lastFailureAt: null,
 		lastDurationMs: null,
-		lastStatus: "not_attempted",
+		lastStatus: 'not_attempted',
 		lastErrorReason: null,
 		consecutiveFailures: 0,
 		totalProbes: 0,
@@ -670,13 +670,13 @@ class TradingViewMcpService {
 			if (!this.isWarmupSchedulerRunning) return;
 			const { intervalMs } = this.getWarmupConfig();
 			this.warmupSchedulerTimer = setTimeout(async () => {
-			if (!this.isWarmupSchedulerRunning) return;
-			try {
-				await this.probeWarmup();
-			} catch (err) {
-				this.logger?.warn?.(`[TradingViewMcpService] Scheduled warmup probe error: ${err.message}`);
-			}
-			scheduleNext();
+				if (!this.isWarmupSchedulerRunning) return;
+				try {
+					await this.probeWarmup();
+				} catch (err) {
+					this.logger?.warn?.(`[TradingViewMcpService] Scheduled warmup probe error: ${err.message}`);
+				}
+				scheduleNext();
 			}, intervalMs);
 			if (typeof this.warmupSchedulerTimer?.unref === 'function') {
 				this.warmupSchedulerTimer.unref();
@@ -695,7 +695,9 @@ class TradingViewMcpService {
 		if (this._warmupInFlightPromise) {
 			try {
 				await this._warmupInFlightPromise;
-			} catch (_) {}
+			} catch {
+				// Shutdown still completes if the warmup failed.
+			}
 		}
 	}
 

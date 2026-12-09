@@ -44,7 +44,7 @@ function withTimeout(promise, timeoutMs) {
 			(err) => {
 				clearTimeout(timer);
 				reject(err);
-			}
+			},
 		);
 	});
 }

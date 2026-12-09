@@ -26,13 +26,13 @@ describe('sync-production-env tool', () => {
 	describe('Secret Safety and Input Validation', () => {
 		it('rejects variable arguments containing values (KEY=VALUE)', () => {
 			expect(() => validateVariableName('API_KEY=secret123')).toThrow(
-				/Never pass variable values on argv/i
+				/Never pass variable values on argv/i,
 			);
 			expect(() => parseArgs(['--key', 'BOT_TOKEN=123:ABC'])).toThrow(
-				/Never pass variable values on argv/i
+				/Never pass variable values on argv/i,
 			);
 			expect(() => parseArgs(['BOT_TOKEN=123:ABC'])).toThrow(
-				/Never pass variable values on argv/i
+				/Never pass variable values on argv/i,
 			);
 		});
 
@@ -43,10 +43,10 @@ describe('sync-production-env tool', () => {
 
 		it('rejects invalid or malformed variable names', () => {
 			expect(() => validateVariableName('invalid-name-with-dashes')).toThrow(
-				/Invalid environment variable name/i
+				/Invalid environment variable name/i,
 			);
 			expect(() => validateVariableName('')).toThrow(
-				/Environment variable name is required/i
+				/Environment variable name is required/i,
 			);
 		});
 

@@ -11,11 +11,11 @@ function createMockRes() {
 	const res = {
 		statusCode: 200,
 		body: null,
-		status: jest.fn(function (code) {
+		status: jest.fn(function(code) {
 			res.statusCode = code;
 			return res;
 		}),
-		json: jest.fn(function (data) {
+		json: jest.fn(function(data) {
 			res.body = data;
 			return res;
 		}),

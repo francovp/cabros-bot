@@ -98,6 +98,18 @@ describe('AlertStorageService', () => {
 
 	// ── getFirestore ────────────────────────────────────────────────────────
 
+	it('returns safe reaction fallbacks when Firestore operations fail', async () => {
+		process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+		jest.spyOn(console, 'warn').mockImplementation(() => {});
+		mockGet.mockRejectedValueOnce(new Error('unavailable'));
+		await expect(AlertStorageService.findAlertByTelegramMessageId('1')).resolves.toBeNull();
+		mockDocGet.mockRejectedValueOnce(new Error('unavailable'));
+		await expect(AlertStorageService.updateAlertReactions('alert', { chatId: '1', userId: '2' })).resolves.toBe(false);
+		mockGet.mockRejectedValueOnce(new Error('unavailable'));
+		await expect(AlertStorageService.getTopSetupsByReactions({ symbol: 'BTCUSDT' })).resolves.toEqual([]);
+		console.warn.mockRestore();
+	});
+
 	describe('getFirestore()', () => {
 		it('returns null when ENABLE_FIRESTORE_ALERT_STORAGE is not set', () => {
 			const result = AlertStorageService.getFirestore();

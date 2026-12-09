@@ -151,7 +151,7 @@ describe('chart attachments — Telegram photo delivery', () => {
 
 	it('falls back to the plain-text caption when MarkdownV2 parsing fails', async () => {
 		await withChartFlag(true, async () => {
-			const parseError = new Error("Bad Request: can't parse entities");
+			const parseError = new Error('Bad Request: can\'t parse entities');
 			const callApi = jest.fn()
 				.mockRejectedValueOnce(parseError)
 				.mockResolvedValueOnce({ message_id: 9 });

@@ -393,7 +393,7 @@ function buildPresetLocked(preset, lockedUntil) {
 
 function buildNameConflict(conflictingPreset) {
 	const error = new MarketScannerRequestError(
-		`A scanner preset with this name already exists`,
+		'A scanner preset with this name already exists',
 		'NAME_CONFLICT',
 		{ statusCode: 409, details: { preset: conflictingPreset } },
 	);

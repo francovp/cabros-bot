@@ -47,12 +47,12 @@ function getBudget(route) {
 	const entry = budgets[route];
 	if (!entry) {
 		throw new Error(
-			'perfBudget: no budget declared for route "' + route + '". Add it to tests/performance/budgets.json.'
+			'perfBudget: no budget declared for route "' + route + '". Add it to tests/performance/budgets.json.',
 		);
 	}
 	if (typeof entry.p95Ms !== 'number' || !Number.isFinite(entry.p95Ms) || entry.p95Ms <= 0) {
 		throw new Error(
-			'perfBudget: route "' + route + '" budget.p95Ms must be a positive finite number, got ' + entry.p95Ms
+			'perfBudget: route "' + route + '" budget.p95Ms must be a positive finite number, got ' + entry.p95Ms,
 		);
 	}
 	return entry;
@@ -71,7 +71,7 @@ function isRelaxed() {
 function assertWithinBudget(route, durationMs) {
 	if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0) {
 		throw new Error(
-			'perfBudget.assertWithinBudget: durationMs must be a finite non-negative number, got ' + durationMs
+			'perfBudget.assertWithinBudget: durationMs must be a finite non-negative number, got ' + durationMs,
 		);
 	}
 	const entry = getBudget(route);

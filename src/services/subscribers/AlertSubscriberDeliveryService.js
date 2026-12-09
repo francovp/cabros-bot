@@ -118,7 +118,9 @@ class AlertSubscriberDeliveryService {
 						if (cancelRes && typeof cancelRes.catch === 'function') {
 							await cancelRes.catch(() => {});
 						}
-					} catch (_) {}
+					} catch {
+						// Body cleanup is best-effort; preserve the delivery outcome.
+					}
 				}
 
 				lastStatusCode = response.status;

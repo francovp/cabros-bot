@@ -1210,8 +1210,8 @@ const addField = (form, labelText, name, options = {}) => {
 	const label = element('label', { text: translatedText });
 	const input = element(options.tag || 'input');
 	input.name = name;
-	Object.entries(options).forEach(([key, value]) => {
-		if (key !== 'tag') input[key] = value;
+	Object.entries(options).forEach(([option, value]) => {
+		if (option !== 'tag') input[option] = value;
 	});
 	label.append(input);
 	form.append(label);
@@ -2221,11 +2221,11 @@ const renderSystemIssuesWarning = (container, { dependencies, deliverySummary, j
 
 	(dependencies || []).forEach(([name, detail]) => {
 		if (statusNeedsAttention(detail)) {
-			const status = effectiveStatus(detail);
+			const dependencyStatus = effectiveStatus(detail);
 			issues.push({
-				label: `${displayLabel(name)}: ${displayStatus(status)}`,
+				label: `${displayLabel(name)}: ${displayStatus(dependencyStatus)}`,
 				detail: detail.provider ? `Provider: ${detail.provider}` : (detail.error || 'Check configuration and service credentials.'),
-				tone: statusTone(status),
+				tone: statusTone(dependencyStatus),
 			});
 		}
 	});
@@ -5060,9 +5060,11 @@ function parseAlertTradeCandidate(alert) {
 	const candidateText = `${alert.signal || ''} ${enrichment.signal || ''} ${text}`;
 	const buyMatch = candidateText.match(/\b(COMPRA|BUY)\b/i);
 	const sellMatch = candidateText.match(/\b(VENTA|SELL)\b/i);
-	if (buyMatch && !sellMatch) side = 'BUY';
-	else if (sellMatch && !buyMatch) side = 'SELL';
-	else if (buyMatch && sellMatch) {
+	if (buyMatch && !sellMatch) {
+		side = 'BUY';
+	} else if (sellMatch && !buyMatch) {
+		side = 'SELL';
+	} else if (buyMatch && sellMatch) {
 		side = buyMatch.index < sellMatch.index ? 'BUY' : 'SELL';
 	}
 
@@ -5302,14 +5304,14 @@ function createTradeTicket({ alert, position, defaultOrigin = 'manual', onOrderS
 			dryRunSuccessful = true;
 			if (data.environment) updateEnvironmentBadge(data.environment);
 			validationNotice.replaceChildren(
-				element('p', { className: 'status-badge status-ready', text: `Dry run passed (${data.environment || currentEnv})` })
+				element('p', { className: 'status-badge status-ready', text: `Dry run passed (${data.environment || currentEnv})` }),
 			);
 			confirmInput.disabled = false;
 			checkSubmitReadiness();
 		} else {
 			dryRunSuccessful = false;
 			validationNotice.replaceChildren(
-				element('p', { className: 'status-badge status-danger', text: 'Dry run failed' })
+				element('p', { className: 'status-badge status-danger', text: 'Dry run failed' }),
 			);
 		}
 	});
@@ -5346,7 +5348,7 @@ function createTradeTicket({ alert, position, defaultOrigin = 'manual', onOrderS
 		dryRunBtn.disabled = false;
 		if (data && data.success) {
 			validationNotice.replaceChildren(
-				element('p', { className: 'status-badge status-ready', text: `Order placed: #${data.order?.orderId || 'submitted'}` })
+				element('p', { className: 'status-badge status-ready', text: `Order placed: #${data.order?.orderId || 'submitted'}` }),
 			);
 			if (typeof onOrderSubmitted === 'function') onOrderSubmitted(data);
 		}
@@ -5565,7 +5567,7 @@ const createSpotBracketForm = () => {
 			definition: { method: 'POST', path: '/api/trading/binance/orders', label: 'Submit live bracket', requiredRole: 'admin.operator' },
 			path: '/api/trading/binance/orders',
 			body: payload,
-		headers: { 'idempotency-key': liveIdempotencyKey },
+			headers: { 'idempotency-key': liveIdempotencyKey },
 			button: submitButton,
 			output,
 			formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,

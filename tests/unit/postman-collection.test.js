@@ -1418,11 +1418,11 @@ describe('Postman collection contract', () => {
 			retryable: false,
 		}));
 		const preRequestScript = oversizedJob.event.find((event) => event.listen === 'prerequest').script.exec.join('\n');
-		expect(preRequestScript).toContain("pm.variables.set('oversizedNonWebhookPadding'");
+		expect(preRequestScript).toContain('pm.variables.set(\'oversizedNonWebhookPadding\'');
 		expect(preRequestScript).toContain('100 * 1024 + 1024');
 		const testScript = oversizedJob.event.find((event) => event.listen === 'test').script.exec.join('\n');
 		expect(testScript).toContain('pm.response.to.have.status(413)');
-		expect(testScript).toContain("body.code).to.eql('PAYLOAD_TOO_LARGE')");
+		expect(testScript).toContain('body.code).to.eql(\'PAYLOAD_TOO_LARGE\')');
 	});
 
 	it('documents symbol analysis multi-agent state in status and capabilities examples', () => {

@@ -69,7 +69,7 @@ describe('perfBudget helper', () => {
 			// eslint-disable-next-line global-require
 			const helperSrcCode = fs.readFileSync(
 				require.resolve('../helpers/perfBudget'),
-				'utf8'
+				'utf8',
 			);
 			expect(helperSrcCode).toMatch(/typeof raw !== 'object'/);
 			const real = JSON.parse(helperSrc);
@@ -194,7 +194,7 @@ describe('perfBudget helper', () => {
 	describe('budget file location', () => {
 		it('points at tests/performance/budgets.json', () => {
 			expect(perfBudget.BUDGET_FILE).toBe(
-				path.join(__dirname, '..', 'performance', 'budgets.json')
+				path.join(__dirname, '..', 'performance', 'budgets.json'),
 			);
 			const fs = require('fs');
 			expect(fs.existsSync(perfBudget.BUDGET_FILE)).toBe(true);

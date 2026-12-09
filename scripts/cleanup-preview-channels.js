@@ -114,7 +114,7 @@ function parseChannelList(raw) {
 		try {
 			parsed = JSON.parse(raw);
 		} catch (e) {
-			throw new Error(`Failed to parse hosting:channel:list JSON output: ${e.message}`);
+			throw new Error(`Failed to parse hosting:channel:list JSON output: ${e.message}`, { cause: e });
 		}
 	}
 	if (parsed && parsed.result && Array.isArray(parsed.result.channels)) {
@@ -168,7 +168,7 @@ function selectExpiredPreviewChannels(channels, opts = {}) {
 function resolveFirebaseBin(repoRoot = path.join(__dirname, '..')) {
 	try {
 		return require.resolve('firebase-tools/lib/bin/firebase.js');
-	} catch (e) {
+	} catch {
 		return path.join(repoRoot, 'node_modules', '.bin', 'firebase');
 	}
 }
@@ -199,7 +199,7 @@ function runFirebaseJson(binPath, args, opts = {}) {
 	try {
 		body = JSON.parse(result.stdout);
 	} catch (e) {
-		throw new Error(`firebase command returned non-JSON output: ${result.stdout}`);
+		throw new Error(`firebase command returned non-JSON output: ${result.stdout}`, { cause: e });
 	}
 	if (body && body.status === 'error') {
 		throw new Error(`firebase command error: ${body.error || 'unknown error'}`);

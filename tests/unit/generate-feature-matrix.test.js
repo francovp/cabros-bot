@@ -21,7 +21,7 @@ describe('feature matrix generator', () => {
 			const srcDir = path.join(tmpDir, 'src');
 			fs.mkdirSync(srcDir, { recursive: true });
 			fs.writeFileSync(path.join(srcDir, 'a.js'), 'const x = process.env.ENABLE_FOO;');
-			fs.writeFileSync(path.join(srcDir, 'b.js'), "process.env['BAR_TOKEN'] = 'k';");
+			fs.writeFileSync(path.join(srcDir, 'b.js'), 'process.env[\'BAR_TOKEN\'] = \'k\';');
 			const refs = collectEnvReadsFromSource(tmpDir);
 			expect(refs.has('ENABLE_FOO')).toBe(true);
 			expect(refs.has('BAR_TOKEN')).toBe(true);
@@ -32,7 +32,7 @@ describe('feature matrix generator', () => {
 			const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'feature-matrix-'));
 			const srcDir = path.join(tmpDir, 'src');
 			fs.mkdirSync(srcDir, { recursive: true });
-			fs.writeFileSync(path.join(srcDir, 'a.js'), "parseEnvInt('NEWS_TIMEOUT_MS', 30); getSymbolsFromEnv('NEWS_SYMBOLS_CRYPTO');");
+			fs.writeFileSync(path.join(srcDir, 'a.js'), 'parseEnvInt(\'NEWS_TIMEOUT_MS\', 30); getSymbolsFromEnv(\'NEWS_SYMBOLS_CRYPTO\');');
 			const refs = collectEnvReadsFromSource(tmpDir);
 			expect(refs.has('NEWS_TIMEOUT_MS')).toBe(true);
 			expect(refs.has('NEWS_SYMBOLS_CRYPTO')).toBe(true);

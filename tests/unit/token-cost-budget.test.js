@@ -567,7 +567,7 @@ describe('Token Cost Budget Tracking', () => {
 
 			expect(recordSpy).toHaveBeenCalledWith(
 				expect.objectContaining({ inputTokens: 100, outputTokens: 25 }),
-				'deepseek-chat'
+				'deepseek-chat',
 			);
 		});
 
@@ -593,7 +593,7 @@ describe('Token Cost Budget Tracking', () => {
 
 			expect(recordSpy).toHaveBeenCalledWith(
 				expect.objectContaining({ promptTokenCount: 200, candidatesTokenCount: 80 }),
-				'gemini-2.5-flash'
+				'gemini-2.5-flash',
 			);
 		});
 

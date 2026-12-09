@@ -1133,18 +1133,18 @@ describe('Outcomes Controller Unit Tests', () => {
 			});
 
 			it('neutralizes formula-leading strings without breaking numbers', () => {
-				expect(escapeCsvValue('=plain')).toBe(`'=plain`);
-				expect(escapeCsvValue('+boom')).toBe(`'+boom`);
+				expect(escapeCsvValue('=plain')).toBe('\'=plain');
+				expect(escapeCsvValue('+boom')).toBe('\'+boom');
 				expect(escapeCsvValue('-1')).toBe('-1');
-				expect(escapeCsvValue('@host')).toBe(`'@host`);
-				expect(escapeCsvValue('\t=attack')).toBe(`'\t=attack`);
-				expect(escapeCsvValue('\r=attack')).toBe(`"'\r=attack"`);
-				expect(escapeCsvValue('＝formula')).toBe(`'＝formula`);
-				expect(escapeCsvValue('＋formula')).toBe(`'＋formula`);
-				expect(escapeCsvValue('－formula')).toBe(`'－formula`);
-				expect(escapeCsvValue('＠formula')).toBe(`'＠formula`);
-				expect(escapeCsvValue('=SUM(1,1)')).toBe(`"'=SUM(1,1)"`);
-				expect(escapeCsvValue('=@SUM(1,1), "quoted"\r\n+next')).toBe(`"'=@SUM(1,1), ""quoted""\r\n+next"`);
+				expect(escapeCsvValue('@host')).toBe('\'@host');
+				expect(escapeCsvValue('\t=attack')).toBe('\'\t=attack');
+				expect(escapeCsvValue('\r=attack')).toBe('"\'\r=attack"');
+				expect(escapeCsvValue('＝formula')).toBe('\'＝formula');
+				expect(escapeCsvValue('＋formula')).toBe('\'＋formula');
+				expect(escapeCsvValue('－formula')).toBe('\'－formula');
+				expect(escapeCsvValue('＠formula')).toBe('\'＠formula');
+				expect(escapeCsvValue('=SUM(1,1)')).toBe('"\'=SUM(1,1)"');
+				expect(escapeCsvValue('=@SUM(1,1), "quoted"\r\n+next')).toBe('"\'=@SUM(1,1), ""quoted""\r\n+next"');
 			});
 
 			it('quotes values containing commas, quotes, or newlines', () => {

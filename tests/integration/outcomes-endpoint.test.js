@@ -944,11 +944,11 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 			expect(res.headers['content-type']).toContain('text/csv');
 			expect(res.text).toContain('id,receivedAt,source,symbol,exchange,side,price,setupType,score,outcomes');
-			expect(res.text).toContain("'=outcome-1");
-			expect(res.text).toContain("'\t@received-at");
-			expect(res.text).toContain("'-BTCUSDT");
-			expect(res.text).toContain("'@BINANCE");
-			expect(res.text).toContain("'=SUM(1,1)");
+			expect(res.text).toContain('\'=outcome-1');
+			expect(res.text).toContain('\'\t@received-at');
+			expect(res.text).toContain('\'-BTCUSDT');
+			expect(res.text).toContain('\'@BINANCE');
+			expect(res.text).toContain('\'=SUM(1,1)');
 		});
 	});
 

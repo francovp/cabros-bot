@@ -283,10 +283,10 @@ describe('Request Deadline Middleware (unit)', () => {
 			try {
 				expect(req.requestDeadlineSignal).toBeDefined();
 				expect(req.requestDeadlineSignal.aborted).toBe(true);
-			done();
-		} catch (error) {
-			done(error);
-		}
+				done();
+			} catch (error) {
+				done(error);
+			}
 		}, 35);
 	});
 
@@ -449,10 +449,10 @@ describe('Request Deadline Middleware (supertest)', () => {
 								deadlineMs: 1500,
 							});
 							expect(typeof parsed.requestId).toBe('string');
-				expect(res.headers['x-request-id']).toBe(parsed.requestId);
-				expect(typeof parsed.durationMs).toBe('number');
-				expect(parsed.durationMs).toBeGreaterThan(0);
-				expect(parsed.durationMs).toBeLessThan(5000);
+							expect(res.headers['x-request-id']).toBe(parsed.requestId);
+							expect(typeof parsed.durationMs).toBe('number');
+							expect(parsed.durationMs).toBeGreaterThan(0);
+							expect(parsed.durationMs).toBeLessThan(5000);
 							server.close(() => done());
 						} catch (err) {
 							server.close(() => done(err));

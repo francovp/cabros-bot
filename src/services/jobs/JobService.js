@@ -263,7 +263,7 @@ class JobService {
 		return Boolean(
 			job &&
 			now - new Date(job.createdAt).getTime() > EXPIRATION_MS &&
-			TERMINAL_JOB_STATUSES.has(job.status)
+			TERMINAL_JOB_STATUSES.has(job.status),
 		);
 	}
 
@@ -1016,80 +1016,86 @@ class JobService {
 
 		const signal = controller.signal;
 
-		try {
-			if (queuedExecution && job.deliveryCheckpoint?.status === 'completed') {
-				job.deliveryResults = job.deliveryCheckpoint.results || [];
-				job.summary = job.type === 'market-scanner'
-					? this._buildScannerSummary(job.fullScanResults || [], job.deliveryResults)
-					: this._buildExpandedSummary(job.fullResults || [], job.deliveryResults);
-				job.status = 'completed';
-				this._recordJobOutcomes(job, parsed);
-			} else if (job.type === 'expanded-analysis') {
-				await this._executeExpandedAnalysis(job, parsed, signal, botOrGetter);
-			} else if (job.type === 'market-scanner') {
-				await this._executeMarketScanner(job, parsed, signal, botOrGetter);
-			}
-		} catch (error) {
-			if (claimLost || (error && error.code === 'JOB_CLAIM_LOST')) {
-				if (!claimLost) {
-					markClaimLost();
+		const executeWork = async () => {
+			try {
+				if (queuedExecution && job.deliveryCheckpoint?.status === 'completed') {
+					job.deliveryResults = job.deliveryCheckpoint.results || [];
+					job.summary = job.type === 'market-scanner'
+						? this._buildScannerSummary(job.fullScanResults || [], job.deliveryResults)
+						: this._buildExpandedSummary(job.fullResults || [], job.deliveryResults);
+					job.status = 'completed';
+					this._recordJobOutcomes(job, parsed);
+				} else if (job.type === 'expanded-analysis') {
+					await this._executeExpandedAnalysis(job, parsed, signal, botOrGetter);
+				} else if (job.type === 'market-scanner') {
+					await this._executeMarketScanner(job, parsed, signal, botOrGetter);
 				}
-				return;
+			} catch (error) {
+				if (claimLost || (error && error.code === 'JOB_CLAIM_LOST')) {
+					if (!claimLost) {
+						markClaimLost();
+					}
+					return;
+				}
+				console.error(`[JobService] Job ${jobId} failed:`, error.message);
+
+				const currentJob = await this.repository.get(jobId);
+				if (currentJob && currentJob.status === 'cancelled') {
+					return;
+				}
+
+				const deliveryCompleted = job.deliveryCheckpoint?.status === 'completed';
+				if (deliveryCompleted) {
+					console.warn(
+						`[JobService] Delivery completed but final persistence failed for ${jobId}:`,
+						error.message,
+					);
+					job.deliveryResults = job.deliveryResults || job.deliveryCheckpoint.results || [];
+					job.requestedChannels = job.requestedChannels || job.deliveryCheckpoint.requestedChannels;
+					job.summary = job.summary || (job.type === 'market-scanner'
+						? this._buildScannerSummary(job.fullScanResults || [], job.deliveryResults)
+						: this._buildExpandedSummary(job.fullResults || [], job.deliveryResults));
+					job.status = 'completed';
+					job.error = null;
+					job.code = null;
+					this._recordJobOutcomes(job, parsed);
+				} else {
+					const isTimeout =
+						error.message.includes('timed out') ||
+						error.name === 'TimeoutError' ||
+						error.name === 'AbortError' ||
+						(job.fullResults && job.fullResults.some((r) => r.status === 'timeout')) ||
+						(job.fullScanResults && job.fullScanResults.some((r) => r.status === 'timeout'));
+
+					job.status = isTimeout ? 'timed_out' : 'failed';
+					job.error = error.message;
+					job.code = error.code || (isTimeout ? 'JOB_TIMEOUT' : 'INTERNAL_ERROR');
+				}
+
+				sentryService.captureRuntimeError({
+					channel: 'job-service',
+					error,
+					attributes: {
+						jobId,
+						jobType: job.type,
+					},
+				});
 			}
-			console.error(`[JobService] Job ${jobId} failed:`, error.message);
-
-			const currentJob = await this.repository.get(jobId);
-			if (currentJob && currentJob.status === 'cancelled') {
-				return;
-			}
-
-			const deliveryCompleted = job.deliveryCheckpoint?.status === 'completed';
-			if (deliveryCompleted) {
-				console.warn(
-					`[JobService] Delivery completed but final persistence failed for ${jobId}:`,
-					error.message,
-				);
-				job.deliveryResults = job.deliveryResults || job.deliveryCheckpoint.results || [];
-				job.requestedChannels = job.requestedChannels || job.deliveryCheckpoint.requestedChannels;
-				job.summary = job.summary || (job.type === 'market-scanner'
-					? this._buildScannerSummary(job.fullScanResults || [], job.deliveryResults)
-					: this._buildExpandedSummary(job.fullResults || [], job.deliveryResults));
-				job.status = 'completed';
-				job.error = null;
-				job.code = null;
-				this._recordJobOutcomes(job, parsed);
-			} else {
-				const isTimeout =
-					error.message.includes('timed out') ||
-					error.name === 'TimeoutError' ||
-					error.name === 'AbortError' ||
-					(job.fullResults && job.fullResults.some((r) => r.status === 'timeout')) ||
-					(job.fullScanResults && job.fullScanResults.some((r) => r.status === 'timeout'));
-
-				job.status = isTimeout ? 'timed_out' : 'failed';
-				job.error = error.message;
-				job.code = error.code || (isTimeout ? 'JOB_TIMEOUT' : 'INTERNAL_ERROR');
-			}
-
-			sentryService.captureRuntimeError({
-				channel: 'job-service',
-				error,
-				attributes: {
-					jobId,
-					jobType: job.type,
-				},
-			});
+		};
+		let executionError;
+		let executionFailed = false;
+		try {
+			await executeWork();
+		} catch (error) {
+			executionError = error;
+			executionFailed = true;
 		} finally {
 			clearTimeout(timeoutId);
 			if (claimHeartbeat) {
 				await claimHeartbeat.stop();
 			}
 			this.activeControllers.delete(jobId);
-			if (claimLost) {
-				if (claimRenewalError) {
-					throw claimRenewalError;
-				}
-			} else {
+			if (!claimLost) {
 				const finalJob = await this.repository.get(jobId);
 				if (finalJob && finalJob.status === 'cancelled') {
 					if (job._workerId) {
@@ -1104,18 +1110,19 @@ class JobService {
 							awaitDelivery: queuedExecution,
 						});
 					}
-					return;
+				} else {
+					job.totalDurationMs = Date.now() - startTime;
+					this._finishQueuedExecution(job);
+					job.updatedAt = new Date().toISOString();
+					await this._persistJob(job);
+					await this._triggerCallbackIfConfigured(job, {
+						awaitDelivery: queuedExecution,
+					});
 				}
-
-				job.totalDurationMs = Date.now() - startTime;
-				this._finishQueuedExecution(job);
-				job.updatedAt = new Date().toISOString();
-				await this._persistJob(job);
-				await this._triggerCallbackIfConfigured(job, {
-					awaitDelivery: queuedExecution,
-				});
 			}
 		}
+		if (claimLost && claimRenewalError) throw claimRenewalError;
+		if (executionFailed) throw executionError;
 	}
 
 	async _executeExpandedAnalysis(job, parsed, signal, botOrGetter) {
@@ -1848,7 +1855,7 @@ class JobService {
 			const successfulSymbols = new Set(
 				results
 					.filter((r) => r.status === 'analyzed')
-					.map((r) => r.symbol)
+					.map((r) => r.symbol),
 			);
 			failedItems = (job.requestMetadata.symbols || []).filter((sym) => !successfulSymbols.has(sym));
 		} else if (type === 'market-scanner') {
@@ -1856,7 +1863,7 @@ class JobService {
 			const successfulScans = new Set(
 				results
 					.filter((r) => r.status === 'success')
-					.map((r) => r.scan)
+					.map((r) => r.scan),
 			);
 			failedItems = (job.requestMetadata.scans || []).filter((scan) => !successfulScans.has(scan));
 		}
@@ -1947,8 +1954,7 @@ class JobService {
 		}
 
 		const previousCallback = this.callbackChains.get(job.jobId);
-		let callbackPromise;
-		callbackPromise = Promise.resolve(previousCallback)
+		const callbackPromise = Promise.resolve(previousCallback)
 			.catch(() => undefined)
 			.then(() => this._sendCallbackWithRetry(job, callbackClaim.deliveryId))
 			.catch((err) => {

@@ -112,8 +112,8 @@ describe('performance harness configuration', () => {
 
 		expect(snapshot).toEqual(expect.objectContaining({
 			eventLoopLagMs: expect.any(Number),
-		heapUsedBytes: expect.any(Number),
-		rssBytes: expect.any(Number),
-	}));
+			heapUsedBytes: expect.any(Number),
+			rssBytes: expect.any(Number),
+		}));
 	});
 });

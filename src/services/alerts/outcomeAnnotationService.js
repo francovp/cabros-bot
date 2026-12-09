@@ -288,7 +288,7 @@ async function getOutcomeAnnotation(context, options = {}) {
 				signal: controller.signal,
 			}),
 			timeoutMs,
-			'OutcomeAnnotation lookup exceeded timeout'
+			'OutcomeAnnotation lookup exceeded timeout',
 		);
 	} catch (error) {
 		// Fail-open: any lookup error (timeout, network, malformed data) returns

@@ -122,7 +122,7 @@ class ChatPreferenceService {
 			const initialization = initializeFirebaseAdminApp({ admin });
 			if (!initialization.ok) {
 				console.warn(
-					`[ChatPreferenceService] Firebase credentials are configured but invalid (${initialization.error.code}); skipping Firestore and using in-memory fallback.`
+					`[ChatPreferenceService] Firebase credentials are configured but invalid (${initialization.error.code}); skipping Firestore and using in-memory fallback.`,
 				);
 				this._db = null;
 				return null;

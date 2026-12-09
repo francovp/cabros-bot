@@ -447,7 +447,7 @@ fi
 
 		const result = spawnSync('bash', [detectScriptPath], { env, encoding: 'utf8' });
 		expect(result.status).toBe(1);
-		expect(result.stderr).toContain("Error: Failed to resolve current repository with 'gh repo view'");
+		expect(result.stderr).toContain('Error: Failed to resolve current repository with \'gh repo view\'');
 		expect(result.stderr).toContain('Could not resolve to a Repository');
 
 		rmSync(tempDir, { recursive: true, force: true });

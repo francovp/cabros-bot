@@ -572,4 +572,3 @@ describe('News Alert Source Formatting', () => {
 	});
 });
 
-

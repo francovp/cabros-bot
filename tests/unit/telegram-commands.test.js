@@ -650,7 +650,7 @@ describe('Telegram TradingView commands', () => {
 				expect(context.telegram.callApi).toHaveBeenCalledWith(
 					'sendMessage',
 					expect.objectContaining({ chat_id: 123, text: expect.stringContaining('degradado') }),
-					expect.objectContaining({ signal: expect.any(Object) })
+					expect.objectContaining({ signal: expect.any(Object) }),
 				);
 				expect(receivedSignal).toBeDefined();
 				expect(receivedSignal.aborted).toBe(true);
@@ -1646,7 +1646,7 @@ describe('registered start command monitoring', () => {
 		const previous = process.env.ENABLE_CHAT_ENROLLMENTS;
 		process.env.ENABLE_CHAT_ENROLLMENTS = 'true';
 		const read = jest.spyOn(service, 'getByChatId').mockRejectedValue(new Error('storage unavailable'));
-		sentry.captureRuntimeError.mockImplementation(function () { expect(this).toBe(sentry); });
+		sentry.captureRuntimeError.mockImplementation(function() { expect(this).toBe(sentry); });
 		try {
 			const { startCmd } = require('../../src/controllers/commands');
 			const ctx = { chat: { id: 42, type: 'private' }, payload: 'enroll', reply: jest.fn().mockResolvedValue() };

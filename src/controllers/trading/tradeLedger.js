@@ -145,7 +145,9 @@ async function getPnlSummary(req, res) {
 
 	try {
 		const { fills, scanTruncated, maxScan } = await tradeLedgerService.listFills({ environment });
-		let { roundTrips, openLots, unmatchedSellQty } = matchFifo(fills);
+		const matched = matchFifo(fills);
+		let { roundTrips } = matched;
+		const { openLots, unmatchedSellQty } = matched;
 
 		if (fromMs !== null || toMs !== null) {
 			roundTrips = roundTrips.filter((rt) => {

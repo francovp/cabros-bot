@@ -73,7 +73,11 @@ class DailyDigestService {
 		this.getAlertStorage = options.getAlertStorage || (() => require('../storage/AlertStorageService'));
 		this.getOutcomeStorage = options.getOutcomeStorage || (() => require('../storage/SignalOutcomeService'));
 		this.getFirestoreFn = options.getFirestoreFn || (() => {
-			try { return this.getAlertStorage().getFirestore(); } catch { return null; }
+			try {
+				return this.getAlertStorage().getFirestore();
+			} catch {
+				return null;
+			}
 		});
 		this.sendTelegram = options.sendTelegram || null;
 		this.botGetter = options.botGetter || null;
@@ -140,7 +144,7 @@ class DailyDigestService {
 		let alertSummaryFailed = false;
 		let outcomeSummary = null;
 		let outcomeSummaryFailed = false;
-		let outcomes = [];
+		const outcomes = [];
 
 		try {
 			if (typeof alertStorage.summarizeAlerts === 'function') {
@@ -184,7 +188,9 @@ class DailyDigestService {
 		const maxSpend = this.getMaxSpendUsd();
 
 		let hitRatePercent = null;
-		let eligible = 0; let evaluated = 0; let pending = 0;
+		let eligible = 0;
+		let evaluated = 0;
+		let pending = 0;
 		if (outcomeSummary && typeof outcomeSummary === 'object') {
 			eligible = outcomeSummary.totalSignalsEligible ?? outcomeSummary.eligible ?? eligible;
 			evaluated = outcomeSummary.totalSignalsEvaluated ?? outcomeSummary.evaluated ?? evaluated;
@@ -541,7 +547,11 @@ class DailyDigestService {
 		this.shutdownRequested = false;
 		const tick = async () => {
 			if (!this.running || this.shutdownRequested) return;
-			try { await this.runScheduledCheck(); } catch (err) { console.error('[DailyDigest] scheduled run failed:', err.message); }
+			try {
+				await this.runScheduledCheck();
+			} catch (err) {
+				console.error('[DailyDigest] scheduled run failed:', err.message);
+			}
 			if (this.running && !this.shutdownRequested) {
 				this.timer = setTimeout(tick, CHECK_INTERVAL_MS);
 				if (this.timer.unref) this.timer.unref();
@@ -556,7 +566,10 @@ class DailyDigestService {
 		const { drain = true, timeoutMs = 10000 } = options;
 		this.running = false;
 		this.shutdownRequested = true;
-		if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+		if (this.timer) {
+			clearTimeout(this.timer);
+			this.timer = null;
+		}
 		if (drain && this.activeRunPromise) {
 			await Promise.race([this.activeRunPromise, new Promise((r) => setTimeout(r, timeoutMs))]);
 		}

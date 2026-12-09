@@ -112,7 +112,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 
 			global.__firebaseAdminMockState.collections.set(
 				SignalOutcomeService.COLLECTION_NAME,
-				new Map([['sig_doc_1', docData1], ['sig_doc_2', docData2]])
+				new Map([['sig_doc_1', docData1], ['sig_doc_2', docData2]]),
 			);
 
 			mockGetKlines.mockResolvedValue([
@@ -122,7 +122,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 			const started = SignalOutcomeService.startWorker();
 			expect(started).toBe(true);
 
-			let status = SignalOutcomeService.getWorkerStatus();
+			const status = SignalOutcomeService.getWorkerStatus();
 			expect(status.running).toBe(true);
 			expect(status.intervalMs).toBe(300000);
 
@@ -175,7 +175,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 							'1h': { status: 'pending', targetTime: new Date(Date.now() - 1000).toISOString() },
 						},
 					}],
-				])
+				]),
 			);
 
 			SignalOutcomeService.startWorker({ intervalMs: 300000 });
@@ -216,7 +216,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 			}
 			global.__firebaseAdminMockState.collections.set(
 				SignalOutcomeService.COLLECTION_NAME,
-				docsMap
+				docsMap,
 			);
 
 			mockGetKlines.mockResolvedValue([
@@ -258,7 +258,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 
 			global.__firebaseAdminMockState.collections.set(
 				SignalOutcomeService.COLLECTION_NAME,
-				docsMap
+				docsMap,
 			);
 
 			mockGetKlines.mockResolvedValue([
@@ -304,7 +304,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 
 			global.__firebaseAdminMockState.collections.set(
 				SignalOutcomeService.COLLECTION_NAME,
-				docsMap
+				docsMap,
 			);
 
 			let callCount = 0;
@@ -348,7 +348,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 							'1h': { status: 'pending', targetTime: new Date(Date.now() - 1000).toISOString() },
 						},
 					}],
-				])
+				]),
 			);
 
 			mockGetKlines.mockRejectedValue(new Error('Binance API Network Error'));
@@ -358,7 +358,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 
 			expect(consoleSpy).toHaveBeenCalledWith(
 				expect.stringContaining('[SignalOutcomeService] Error evaluating window'),
-				expect.any(String)
+				expect.any(String),
 			);
 
 			const status = SignalOutcomeService.getWorkerStatus();

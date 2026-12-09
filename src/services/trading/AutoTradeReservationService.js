@@ -433,7 +433,7 @@ async function getAmbiguousReservation(reservationId) {
 
 async function resolveAmbiguousReservation(reservationId, { resolvedAs, orderId, notes, actor } = {}) {
 	if (!['placed', 'not_placed'].includes(resolvedAs)) {
-		const error = new Error("resolvedAs must be 'placed' or 'not_placed'");
+		const error = new Error('resolvedAs must be \'placed\' or \'not_placed\'');
 		error.code = 'INVALID_REQUEST';
 		error.statusCode = 400;
 		throw error;

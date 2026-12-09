@@ -480,5 +480,3 @@ describe('News Monitor Analyzer - Volume & RSI Filtering', () => {
 	});
 });
 
-
-

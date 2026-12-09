@@ -63,8 +63,8 @@ const JOB_POLL_DEFAULT_INTERVAL_MS = 15000;
 
 function getPollIntervalMs() {
 	try {
-		const { getRuntimeConfig } = require('../remoteConfig/RemoteConfigService');
-		const config = getRuntimeConfig();
+		const { getRuntimeConfig: getPollRuntimeConfig } = require('../remoteConfig/RemoteConfigService');
+		const config = getPollRuntimeConfig();
 		if (config && Number.isInteger(config.JOB_POLL_INTERVAL_MS) && config.JOB_POLL_INTERVAL_MS >= 1000) {
 			return config.JOB_POLL_INTERVAL_MS;
 		}

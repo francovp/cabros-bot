@@ -194,15 +194,15 @@ function computeDailyMetrics(docs, window, bucket = 'all') {
 
 function getMaturityDaysOffsets(window) {
 	switch (window) {
-		case '1h':
-		case '4h':
-			return [1, 2];
-		case '1D':
-			return [2, 3];
-		case '1W':
-			return [8, 9];
-		default:
-			return [1, 2];
+	case '1h':
+	case '4h':
+		return [1, 2];
+	case '1D':
+		return [2, 3];
+	case '1W':
+		return [8, 9];
+	default:
+		return [1, 2];
 	}
 }
 

@@ -160,7 +160,7 @@ describe('Dependency advisory remediation (issue #872)', () => {
 			walk(ftLib);
 			expect(tarCallers.length).toBe(1);
 			expect(path.relative(ftLib, tarCallers[0].fullPath).replace(/\\/g, '/')).toBe(
-				'deploy/apphosting/util.js'
+				'deploy/apphosting/util.js',
 			);
 			expect(tarCallers[0].src).toContain('tar.create(');
 			expect(tarCallers[0].src).not.toMatch(/tar\.(x|extract|Unpack)/);
@@ -222,7 +222,7 @@ describe('Dependency advisory remediation (issue #872)', () => {
 				expect([consumer, storeDir !== undefined]).toEqual([consumer, true]);
 
 				const consumerDir = fs.realpathSync(
-					path.join(store, storeDir, 'node_modules', consumer)
+					path.join(store, storeDir, 'node_modules', consumer),
 				);
 				const requireFrom = createRequire(path.join(consumerDir, entry));
 				expect([consumer, typeof requireFrom('minimatch')]).toEqual([consumer, 'function']);
@@ -242,7 +242,7 @@ describe('Dependency advisory remediation (issue #872)', () => {
 			// path. Asserting the mock instead would defeat the purpose of the test.
 			const realAdmin = require(path.join(
 				REPO_ROOT,
-				'node_modules/firebase-admin/lib/index.js'
+				'node_modules/firebase-admin/lib/index.js',
 			));
 			expect(typeof realAdmin.initializeApp).toBe('function');
 			expect(typeof realAdmin.credential.cert).toBe('function');
@@ -258,7 +258,7 @@ describe('Dependency advisory remediation (issue #872)', () => {
 		it('reaches only the node-forge parser, never signature verification', () => {
 			const credentialInternal = fs.readFileSync(
 				path.join(REPO_ROOT, 'node_modules/firebase-admin/lib/app/credential-internal.js'),
-				'utf8'
+				'utf8',
 			);
 			const forgeCalls = [...credentialInternal.matchAll(/forge\.\w+/g)].map((m) => m[0]);
 			expect(new Set(forgeCalls)).toEqual(new Set(['forge.pki']));
@@ -307,7 +307,7 @@ describe('Dependency advisory remediation (issue #872)', () => {
 			const workspaceYaml = readOverrides();
 			expect(workspaceYaml).toMatch(/GHSA-86w9-cpqp-85rv[\s\S]{0,600}unreachable here/);
 			expect(workspaceYaml).toMatch(
-				/GHSA-mhqm-9wj8-w7r4[\s\S]{0,900}all six extraction-only paths are unreachable here/
+				/GHSA-mhqm-9wj8-w7r4[\s\S]{0,900}all six extraction-only paths are unreachable here/,
 			);
 		});
 	});

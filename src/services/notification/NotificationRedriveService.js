@@ -441,8 +441,7 @@ class NotificationRedriveService {
 		let persisted = false;
 		let retryable = false;
 		let followUpWriteStarted = false;
-		let trackedWrite;
-		const writePromise = Promise.resolve()
+		const trackedWrite = Promise.resolve()
 			.then(() => this._persistZeroChannelIncrement(delta))
 			.then((result) => {
 				persisted = result?.persisted === true;
@@ -470,7 +469,6 @@ class NotificationRedriveService {
 					this._scheduleZeroChannelRetry();
 				}
 			});
-		trackedWrite = writePromise;
 		this._activeZeroChannelWritePromise = trackedWrite;
 
 		const boundedResult = resolveBeforeDeadline(
@@ -996,18 +994,17 @@ class NotificationRedriveService {
 	async reconcileRepeatCooldown(key, channels = []) {
 		const identity = `${key}|${[...channels].sort().join(',')}`;
 		if (!this.reconciliationPromises.has(identity)) {
-			let reconciliationPromise;
-			reconciliationPromise = Promise.resolve()
-					.then(() => this._reconcileRepeatCooldown(key, channels, Date.now() + RECONCILIATION_TIMEOUT_MS))
+			const reconciliationPromise = Promise.resolve()
+				.then(() => this._reconcileRepeatCooldown(key, channels, Date.now() + RECONCILIATION_TIMEOUT_MS))
 				.catch((error) => {
 					console.warn('[NotificationRedriveService] Cooldown reconciliation failed:', error.message);
 					return 0;
 				})
-					.finally(() => {
-						if (this.reconciliationPromises.get(identity) === reconciliationPromise) {
-							this.reconciliationPromises.delete(identity);
-						}
-					});
+				.finally(() => {
+					if (this.reconciliationPromises.get(identity) === reconciliationPromise) {
+						this.reconciliationPromises.delete(identity);
+					}
+				});
 			this.reconciliationPromises.set(identity, reconciliationPromise);
 		}
 		let timer = null;
@@ -1054,7 +1051,7 @@ class NotificationRedriveService {
 				let query = firestore.collection(COLLECTION_NAME)
 					.where('repeatCooldown.key', '==', key)
 					.limit(200);
-				do {
+				for (;;) {
 					if (Date.now() >= deadline) {
 						break;
 					}
@@ -1080,7 +1077,7 @@ class NotificationRedriveService {
 						break;
 					}
 					query = nextQuery;
-				} while (true);
+				}
 			} catch (error) {
 				console.warn('[NotificationRedriveService] Failed to reconcile cooldown state:', error.message);
 			}
@@ -1389,7 +1386,9 @@ class NotificationRedriveService {
 			if (this._initialSeedPromise) {
 				try {
 					await this._initialSeedPromise;
-				} catch (_) {}
+				} catch {
+					// Continue sweeping if the initial seed failed.
+				}
 				this._initialSeedPromise = null;
 			}
 			return this._executeSweep(options);
@@ -1461,7 +1460,7 @@ class NotificationRedriveService {
 
 				// Claim record with lease
 				const claimed = await this.claimRecord(candidate, leaseMs);
-			if (!claimed) {
+				if (!claimed) {
 					continue;
 				}
 
@@ -1840,7 +1839,7 @@ class NotificationRedriveService {
 				let finalWritePayload = null;
 				const txPromise = firestore.runTransaction(async (transaction) => {
 					const doc = await transaction.get(docRef);
-					let writePayload = { ...payload };
+					const writePayload = { ...payload };
 					deliveredDelta = this._sessionDeliveredDelta || 0;
 					exhaustedDelta = this._sessionExhaustedDelta || 0;
 
@@ -1849,10 +1848,10 @@ class NotificationRedriveService {
 						const existingDelivered = Number(data?.deliveredCount) || 0;
 						const existingExhausted = Number(data?.exhaustedCount) || 0;
 						const existingSweepAtMs = parseSweepTimestampMs(data?.lastSweepAt);
-						const currentSweepAtMs = parseSweepTimestampMs(payload.lastSweepAt);
+						const payloadSweepAtMs = parseSweepTimestampMs(payload.lastSweepAt);
 
 						// If persisted heartbeat has a newer sweep completion time, do not overwrite sweep metadata
-						if (existingSweepAtMs > currentSweepAtMs) {
+						if (existingSweepAtMs > payloadSweepAtMs) {
 							if (deliveredDelta > 0 || exhaustedDelta > 0) {
 								const deltaPayload = {
 									deliveredCount: existingDelivered + deliveredDelta,
@@ -1864,7 +1863,7 @@ class NotificationRedriveService {
 							return;
 						}
 						// If exact same completion millisecond, use process sequence as tie-breaker
-						if (existingSweepAtMs === currentSweepAtMs) {
+						if (existingSweepAtMs === payloadSweepAtMs) {
 							const existingSequence = Number(data?.sequence) || 0;
 							if (existingSequence > sequence) {
 								if (deliveredDelta > 0 || exhaustedDelta > 0) {
@@ -2014,8 +2013,7 @@ class NotificationRedriveService {
 
 		// Keep underlying read promise single-flight until it settles
 		if (!this._activeTelemetryReadPromise) {
-			let readPromise;
-			readPromise = Promise.resolve()
+			const readPromise = Promise.resolve()
 				.then(() => this._performSyncWorkerTelemetry(firestore))
 				.catch((error) => {
 					console.warn('[NotificationRedriveService] Telemetry read error:', error.message);

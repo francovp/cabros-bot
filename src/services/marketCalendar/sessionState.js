@@ -113,8 +113,8 @@ function getSessionState(input = {}) {
 	const timestamp = input.timestamp instanceof Date
 		? input.timestamp
 		: input.timestamp
-		? new Date(input.timestamp)
-		: new Date();
+			? new Date(input.timestamp)
+			: new Date();
 
 	const baseResult = {
 		state: SESSION_STATES.UNKNOWN,

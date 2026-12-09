@@ -134,24 +134,24 @@ describe('Firebase admin authorization', () => {
 	});
 
 	it.each(['auth/id-token-expired', 'auth/id-token-revoked', 'auth/argument-error'])
-		('fails closed without exposing a %s verification error', async (code) => {
-			const verifyIdToken = jest.fn().mockRejectedValue({ code, message: 'token must not leak' });
-			admin.auth = jest.fn(() => ({ verifyIdToken }));
+	('fails closed without exposing a %s verification error', async (code) => {
+		const verifyIdToken = jest.fn().mockRejectedValue({ code, message: 'token must not leak' });
+		admin.auth = jest.fn(() => ({ verifyIdToken }));
 
-			const response = await request(createApp())
-				.get('/read')
-				.set('Authorization', 'Bearer secret-firebase-token');
+		const response = await request(createApp())
+			.get('/read')
+			.set('Authorization', 'Bearer secret-firebase-token');
 
-			expect(response.status).toBe(401);
-			expect(response.body).toEqual(expect.objectContaining({
-				success: false,
-				retryable: false,
-				requestId: expect.any(String),
-				error: 'Unauthorized',
-				code: 'ADMIN_AUTH_INVALID',
-			}));
-			expect(JSON.stringify(response.body)).not.toContain('secret-firebase-token');
-		});
+		expect(response.status).toBe(401);
+		expect(response.body).toEqual(expect.objectContaining({
+			success: false,
+			retryable: false,
+			requestId: expect.any(String),
+			error: 'Unauthorized',
+			code: 'ADMIN_AUTH_INVALID',
+		}));
+		expect(JSON.stringify(response.body)).not.toContain('secret-firebase-token');
+	});
 
 	it('rejects a valid Firebase identity without an admin role', async () => {
 		admin.auth = jest.fn(() => ({

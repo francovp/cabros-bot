@@ -1,6 +1,6 @@
 /**
  * marketScannerScoring.js
- * 
+ *
  * Pure scoring helpers for ranking market scanner items by actionable trade quality.
  * Scores are deterministic and normalized to 0-100 for cross-section comparison.
  *

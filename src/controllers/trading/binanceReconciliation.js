@@ -123,7 +123,7 @@ async function postResolveAmbiguousReservation(req, res) {
 
 	if (!['placed', 'not_placed'].includes(resolvedAs)) {
 		return sendErrorFrom(res, 400, {
-			error: "resolvedAs must be 'placed' or 'not_placed'",
+			error: 'resolvedAs must be \'placed\' or \'not_placed\'',
 			code: 'INVALID_REQUEST',
 		}, { req });
 	}

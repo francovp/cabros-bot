@@ -23,7 +23,7 @@ describe('News Monitor - Categories Parameter Unit Tests', () => {
 	describe('ALLOWED_EVENT_CATEGORIES', () => {
 		it('contains the four alertable event categories', () => {
 			expect(ALLOWED_EVENT_CATEGORIES).toEqual(
-				expect.arrayContaining(['price_surge', 'price_decline', 'public_figure', 'regulatory'])
+				expect.arrayContaining(['price_surge', 'price_decline', 'public_figure', 'regulatory']),
 			);
 			expect(ALLOWED_EVENT_CATEGORIES).not.toContain('none');
 		});
@@ -121,7 +121,7 @@ describe('News Monitor - Categories Parameter Unit Tests', () => {
 					expect.objectContaining({
 						code: 'INVALID_REQUEST',
 						error: expect.stringContaining('Invalid category: "invalid_category"'),
-					})
+					}),
 				);
 			} finally {
 				if (previousFlag === undefined) delete process.env.ENABLE_NEWS_MONITOR;
@@ -160,7 +160,7 @@ describe('News Monitor - Categories Parameter Unit Tests', () => {
 				expect(analyzer.analyzeSymbols.mock.calls[0][4]).toEqual(
 					expect.objectContaining({
 						categories: ['regulatory', 'price_surge'],
-					})
+					}),
 				);
 			} finally {
 				if (previousFlag === undefined) delete process.env.ENABLE_NEWS_MONITOR;
@@ -205,7 +205,7 @@ describe('News Monitor - Categories Parameter Unit Tests', () => {
 				'req-1',
 				null,
 				{},
-				{ categories: ['regulatory'] }
+				{ categories: ['regulatory'] },
 			);
 
 			expect(result.status).toBe('analyzed');
@@ -242,7 +242,7 @@ describe('News Monitor - Categories Parameter Unit Tests', () => {
 				'req-2',
 				null,
 				{},
-				{ categories: ['regulatory'] }
+				{ categories: ['regulatory'] },
 			);
 
 			expect(result.status).toBe('cached');
@@ -264,7 +264,7 @@ describe('News Monitor - Categories Parameter Unit Tests', () => {
 				'req-3',
 				null,
 				{},
-				{ categories: ['regulatory', 'price_surge'], deferDelivery: true }
+				{ categories: ['regulatory', 'price_surge'], deferDelivery: true },
 			);
 
 			expect(result.status).toBe('analyzed');
@@ -285,7 +285,7 @@ describe('News Monitor - Categories Parameter Unit Tests', () => {
 				'req-4',
 				null,
 				{},
-				{ deferDelivery: true }
+				{ deferDelivery: true },
 			);
 
 			expect(result.status).toBe('analyzed');

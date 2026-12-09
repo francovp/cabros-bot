@@ -2751,7 +2751,7 @@ async function findAlertByTelegramMessageId(messageId) {
 		}
 		return formatAlertDocument(snapshot.docs[0]);
 	} catch (error) {
-		logger.warn(`[AlertStorageService] findAlertByTelegramMessageId failed: ${error.message}`);
+		console.warn(`[AlertStorageService] findAlertByTelegramMessageId failed: ${error.message}`);
 		return null;
 	}
 }
@@ -2844,7 +2844,7 @@ async function updateAlertReactions(alertId, reactionData = {}) {
 		}
 		return true;
 	} catch (error) {
-		logger.warn(`[AlertStorageService] updateAlertReactions failed: ${error.message}`);
+		console.warn(`[AlertStorageService] updateAlertReactions failed: ${error.message}`);
 		return false;
 	}
 }
@@ -2959,7 +2959,7 @@ async function getTopSetupsByReactions({ symbol, days = 7, limit = 3 } = {}) {
 
 		return results.slice(0, effectiveLimit);
 	} catch (error) {
-		logger.warn(`[AlertStorageService] getTopSetupsByReactions failed: ${error.message}`);
+		console.warn(`[AlertStorageService] getTopSetupsByReactions failed: ${error.message}`);
 		return [];
 	}
 }
