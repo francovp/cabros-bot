@@ -32,7 +32,7 @@ const SPECIAL_CHARS = [
 
 const { formatHtfAlignment } = require('./htfAlignmentFormatter');
 const { formatSignalClassMarker } = require('./signalClassMarker');
-const { tradePlanPresentation } = require('./tradePlanPresentation');
+const { tradePlanPresentation, buildCompactTradePlanAlert } = require('./tradePlanPresentation');
 
 /**
  * Normalize backslashes to avoid double-escaping
@@ -190,6 +190,51 @@ class MarkdownV2Formatter {
 			tokenUsage,
 		} = enriched;
 
+		const compact = buildCompactTradePlanAlert(enriched, options);
+		if (compact.isStructured) {
+			const escapeCompactLine = line => escapeRiskFieldValue(String(line));
+			const coreLines = [
+				`*${escapeCompactLine(compact.header)}*`,
+				...compact.planLines.map(escapeCompactLine),
+			];
+			const sessionVal = options.session || enriched.session;
+			if (sessionVal) {
+				const { formatSessionLine } = require('../../storage/EquitySessionService');
+				const sessionLine = formatSessionLine(sessionVal, { markdownV2: true });
+				if (sessionLine) coreLines.push(sessionLine);
+			}
+			coreLines.push(...compact.evidenceLines.map(escapeCompactLine));
+			coreLines.push(escapeCompactLine(compact.sentimentLine));
+
+			let message = coreLines.join('\n');
+			if (truncated) {
+				message += '\n_\\(Mensaje truncado por longitud\\)_';
+			}
+
+			if (Array.isArray(sources) && sources.length > 0) {
+				const formattedSources = sources
+					.map(({ title = '', url = '' }) => {
+						const unescapedTitle = title.replace(/\\([_*[\]~`>#{=|\.}])/g, '$1');
+						const escapedTitleForLink = smartEscapeMarkdownV2(normalizeBackslashes(unescapedTitle));
+						return `[${escapedTitleForLink}](${url})`;
+					})
+					.join(' / ');
+				message += `\n\n*Sources*\n${formattedSources}`;
+			}
+
+			if (options.includeDiagnostics === true) {
+				if (extraText) {
+					message += `\n\n${extraText}`;
+				}
+				const tokenLine = formatTokenUsageMarkdown(tokenUsage);
+				if (tokenLine) {
+					message += `\n\n_${tokenLine}_`;
+				}
+			}
+
+			return message;
+		}
+
 		// Use smart escape for content
 		const escapedText = smartEscapeMarkdownV2(normalizeBackslashes(original_text));
 
@@ -271,14 +316,16 @@ class MarkdownV2Formatter {
 			message += `\n\n*Sources*\n${formattedSources}`;
 		}
 
-		// Model metadata footer
-		if (extraText) {
-			message += `\n\n${extraText}`;
-		}
+		// Model metadata footer (opt-in diagnostics only)
+		if (options.includeDiagnostics === true) {
+			if (extraText) {
+				message += `\n\n${extraText}`;
+			}
 
-		const tokenLine = formatTokenUsageMarkdown(tokenUsage);
-		if (tokenLine) {
-			message += `\n\n_${tokenLine}_`;
+			const tokenLine = formatTokenUsageMarkdown(tokenUsage);
+			if (tokenLine) {
+				message += `\n\n_${tokenLine}_`;
+			}
 		}
 
 		return message;

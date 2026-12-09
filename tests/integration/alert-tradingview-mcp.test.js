@@ -85,8 +85,8 @@ describe('Alert TradingView MCP Integration', () => {
 		expect(mockTelegramSendMessage).toHaveBeenCalledTimes(1);
 
 		const telegramPayload = mockTelegramSendMessage.mock.calls[0][1];
-		expect(telegramPayload).toContain('*Key Insights*');
-		expect(telegramPayload).toContain('Sentiment: BEARISH');
+		expect(telegramPayload).toContain('VENTA');
+		expect(telegramPayload).toContain('Sentimiento: BAJISTA');
 	});
 
 	it('uses an explicit alert trigger in the delivered trade plan', async () => {
@@ -99,9 +99,8 @@ describe('Alert TradingView MCP Integration', () => {
 		await request(app).post('/api/webhook/alert?useTradingViewData=true')
 			.set('x-api-key', 'test-key').send({ text }).expect(200);
 		const message = mockTelegramSendMessage.mock.calls[0][1];
-		expect(message).toContain('Reference quote: 100');
-		expect(message.match(/Entry trigger: 101/g)).toHaveLength(2);
-		expect(message).toMatch(/Risk\/Reward: 2(?:\n|$)/);
+		expect(message).toContain('Entrada: 101 · Referencia: 100');
+		expect(message).toMatch(/R\/R: 2(?:\s|·|$)/);
 	});
 
 	it('does not treat an enrichment-supplied original text as a caller trigger', async () => {
@@ -114,8 +113,8 @@ describe('Alert TradingView MCP Integration', () => {
 		await request(app).post('/api/webhook/alert?useTradingViewData=true')
 			.set('x-api-key', 'test-key').send({ text: 'BINANCE:BTCUSDT (1h) BUY' }).expect(200);
 		const message = mockTelegramSendMessage.mock.calls[0][1];
-		expect(message).not.toContain('Entry trigger:');
-		expect(message).toMatch(/Risk\/Reward: 2(?:\n|$)/);
+		expect(message).not.toContain('Entrada:');
+		expect(message).toMatch(/R\/R: 2(?:\s|·|$)/);
 	});
 
 	it('keeps webhook fail-open when MCP does not match signal pattern', async () => {

@@ -1,0 +1,33 @@
+{
+  "original_text": "BINANCE:ETHUSDT (4h) SELL",
+  "sentiment": "BEARISH",
+  "sentiment_score": -0.65,
+  "current_price": 3100,
+  "priceSource": "tradingview-mcp",
+  "invalidation_level": 3220,
+  "target_level": 2860,
+  "levelsSource": "tradingview-mcp",
+  "technical_levels": {
+    "supports": ["2,920", "2,800"],
+    "resistances": ["3,180", "3,300"]
+  },
+  "insights": [
+    "Señal detectada: VENTA para ETHUSDT en 4h (BINANCE)",
+    "RSI 74.5 (overbought) · ADX 28.4 (strong)",
+    "Volume confirms: YES (1.60x avg)",
+    "Ruptura bajista bajo soporte intradía."
+  ],
+  "multiTimeframeData": {
+    "alignment": {
+      "net_score": -2,
+      "divergent_timeframes": []
+    }
+  },
+  "extraText": "*Model used*: `gemini-2.5-flash`",
+  "tokenUsage": {
+    "inputTokens": 300,
+    "outputTokens": 80,
+    "totalTokens": 380,
+    "totalCost": 0.0008
+  }
+}
