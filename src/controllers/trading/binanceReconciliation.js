@@ -4,6 +4,7 @@ const sentryService = require('../../services/monitoring/SentryService');
 const { sendErrorFrom } = require('../../lib/errorEnvelope');
 const { binanceOrderAuditService } = require('../../services/trading/BinanceOrderAuditService');
 const autoTradeReservationService = require('../../services/trading/AutoTradeReservationService');
+const { auditLog, AUDIT_CATEGORIES } = require('../../lib/auditLogger');
 
 function readActor(req) {
 	if (req.adminRole) return String(req.adminRole);
@@ -167,6 +168,21 @@ async function postResolveAmbiguousReservation(req, res) {
 			},
 		});
 
+		auditLog(
+			AUDIT_CATEGORIES.ADMIN_ACTION,
+			null,
+			'binance_reconciliation_resolve',
+			{
+				reservationId,
+				resolvedAs,
+				idempotent: Boolean(outcome.idempotent),
+				symbol: outcome.reservation?.symbol || 'UNKNOWN',
+				orderId: outcome.reservation?.orderId || null,
+			},
+			'success',
+			req,
+		);
+
 		return res.status(200).json({
 			success: true,
 			action: outcome.idempotent ? 'already_resolved' : 'reconcile_resolve',
@@ -177,6 +193,20 @@ async function postResolveAmbiguousReservation(req, res) {
 	} catch (error) {
 		const statusCode = error.statusCode || 500;
 		const errorCode = error.code || 'RECONCILIATION_FAILED';
+
+		auditLog(
+			AUDIT_CATEGORIES.ADMIN_ACTION,
+			null,
+			'binance_reconciliation_resolve',
+			{
+				reservationId,
+				resolvedAs,
+				code: errorCode,
+				statusCode,
+			},
+			'failure',
+			req,
+		);
 
 		if (statusCode >= 500) {
 			console.error('[BinanceReconciliationController] resolve failed:', error);
