@@ -281,9 +281,12 @@ async function saveFeedback(params) {
 	return { persisted: true, source: 'memory' };
 }
 
-async function listFeedbackEntries({ from, to, limit = 1000 } = {}) {
+async function listFeedbackEntries({ from, to, limit = 1000, source } = {}) {
 	const fromIso = from ? new Date(from).toISOString() : new Date(Date.now() - (7 * DAY_MS)).toISOString();
 	const toIso = to ? new Date(to).toISOString() : new Date().toISOString();
+	const normalizedSource = typeof source === 'string' && source.trim()
+		? source.trim().toLowerCase()
+		: '';
 	const window = {
 		from: fromIso,
 		to: toIso,
@@ -309,6 +312,9 @@ async function listFeedbackEntries({ from, to, limit = 1000 } = {}) {
 				if (data.expiresAt && typeof data.expiresAt.toMillis === 'function' && data.expiresAt.toMillis() <= nowMs) {
 					continue;
 				}
+				if (normalizedSource && String(data.source || 'unknown').trim().toLowerCase() !== normalizedSource) {
+					continue;
+				}
 				accumulate(aggregate, data);
 			}
 			finalize(aggregate);
@@ -324,6 +330,9 @@ async function listFeedbackEntries({ from, to, limit = 1000 } = {}) {
 			continue;
 		}
 		if (entry.expiresAtMs && entry.expiresAtMs <= nowMs) {
+			continue;
+		}
+		if (normalizedSource && String(entry.source || 'unknown').trim().toLowerCase() !== normalizedSource) {
 			continue;
 		}
 		accumulate(aggregate, entry);

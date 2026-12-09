@@ -311,7 +311,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		elementsById[id] = node;
 		body.append(node);
 	});
-	['overview', 'status', 'diagnostics', 'alerts', 'analytics', 'outcomes', 'presets', 'subscribers', 'jobs', 'orders', 'analysis', 'newsMonitor', 'whatChanged', 'trading', 'playground'].forEach((view) => {
+	['overview', 'status', 'diagnostics', 'alerts', 'analytics', 'feedback', 'outcomes', 'presets', 'subscribers', 'jobs', 'orders', 'analysis', 'newsMonitor', 'whatChanged', 'trading', 'playground'].forEach((view) => {
 		const button = new FakeElement('button');
 		button.dataset.view = view;
 		body.append(button);
@@ -425,6 +425,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		'i18n.js',
 		'admin-charts.js',
 		'admin-analytics.js',
+		'admin-feedback.js',
 		'admin-diagnostics.js',
 		'admin-newsmonitor.js',
 		'admin-release-notes.js',
@@ -10863,5 +10864,177 @@ describe('admin What changed view', () => {
 		expect(text).toContain('Ventana');
 		expect(text).toContain('100 entradas');
 		expect(text).toContain('Aplicar');
+	});
+});
+
+describe('admin feedback analytics view', () => {
+	it('constructs query with window defaults and optional source filter', async () => {
+		const calls = [];
+		const browser = createBrowser({
+			storedKey: 'feedback-key',
+			fetchImpl: async (url) => {
+				calls.push(url);
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts/feedback/summary')) {
+					return response({
+						success: true,
+						feedback: {
+							total: 4,
+							up: 3,
+							down: 1,
+							ratio: 0.75,
+							bySource: { scanner: 4 },
+							bySymbol: { BTCUSDT: 4 },
+							byExchange: { BINANCE: 4 },
+							source: 'firestore',
+							window: { from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z', limit: 500 },
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'feedback');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		expect(form).toBeDefined();
+		expect(form.elements.from.value).not.toBe('');
+		expect(form.elements.to.value).not.toBe('');
+
+		form.elements.from.value = '2026-11-01T00:00';
+		form.elements.to.value = '2026-11-02T00:00';
+		form.elements.source.value = 'scanner';
+		await form.dispatch('submit');
+		await flush();
+
+		const requestUrl = calls.find((url) => url.startsWith('/api/alerts/feedback/summary?'));
+		expect(requestUrl).toBeDefined();
+		const query = new URL(requestUrl, 'http://localhost').searchParams;
+		expect(query.get('from')).toBe(new Date('2026-11-01T00:00').toISOString());
+		expect(query.get('to')).toBe(new Date('2026-11-02T00:00').toISOString());
+		expect(query.get('source')).toBe('scanner');
+		expect(view.textContent).toContain('Filtered to source');
+		expect(view.textContent).toContain('scanner');
+	});
+
+	it('maps KPIs and sorts bySource, bySymbol, and byExchange descending by count', async () => {
+		const browser = createBrowser({
+			storedKey: 'feedback-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts/feedback/summary')) {
+					return response({
+						success: true,
+						feedback: {
+							total: 10,
+							up: 7,
+							down: 3,
+							ratio: 0.7,
+							bySource: { news: 2, 'webhook-alert': 5, scanner: 3 },
+							bySymbol: { ETHUSDT: 2, BTCUSDT: 6, SOLUSDT: 2 },
+							byExchange: { BYBIT: 3, BINANCE: 7 },
+							source: 'firestore',
+							window: { from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z', limit: 500 },
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'feedback');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		await form.dispatch('submit');
+		await flush();
+
+		const cards = findAll(view, (node) => node.className === 'metric-card');
+		expect(cards.length).toBe(4);
+		expect(cards[0].textContent).toContain('10');
+		expect(cards[1].textContent).toContain('7');
+		expect(cards[2].textContent).toContain('3');
+		expect(cards[3].textContent).toContain('0.7');
+		expect(view.textContent).toContain('Verdict split');
+
+		const tables = findAll(view, (node) => node.tagName === 'TABLE' && node.className === 'data-table');
+		expect(tables.length).toBe(3);
+		const sourceRows = findAll(tables[0], (node) => node.tagName === 'TR').slice(1);
+		expect(sourceRows[0].textContent).toContain('Webhook Alert');
+		expect(sourceRows[0].textContent).toContain('50.0%');
+		expect(sourceRows[1].textContent).toContain('Scanner');
+		expect(sourceRows[2].textContent).toContain('News');
+
+		const symbolRows = findAll(tables[1], (node) => node.tagName === 'TR').slice(1);
+		expect(symbolRows[0].textContent).toContain('BTCUSDT');
+		expect(symbolRows[0].textContent).toContain('60.0%');
+
+		const exchangeRows = findAll(tables[2], (node) => node.tagName === 'TR').slice(1);
+		expect(exchangeRows[0].textContent).toContain('BINANCE');
+		expect(exchangeRows[0].textContent).toContain('70.0%');
+	});
+
+	it('renders 0 rather than NaN and shows distinct empty state when total is 0', async () => {
+		const browser = createBrowser({
+			storedKey: 'feedback-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts/feedback/summary')) {
+					return response({
+						success: true,
+						feedback: {
+							total: 0,
+							up: 0,
+							down: 0,
+							ratio: 0,
+							bySource: {},
+							bySymbol: {},
+							byExchange: {},
+							source: 'memory',
+							window: { from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z', limit: 500 },
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'feedback');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		await form.dispatch('submit');
+		await flush();
+
+		const cards = findAll(view, (node) => node.className === 'metric-card');
+		expect(cards.length).toBe(4);
+		expect(cards[3].textContent).toContain('0');
+		expect(cards[3].textContent).not.toContain('NaN');
+		expect(cards[3].textContent).not.toContain('—');
+		const empty = find(view, (node) => node.className === 'empty-state');
+		expect(empty).toBeDefined();
+		expect(empty.textContent).toContain('No trader feedback has been recorded in this window');
+	});
+
+	it('renders distinct error state without empty state when request fails', async () => {
+		const browser = createBrowser({
+			storedKey: 'feedback-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts/feedback/summary')) {
+					return response({ error: 'Backend failure' }, { status: 500, ok: false });
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'feedback');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		await form.dispatch('submit');
+		await flush();
+
+		const errorBlock = find(view, (node) => typeof node.className === 'string' && node.className.includes('response-error'));
+		expect(errorBlock).toBeDefined();
+		expect(find(view, (node) => node.className === 'empty-state')).toBeUndefined();
 	});
 });

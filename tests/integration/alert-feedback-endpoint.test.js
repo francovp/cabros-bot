@@ -259,6 +259,36 @@ describe('Alert Feedback API Integration Tests', () => {
 			expect(res.body.feedback.entries).toBeUndefined();
 		});
 
+		it('forwards optional source filter to listFeedbackEntries', async () => {
+			alertFeedbackStorageService.listFeedbackEntries.mockResolvedValueOnce({
+				aggregate: {
+					total: 1,
+					up: 1,
+					down: 0,
+					ratio: 1,
+					bySource: { scanner: 1 },
+					bySymbol: { BTCUSDT: 1 },
+					byExchange: { BINANCE: 1 },
+				},
+				window: {
+					from: '2026-01-01T00:00:00.000Z',
+					to: '2026-01-08T00:00:00.000Z',
+					limit: 1000,
+				},
+				source: 'firestore',
+			});
+
+			const res = await request(app)
+				.get('/api/alerts/feedback/summary?source=scanner')
+				.set('x-api-key', 'test-key')
+				.expect(200);
+
+			expect(alertFeedbackStorageService.listFeedbackEntries).toHaveBeenCalledWith(
+				expect.objectContaining({ source: 'scanner' }),
+			);
+			expect(res.body.feedback.total).toBe(1);
+		});
+
 		it('returns 400 for an invalid from timestamp', async () => {
 			const res = await request(app)
 				.get('/api/alerts/feedback/summary?from=not-a-date')

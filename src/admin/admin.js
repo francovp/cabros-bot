@@ -148,6 +148,7 @@ const VIEW_TITLES = {
 	trading: 'Trading',
 	alerts: 'Alerts',
 	analytics: 'Analytics',
+	feedback: 'Feedback',
 	outcomes: 'Outcomes',
 	presets: 'Presets',
 	subscribers: 'Subscribers',
@@ -173,6 +174,7 @@ const FILTER_SCOPE_VIEWS = Object.freeze({
 	'alerts.summary': 'alerts',
 	'alerts.export': 'alerts',
 	'analytics.filters': 'analytics',
+	'feedback.filters': 'feedback',
 	'outcomes.list': 'outcomes',
 	'outcomes.summary': 'outcomes',
 	'outcomes.calibration': 'outcomes',
@@ -9544,6 +9546,15 @@ const renderView = async (name) => {
 				element, addField, sendRequest, toIsoTimestamp, toDateTimeLocal, registerFilterScope, syncConsoleUrlFromFilters,
 				createLoadingState, showError, createMetricCard, createResultTable,
 				formatJobValue, displayLabel, parseAlertExportResponse, charts: window.CabrosAdminCharts,
+			}));
+			return;
+		}
+		if (name === 'feedback') {
+			view.append(window.CabrosAdminFeedback.createView({
+				element, addField, sendRequest, toIsoTimestamp, toDateTimeLocal, reportWindowDefaults,
+				registerFilterScope, syncConsoleUrlFromFilters, createLoadingState, createEmptyState,
+				showError, createMetricCard, createResultTable, formatJobValue, displayLabel,
+				getElement, charts: window.CabrosAdminCharts,
 			}));
 			return;
 		}

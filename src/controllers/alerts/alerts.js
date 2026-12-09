@@ -1634,10 +1634,15 @@ function getFeedbackSummary(req, res) {
 			});
 		}
 
+		const source = typeof req.query.source === 'string' && req.query.source.trim()
+			? req.query.source.trim().toLowerCase()
+			: undefined;
+
 		const result = await alertFeedbackStorageService.listFeedbackEntries({
 			from: from.value,
 			to: to.value,
 			limit,
+			...(source ? { source } : {}),
 		});
 
 		return res.status(200).json({
