@@ -1445,28 +1445,88 @@ const createMeter = (fraction, labelText) => {
 // heading (an `h3`, an `h4`, or a panel title) — repeating that text on screen would be noise,
 // while the caption still names the table for a screen reader and satisfies axe's table-name
 // rule. `role="region"` plus `tabindex="0"` is what lets a keyboard user pan the box at all.
-const createResultTable = (caption, headers, records, className = 'data-table') => {
+const isMissingSortValue = (value) => value === null || value === undefined || value === '' || value === '—' || (typeof value === 'number' && !Number.isFinite(value));
+
+const compareSortValues = (left, right, direction) => {
+	const leftMissing = isMissingSortValue(left);
+	const rightMissing = isMissingSortValue(right);
+	if (leftMissing && rightMissing) return 0;
+	if (leftMissing) return 1;
+	if (rightMissing) return -1;
+	let result;
+	if (typeof left === 'number' && typeof right === 'number') {
+		result = left - right;
+	} else {
+		result = String(left).localeCompare(String(right), undefined, { sensitivity: 'base' });
+	}
+	return direction === 'descending' ? -result : result;
+};
+
+const createResultTable = (caption, headers, records, className = 'data-table', { sortable = false } = {}) => {
 	const table = element('table', { className });
 	table.append(element('caption', { className: 'visually-hidden', text: caption }));
 
+	const tbody = element('tbody');
+	const renderRows = (rowsToRender) => {
+		const built = rowsToRender.map((record) => {
+			const row = element('tr');
+			headers.forEach(([, read]) => {
+				const value = read(record);
+				const cell = element('td');
+				if (value !== null && value !== undefined && typeof value === 'object') cell.append(value);
+				else cell.textContent = value === null || value === undefined ? '—' : String(value);
+				row.append(cell);
+			});
+			return row;
+		});
+		tbody.replaceChildren(...built);
+	};
+
 	const head = element('tr');
-	headers.forEach(([label]) => head.append(element('th', { text: label, attributes: { scope: 'col' } })));
+	const headerCells = [];
+	const sortState = { index: -1, direction: 'none' };
+	const sourceRecords = Array.from(records);
+
+	headers.forEach(([label, read, sortValue], colIndex) => {
+		const th = element('th', { attributes: { scope: 'col' } });
+		if (sortable) {
+			th.setAttribute('aria-sort', 'none');
+			const button = element('button', { className: 'table-sort-button', text: label });
+			button.type = 'button';
+			button.addEventListener('click', () => {
+				const nextDirection = sortState.index === colIndex && sortState.direction === 'ascending'
+					? 'descending'
+					: 'ascending';
+				sortState.index = colIndex;
+				sortState.direction = nextDirection;
+				headerCells.forEach((cell, idx) => {
+					cell.setAttribute('aria-sort', idx === colIndex ? nextDirection : 'none');
+				});
+				const indexed = sourceRecords.map((record, originalIndex) => {
+					let key;
+					if (typeof sortValue === 'function') {
+						key = sortValue(record);
+					} else {
+						const raw = read(record);
+						key = raw && typeof raw === 'object' ? raw.textContent : raw;
+					}
+					return { record, originalIndex, key };
+				});
+				indexed.sort((a, b) => compareSortValues(a.key, b.key, nextDirection) || (a.originalIndex - b.originalIndex));
+				renderRows(indexed.map((entry) => entry.record));
+			});
+			th.append(button);
+		} else {
+			th.textContent = label;
+		}
+		headerCells.push(th);
+		head.append(th);
+	});
 	const thead = element('thead');
 	thead.append(head);
 	table.append(thead);
 
-	const tbody = element('tbody');
-	records.forEach((record) => {
-		const row = element('tr');
-		headers.forEach(([, read]) => {
-			const value = read(record);
-			const cell = element('td');
-			if (value !== null && value !== undefined && typeof value === 'object') cell.append(value);
-			else cell.textContent = value === null || value === undefined ? '—' : String(value);
-			row.append(cell);
-		});
-		tbody.append(row);
-	});
+	renderRows(sourceRecords);
 	table.append(tbody);
 
 	const scroll = element('div', {
@@ -2090,8 +2150,11 @@ const createAlertDetailPanel = (alert) => {
 	return panel;
 };
 
+let nextAlertDetailId = 0;
+
 const createAlertCard = (alert, { onSelect, isSelected = false, registerCheckbox } = {}) => {
 	const card = element('article', { className: 'operation-card alert-card' });
+	card.tabIndex = 0;
 	const headCopy = element('div');
 	if (alert && alert.id && typeof onSelect === 'function') {
 		const selectLabel = element('label', { className: 'alert-select-label' });
@@ -2136,11 +2199,23 @@ const createAlertCard = (alert, { onSelect, isSelected = false, registerCheckbox
 	const chips = deliveryChips(alert && alert.deliveryResults);
 	if (chips.children.length) card.append(chips);
 
-	const detailsToggle = element('button', { text: 'Show detail' });
+	nextAlertDetailId += 1;
+	const detailId = `alert-detail-${nextAlertDetailId}`;
+	const detailsToggle = element('button', {
+		text: 'Show detail',
+		attributes: { 'aria-expanded': 'false', 'aria-controls': detailId },
+	});
 	detailsToggle.type = 'button';
-	const detailHost = element('div');
+	const detailHost = element('div', {
+		attributes: {
+			id: detailId,
+			role: 'region',
+			'aria-label': alert && alert.id ? `Alert ${alert.id} details` : 'Alert details',
+		},
+	});
+	detailHost.id = detailId;
 	let builtDetail = false;
-	detailsToggle.addEventListener('click', () => {
+	const toggleDetail = () => {
 		const expanded = detailHost.hidden;
 		if (expanded && !builtDetail) {
 			detailHost.replaceChildren(createAlertDetailPanel(alert));
@@ -2148,6 +2223,14 @@ const createAlertCard = (alert, { onSelect, isSelected = false, registerCheckbox
 		}
 		detailHost.hidden = !expanded;
 		detailsToggle.textContent = expanded ? 'Hide detail' : 'Show detail';
+		detailsToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+	};
+	detailsToggle.addEventListener('click', toggleDetail);
+	card.addEventListener('keydown', (event) => {
+		if (event.key === 'Enter' && event.target === card) {
+			event.preventDefault();
+			toggleDetail();
+		}
 	});
 	detailHost.hidden = true;
 	card.append(detailsToggle, detailHost);
@@ -3986,9 +4069,9 @@ const renderSentimentCalibration = (enrichment) => {
 				const lower = asFiniteNumber(asObject(bucket).lowerBound);
 				const upper = asFiniteNumber(asObject(bucket).upperBound);
 				return lower === null || upper === null ? '—' : `${lower.toFixed(1)} – ${upper.toFixed(1)}`;
-			}],
-			['Count', (bucket) => formatJobValue(asObject(bucket).count)],
-		], buckets).scroll);
+			}, (bucket) => asFiniteNumber(asObject(bucket).lowerBound)],
+			['Count', (bucket) => formatJobValue(asObject(bucket).count), (bucket) => asFiniteNumber(asObject(bucket).count)],
+		], buckets, 'data-table', { sortable: true }).scroll);
 	}
 
 	return section;
@@ -4039,11 +4122,11 @@ const renderAlertSummaryBlocks = (data) => {
 		const section = element('section', { className: 'dashboard-section' });
 		section.append(element('h3', { text: 'Delivery by channel' }));
 		section.append(createResultTable('Delivery by channel', [
-			['Channel', ([channel]) => displayLabel(channel)],
-			['Total', ([, stats]) => formatJobValue(asObject(stats).total)],
-			['Success', ([, stats]) => formatJobValue(asObject(stats).success)],
-			['Failure', ([, stats]) => formatJobValue(asObject(stats).failure)],
-		], channels).scroll);
+			['Channel', ([channel]) => displayLabel(channel), ([channel]) => displayLabel(channel)],
+			['Total', ([, stats]) => formatJobValue(asObject(stats).total), ([, stats]) => asFiniteNumber(asObject(stats).total)],
+			['Success', ([, stats]) => formatJobValue(asObject(stats).success), ([, stats]) => asFiniteNumber(asObject(stats).success)],
+			['Failure', ([, stats]) => formatJobValue(asObject(stats).failure), ([, stats]) => asFiniteNumber(asObject(stats).failure)],
+		], channels, 'data-table', { sortable: true }).scroll);
 		wrap.append(section);
 	}
 
@@ -4057,10 +4140,10 @@ const renderAlertSummaryBlocks = (data) => {
 			coverageRows.push(['directionEchoRate', { populated: echo.echoed, percentage: echo.percentage }, echo.total]);
 		}
 		section.append(createResultTable('Risk metadata coverage', [
-			['Field', ([field]) => displayLabel(field)],
-			['Populated', ([, info, denominator]) => `${formatJobValue(asObject(info).populated)} / ${formatJobValue(denominator)}`],
-			['Coverage', ([, info]) => `${formatJobValue(asObject(info).percentage)}%`],
-		], coverageRows).scroll);
+			['Field', ([field]) => displayLabel(field), ([field]) => displayLabel(field)],
+			['Populated', ([, info, denominator]) => `${formatJobValue(asObject(info).populated)} / ${formatJobValue(denominator)}`, ([, info]) => asFiniteNumber(asObject(info).populated)],
+			['Coverage', ([, info]) => `${formatJobValue(asObject(info).percentage)}%`, ([, info]) => asFiniteNumber(asObject(info).percentage)],
+		], coverageRows, 'data-table', { sortable: true }).scroll);
 		wrap.append(section);
 	}
 	return wrap;
@@ -4639,18 +4722,18 @@ const renderOutcomesSummaryBlocks = (data) => {
 		const percentOrDash = (value) => (value === undefined ? '—' : `${value}%`);
 		const signedPercentOrDash = (value) => (value === undefined ? '—' : `${value > 0 ? '+' : ''}${value}%`);
 		section.append(createResultTable('Performance by window', [
-			['Window', (row) => row.windowKey],
-			['Evaluated', (row) => formatJobValue(row.stats.totalSignals ?? row.stats.evaluatedCount)],
-			['Hit rate', (row) => percentOrDash(row.stats.hitRatePercent)],
-			['Target hit', (row) => percentOrDash(row.stats.targetHitRatePercent)],
-			['Stop hit', (row) => percentOrDash(row.stats.stopHitRatePercent)],
+			['Window', (row) => row.windowKey, (row) => row.windowKey],
+			['Evaluated', (row) => formatJobValue(row.stats.totalSignals ?? row.stats.evaluatedCount), (row) => asFiniteNumber(row.stats.totalSignals ?? row.stats.evaluatedCount)],
+			['Hit rate', (row) => percentOrDash(row.stats.hitRatePercent), (row) => asFiniteNumber(row.stats.hitRatePercent)],
+			['Target hit', (row) => percentOrDash(row.stats.targetHitRatePercent), (row) => asFiniteNumber(row.stats.targetHitRatePercent)],
+			['Stop hit', (row) => percentOrDash(row.stats.stopHitRatePercent), (row) => asFiniteNumber(row.stats.stopHitRatePercent)],
 			['Exp (R)', (row) => (row.stats.expectancyR === undefined || row.stats.expectancyR === null
 				? '—'
-				: `${row.stats.expectancyR > 0 ? '+' : ''}${row.stats.expectancyR}R`)],
-			['Avg return', (row) => signedPercentOrDash(row.stats.averageReturnPercent)],
-			['Avg MFE', (row) => (row.stats.averageMfePercent === undefined ? '—' : `+${row.stats.averageMfePercent}%`)],
-			['Avg MAE', (row) => percentOrDash(row.stats.averageMaePercent)],
-		], windowEntries.map(([windowKey, stats]) => ({ windowKey, stats: asObject(stats) }))).scroll);
+				: `${row.stats.expectancyR > 0 ? '+' : ''}${row.stats.expectancyR}R`), (row) => asFiniteNumber(row.stats.expectancyR)],
+			['Avg return', (row) => signedPercentOrDash(row.stats.averageReturnPercent), (row) => asFiniteNumber(row.stats.averageReturnPercent)],
+			['Avg MFE', (row) => (row.stats.averageMfePercent === undefined ? '—' : `+${row.stats.averageMfePercent}%`), (row) => asFiniteNumber(row.stats.averageMfePercent)],
+			['Avg MAE', (row) => percentOrDash(row.stats.averageMaePercent), (row) => asFiniteNumber(row.stats.averageMaePercent)],
+		], windowEntries.map(([windowKey, stats]) => ({ windowKey, stats: asObject(stats) })), 'data-table', { sortable: true }).scroll);
 		wrap.append(section);
 	}
 
