@@ -256,6 +256,10 @@ const PARAMETER_SCHEMA = Object.freeze({
 	TOKEN_COST_DAILY_BUDGET_USD: { type: 'number', defaultValue: 5.0, min: 0.01, max: 10000 },
 	TOKEN_COST_WARN_THRESHOLD_PCT: { type: 'number', defaultValue: 80, integer: true, min: 1, max: 100 },
 	ENABLE_MAINTENANCE_MODE: { type: 'boolean', defaultValue: false },
+	// Opt-in opposite-signal flip guard. Both are non-secret runtime tuning
+	// (issue #268 / CB-268), so they are Remote Config eligible.
+	ENABLE_ALERT_FLIP_GUARD: { type: 'boolean', defaultValue: false },
+	ALERT_FLIP_COOLDOWN_HOURS: { type: 'number', defaultValue: 24, integer: true, min: 1, max: 168 },
 	// Issue #745 — pre-flight cost estimation. Non-secret runtime tuning; the
 	// rate table is public pricing data and ships useInAppDefault in the
 	// Firebase template so publishing preserves env/default fallbacks.

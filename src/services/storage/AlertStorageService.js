@@ -448,6 +448,12 @@ function formatAlertDocument(doc, options = {}) {
 	if (data.suppressedRepeat === true) {
 		docObj.suppressedRepeat = true;
 	}
+	if (data.flipContext && typeof data.flipContext === 'object') {
+		const sanitizedFlipContext = sanitizeFlipContext(data.flipContext);
+		if (sanitizedFlipContext) {
+			docObj.flipContext = sanitizedFlipContext;
+		}
+	}
 	if (data.suppressedOutcome === true) {
 		docObj.suppressedOutcome = true;
 	}
@@ -524,6 +530,39 @@ function formatAlertDocument(doc, options = {}) {
 function getNumericValue(value) {
 	const numeric = Number(value);
 	return Number.isFinite(numeric) ? numeric : 0;
+}
+
+function sanitizeFlipContext(flipContext) {
+	if (!flipContext || typeof flipContext !== 'object' || Array.isArray(flipContext)) {
+		return null;
+	}
+	const direction = ['BUY', 'SELL'].includes(flipContext.previousDirection)
+		? flipContext.previousDirection
+		: null;
+	const previousAt = typeof flipContext.previousAt === 'string' && flipContext.previousAt.trim()
+		? flipContext.previousAt.trim()
+		: null;
+	const hoursDelta = typeof flipContext.hoursDelta === 'number' && Number.isFinite(flipContext.hoursDelta) && flipContext.hoursDelta >= 0
+		? Math.round(flipContext.hoursDelta * 10) / 10
+		: null;
+	if (!direction || !previousAt || hoursDelta === null) {
+		return null;
+	}
+	const sanitized = {
+		previousDirection: direction,
+		previousAt,
+		hoursDelta,
+	};
+	if (typeof flipContext.timeframe === 'string' && flipContext.timeframe.trim()) {
+		sanitized.timeframe = flipContext.timeframe.trim();
+	}
+	if (typeof flipContext.exchange === 'string' && flipContext.exchange.trim()) {
+		sanitized.exchange = flipContext.exchange.trim();
+	}
+	if (typeof flipContext.symbol === 'string' && flipContext.symbol.trim()) {
+		sanitized.symbol = flipContext.symbol.trim();
+	}
+	return sanitized;
 }
 
 function normalizePromptProvenance(provenance) {
@@ -1411,6 +1450,19 @@ function extractAlertSymbol(data) {
 	return result.symbol;
 }
 
+function collectFlipRate(bucket, flipContext) {
+	if (!bucket) return;
+	bucket.totalAlerts += 1;
+	if (flipContext && typeof flipContext === 'object'
+		&& ['BUY', 'SELL'].includes(flipContext.previousDirection)) {
+		bucket.flippedAlerts += 1;
+		bucket.byPreviousDirection[flipContext.previousDirection] += 1;
+	}
+	bucket.flipRatePercent = bucket.totalAlerts > 0
+		? Number(((bucket.flippedAlerts / bucket.totalAlerts) * 100).toFixed(2))
+		: 0;
+}
+
 function addTokenUsage(totals, tokenUsage) {
 	if (!tokenUsage || typeof tokenUsage !== 'object') {
 		return;
@@ -1722,6 +1774,12 @@ function formatExportRecord(doc, { includeText, includeEnrichment, includeDecisi
 	}
 	if (data.suppressedRepeat === true) {
 		record.suppressedRepeat = true;
+	}
+	if (data.flipContext && typeof data.flipContext === 'object') {
+		const sanitizedExportFlipContext = sanitizeFlipContext(data.flipContext);
+		if (sanitizedExportFlipContext) {
+			record.flipContext = sanitizedExportFlipContext;
+		}
 	}
 	if (data.suppressedOutcome === true) {
 		record.suppressedOutcome = true;
@@ -2322,6 +2380,7 @@ async function saveAlertInternal(params = {}) {
 		chartSymbol,
 		timeframe: chartTimeframe,
 		alertId: providedAlertId,
+		flipContext,
 	} = params;
 	if (!isEnabled()) {
 		emitAlertDeliveryEvents(params, null);
@@ -2476,6 +2535,10 @@ async function saveAlertInternal(params = {}) {
 		if (suppressedRepeat === true) {
 			document.suppressedRepeat = true;
 			document.deliveryResults = [];
+		}
+		const sanitizedFlipContext = sanitizeFlipContext(flipContext);
+		if (sanitizedFlipContext) {
+			document.flipContext = sanitizedFlipContext;
 		}
 		if (suppressedOutcome === true) {
 			document.suppressedOutcome = true;
@@ -3704,6 +3767,12 @@ async function summarizeAlerts({ from, to, limit, source, enriched, symbol, even
 					unknownModels: [],
 				},
 			},
+			flipRate: {
+				totalAlerts: 0,
+				flippedAlerts: 0,
+				flipRatePercent: 0,
+				byPreviousDirection: { BUY: 0, SELL: 0 },
+			},
 		},
 		delivery: {
 			totalSuccess: 0,
@@ -3836,6 +3905,7 @@ async function summarizeAlerts({ from, to, limit, source, enriched, symbol, even
 		addFeatureCostSummary(summary.costByFeature, data, batchState);
 		addDeliverySummary(summary.delivery, data.deliveryResults);
 		collectLatency(processingLatencySamples, data.processingTimeMs ?? data.processing_time_ms);
+		collectFlipRate(summary.enrichment.flipRate, data.flipContext);
 
 		if (data.source === 'market-scanner') {
 			summary.scanner.totalRuns += 1;

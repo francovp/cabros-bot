@@ -221,6 +221,9 @@ class WhatsAppMarkdownFormatter {
 			if (compact.outcomeLine) {
 				message += `\n${cleanWa(compact.outcomeLine)}`;
 			}
+			if (compact.flipLine) {
+				message += `\n${cleanWa(compact.flipLine)}`;
+			}
 			if (truncated) {
 				message += '\n_(Mensaje truncado por longitud)_';
 			}
@@ -306,6 +309,9 @@ class WhatsAppMarkdownFormatter {
 		const htfLine = formatHtfAlignment(enriched);
 		if (htfLine) {
 			message += `\n${htfLine}`;
+		}
+		if (typeof enriched.flipWarning === 'string' && enriched.flipWarning.trim()) {
+			message += `\n${enriched.flipWarning.trim()}`;
 		}
 
 		const sessionVal = options.session || enriched.session;

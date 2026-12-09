@@ -210,6 +210,9 @@ class MarkdownV2Formatter {
 			if (compact.outcomeLine) {
 				message += `\n${escapeCompactLine(compact.outcomeLine)}`;
 			}
+			if (compact.flipLine) {
+				message += `\n${escapeCompactLine(compact.flipLine)}`;
+			}
 			if (truncated) {
 				message += '\n_\\(Mensaje truncado por longitud\\)_';
 			}
@@ -273,6 +276,9 @@ class MarkdownV2Formatter {
 		const htfLine = formatHtfAlignment(enriched);
 		if (htfLine) {
 			message += `\n${smartEscapeMarkdownV2(htfLine)}`;
+		}
+		if (typeof enriched.flipWarning === 'string' && enriched.flipWarning.trim()) {
+			message += `\n${smartEscapeMarkdownV2(enriched.flipWarning.trim())}`;
 		}
 
 		const sessionVal = options.session || enriched.session;

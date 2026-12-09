@@ -72,6 +72,7 @@ const geminiQuotaManager = require('../services/grounding/geminiQuotaManager');
 const llmConcurrencyGate = require('../services/llm/LlmConcurrencyGate');
 const groundingMetrics = require('../services/grounding/metrics');
 const { signalRepeatCooldown } = require('../services/alerts/signalRepeatCooldown');
+const { signalFlipGuard } = require('../services/alerts/signalFlipGuard');
 const portfolioAnalyticsService = require('../services/portfolio/PortfolioAnalyticsService');
 const priceQuoteCache = require('../services/cache/PriceQuoteCache');
 const { resolveStartupJitterMs } = require('../lib/startupJitter');
@@ -743,6 +744,7 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			jobExecutionWorker: jobExecutionQueueStatus.enabled || process.env.JOB_EXECUTION_MODE === 'firestore-poller',
 			notificationRedrive: notificationRedriveService.isEnabled(),
 			alertSignalRepeatSuppression: signalRepeatCooldown.isEnabled(),
+			alertFlipGuard: signalFlipGuard.isEnabled(),
 			newsNarrativeClustering: runtimeConfig.ENABLE_NEWS_NARRATIVE_CLUSTERING === true,
 			priceQuoteCache: priceQuoteCache.isEnabled(),
 			outcomeInformedDelivery: outcomeAnnotationService.isEnabled(),
@@ -968,6 +970,10 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			alertModeration: {
 				enabled: alertModeration.isEnabled(),
 				...alertModeration.getStats(),
+			},
+			alertFlipGuard: {
+				enabled: signalFlipGuard.isEnabled(),
+				...signalFlipGuard.getStats(),
 			},
 			alertFeedback: alertFeedbackStorageService.getStatus(),
 			jobExecutionQueue: jobExecutionQueueStatus,
