@@ -105,6 +105,7 @@ function resolveSingleSymbol(raw) {
 		symbol,
 		exchange,
 		assetClass,
+		priceAssetClass: (classification && classification.assetClass) || assetClass,
 		aliasMatched: Boolean(aliasMatch),
 		valid: Boolean(classification && classification.valid),
 		reason: classification && classification.reason ? classification.reason : null,
@@ -162,11 +163,12 @@ function withSignalTimeout(promiseFn, timeoutMs, parentSignal) {
 }
 
 async function fetchSymbolPrice(resolved, signal) {
-	if (!resolved.valid || resolved.assetClass === 'unsupported') {
+	const priceClass = resolved.priceAssetClass || resolved.assetClass;
+	if (!resolved.valid || priceClass === 'unsupported') {
 		return { available: false, reason: resolved.reason || 'Unsupported symbol' };
 	}
 	try {
-		if (resolved.assetClass === 'equity') {
+		if (priceClass === 'equity') {
 			const res = await withSignalTimeout(
 				(sig) => fetchEquityPrice(resolved.symbol, resolved.exchange || undefined, { timeoutMs: 10_000, signal: sig }),
 				10_000,
@@ -182,7 +184,7 @@ async function fetchSymbolPrice(resolved, signal) {
 				exchange: res.exchange,
 			};
 		}
-		if (resolved.assetClass === 'crypto') {
+		if (priceClass === 'crypto') {
 			const res = await withSignalTimeout(
 				() => fetchCryptoPrice(resolved.symbol, { timeoutMs: 10_000 }),
 				10_000,

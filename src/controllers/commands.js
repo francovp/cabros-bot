@@ -1350,7 +1350,7 @@ const premarketCommand = async (context) => {
 		if (!quota.allowed) {
 			const retryMinutes = Math.max(1, Math.ceil((quota.retryAfterSeconds || 60) / 60));
 			await context.reply(
-				`⚠️ *Daily limit reached* \\(${quota.used}/${quota.limit} briefs en 24h\\)\\. Intenta nuevamente en ~${retryMinutes} min\\.`,
+				`⚠️ *Daily limit reached* \\(${quota.used}/${quota.limit} briefs en 24h\\)\\. Intenta nuevamente en \\~${retryMinutes} min\\.`,
 				{ parse_mode: 'MarkdownV2' },
 			);
 			return;

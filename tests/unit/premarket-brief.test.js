@@ -229,5 +229,16 @@ describe('PremarketBriefService and /premarket command (#849)', () => {
 		expect(replies).toHaveLength(4);
 		expect(replies[0].opts.parse_mode).toBe('MarkdownV2');
 		expect(replies[3].text.toLowerCase()).toContain('daily limit reached');
+		expect(replies[3].text).toContain('\\~');
+	});
+
+	test('preserves equity price routing for forex aliases like EURUSD', async () => {
+		tradingViewMcpService.callCoinAnalysis.mockResolvedValue({ recommendation: 'neutral' });
+		tradingViewMcpService.callMultiTimeframeAnalysis.mockResolvedValue({ alignment: 'neutral' });
+
+		const brief = await premarketBriefService.generateBrief({ symbols: 'EURUSD' });
+		expect(brief.symbols[0].canonical).toBe('FX_IDC:EURUSD');
+		expect(brief.symbols[0].assetClass).toBe('fx');
+		expect(fetchEquityPrice).toHaveBeenCalledWith('EURUSD', 'FX_IDC', expect.any(Object));
 	});
 });
