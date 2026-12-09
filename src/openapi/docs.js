@@ -41,6 +41,10 @@ function getOpenApiDocsRouter() {
 
 	router.get('/admin', (req, res) => {
 		res.set('Cache-Control', 'no-cache');
+		if (!req.path.endsWith('/')) {
+			const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+			return res.redirect(308, `admin/${query}`);
+		}
 		return res.sendFile(path.join(adminDir, 'index.html'));
 	});
 
