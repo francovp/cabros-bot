@@ -149,7 +149,7 @@ function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters 
 		return { valid: false, reason: 'PROTECTIVE_EXIT_UNAVAILABLE' };
 	}
 
-	const computedRR = (takeProfitPrice - entryPrice) / (entryPrice - stopPrice);
+	const computedRR = Number(((takeProfitPrice - entryPrice) / (entryPrice - stopPrice)).toFixed(9));
 	if (!Number.isFinite(computedRR) || computedRR < minRiskReward) {
 		return { valid: false, reason: 'RISK_REWARD_BELOW_THRESHOLD' };
 	}

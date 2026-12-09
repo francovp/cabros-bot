@@ -779,6 +779,15 @@ describe('routeAlertToOrder', () => {
 			});
 			// Rounded: entry=100, stop=99.9, target=100.1 -> RR = 1.0 < 1.5
 			expect(roundedLowRR.skip).toBe('RISK_REWARD_BELOW_THRESHOLD');
+
+			const exactBoundary = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 99.8, target_level: 100.3 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '60', side: 'BUY' },
+				config: bracketConfig,
+				symbolFilters: { tickSize: '0.1', stepSize: '0.01', minQty: '0.01', minNotional: '10' },
+			});
+			expect(exactBoundary.skip).toBeUndefined();
+			expect(exactBoundary.plan.riskRewardRatio).toBe(1.5);
 		});
 
 		it('rejects stale/inverted risk levels where current_price <= invalidation_level or >= target_level', () => {
