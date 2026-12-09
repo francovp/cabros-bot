@@ -71,6 +71,7 @@ Query durably recorded signal outcomes record-by-record with pagination and filt
           "stopHit": false,
           "firstHitTime": null,
           "firstBarPartial": false,
+          "lastBarPartial": false,
           "rMultiple": 0.5
         }
       },
@@ -396,6 +397,10 @@ Check `GET /api/status` (or `/api/capabilities`) under `dependencies.signalOutco
 
 A sweep halted by a lost lease can still report a non-zero `lastRunEvaluatedCount` for the documents it finished before ownership moved on — the abort is counted, not the individual documents. A replica whose `leaseHeldSkipCount` keeps climbing while its `lastRunEvaluatedCount` stays at `0` is not the evaluator — that is how you identify which process is actually doing the work. A `lastRunAt` that never advances, or counters stuck at zero, means the sweep is not running at all regardless of what `featureFlags.signalOutcomeTracking` reports.
 
-### Entry Candle Boundary & Partial Bar Flag
+### Entry & Horizon Candle Boundaries and Partial Bar Flags
 
-Binance outcome windows skip any candle opened before the signal entry. `firstBarPartial` indicates an entry between candle boundaries; boundary-aligned entries remain eligible. Historical outcomes are not recalculated. The 1h window uses 5-minute candles.
+Binance outcome windows only include candles fully contained within `[receivedAt, targetTime]`:
+- Any candle opened before `receivedAt` (`openTime < receivedAtMs`) is excluded; `firstBarPartial` is `true` when `receivedAt` falls between candle boundaries (`receivedAtMs % intervalMs !== 0`) and `false` when boundary-aligned.
+- Any candle closing after `targetTime` (`openTime + intervalMs > targetTimeMs`) is excluded so post-horizon price action cannot affect hits, excursions, exit prices, or `traderPlanOutcome`; `lastBarPartial` is `true` when `targetTime` falls between candle boundaries (`targetTimeMs % intervalMs !== 0`) and `false` when boundary-aligned.
+- If filtering leaves zero fully contained candles (for example, a short window where `targetTime - receivedAt < intervalMs` or misaligned boundaries), no values are fabricated: the window records `lastError: 'no_data'` and remains `pending` until the retry budget expires (`unavailable`).
+- Historical records already in `evaluated` or `unavailable` states remain immutable and are not retroactively recalculated; pending outcomes use the bounded horizon filter on the next sweep. The 1h window uses 5-minute candles.

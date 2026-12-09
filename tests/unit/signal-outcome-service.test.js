@@ -1388,7 +1388,232 @@ describe('SignalOutcomeService', () => {
 			}
 			const result = global.__firebaseAdminMockState.collections.get(SignalOutcomeService.COLLECTION_NAME).get(id).outcomes['1h'];
 			expect(result.firstBarPartial).toBeUndefined();
+			expect(result.lastBarPartial).toBeUndefined();
 			expect(result).toMatchObject({ status: 'evaluated', targetHit: true });
+		});
+
+		it('excludes Binance candles extending beyond targetTime for both boundary-aligned and between-boundary entries (GH-1541)', async () => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+			process.env.SIGNAL_OUTCOME_WINDOWS = '1h';
+
+			const intervalMs = 300000;
+			const durationMs = 3600000;
+			const baseOpen = Math.floor((Date.now() - durationMs - 3600000) / intervalMs) * intervalMs;
+
+			// Case 1: Entry on candle boundary (00:00 -> target 01:00); 01:00-01:05 candle must be excluded
+			const boundaryEntry = baseOpen;
+			const boundaryTarget = boundaryEntry + durationMs;
+			const boundaryId = 'horizon-on-boundary';
+
+			// Case 2: Entry between boundaries (00:01 -> target 01:01); 00:00-00:05 and 01:00-01:05 must be excluded
+			const midEntry = baseOpen + 60000;
+			const midTarget = midEntry + durationMs;
+			const midId = 'horizon-between-boundaries';
+
+			global.__firebaseAdminMockState.collections.set(SignalOutcomeService.COLLECTION_NAME, new Map([
+				[boundaryId, {
+					receivedAt: admin.firestore.Timestamp.fromDate(new Date(boundaryEntry)),
+					symbol: 'BTCUSDT',
+					exchange: 'BINANCE',
+					side: 'BUY',
+					price: 100,
+					target: 110,
+					stop: 90,
+					traderIntent: {
+						side: 'BUY',
+						entry: 100,
+						target: 110,
+						invalidation: 90,
+						horizon: '1h',
+					},
+					outcomeEvaluated: false,
+					outcomes: { '1h': { status: 'pending', targetTime: new Date(boundaryTarget).toISOString() } },
+				}],
+				[midId, {
+					receivedAt: admin.firestore.Timestamp.fromDate(new Date(midEntry)),
+					symbol: 'ETHUSDT',
+					exchange: 'BINANCE',
+					side: 'BUY',
+					price: 100,
+					target: 110,
+					stop: 90,
+					traderIntent: {
+						side: 'BUY',
+						entry: 100,
+						target: 110,
+						invalidation: 90,
+						horizon: '1h',
+					},
+					outcomeEvaluated: false,
+					outcomes: { '1h': { status: 'pending', targetTime: new Date(midTarget).toISOString() } },
+				}],
+			]));
+
+			mockGetKlines.mockImplementation(async ({ symbol }) => {
+				if (symbol === 'BTCUSDT') {
+					return [
+						[boundaryEntry, '100', '102', '99', '101', '10', boundaryEntry + intervalMs - 1],
+						[boundaryTarget - intervalMs, '101', '103', '98', '101.5', '10', boundaryTarget - 1],
+						// Post-horizon candle opening at targetTime (01:00-01:05) spikes through target
+						[boundaryTarget, '101.5', '120', '85', '115', '10', boundaryTarget + intervalMs - 1],
+					];
+				}
+				return [
+					// Pre-entry partial candle (00:00-00:05)
+					[baseOpen, '100', '115', '85', '101', '10', baseOpen + intervalMs - 1],
+					// In-horizon candle (00:55-01:00)
+					[baseOpen + durationMs - intervalMs, '101', '104', '99', '102.5', '10', baseOpen + durationMs - 1],
+					// Post-horizon partial candle (01:00-01:05, extends 4m past 01:01) spikes through target
+					[baseOpen + durationMs, '102.5', '120', '85', '118', '10', baseOpen + durationMs + intervalMs - 1],
+				];
+			});
+
+			await SignalOutcomeService.evaluatePendingOutcomes();
+
+			const boundaryResult = global.__firebaseAdminMockState.collections.get(SignalOutcomeService.COLLECTION_NAME).get(boundaryId).outcomes['1h'];
+			expect(boundaryResult).toMatchObject({
+				status: 'evaluated',
+				price: 101.5,
+				return: 1.5,
+				maxFavorableExcursion: 3,
+				maxAdverseExcursion: -2,
+				firstHit: null,
+				targetHit: false,
+				stopHit: false,
+				firstHitTime: null,
+				firstBarPartial: false,
+				lastBarPartial: false,
+				traderPlanOutcome: {
+					price: 101.5,
+					return: 1.5,
+					firstHit: null,
+					targetHit: false,
+					stopHit: false,
+					firstHitTime: null,
+				},
+			});
+
+			const midResult = global.__firebaseAdminMockState.collections.get(SignalOutcomeService.COLLECTION_NAME).get(midId).outcomes['1h'];
+			expect(midResult).toMatchObject({
+				status: 'evaluated',
+				price: 102.5,
+				return: 2.5,
+				maxFavorableExcursion: 4,
+				maxAdverseExcursion: -1,
+				firstHit: null,
+				targetHit: false,
+				stopHit: false,
+				firstHitTime: null,
+				firstBarPartial: true,
+				lastBarPartial: true,
+				traderPlanOutcome: {
+					price: 102.5,
+					return: 2.5,
+					firstHit: null,
+					targetHit: false,
+					stopHit: false,
+					firstHitTime: null,
+				},
+			});
+		});
+
+		it('does not fabricate outcomes when a short Binance window has no fully contained candle (GH-1541)', async () => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+			process.env.SIGNAL_OUTCOME_WINDOWS = '1m';
+
+			const intervalMs = 60000;
+			const baseOpen = Math.floor((Date.now() - 300000) / intervalMs) * intervalMs;
+			const entry = baseOpen + 30000; // 00:00:30
+			const targetTime = entry + intervalMs; // 00:01:30
+			const id = 'short-window-no-full-candle';
+
+			global.__firebaseAdminMockState.collections.set(SignalOutcomeService.COLLECTION_NAME, new Map([[id, {
+				receivedAt: admin.firestore.Timestamp.fromDate(new Date(entry)),
+				symbol: 'BTCUSDT',
+				exchange: 'BINANCE',
+				side: 'BUY',
+				price: 100,
+				target: 110,
+				stop: 90,
+				traderIntent: {
+					side: 'BUY',
+					entry: 100,
+					target: 110,
+					invalidation: 90,
+					horizon: '1m',
+				},
+				outcomeEvaluated: false,
+				outcomes: { '1m': { status: 'pending', targetTime: new Date(targetTime).toISOString() } },
+			}]]));
+
+			mockGetKlines.mockResolvedValue([
+				// 00:00-00:01 opened before entry
+				[baseOpen, '100', '115', '99', '105'],
+				// 00:01-00:02 closes after targetTime (00:01:30)
+				[baseOpen + intervalMs, '105', '120', '85', '112'],
+			]);
+
+			await SignalOutcomeService.evaluatePendingOutcomes();
+
+			const result = global.__firebaseAdminMockState.collections.get(SignalOutcomeService.COLLECTION_NAME).get(id).outcomes['1m'];
+			expect(result).toMatchObject({
+				status: 'pending',
+				attempts: 1,
+				lastError: 'no_data',
+				firstBarPartial: true,
+				lastBarPartial: true,
+			});
+			expect(result.price).toBeUndefined();
+			expect(result.traderPlanOutcome).toBeUndefined();
+			expect(SignalOutcomeService.evaluateTraderPlan([], {
+				side: 'BUY',
+				entry: 100,
+				target: 110,
+				invalidation: 90,
+			})).toBeNull();
+		});
+
+		it('preserves conservative same-candle stop ordering for in-horizon Binance candles (GH-1541)', async () => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+			process.env.SIGNAL_OUTCOME_WINDOWS = '1h';
+
+			const intervalMs = 300000;
+			const durationMs = 3600000;
+			const entry = Math.floor((Date.now() - durationMs - 3600000) / intervalMs) * intervalMs;
+			const targetTime = entry + durationMs;
+			const id = 'same-candle-stop-priority';
+
+			global.__firebaseAdminMockState.collections.set(SignalOutcomeService.COLLECTION_NAME, new Map([[id, {
+				receivedAt: admin.firestore.Timestamp.fromDate(new Date(entry)),
+				symbol: 'BTCUSDT',
+				exchange: 'BINANCE',
+				side: 'BUY',
+				price: 100,
+				target: 110,
+				stop: 90,
+				outcomeEvaluated: false,
+				outcomes: { '1h': { status: 'pending', targetTime: new Date(targetTime).toISOString() } },
+			}]]));
+
+			mockGetKlines.mockResolvedValue([
+				[entry, '100', '115', '85', '105'],
+				[targetTime, '105', '125', '104', '120'],
+			]);
+
+			await SignalOutcomeService.evaluatePendingOutcomes();
+
+			const result = global.__firebaseAdminMockState.collections.get(SignalOutcomeService.COLLECTION_NAME).get(id).outcomes['1h'];
+			expect(result).toMatchObject({
+				status: 'evaluated',
+				firstHit: 'stop',
+				stopHit: true,
+				targetHit: false,
+				price: 90,
+				firstHitTime: new Date(entry).toISOString(),
+			});
 		});
 
 		it('evaluates a configured short window using its matching market-data interval', async () => {
