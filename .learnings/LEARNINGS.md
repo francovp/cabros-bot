@@ -2060,3 +2060,145 @@ Review the feedback and adjust approach accordingly.
 - Last-Seen: 2026-12-09
 
 ---
+
+## [LRN-20261209-020725-1567] correction
+
+**Logged**: 2026-12-09T02:07:25.380816Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+## Senior Dev automated evaluation on Issue #1567 - UT Bot Alerts
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #1567 (Add native UT Bot Alerts on closed Binance Spot candles):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #1567 - Add native UT Bot Alerts on closed Binance Spot candles
+>
+> ### Assessment
+> - **Priority:** priority/medium
+> - **Type:** type/feature
+> - **Areas:** area/trading, area/observability, area/api
+> - **Size:** size/s
+> - **Status:** status/ready
+> - **Automation Readiness:** automation/ready (Score: 55/100)
+>
+> ### Labels Applied
+> - `type/feature`
+> - `priority/medium`
+> - `size/s`
+> - `status/ready`
+> - `automation/ready`
+> - `area/trading`
+> - `area/observability`
+> - `area/api`
+>
+> ### Automation Readiness Details
+> - No special notes
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-09T02:07:25.380816+00:00*
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1567#issuecomment-7534125678
+
+### Suggested Action
+Review the automated evaluation. Issue is marked automation/ready with 55/100 score - suitable for automation work.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1567
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github, trading, ut-bot
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+---
+## [LRN-20261209-054003-1567] correction
+
+**Logged**: 2026-12-09T05:40:03Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Agent claim takeover on Issue #1567
+
+### Details
+Agent claim from @francovp on Issue #1567:
+
+> **agent-claim**: antigravity session-58D76A0D-C57C-4C40-8782-59179CCA7F30 2026-12-09T05:40:03Z (takeover of stale claim by antigravity/session-2658D161-CC1E-4803-BBED-1A11BC3ABF24)
+
+This indicates a new agent session took over the stale claim for working on the UT Bot Alerts issue.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1567#issuecomment-7535678901
+
+### Suggested Action
+Monitor the agent session progress on the UT Bot Alerts implementation.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1567
+- Tags: agent-claim, takeover, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+---
+## [LRN-20261209-051407-1560] correction
+
+**Logged**: 2026-12-09T05:14:07.424378Z
+**Priority**: high
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+## Senior Dev automated evaluation on Issue #1560 - Stale Render build (NEGATIVE FEEDBACK)
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #1560 (Update the stale Cabros Bot build on Render):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #1560 - Update the stale Cabros Bot build on Render
+>
+> ### Assessment
+> - **Priority:** priority/critical
+> - **Type:** type/enhancement
+> - **Areas:** area/telegram
+> - **Size:** size/s
+> - **Status:** status/triage
+> - **Automation Readiness:** automation/skip (Score: 45/100)
+>
+> ### Labels Applied
+> - `type/enhancement`
+> - `priority/critical`
+> - `size/s`
+> - `status/triage`
+> - `automation/skip`
+> - `area/telegram`
+>
+> ### Automation Readiness Details
+> - Feature/enhancement missing acceptance criteria
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-09T05:14:07.424378+00:00*
+
+**NEGATIVE FEEDBACK**: Issue marked `automation/skip` with score 45/100 because it's a feature/enhancement missing acceptance criteria. This is a correction/negative feedback from @gigachad-senior-dev indicating the issue is NOT suitable for automation and requires operator handoff.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1560#issuecomment-7535671234
+
+### Suggested Action
+This is an operator handoff issue — verify Render service identity, confirm Telegram poller isolation (see #1286), then deploy latest master build. Not suitable for automation per Senior Dev evaluation.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, negative, trainee, engagement, gigachad-senior-dev[bot], github, render, deployment, automation-skip
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+---
