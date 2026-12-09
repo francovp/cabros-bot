@@ -214,5 +214,25 @@ describe('signalFlipGuard', () => {
 			expect(guard.recordFire({ exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '4h', side: 'HOLD' })).toBeNull();
 			expect(guard.getStats().activeTrackedKeys).toBe(0);
 		});
+
+		it('recordFireIfNotSuperseded updates when no newer signal exists and skips when superseded', () => {
+			process.env.ENABLE_ALERT_FLIP_GUARD = 'true';
+			const guard = createSignalFlipGuard();
+			const sellSignal = { exchange: 'BINANCE', symbol: 'ETHUSDT', timeframe: '4h', side: 'SELL' };
+			const buySignal = { exchange: 'BINANCE', symbol: 'ETHUSDT', timeframe: '4h', side: 'BUY' };
+
+			guard.recordFire(sellSignal, 1_000);
+			const updated = guard.recordFireIfNotSuperseded(buySignal, 2_000, 3_000);
+			expect(updated.updated).toBe(true);
+			expect(updated.previousSide).toBe('SELL');
+			expect(guard.evaluate(sellSignal, 4_000).annotated).toBe(true);
+
+			// A newer SELL fires at 5_000; a late redrive created at 2_500 must not overwrite it.
+			guard.recordFire(sellSignal, 5_000);
+			const skipped = guard.recordFireIfNotSuperseded(buySignal, 2_500, 6_000);
+			expect(skipped.updated).toBe(false);
+			expect(skipped.previousSide).toBe('SELL');
+			expect(guard.evaluate(buySignal, 7_000).annotated).toBe(true);
+		});
 	});
 });

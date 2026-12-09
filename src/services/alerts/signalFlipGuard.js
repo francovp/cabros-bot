@@ -112,6 +112,35 @@ function recordFire(signal, now = Date.now()) {
 }
 
 /**
+ * Records a fired signal direction on redrive unless a newer signal has
+ * already updated the same key after `recordedAtMs`.
+ * @param {object} signal
+ * @param {number|null} [recordedAtMs]
+ * @param {number} [now]
+ * @returns {{ updated: boolean, key: string|null, previousSide: string|null }}
+ */
+function recordFireIfNotSuperseded(signal, recordedAtMs = null, now = Date.now()) {
+	if (!signal || !signal.side) {
+		return { updated: false, key: null, previousSide: null };
+	}
+	const side = String(signal.side).toUpperCase();
+	if (!oppositeOf(side)) {
+		return { updated: false, key: null, previousSide: null };
+	}
+	const key = buildFlipKey(signal);
+	if (!key) {
+		return { updated: false, key: null, previousSide: null };
+	}
+	const existing = safeRead(this.store, key);
+	const previousSide = existing && typeof existing.side === 'string' ? existing.side : null;
+	if (existing && Number.isFinite(existing.firedAt) && Number.isFinite(recordedAtMs) && existing.firedAt > recordedAtMs) {
+		return { updated: false, key, previousSide };
+	}
+	const writtenKey = recordFire.call(this, signal, now);
+	return { updated: Boolean(writtenKey), key: writtenKey, previousSide };
+}
+
+/**
  * Evaluates whether a signal is an opposite-direction flip inside the cooldown window.
  * @param {object} signal
  * @param {number} [now]
@@ -220,6 +249,7 @@ function createSignalFlipGuard(options = {}) {
 		resolveCooldownHours,
 		buildFlipKey,
 		recordFire: recordFire.bind(internal),
+		recordFireIfNotSuperseded: recordFireIfNotSuperseded.bind(internal),
 		evaluate: evaluate.bind(internal),
 		getStats: getStats.bind(internal),
 		recordAnnotation() {

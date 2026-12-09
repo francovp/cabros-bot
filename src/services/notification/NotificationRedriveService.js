@@ -9,6 +9,7 @@ const { fireAndForget } = require('../../lib/fireAndForget');
 const { createManagedInterval } = require('../../lib/backgroundTimerRegistry');
 const { applyStartupJitter, resolveStartupJitterMs } = require('../../lib/startupJitter');
 const { signalRepeatCooldown, nextMonotonicGeneration } = require('../alerts/signalRepeatCooldown');
+const { signalFlipGuard } = require('../alerts/signalFlipGuard');
 const { snoozeService } = require('./SnoozeService');
 
 const COLLECTION_NAME = 'notificationDeadLetters';
@@ -628,6 +629,17 @@ class NotificationRedriveService {
 						channel: options.repeatCooldown.channelsByName?.[channel] || null,
 						reservedAt: options.repeatCooldown.reservedAt,
 						generation: options.repeatCooldown.generation ?? null,
+					}
+					: null,
+				flipGuard: options.flipGuard && options.flipGuard.signal && options.flipGuard.signal.symbol && options.flipGuard.signal.side
+					? {
+						signal: {
+							exchange: options.flipGuard.signal.exchange || null,
+							symbol: String(options.flipGuard.signal.symbol),
+							timeframe: options.flipGuard.signal.timeframe ? String(options.flipGuard.signal.timeframe) : null,
+							side: String(options.flipGuard.signal.side).toUpperCase(),
+						},
+						annotated: Boolean(options.flipGuard.annotated),
 					}
 					: null,
 				createdAt: toTimestamp(nowDate),
@@ -1536,6 +1548,24 @@ class NotificationRedriveService {
 					if (channelResult && channelResult.success) {
 						if (claimed.repeatCooldown?.key && claimed.repeatCooldown.channel) {
 							signalRepeatCooldown.refresh(claimed.repeatCooldown.key, [claimed.repeatCooldown.channel]);
+						}
+						if (claimed.flipGuard?.signal && signalFlipGuard.isEnabled()) {
+							try {
+								const createdAtMs = toMillis(claimed.createdAt);
+								const flipResult = signalFlipGuard.recordFireIfNotSuperseded(
+									claimed.flipGuard.signal,
+									createdAtMs,
+								);
+								if (
+									flipResult?.updated
+									&& claimed.flipGuard.annotated
+									&& flipResult.previousSide !== claimed.flipGuard.signal.side
+								) {
+									signalFlipGuard.recordAnnotation();
+								}
+							} catch (error) {
+								console.warn('[NotificationRedriveService] Failed to update flip guard after redrive:', error.message);
+							}
 						}
 						// Delivery succeeded
 						const marked = await this.markTerminal(claimed.id, 'delivered', {

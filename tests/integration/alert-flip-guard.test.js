@@ -341,4 +341,47 @@ describe('Alert flip guard endpoint behavior', () => {
 		expect(retry.body.flipContext.previousDirection).toBe('SELL');
 		expect(mockTelegramSendMessage.mock.calls.at(-1)[1]).toMatch(/señal opuesta/);
 	});
+
+	it('updates flip history after successful automatic redelivery', async () => {
+		process.env.ENABLE_ALERT_FLIP_GUARD = 'true';
+		process.env.ENABLE_NOTIFICATION_REDRIVE = 'true';
+		process.env.NOTIFICATION_REDRIVE_WORKER_ROLE = 'web';
+
+		try {
+			await request(app)
+				.post('/api/webhook/alert')
+				.set('x-api-key', 'test-key')
+				.send({ text: SELL_TEXT })
+				.expect(200);
+
+			mockTelegramSendMessage.mockRejectedValueOnce(new Error('telegram down'));
+			const failedBuy = await request(app)
+				.post('/api/webhook/alert')
+				.set('x-api-key', 'test-key')
+				.send({ text: BUY_TEXT })
+				.expect(200);
+			expect(failedBuy.body.deliveredChannels).toEqual([]);
+			await new Promise((resolve) => setImmediate(resolve));
+
+			for (const record of notificationRedriveService.inMemoryStore.values()) {
+				record.nextAttemptAt = new Date(Date.now() - 1000);
+			}
+			mockTelegramSendMessage.mockResolvedValueOnce({ message_id: 'redrive-ok' });
+			const sweepResult = await notificationRedriveService.sweep();
+			expect(sweepResult.redriven).toBe(1);
+
+			mockTelegramSendMessage.mockResolvedValueOnce({ message_id: 'sell-after-redrive' });
+			const secondSell = await request(app)
+				.post('/api/webhook/alert')
+				.set('x-api-key', 'test-key')
+				.send({ text: SELL_TEXT })
+				.expect(200);
+			expect(secondSell.body.deliveredChannels).toEqual(['telegram']);
+			expect(secondSell.body.flipContext).toBeDefined();
+			expect(secondSell.body.flipContext.previousDirection).toBe('BUY');
+			expect(mockTelegramSendMessage.mock.calls.at(-1)[1]).toMatch(/señal opuesta/);
+		} finally {
+			notificationRedriveService.resetForTesting();
+		}
+	});
 });

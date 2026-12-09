@@ -1112,6 +1112,17 @@ function postAlert(botOrGetter) {
 					// report a duration longer than the span that contains it).
 					const willBuffer = burstAggregator.isEnabled()
 						&& buildBurstGroupKey({ parsedSignal, routing: deliveryRouting }) !== null;
+					const flipGuardOptions = parsedSignal && hasUsableFlipTimeframe(parsedSignal)
+						? {
+							signal: {
+								exchange: parsedSignal.exchange || null,
+								symbol: parsedSignal.symbol,
+								timeframe: parsedSignal.timeframe,
+								side: parsedSignal.side,
+							},
+							annotated: flipGuardAnnotated,
+						}
+						: undefined;
 					const dispatchOutcome = await burstAggregator.dispatch({
 						parsedSignal,
 						alert,
@@ -1126,6 +1137,7 @@ function postAlert(botOrGetter) {
 								// reservations; each member finalizes its own reservation
 								// against the shared delivery results instead.
 								repeatCooldown: overrides.dropRepeatCooldown ? undefined : repeatCooldownOptions,
+								flipGuard: overrides.dropRepeatCooldown ? undefined : flipGuardOptions,
 							},
 						),
 					});
