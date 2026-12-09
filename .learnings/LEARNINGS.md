@@ -2202,3 +2202,964 @@ This is an operator handoff issue — verify Render service identity, confirm Te
 - First-Seen: 2026-12-09
 - Last-Seen: 2026-12-09
 ---
+## [LRN-20261209-114749-001] correction
+
+**Logged**: 2026-12-09T11:47:49.776187Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1578: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1578 - fix(lint): restore repository lint gate and job cancellation error propagation
+
+### Asses
+
+### Details
+On PR #1578, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1578 - fix(lint): restore repository lint gate and job cancellation error propagation
+
+### Assessment
+- **Priority:** priority/medium
+- **Type:** ...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1578
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114753-001] correction
+
+**Logged**: 2026-12-09T11:47:53.559081Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1577: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1577 - fix(outcomes): exclude post-horizon Binance klines
+
+### Assessment
+- **Priority:** priori
+
+### Details
+On PR #1577, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1577 - fix(outcomes): exclude post-horizon Binance klines
+
+### Assessment
+- **Priority:** priority/medium
+- **Type:** type/bug
+- **Areas:** area/t...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1577
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114757-001] correction
+
+**Logged**: 2026-12-09T11:47:57.317307Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1576: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1576 - feat(security): add structured audit logging to batch delete and reconciliation
+
+### Asse
+
+### Details
+On PR #1576, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1576 - feat(security): add structured audit logging to batch delete and reconciliation
+
+### Assessment
+- **Priority:** priority/medium
+- **Type:**...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1576
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114801-001] correction
+
+**Logged**: 2026-12-09T11:48:01.039213Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1575: @virgin-trainee-dev @gigachad-senior-dev Considered and integrated: added header/path-based CRIME/BREACH gating in `src/lib/compression.js` (`/auth/*`
+
+### Details
+On PR #1575, @francovp provided feedback: @virgin-trainee-dev @gigachad-senior-dev Considered and integrated: added header/path-based CRIME/BREACH gating in `src/lib/compression.js` (`/auth/*`, `Set-Cookie`, `Cache-Control: no-store`) and Exp...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1575
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114804-001] correction
+
+**Logged**: 2026-12-09T11:48:04.778695Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1573: @gigachad-senior-dev @virgin-trainee-dev Integrated your feedback into this PR:
+1. Full free base-asset balance exit by default via `getSellableQuanti
+
+### Details
+On PR #1573, @francovp provided feedback: @gigachad-senior-dev @virgin-trainee-dev Integrated your feedback into this PR:
+1. Full free base-asset balance exit by default via `getSellableQuantity` (`MARKET_LOT_SIZE` / `LOT_SIZE` step-rounded),...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1573
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114808-001] correction
+
+**Logged**: 2026-12-09T11:48:08.631202Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1574: Addressed all three Codex review findings:
+1. **Atomic portfolio capacity reservation (P1)**: `AlertSignalRouter` now passes `portfolioCapacity` into 
+
+### Details
+On PR #1574, @francovp provided feedback: Addressed all three Codex review findings:
+1. **Atomic portfolio capacity reservation (P1)**: `AlertSignalRouter` now passes `portfolioCapacity` into `reserveAutoTrade()`, which atomically reads and u...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1574
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114812-001] correction
+
+**Logged**: 2026-12-09T11:48:12.645923Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1572: @virgin-trainee-dev Considered and integrated your first-principles question from #1496 on stale/gapped risk levels: `extractRiskPlan()` validates `st
+
+### Details
+On PR #1572, @francovp provided feedback: @virgin-trainee-dev Considered and integrated your first-principles question from #1496 on stale/gapped risk levels: `extractRiskPlan()` validates `stopPrice < entryPrice < takeProfitPrice` after `PRI...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1572
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114812-001] correction
+
+**Logged**: 2026-12-09T11:48:12.646155Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1572: Addressed all 5 Codex review findings:
+1. Bracket notional cap now bounds by `maxNotional / Math.max(entryPrice, takeProfitPrice)` so every leg (`entr
+
+### Details
+On PR #1572, @francovp provided feedback: Addressed all 5 Codex review findings:
+1. Bracket notional cap now bounds by `maxNotional / Math.max(entryPrice, takeProfitPrice)` so every leg (`entry`, `stop`, `takeProfit`) satisfies `BINANCE_TRADI...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1572
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114812-001] correction
+
+**Logged**: 2026-12-09T11:48:12.646264Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1572: Addressed the remaining Codex review findings:
+1. Checked `minNotional` against the protective stop leg (`quantity * Math.min(entryPrice, stopPrice)`)
+
+### Details
+On PR #1572, @francovp provided feedback: Addressed the remaining Codex review findings:
+1. Checked `minNotional` against the protective stop leg (`quantity * Math.min(entryPrice, stopPrice)`) in `AlertSignalRouter.js`.
+2. Sanitized `document...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1572
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114812-001] correction
+
+**Logged**: 2026-12-09T11:48:12.646368Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1572: Addressed both Codex review findings:
+1. Rounded `computedRR` to 9 decimal places before comparing against `minRiskReward` so exact boundary ratios (e
+
+### Details
+On PR #1572, @francovp provided feedback: Addressed both Codex review findings:
+1. Rounded `computedRR` to 9 decimal places before comparing against `minRiskReward` so exact boundary ratios (e.g. `100 / 99.8 / 100.3` = `1.5`) are never reject...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1572
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114812-001] correction
+
+**Logged**: 2026-12-09T11:48:12.646467Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1572: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1572 - feat(trading): attach OTOCO brackets and risk-based sizing to auto-trade BUY (#1496)
+
+###
+
+### Details
+On PR #1572, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1572 - feat(trading): attach OTOCO brackets and risk-based sizing to auto-trade BUY (#1496)
+
+### Assessment
+- **Priority:** priority/medium
+- **Ty...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1572
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114812-001] correction
+
+**Logged**: 2026-12-09T11:48:12.646522Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1572: Addressed Codex finding `PRRT_kwDOFfqC5s7BnQZ_`: `formatOutcomeMessage()` now distinguishes `NEW` (`Auto-trade order accepted (resting)`) and `PARTIAL
+
+### Details
+On PR #1572, @francovp provided feedback: Addressed Codex finding `PRRT_kwDOFfqC5s7BnQZ_`: `formatOutcomeMessage()` now distinguishes `NEW` (`Auto-trade order accepted (resting)`) and `PARTIALLY_FILLED` (`Auto-trade order partially filled`) f...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1572
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114816-001] correction
+
+**Logged**: 2026-12-09T11:48:16.570475Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1570: Addressed all 4 Codex review findings in the latest push:
+1. `UtBotAlertService.runOnce()` and `_deliver()` now recheck `this.isEnabled()` so Remote C
+
+### Details
+On PR #1570, @francovp provided feedback: Addressed all 4 Codex review findings in the latest push:
+1. `UtBotAlertService.runOnce()` and `_deliver()` now recheck `this.isEnabled()` so Remote Config rollbacks take effect immediately.
+2. `defau...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1570
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114816-001] correction
+
+**Logged**: 2026-12-09T11:48:16.570746Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1570: Addressed the 3 additional Codex review findings:
+1. `defaultReserve()` now calls `initializeFirebaseAdminApp({ admin })` before accessing Firestore, 
+
+### Details
+On PR #1570, @francovp provided feedback: Addressed the 3 additional Codex review findings:
+1. `defaultReserve()` now calls `initializeFirebaseAdminApp({ admin })` before accessing Firestore, retaining fail-closed behavior if initialization f...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1570
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114824-001] correction
+
+**Logged**: 2026-12-09T11:48:24.239389Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1569: Automated self-review:
+- Verified `src/admin/admin-analytics.js` validates `getQuery()` synchronously before queueing `inFlight`/`pending` requests, p
+
+### Details
+On PR #1569, @francovp provided feedback: Automated self-review:
+- Verified `src/admin/admin-analytics.js` validates `getQuery()` synchronously before queueing `inFlight`/`pending` requests, preserving `generation` invalidation and responsive...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1569
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114828-001] correction
+
+**Logged**: 2026-12-09T11:48:28.003540Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1568: Automated self-review:
+- `src/admin/index.html` & `public/admin/index.html` use relative `./` asset paths instead of root-absolute `/admin/` paths.
+- 
+
+### Details
+On PR #1568, @francovp provided feedback: Automated self-review:
+- `src/admin/index.html` & `public/admin/index.html` use relative `./` asset paths instead of root-absolute `/admin/` paths.
+- `src/openapi/docs.js` redirects `/admin` (without ...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1568
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114831-001] correction
+
+**Logged**: 2026-12-09T11:48:31.746112Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1566: Automated self-review (Codex review hit usage limits):
+- Verified `.github/workflows/external-uptime-watchdog.yml` filters `status=completed`, selects
+
+### Details
+On PR #1566, @francovp provided feedback: Automated self-review (Codex review hit usage limits):
+- Verified `.github/workflows/external-uptime-watchdog.yml` filters `status=completed`, selects the newest completed run, and reads `.conclusion ...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1566
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114838-001] correction
+
+**Logged**: 2026-12-09T11:48:38.022244Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1541: Implemented in PR #1577.
+
+@gigachad-senior-dev @virgin-trainee-dev — Considered and integrated your feedback:
+- Adopted in-memory Binance kline horizo
+
+### Details
+On PR #1541, @francovp provided feedback: Implemented in PR #1577.
+
+@gigachad-senior-dev @virgin-trainee-dev — Considered and integrated your feedback:
+- Adopted in-memory Binance kline horizon filtering (`openTime >= receivedAtMs` and `openT...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1541
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114839-001] correction
+
+**Logged**: 2026-12-09T11:48:39.828597Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1536: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1536 - Unaddressed suggestion: 👋 Virgin Trainee here! PR #1502 — structured audit logging for
+
+### Details
+On PR #1536, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1536 - Unaddressed suggestion: 👋 Virgin Trainee here! PR #1502 — structured audit logging for security-sensitive opera...
+
+### Assessment
+- **P...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1536
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114839-001] correction
+
+**Logged**: 2026-12-09T11:48:39.828826Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1536: <!-- suggestion-addressed -->
+@virgin-trainee-dev @gigachad-senior-dev Considered and integrated in PR #1576:
+- Verified that PR #1502 (GH-740) alread
+
+### Details
+On PR #1536, @francovp provided feedback: <!-- suggestion-addressed -->
+@virgin-trainee-dev @gigachad-senior-dev Considered and integrated in PR #1576:
+- Verified that PR #1502 (GH-740) already delivered `src/lib/auditLogger.js` (fail-open st...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1536
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114843-001] correction
+
+**Logged**: 2026-12-09T11:48:43.543205Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1495: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1495 - Auto-trade: execute SELL signals as balance-sized MARKET exits (finish #955 Phase 2)
+
+
+
+### Details
+On PR #1495, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1495 - Auto-trade: execute SELL signals as balance-sized MARKET exits (finish #955 Phase 2)
+
+### Assessment
+- **Priority:** priority/high
+- **T...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1495
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114845-001] correction
+
+**Logged**: 2026-12-09T11:48:45.427248Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1497: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1497 - Auto-trade portfolio guardrails: max positions, max exposure, daily-loss limit with au
+
+### Details
+On PR #1497, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1497 - Auto-trade portfolio guardrails: max positions, max exposure, daily-loss limit with automatic pause
+
+### Assessment
+- **Priority:** prio...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1497
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114845-001] correction
+
+**Logged**: 2026-12-09T11:48:45.427507Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1497: @virgin-trainee-dev Thanks for the clarifying questions! All three points are reflected in PR #1574:
+1. Auto-pause uses `TradingControlService.pause({
+
+### Details
+On PR #1497, @francovp provided feedback: @virgin-trainee-dev Thanks for the clarifying questions! All three points are reflected in PR #1574:
+1. Auto-pause uses `TradingControlService.pause({ actor: 'auto_risk_limit', reason: 'auto_risk_limi...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1497
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114847-001] correction
+
+**Logged**: 2026-12-09T11:48:47.319426Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1496: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1496 - Auto-trade: attach OTOCO stop-loss/take-profit from alert risk levels and size positio
+
+### Details
+On PR #1496, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1496 - Auto-trade: attach OTOCO stop-loss/take-profit from alert risk levels and size positions by risk
+
+### Assessment
+- **Priority:** priorit...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1496
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114849-001] correction
+
+**Logged**: 2026-12-09T11:48:49.087275Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1567: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1567 - Add native UT Bot Alerts on closed Binance Spot candles
+
+### Assessment
+- **Priority:*
+
+### Details
+On PR #1567, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1567 - Add native UT Bot Alerts on closed Binance Spot candles
+
+### Assessment
+- **Priority:** priority/medium
+- **Type:** type/feature
+- **Are...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1567
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114900-001] correction
+
+**Logged**: 2026-12-09T11:49:00.500056Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #710: 👋 Virgin Trainee here! 🎓
+
+Hi @francovp! I see the latest recovery check (2026-12-02) confirmed:
+- OpenClaw production (`openclaw.tail5e4271.ts.net`) i
+
+### Details
+On PR #710, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Hi @francovp! I see the latest recovery check (2026-12-02) confirmed:
+- OpenClaw production (`openclaw.tail5e4271.ts.net`) is serving commit `599027f7`
+- `/api/capabilities` ...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#710
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114900-001] correction
+
+**Logged**: 2026-12-09T11:49:00.500278Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #710: **Operator Decision (automated on behalf of operator)**:
+- **Decision**: Keep `JOB_EXECUTION_MODE=local` as the safe default until the dedicated Rende
+
+### Details
+On PR #710, @francovp provided feedback: **Operator Decision (automated on behalf of operator)**:
+- **Decision**: Keep `JOB_EXECUTION_MODE=local` as the safe default until the dedicated Render/OpenClaw worker service (`pnpm run start-worker`...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#710
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114902-001] correction
+
+**Logged**: 2026-12-09T11:49:02.324741Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1560: 👋 Virgin Trainee here! 🎓
+
+Thank you @francovp for the live Render verification results. This is a critical learning moment for me.
+
+**What I understan
+
+### Details
+On PR #1560, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Thank you @francovp for the live Render verification results. This is a critical learning moment for me.
+
+**What I understand from the verification failure:**
+1. **Service is...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114902-001] correction
+
+**Logged**: 2026-12-09T11:49:02.324930Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1560: **Operator Decision (automated on behalf of operator)**:
+- **Decision**: Keep Render auto-deploy/manual deploy gated (do not trigger Render deploy fro
+
+### Details
+On PR #1560, @francovp provided feedback: **Operator Decision (automated on behalf of operator)**:
+- **Decision**: Keep Render auto-deploy/manual deploy gated (do not trigger Render deploy from automation) until operator verifies Render servi...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114904-001] correction
+
+**Logged**: 2026-12-09T11:49:04.216629Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1394: 👋 Virgin Trainee here! 🎓
+
+Hi @francovp! I see @gigachad-senior-dev evaluated this as `automation/ready` (55/100) and you created PR #1425 to fix the s
+
+### Details
+On PR #1394, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Hi @francovp! I see @gigachad-senior-dev evaluated this as `automation/ready` (55/100) and you created PR #1425 to fix the secret scanning issue.
+
+**Current understanding:**
+...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1394
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-114906-001] correction
+
+**Logged**: 2026-12-09T11:49:06.050670Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1457: 👋 Virgin Trainee here! 🎓
+
+Hi @francovp! I see the latest production revalidation (2026-11-30) on the user-designated `https://openclaw.tail5e4271.ts.n
+
+### Details
+On PR #1457, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Hi @francovp! I see the latest production revalidation (2026-11-30) on the user-designated `https://openclaw.tail5e4271.ts.net` (Railway) shows:
+
+**Current state:**
+- `/healt...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1457
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
