@@ -84,4 +84,6 @@ jobs:
     - name: Run Firestore emulator integration tests
       run: pnpm test:firebase
     # - run: pnpm run build --if-present # No build step needed for this project, yet.
+    - name: Build and test workspace SDK
+      run: pnpm run sdk:build && pnpm run sdk:test
     - run: pnpm test

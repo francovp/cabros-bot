@@ -188,6 +188,8 @@ importers:
         specifier: ^2.3.0
         version: 2.3.0
 
+  packages/cabros-bot-sdk: {}
+
 packages:
 
   '@apidevtools/json-schema-ref-parser@14.0.1':

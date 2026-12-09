@@ -39,7 +39,9 @@
     "backup:firestore": "node ops/export-firestore-collections.js",
     "restore:firestore": "node ops/restore-firestore-collections.js",
     "lint": "eslint .",
-    "lint:fix": "eslint . --fix"
+    "lint:fix": "eslint . --fix",
+    "sdk:build": "pnpm --filter cabros-bot-sdk build",
+    "sdk:test": "pnpm --filter cabros-bot-sdk test"
   },
   "author": "",
   "license": "ISC",

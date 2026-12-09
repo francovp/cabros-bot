@@ -4,11 +4,11 @@ import globals from "globals";
 import eslintConfigPrettier from "eslint-config-prettier";
 
 export default [
-    { ignores: ['src/admin/vue.runtime.global.prod.js', 'public/admin/**'] },
+    { ignores: ['src/admin/vue.runtime.global.prod.js', 'public/admin/**', 'packages/*/dist/**'] },
     js.configs.recommended,
     eslintConfigPrettier,
     {
-        files: ["scripts/**/*.js", ".agents/skills/**/scripts/**/*.js", "__mocks__/**/*.js"],
+        files: ["scripts/**/*.js", ".agents/skills/**/scripts/**/*.js", "__mocks__/**/*.js", "packages/**/*.js"],
         languageOptions: { sourceType: "commonjs", globals: { ...globals.node } }
     },
     {
@@ -81,7 +81,7 @@ export default [
         languageOptions: { globals: { window: "readonly" } }
     },
     {
-        files: ["tests/**/*.js", "tests/setup.js"],
+        files: ["tests/**/*.js", "tests/setup.js", "packages/**/tests/**/*.js"],
         plugins: { jest },
         rules: {
             ...jest.configs["flat/recommended"].rules,
@@ -97,7 +97,7 @@ export default [
         }
     },
     {
-        files: ["tests/**/*.js", "tests/setup.js"],
+        files: ["tests/**/*.js", "tests/setup.js", "packages/**/tests/**/*.js"],
         ignores: ["tests/performance/load/**"],
         languageOptions: {
             ecmaVersion: 2022,
