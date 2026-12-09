@@ -49,6 +49,7 @@ const {
 	postResolveSymbol,
 	getAliases,
 } = require('../controllers/webhooks/handlers/symbols/symbols');
+const { postPremarket } = require('../controllers/premarket/premarket');
 const {
 	listOutcomes,
 	summarizeOutcomes,
@@ -160,6 +161,7 @@ function getRoutes(botOrGetter) {
 	router.get('/outcomes/leaderboard', ...adminRead, conditionalGet(getOutcomesLeaderboard));
 	router.get('/outcomes/cooccurrence', ...adminRead, conditionalGet(getOutcomesCooccurrence));
 	router.get('/pretrade-check', ...adminRead, conditionalGet(getPretradeCheckHandler()));
+	router.post('/premarket', ...adminWrite, postPremarket());
 	router.get('/portfolio/snapshot', ...adminRead, conditionalGet(getPortfolioSnapshot));
 	router.get('/outcomes/trend', ...adminRead, conditionalGet(getOutcomesTrend));
 	router.get('/enrollments', ...adminRead, conditionalGet(listEnrollments));

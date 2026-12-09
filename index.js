@@ -23,6 +23,7 @@ const {
 	handleUnsubscribeCommand,
 	topCommand,
 	pretradeCheckCommand,
+	premarketCommand,
 	resolveCmd,
 	reactionsCommand,
 	versionCmd,
@@ -247,6 +248,7 @@ async function bootstrapApplication() {
 		bot.command(['top'], topCommand);
 		bot.command(['demo'], demoCmd);
 		bot.command(['check', 'pretrade', 'setup'], pretradeCheckCommand);
+		bot.command(['premarket', 'premercado'], premarketCommand);
 		bot.command(['resolve'], resolveCmd);
 		bot.command(['reactions', 'reacciones'], reactionsCommand);
 		bot.command(['version'], versionCmd);

@@ -18,6 +18,11 @@ const sentryService = require('../services/monitoring/SentryService');
 const { getTelegramCommandMenu } = require('../lib/telegramCommandMenu');
 const pretradeCheck = require('./pretradeCheck/pretradeCheck');
 const {
+	premarketBriefService,
+	parseSymbolsInput: parsePremarketSymbolsInput,
+	formatPremarketMessages,
+} = require('../services/premarket/PremarketBriefService');
+const {
 	normalizeLeaderboardOptions,
 	DEFAULT_LEADERBOARD_WINDOW,
 } = require('../services/storage/outcomesLeaderboard');
@@ -1310,6 +1315,75 @@ const pretradeCheckCommand = async (context) => {
 	}
 };
 
+const premarketCommand = async (context) => {
+	if (isMaintenanceModeEnabled()) {
+		await sendMaintenanceReply(context);
+		return;
+	}
+	const chatId = getChatId(context);
+	const args = parseCommandArgs(context);
+	const fresh = args.options.fresh === 'true' || args.options.fresh === true;
+	const rawSymbols = args.positionals.length > 0 ? args.positionals : (args.options.symbols || '');
+	const parsedSymbols = parsePremarketSymbolsInput(rawSymbols);
+
+	const commandSpan = sentryService.startInactiveSpan({
+		name: 'telegram.command.premarket',
+		op: 'bot.command',
+		forceTransaction: true,
+		attributes: {
+			'telegram.command': '/premarket',
+			'telegram.chat_id': chatId ? String(chatId) : 'unknown',
+			'query.symbol_count': parsedSymbols.length,
+		},
+	});
+
+	try {
+		if (parsedSymbols.length === 0) {
+			await context.reply(
+				'Uso: `/premarket <simbolos>` — por ejemplo `/premarket NVDA,BINANCE:BTCUSDT,XAUUSD` \\(alias: `/premercado`\\)',
+				{ parse_mode: 'MarkdownV2' },
+			);
+			return;
+		}
+
+		const quota = premarketBriefService.checkAndConsumeQuota(chatId);
+		if (!quota.allowed) {
+			const retryMinutes = Math.max(1, Math.ceil((quota.retryAfterSeconds || 60) / 60));
+			await context.reply(
+				`⚠️ *Daily limit reached* \\(${quota.used}/${quota.limit} briefs en 24h\\)\\. Intenta nuevamente en \\~${retryMinutes} min\\.`,
+				{ parse_mode: 'MarkdownV2' },
+			);
+			return;
+		}
+
+		const brief = await premarketBriefService.generateBrief({
+			symbols: parsedSymbols.map((s) => s.requested),
+			fresh,
+		});
+		const messages = formatPremarketMessages(brief);
+		for (const msg of messages) {
+			await context.reply(msg, { parse_mode: 'MarkdownV2' });
+		}
+	} catch (error) {
+		console.error('[commands] /premarket failed:', error.message);
+		sentryService.captureRuntimeError({
+			channel: 'telegram',
+			error,
+			extra: {
+				command: 'premarket',
+				chatId,
+			},
+		});
+		try {
+			await context.reply('No pude generar el brief pre-market ahora mismo. Intenta nuevamente más tarde.');
+		} catch (replyError) {
+			console.error('Failed to send /premarket error reply:', replyError);
+		}
+	} finally {
+		sentryService.endSpan(commandSpan);
+	}
+};
+
 async function withTimeout(asyncFn, timeoutMs, message) {
 	const ac = new AbortController();
 	let timer;
@@ -1636,6 +1710,8 @@ function buildHelpMessage() {
 		'  _Ej: `/top setupType window=1D minTrades=10 limit=5`_',
 		'• `/check <simbolo>` — Pre\\-trade check \\(precio \\+ hit\\-rate\\) \\(alias: `/pretrade`, `/setup`\\)',
 		'  _Ej: `/check BINANCE:BTCUSDT` o `/check NVDA`_',
+		'• `/premarket <simbolos>` — Brief pre\\-market \\(precio, niveles, HTF, noticias\\) \\(alias: `/premercado`\\)',
+		'  _Ej: `/premarket NVDA,BINANCE:BTCUSDT,XAUUSD`_',
 		'• `/preferencias` — Preferencias de alertas para este chat \\(símbolos, silencio, umbral, categorías\\)',
 		'• `/watchlist` — Gestiona símbolos de interés para este chat',
 		'  _Comandos rápidos: `/filtro`, `/silencio`, `/umbral`, `/categorias`_',
@@ -2094,6 +2170,7 @@ module.exports = {
 	parseTopCommandArgs,
 	formatTopLeaderboardMessage,
 	pretradeCheckCommand,
+	premarketCommand,
 	resolveCmd,
 	reactionsCommand,
 	reactionsSymbol,
