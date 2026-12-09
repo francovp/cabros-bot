@@ -155,6 +155,7 @@ const VIEW_TITLES = {
 	jobs: 'Jobs',
 	orders: 'Orders',
 	analysis: 'Analysis',
+	symbolAnalysis: 'Symbol analysis',
 	newsMonitor: 'News monitor',
 	whatChanged: 'What changed',
 	playground: 'Playground',
@@ -180,6 +181,8 @@ const FILTER_SCOPE_VIEWS = Object.freeze({
 	'outcomes.calibration': 'outcomes',
 	'newsMonitor.summary': 'newsMonitor',
 	'newsMonitor.analyses': 'newsMonitor',
+	'symbolAnalysis.summary': 'symbolAnalysis',
+	'symbolAnalysis.list': 'symbolAnalysis',
 });
 
 const DEFAULT_BACKEND_ORIGIN = 'https://openclaw.tail5e4271.ts.net';
@@ -9638,6 +9641,14 @@ const renderView = async (name) => {
 				registerFilterScope, syncConsoleUrlFromFilters, createLoadingState, createEmptyState,
 				showError, createMetricCard, createResultTable, formatJobValue, displayLabel,
 				getElement, charts: window.CabrosAdminCharts,
+			}));
+			return;
+		}
+		if (name === 'symbolAnalysis') {
+			view.append(window.CabrosAdminSymbolAnalysis.createView({
+				element, addField, sendRequest, toIsoTimestamp, toDateTimeLocal,
+				registerFilterScope, syncConsoleUrlFromFilters, createLoadingState, createEmptyState,
+				showError, createMetricCard, createResultTable, createTimestamp, statusTone, formatJobValue, getElement,
 			}));
 			return;
 		}
