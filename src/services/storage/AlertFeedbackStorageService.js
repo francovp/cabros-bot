@@ -281,9 +281,12 @@ async function saveFeedback(params) {
 	return { persisted: true, source: 'memory' };
 }
 
-async function listFeedbackEntries({ from, to, limit = 1000 } = {}) {
+async function listFeedbackEntries({ from, to, limit = 1000, source } = {}) {
 	const fromIso = from ? new Date(from).toISOString() : new Date(Date.now() - (7 * DAY_MS)).toISOString();
 	const toIso = to ? new Date(to).toISOString() : new Date().toISOString();
+	const normalizedSource = typeof source === 'string' && source.trim()
+		? source.trim().toLowerCase()
+		: '';
 	const window = {
 		from: fromIso,
 		to: toIso,
@@ -298,21 +301,55 @@ async function listFeedbackEntries({ from, to, limit = 1000 } = {}) {
 	const firestore = getFirestore();
 	if (firestore) {
 		try {
-			const snapshot = await firestore
+			const firestoreAggregate = buildSummaryBucket();
+			const baseQuery = firestore
 				.collection(COLLECTION_NAME)
 				.where('verdictAt', '>=', admin.firestore.Timestamp.fromDate(new Date(fromMs)))
-				.where('verdictAt', '<=', admin.firestore.Timestamp.fromDate(new Date(toMs)))
-				.limit(window.limit)
-				.get();
-			for (const doc of snapshot.docs) {
-				const data = doc.data() || {};
-				if (data.expiresAt && typeof data.expiresAt.toMillis === 'function' && data.expiresAt.toMillis() <= nowMs) {
-					continue;
+				.where('verdictAt', '<=', admin.firestore.Timestamp.fromDate(new Date(toMs)));
+
+			if (!normalizedSource) {
+				const snapshot = await baseQuery.limit(window.limit).get();
+				for (const doc of snapshot.docs) {
+					const data = doc.data() || {};
+					if (data.expiresAt && typeof data.expiresAt.toMillis === 'function' && data.expiresAt.toMillis() <= nowMs) {
+						continue;
+					}
+					accumulate(firestoreAggregate, data);
 				}
-				accumulate(aggregate, data);
+			} else {
+				// Page through the time-bounded window so non-matching sources do not
+				// exhaust `window.limit` before matching entries are counted.
+				const batchSize = Math.min(1000, Math.max(window.limit, 250));
+				const maxPages = 20;
+				let lastDoc = null;
+				for (let page = 0; page < maxPages && firestoreAggregate.total < window.limit; page += 1) {
+					let query = baseQuery.orderBy('verdictAt', 'asc').limit(batchSize);
+					if (lastDoc) {
+						query = query.startAfter(lastDoc);
+					}
+					const snapshot = await query.get();
+					const docs = snapshot.docs || [];
+					for (const doc of docs) {
+						const data = doc.data() || {};
+						if (data.expiresAt && typeof data.expiresAt.toMillis === 'function' && data.expiresAt.toMillis() <= nowMs) {
+							continue;
+						}
+						if (String(data.source || 'unknown').trim().toLowerCase() !== normalizedSource) {
+							continue;
+						}
+						accumulate(firestoreAggregate, data);
+						if (firestoreAggregate.total >= window.limit) {
+							break;
+						}
+					}
+					if (docs.length < batchSize) {
+						break;
+					}
+					lastDoc = docs[docs.length - 1];
+				}
 			}
-			finalize(aggregate);
-			return { aggregate, window, source: 'firestore' };
+			finalize(firestoreAggregate);
+			return { aggregate: firestoreAggregate, window, source: 'firestore' };
 		} catch (error) {
 			console.warn('[AlertFeedbackStorageService] Failed to read feedback, falling back to memory:', error.message);
 		}
@@ -326,7 +363,13 @@ async function listFeedbackEntries({ from, to, limit = 1000 } = {}) {
 		if (entry.expiresAtMs && entry.expiresAtMs <= nowMs) {
 			continue;
 		}
+		if (normalizedSource && String(entry.source || 'unknown').trim().toLowerCase() !== normalizedSource) {
+			continue;
+		}
 		accumulate(aggregate, entry);
+		if (aggregate.total >= window.limit) {
+			break;
+		}
 	}
 	finalize(aggregate);
 	return { aggregate, window, source: 'memory' };

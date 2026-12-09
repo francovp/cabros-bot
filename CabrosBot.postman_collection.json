@@ -21820,6 +21820,78 @@
           ]
         },
         {
+          "name": "GET Alert Feedback Summary (filtered by source)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Feedback summary is filtered to requested source', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(true);",
+                  "  pm.expect(body.feedback).to.be.an('object');",
+                  "  const sources = Object.keys(body.feedback.bySource || {});",
+                  "  pm.expect(sources.every((s) => s === 'scanner')).to.eql(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/alerts/feedback/summary?from=2026-06-06T00:00:00.000Z&to=2026-06-13T00:00:00.000Z&limit=500&source=scanner",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "alerts",
+                "feedback",
+                "summary"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-06-06T00:00:00.000Z"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-06-13T00:00:00.000Z"
+                },
+                {
+                  "key": "limit",
+                  "value": "500"
+                },
+                {
+                  "key": "source",
+                  "value": "scanner"
+                }
+              ]
+            },
+            "description": "Aggregated trader verdict counts filtered by alert source within a bounded time window."
+          },
+          "response": [
+            {
+              "name": "200 OK - Source-filtered verdict counts",
+              "status": "OK",
+              "code": 200,
+              "body": "{\n  \"success\": true,\n  \"feedback\": {\n    \"total\": 1,\n    \"up\": 1,\n    \"down\": 0,\n    \"ratio\": 1,\n    \"bySource\": { \"scanner\": 1 },\n    \"bySymbol\": { \"BTCUSDT\": 1 },\n    \"byExchange\": { \"BINANCE\": 1 },\n    \"source\": \"firestore\",\n    \"window\": {\n      \"from\": \"2026-06-06T00:00:00.000Z\",\n      \"to\": \"2026-06-13T00:00:00.000Z\",\n      \"limit\": 500\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
           "name": "GET Alert Feedback Summary (request ID echo)",
           "request": {
             "method": "GET",
