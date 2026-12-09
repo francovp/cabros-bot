@@ -1,8 +1,11 @@
 /* global jest */
 
-// Mock environment variables
+// Capture worker startup environment once before any suite mutates process.env (#1371)
+globalThis.__PRISTINE_ENV__ ||= Object.freeze({ ...process.env });
+
+// Mock environment variables from the pristine baseline for each test file
 process.env = {
-	...process.env,
+	...globalThis.__PRISTINE_ENV__,
 	NODE_ENV: 'test',
 	// Legacy suites opt out explicitly; request-validation suites set true.
 	ENABLE_REQUEST_VALIDATION: 'false',
@@ -27,7 +30,7 @@ process.env = {
 	WEBHOOK_API_KEY: undefined,
 	// Silence verbose logging in tests (only errors shown by default)
 	// Set LOG_LEVEL=debug to enable verbose test output when debugging
-	LOG_LEVEL: process.env.LOG_LEVEL || 'error',
+	LOG_LEVEL: globalThis.__PRISTINE_ENV__.LOG_LEVEL || 'error',
 };
 
 global.saveEnv = function saveEnv() {
