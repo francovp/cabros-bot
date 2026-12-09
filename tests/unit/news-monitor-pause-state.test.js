@@ -172,7 +172,7 @@ describe('NewsMonitor pauseState', () => {
 					pausedAt: expect.any(String),
 					updatedAt: expect.any(String),
 				}),
-				{ merge: true }
+				{ merge: true },
 			);
 			expect(mockDb._getStore().paused).toBe(true);
 		});
@@ -200,7 +200,7 @@ describe('NewsMonitor pauseState', () => {
 					resumedAt: expect.any(String),
 					updatedAt: expect.any(String),
 				}),
-				{ merge: true }
+				{ merge: true },
 			);
 			expect(mockDb._getStore().paused).toBe(false);
 		});
@@ -250,7 +250,7 @@ describe('NewsMonitor pauseState', () => {
 				expect.objectContaining({
 					paused: true,
 					reason: 'Initial local pause',
-				})
+				}),
 			);
 			expect(isNewsMonitorPaused()).toBe(true);
 		});

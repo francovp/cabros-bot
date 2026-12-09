@@ -323,7 +323,7 @@ function isRequestTerminated(req) {
 			req.requestDeadlineExceeded ||
 			req.requestDeadlineClientDisconnected ||
 			(req.requestDeadlineSignal && req.requestDeadlineSignal.aborted)
-		)
+		),
 	);
 }
 

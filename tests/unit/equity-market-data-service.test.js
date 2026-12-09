@@ -413,7 +413,7 @@ describe('EquityMarketDataService', () => {
 
 			// Second request with a tight timeout budget (e.g. 500ms) should fail with TIMEOUT
 			await expect(
-				EquityMarketDataService.getEntryPrice({ symbol: 'MSFT', exchange: 'NASDAQ', timeoutMs: 500 })
+				EquityMarketDataService.getEntryPrice({ symbol: 'MSFT', exchange: 'NASDAQ', timeoutMs: 500 }),
 			).rejects.toMatchObject({
 				reason: EquityMarketDataService.REASONS.TIMEOUT,
 			});

@@ -59,7 +59,7 @@ function computeCalibrationBatchSize(targetLimit) {
 	const parsedLimit = Number.isFinite(numericLimit) && numericLimit > 0 ? numericLimit : CALIBRATION_SCAN_BATCH_SIZE_CEILING;
 	return Math.min(
 		Math.max(parsedLimit, CALIBRATION_SCAN_BATCH_SIZE_FLOOR),
-		CALIBRATION_SCAN_BATCH_SIZE_CEILING
+		CALIBRATION_SCAN_BATCH_SIZE_CEILING,
 	);
 }
 
@@ -639,16 +639,16 @@ async function fetchEntryPriceFromMcp({ symbol, exchange, timeframe }) {
 
 function isRegionBlockedError(err) {
 	if (!err) {
- return false;
-}
+		return false;
+	}
 	const message = typeof err.message === 'string' ? err.message : '';
 	const code = err.code;
 	if (code === 451) {
- return true;
-}
+		return true;
+	}
 	if (typeof code === 'string' && code.trim() === '451') {
- return true;
-}
+		return true;
+	}
 	const lower = message.toLowerCase();
 	return REGION_BLOCK_MESSAGE_PATTERNS.some((pattern) => lower.includes(pattern));
 }
@@ -1478,22 +1478,22 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 
 		const effectiveLimit = parsePositiveInteger(
 			options.limit !== undefined ? options.limit : getRuntimeConfig().SIGNAL_OUTCOME_EVALUATION_BATCH_LIMIT,
-			50
+			50,
 		);
 
 		const effectiveMaxDurationMs = parseTimerInterval(
 			options.maxDurationMs !== undefined ? options.maxDurationMs : getRuntimeConfig().SIGNAL_OUTCOME_EVALUATION_MAX_DURATION_MS,
-			30000
+			30000,
 		);
 
 		const maxRetryAttempts = parsePositiveInteger(
 			options.maxRetryAttempts !== undefined ? options.maxRetryAttempts : getRuntimeConfig().SIGNAL_OUTCOME_MAX_RETRY_ATTEMPTS,
-			DEFAULT_MAX_RETRY_ATTEMPTS
+			DEFAULT_MAX_RETRY_ATTEMPTS,
 		);
 
 		const maxRetryAgeMs = parsePositiveInteger(
 			options.maxRetryAgeMs !== undefined ? options.maxRetryAgeMs : getRuntimeConfig().SIGNAL_OUTCOME_MAX_RETRY_AGE_MS,
-			DEFAULT_MAX_RETRY_AGE_MS
+			DEFAULT_MAX_RETRY_AGE_MS,
 		);
 
 		const leaseMs = options.leaseMs !== undefined && options.leaseMs !== null
@@ -3368,7 +3368,7 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 		);
 	}
 
-	let totalSignalsReceived = docs.length;
+	const totalSignalsReceived = docs.length;
 	let totalSignalsEligible = 0;
 	let totalSignalsEvaluated = 0;
 	let totalSignalsPending = 0;
@@ -4573,7 +4573,7 @@ function computeCalibration(docs = [], options = {}) {
 	const qualifyingIndex = candidates.findIndex(c =>
 		c.cumulativeCount >= minCandidateSample &&
 		c.cumulativeHitRate >= 0.50 &&
-		c.bucket.targetHitRate >= 0.50
+		c.bucket.targetHitRate >= 0.50,
 	);
 	if (qualifyingIndex === -1) {
 		return {

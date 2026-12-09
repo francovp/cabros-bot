@@ -562,10 +562,10 @@ class NewsMonitorSchedulerService {
 					if (typeof this.setNotificationManagerFn === 'function') {
 						this.setNotificationManagerFn(notificationManager);
 					} else {
-						const setNotificationManager = analyzer.setNotificationManager
+						const setAnalyzerNotificationManager = analyzer.setNotificationManager
 							|| analyzer.constructor.setNotificationManager;
-						if (typeof setNotificationManager === 'function') {
-							setNotificationManager.call(analyzer, notificationManager);
+						if (typeof setAnalyzerNotificationManager === 'function') {
+							setAnalyzerNotificationManager.call(analyzer, notificationManager);
 						}
 					}
 				} catch (err) {

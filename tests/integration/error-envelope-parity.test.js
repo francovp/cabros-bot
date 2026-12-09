@@ -116,7 +116,7 @@ describe('Error envelope parity across adopted /api endpoints (#1231)', () => {
 			signalOutcomeService.listOutcomes.mockRejectedValueOnce(
 				Object.assign(new Error('Signal outcome tracking is enabled but Firestore is unavailable.'), {
 					code: 'STORAGE_UNAVAILABLE',
-				})
+				}),
 			);
 
 			const res = await request(app)

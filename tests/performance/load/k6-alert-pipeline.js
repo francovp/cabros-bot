@@ -39,7 +39,7 @@ function hasSuccessContract(response, contract) {
 			if (typeof value !== 'string' || value.length === 0) return false;
 		}
 		return true;
-	} catch (_) {
+	} catch {
 		return false;
 	}
 }
@@ -54,7 +54,7 @@ export const options = {
 	thresholds: buildThresholds(),
 };
 
-export default function () {
+export default function() {
 	const request = requests[(__VU + __ITER) % requests.length];
 	const response = http.post(`${baseUrl}${request.path}`, JSON.stringify(request.body), {
 		headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },

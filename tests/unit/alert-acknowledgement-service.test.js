@@ -5,7 +5,6 @@ jest.mock('../../src/services/storage/AlertStorageService', () => {
 		isEnabled: jest.fn(() => true),
 		getFirestore: jest.fn(() => null),
 		getAlertStorageRetentionDays: jest.fn(() => 90),
-		getFirestore: jest.fn(() => null),
 	};
 	return storage;
 });

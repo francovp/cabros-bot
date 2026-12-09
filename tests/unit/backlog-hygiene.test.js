@@ -328,8 +328,8 @@ describe('backlog-hygiene script (scripts/backlog-hygiene.js)', () => {
 			const issues = [
 				{
 					number: 1486,
-					title: "Unaddressed suggestion: Hello! I'm the Virgin Trainee bot...",
-					body: "<!-- source-suggestion-id=6470870748 -->\nHello! I'm the Virgin Trainee bot. I've noticed this updated PR...",
+					title: 'Unaddressed suggestion: Hello! I\'m the Virgin Trainee bot...',
+					body: '<!-- source-suggestion-id=6470870748 -->\nHello! I\'m the Virgin Trainee bot. I\'ve noticed this updated PR...',
 				},
 				{
 					number: 1485,
@@ -495,7 +495,7 @@ describe('backlog-hygiene script (scripts/backlog-hygiene.js)', () => {
 
 			// Check combined label update call
 			const labelEditCall = mockExecGh.mock.calls.find(
-				(c) => c[0][0] === 'issue' && c[0][1] === 'edit' && c[0].includes('--remove-label')
+				(c) => c[0][0] === 'issue' && c[0][1] === 'edit' && c[0].includes('--remove-label'),
 			);
 			expect(labelEditCall).toBeDefined();
 			expect(labelEditCall[0]).toContain('--remove-label');
@@ -505,7 +505,7 @@ describe('backlog-hygiene script (scripts/backlog-hygiene.js)', () => {
 
 			// Check body edit call for Sentry evidence
 			const bodyEditCall = mockExecGh.mock.calls.find(
-				(c) => c[0][0] === 'issue' && c[0][1] === 'edit' && c[0].includes('--body')
+				(c) => c[0][0] === 'issue' && c[0][1] === 'edit' && c[0].includes('--body'),
 			);
 			expect(bodyEditCall).toBeDefined();
 			const bodyArg = bodyEditCall[0][bodyEditCall[0].indexOf('--body') + 1];
@@ -519,8 +519,8 @@ describe('backlog-hygiene script (scripts/backlog-hygiene.js)', () => {
 					return JSON.stringify([
 						{
 							number: 1486,
-							title: "Unaddressed suggestion: Hello! I'm the Virgin Trainee bot...",
-							body: "<!-- source-suggestion-id=123 -->\nHello! I'm the Virgin Trainee bot.",
+							title: 'Unaddressed suggestion: Hello! I\'m the Virgin Trainee bot...',
+							body: '<!-- source-suggestion-id=123 -->\nHello! I\'m the Virgin Trainee bot.',
 							labels: [{ name: 'status/needs-triage' }],
 							comments: [],
 							updatedAt: new Date().toISOString(),
@@ -553,7 +553,7 @@ describe('backlog-hygiene script (scripts/backlog-hygiene.js)', () => {
 
 			expect(result.closedVerifiedCount).toBeGreaterThan(0);
 			const closeCalls = mockExecGh.mock.calls.filter(
-				(c) => (c[0][0] === 'issue' || c[0][0] === 'pr') && c[0][1] === 'close'
+				(c) => (c[0][0] === 'issue' || c[0][0] === 'pr') && c[0][1] === 'close',
 			);
 			expect(closeCalls.length).toBeGreaterThan(0);
 		});

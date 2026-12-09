@@ -106,7 +106,9 @@ describe('Status endpoints', () => {
 					persistentServer = candidateServer;
 					break;
 				}
-			} catch (_) {}
+			} catch {
+				// Retry another candidate server after a failed probe.
+			}
 			await new Promise((resolve) => candidateServer.close(resolve));
 		}
 	});
@@ -1442,7 +1444,7 @@ describe('Status endpoints', () => {
 		process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
 		remoteConfigService._setRemoteOverridesForTesting(
 			{ ENABLE_SYMBOL_ANALYSIS_MULTI_AGENT: true },
-			Date.now()
+			Date.now(),
 		);
 
 		const response = await request(app)
@@ -1479,7 +1481,7 @@ describe('Status endpoints', () => {
 		process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
 		remoteConfigService._setRemoteOverridesForTesting(
 			{ ENABLE_API_ONLY_MODE: true },
-			Date.now()
+			Date.now(),
 		);
 
 		const response = await request(app)

@@ -22,18 +22,18 @@
 const { v4: uuidv4 } = require('uuid');
 
 const STANDARD_ERROR_CODES = Object.freeze({
-    INVALID_REQUEST: 'INVALID_REQUEST',
-    VALIDATION_ERROR: 'VALIDATION_ERROR',
-    FEATURE_DISABLED: 'FEATURE_DISABLED',
-    PROVIDER_UNAVAILABLE: 'PROVIDER_UNAVAILABLE',
-    PROVIDER_TIMEOUT: 'PROVIDER_TIMEOUT',
-    DELIVERY_FAILED: 'DELIVERY_FAILED',
-    STORAGE_UNAVAILABLE: 'STORAGE_UNAVAILABLE',
-    INTERNAL_ERROR: 'INTERNAL_ERROR',
-    UNAUTHORIZED: 'UNAUTHORIZED',
-    NOT_FOUND: 'NOT_FOUND',
-    PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
-    RATE_LIMITED: 'RATE_LIMITED',
+	INVALID_REQUEST: 'INVALID_REQUEST',
+	VALIDATION_ERROR: 'VALIDATION_ERROR',
+	FEATURE_DISABLED: 'FEATURE_DISABLED',
+	PROVIDER_UNAVAILABLE: 'PROVIDER_UNAVAILABLE',
+	PROVIDER_TIMEOUT: 'PROVIDER_TIMEOUT',
+	DELIVERY_FAILED: 'DELIVERY_FAILED',
+	STORAGE_UNAVAILABLE: 'STORAGE_UNAVAILABLE',
+	INTERNAL_ERROR: 'INTERNAL_ERROR',
+	UNAUTHORIZED: 'UNAUTHORIZED',
+	NOT_FOUND: 'NOT_FOUND',
+	PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
+	RATE_LIMITED: 'RATE_LIMITED',
 });
 
 const RETRYABLE_HTTP_STATUSES = new Set([408, 425, 429, 500, 502, 503, 504]);
@@ -60,18 +60,18 @@ const STATUS_DEFAULT_CODES = Object.freeze({
 });
 
 function normalizeCode(code) {
-    if (!code || typeof code !== 'string') {
-        return STANDARD_ERROR_CODES.INTERNAL_ERROR;
-    }
-    const upper = code.toUpperCase();
-    if (Object.values(STANDARD_ERROR_CODES).includes(upper)) {
-        return upper;
-    }
-    return upper;
+	if (!code || typeof code !== 'string') {
+		return STANDARD_ERROR_CODES.INTERNAL_ERROR;
+	}
+	const upper = code.toUpperCase();
+	if (Object.values(STANDARD_ERROR_CODES).includes(upper)) {
+		return upper;
+	}
+	return upper;
 }
 
 function isRetryableStatus(statusCode) {
-    return Number.isInteger(statusCode) && RETRYABLE_HTTP_STATUSES.has(statusCode);
+	return Number.isInteger(statusCode) && RETRYABLE_HTTP_STATUSES.has(statusCode);
 }
 
 /**
@@ -81,19 +81,19 @@ function isRetryableStatus(statusCode) {
  * @returns {string} one of STANDARD_ERROR_CODES or a documented status code
  */
 function resolveErrorCode(statusCode) {
-    if (!Number.isInteger(statusCode)) {
-        return STANDARD_ERROR_CODES.INTERNAL_ERROR;
-    }
-    if (STATUS_DEFAULT_CODES[statusCode]) {
-        return STATUS_DEFAULT_CODES[statusCode];
-    }
-    if (statusCode >= 400 && statusCode < 500) {
-        return STANDARD_ERROR_CODES.INVALID_REQUEST;
-    }
-    if (statusCode >= 500) {
-        return STANDARD_ERROR_CODES.INTERNAL_ERROR;
-    }
-    return STANDARD_ERROR_CODES.INTERNAL_ERROR;
+	if (!Number.isInteger(statusCode)) {
+		return STANDARD_ERROR_CODES.INTERNAL_ERROR;
+	}
+	if (STATUS_DEFAULT_CODES[statusCode]) {
+		return STATUS_DEFAULT_CODES[statusCode];
+	}
+	if (statusCode >= 400 && statusCode < 500) {
+		return STANDARD_ERROR_CODES.INVALID_REQUEST;
+	}
+	if (statusCode >= 500) {
+		return STANDARD_ERROR_CODES.INTERNAL_ERROR;
+	}
+	return STANDARD_ERROR_CODES.INTERNAL_ERROR;
 }
 
 /**
@@ -105,18 +105,18 @@ function resolveErrorCode(statusCode) {
  * @returns {string} existing request id or a freshly minted UUID
  */
 function resolveEnvelopeRequestId(req) {
-    const candidates = [
-        req && req.requestId,
-        req && req.headers && req.headers['x-request-id'],
-    ];
+	const candidates = [
+		req && req.requestId,
+		req && req.headers && req.headers['x-request-id'],
+	];
 
-    for (const candidate of candidates) {
-        if (typeof candidate === 'string' && candidate.trim().length > 0) {
-            return candidate;
-        }
-    }
+	for (const candidate of candidates) {
+		if (typeof candidate === 'string' && candidate.trim().length > 0) {
+			return candidate;
+		}
+	}
 
-    return uuidv4();
+	return uuidv4();
 }
 
 /**
@@ -133,37 +133,37 @@ function resolveEnvelopeRequestId(req) {
  * @returns {object} Structured error envelope
  */
 function buildErrorEnvelope({
-    error,
-    code,
-    requestId,
-    statusCode,
-    retryable,
-    details,
+	error,
+	code,
+	requestId,
+	statusCode,
+	retryable,
+	details,
 } = {}) {
-    const safeRequestId = typeof requestId === 'string' && requestId.length > 0
-        ? requestId
-        : uuidv4();
-    const safeCode = normalizeCode(code);
-    const safeMessage = typeof error === 'string' && error.length > 0
-        ? error
-        : 'Internal server error';
-    const isRetryable = typeof retryable === 'boolean'
-        ? retryable
-        : isRetryableStatus(statusCode);
+	const safeRequestId = typeof requestId === 'string' && requestId.length > 0
+		? requestId
+		: uuidv4();
+	const safeCode = normalizeCode(code);
+	const safeMessage = typeof error === 'string' && error.length > 0
+		? error
+		: 'Internal server error';
+	const isRetryable = typeof retryable === 'boolean'
+		? retryable
+		: isRetryableStatus(statusCode);
 
-    const envelope = {
-        success: false,
-        error: safeMessage,
-        code: safeCode,
-        requestId: safeRequestId,
-        retryable: isRetryable,
-    };
+	const envelope = {
+		success: false,
+		error: safeMessage,
+		code: safeCode,
+		requestId: safeRequestId,
+		retryable: isRetryable,
+	};
 
-    if (details && typeof details === 'object' && Object.keys(details).length > 0) {
-        envelope.details = details;
-    }
+	if (details && typeof details === 'object' && Object.keys(details).length > 0) {
+		envelope.details = details;
+	}
 
-    return envelope;
+	return envelope;
 }
 
 /**
@@ -175,9 +175,9 @@ function buildErrorEnvelope({
  * @returns {object} The envelope that was sent
  */
 function sendError(res, statusCode, options = {}) {
-    const envelope = buildErrorEnvelope({ ...options, statusCode });
-    res.status(statusCode).json(envelope);
-    return envelope;
+	const envelope = buildErrorEnvelope({ ...options, statusCode });
+	res.status(statusCode).json(envelope);
+	return envelope;
 }
 
 /**
@@ -202,37 +202,37 @@ function sendError(res, statusCode, options = {}) {
  * @returns {object} The body that was sent
  */
 function sendErrorFrom(res, statusCode, body = {}, options = {}) {
-    const source = body && typeof body === 'object' && !Array.isArray(body)
-        ? body
-        : {};
+	const source = body && typeof body === 'object' && !Array.isArray(body)
+		? body
+		: {};
 
-    // Allow passing req directly or requestId explicitly
-    const req = options.req;
-    const requestId = options.requestId || source.requestId || resolveEnvelopeRequestId(req);
+	// Allow passing req directly or requestId explicitly
+	const req = options.req;
+	const requestId = options.requestId || source.requestId || resolveEnvelopeRequestId(req);
 
-    const merged = {
-        ...source,
-        success: source.success ?? false,
-        code: normalizeCode(source.code || resolveErrorCode(statusCode)),
-        requestId,
-        retryable: typeof options.retryable === 'boolean'
-            ? options.retryable
-            : isRetryableStatus(statusCode),
-    };
+	const merged = {
+		...source,
+		success: source.success ?? false,
+		code: normalizeCode(source.code || resolveErrorCode(statusCode)),
+		requestId,
+		retryable: typeof options.retryable === 'boolean'
+			? options.retryable
+			: isRetryableStatus(statusCode),
+	};
 
-    res.status(statusCode).json(merged);
-    return merged;
+	res.status(statusCode).json(merged);
+	return merged;
 }
 
 module.exports = {
-    STANDARD_ERROR_CODES,
-    RETRYABLE_HTTP_STATUSES,
-    STATUS_DEFAULT_CODES,
-    buildErrorEnvelope,
-    sendError,
-    sendErrorFrom,
-    isRetryableStatus,
-    normalizeCode,
-    resolveErrorCode,
-    resolveEnvelopeRequestId,
+	STANDARD_ERROR_CODES,
+	RETRYABLE_HTTP_STATUSES,
+	STATUS_DEFAULT_CODES,
+	buildErrorEnvelope,
+	sendError,
+	sendErrorFrom,
+	isRetryableStatus,
+	normalizeCode,
+	resolveErrorCode,
+	resolveEnvelopeRequestId,
 };

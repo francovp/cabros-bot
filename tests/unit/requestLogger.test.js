@@ -704,7 +704,13 @@ describe('Request Logger Middleware', () => {
 
 		const entry = output.info.mock.calls
 			.map((call) => String(call[0]))
-			.map((line) => { try { return JSON.parse(line); } catch { return null; } })
+			.map((line) => {
+				try {
+					return JSON.parse(line);
+				} catch {
+					return null;
+				}
+			})
 			.find((line) => line && line.attributes && line.attributes.path === '/api/admin/events');
 
 		expect(entry).toBeDefined();

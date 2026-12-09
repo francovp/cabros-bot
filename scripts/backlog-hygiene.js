@@ -33,13 +33,6 @@ const STOP_WORDS = new Set([
 	'add', 'update', 'feat', 'bug', 'issue', 'chore', 'when', 'during', 'while', 'how',
 ]);
 
-const STATUS_LABELS = [
-	'status/blocked',
-	'status/in-progress',
-	'status/ready',
-	'status/needs-triage',
-];
-
 /**
  * Parses CLI arguments.
  */
@@ -165,7 +158,6 @@ function findDuplicates(openIssues, closedIssues = [], options = {}) {
 	const threshold = options.threshold ?? 0.7;
 	const duplicates = [];
 	const candidatePool = [...openIssues, ...closedIssues];
-	const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
 
 	for (const openIssue of openIssues) {
 		// Check if the issue already received a duplicate-of comment
@@ -529,7 +521,7 @@ async function runBacklogHygiene(options = {}) {
 	}
 
 	// Fetch recent closed issues for duplicate comparison
-	let closedIssues = [];
+	let closedIssues;
 	try {
 		const closedArgs = [
 			'issue',
@@ -549,7 +541,7 @@ async function runBacklogHygiene(options = {}) {
 	}
 
 	// Fetch open PRs to cross-reference referencing PRs
-	let openPrs = [];
+	let openPrs;
 	try {
 		const prArgs = [
 			'pr',

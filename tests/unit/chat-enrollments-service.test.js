@@ -276,9 +276,14 @@ describe('ChatEnrollmentsService', () => {
 				collection: () => ({ doc: () => ({
 					set: (payload) => {
 						writes += 1;
-						if (writes === 1) return new Promise((resolve) => {
-							releaseFirst = () => { stored = payload; resolve(); };
-						});
+						if (writes === 1) {
+							return new Promise((resolve) => {
+								releaseFirst = () => {
+									stored = payload;
+									resolve();
+								};
+							});
+						}
 						stored = payload;
 						return Promise.resolve();
 					},

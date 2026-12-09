@@ -54,7 +54,9 @@ describe('ops/production-smoke-probe.sh', () => {
 		// best-effort cleanup
 		try {
 			require('fs').rmSync(tempDir, { recursive: true, force: true });
-		} catch (_) {}
+		} catch {
+			// Cleanup is best-effort.
+		}
 	});
 
 	it('exists and is executable', () => {

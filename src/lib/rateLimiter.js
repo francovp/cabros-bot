@@ -229,16 +229,16 @@ function consumeBucket(bucketKey, windowMs, now) {
 	return data;
 }
 
-rateLimiter.enableTestMode = function () {
+rateLimiter.enableTestMode = function() {
 	testModeEnabled = true;
 };
 
-rateLimiter.disableTestMode = function () {
+rateLimiter.disableTestMode = function() {
 	testModeEnabled = false;
 	rateLimit.clear();
 };
 
-rateLimiter.reset = function () {
+rateLimiter.reset = function() {
 	rateLimit.clear();
 	keyHashCache.clear();
 };

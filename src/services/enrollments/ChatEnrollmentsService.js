@@ -132,7 +132,11 @@ function normalizeWatchlist(watchlist) {
 	const seen = new Set();
 	for (const raw of watchlist) {
 		let symbol;
-		try { symbol = normalizeSymbol(raw); } catch { continue; }
+		try {
+			symbol = normalizeSymbol(raw);
+		} catch {
+			continue;
+		}
 		if (seen.has(symbol)) continue;
 		seen.add(symbol);
 		cleaned.push(symbol);

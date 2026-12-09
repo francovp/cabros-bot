@@ -280,14 +280,13 @@ async function waitForPacing(maxWaitMs, signal) {
 			try {
 				await new Promise((resolve, reject) => {
 					let settled = false;
-					let sleepId;
 					const onAbort = () => {
 						if (settled) return;
 						settled = true;
 						clearTimeout(sleepId);
 						reject(new EquityMarketDataError(REASONS.TIMEOUT, { status: 408 }));
 					};
-					sleepId = setTimeout(() => {
+					const sleepId = setTimeout(() => {
 						if (settled) return;
 						settled = true;
 						if (signal && typeof signal.removeEventListener === 'function') {

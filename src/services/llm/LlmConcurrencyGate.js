@@ -97,7 +97,7 @@ class LlmConcurrencyGate {
 		if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
 			this._shedTotal += 1;
 			const error = new Error(
-				`LLM concurrency gate at capacity (inFlight=${this._counter}, max=${this.maxConcurrent}); shedding call`
+				`LLM concurrency gate at capacity (inFlight=${this._counter}, max=${this.maxConcurrent}); shedding call`,
 			);
 			error.code = 'LLM_GATE_SHED';
 			error.status = 503;
@@ -112,7 +112,7 @@ class LlmConcurrencyGate {
 				this._removeWaiter(waiter);
 				this._timeoutTotal += 1;
 				const error = new Error(
-					`LLM concurrency gate queue timeout after ${timeoutMs}ms (inFlight=${this._counter}, queued=${this._waiters.length})`
+					`LLM concurrency gate queue timeout after ${timeoutMs}ms (inFlight=${this._counter}, queued=${this._waiters.length})`,
 				);
 				error.code = 'LLM_GATE_TIMEOUT';
 				error.status = 503;

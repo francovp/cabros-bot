@@ -26,7 +26,7 @@ let pollingErrorState = {
 	lastConflictPagingAt: 0,
 };
 
-let healthProbe = {
+const healthProbe = {
 	timer: null,
 	running: false,
 };

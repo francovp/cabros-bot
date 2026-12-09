@@ -174,7 +174,7 @@ function getFirestore() {
 		const initialization = initializeFirebaseAdminApp({ admin });
 		if (!initialization.ok) {
 			console.warn(
-				`[IdempotencyStorageService] Firebase credentials are configured but invalid (${initialization.error.code}); skipping Firestore and using in-memory fallback.`
+				`[IdempotencyStorageService] Firebase credentials are configured but invalid (${initialization.error.code}); skipping Firestore and using in-memory fallback.`,
 			);
 			db = null;
 			recordReadinessSafely(() => {

@@ -182,7 +182,9 @@
 					if (Array.isArray(parsed && parsed.alertIds) && parsed.alertIds.length > 0) {
 						count = Math.min(parsed.alertIds.length, 50);
 					}
-				} catch (_) {}
+				} catch {
+					// Invalid bodies retain the single-request timeout.
+				}
 			}
 		}
 		return count > 1 ? count * LONG_RUNNING_API_REQUEST_TIMEOUT_MS : LONG_RUNNING_API_REQUEST_TIMEOUT_MS;

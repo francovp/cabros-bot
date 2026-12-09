@@ -99,8 +99,8 @@ describe('JobRepository durable claims', () => {
 				attempts: [{ attempt: 1, statusCode: 200 }],
 			})).resolves.toBe(true);
 			expect(transaction.set.mock.calls[0][1].expiresAt.toDate()).toEqual(
-			new Date(new Date(createdAt).getTime() + 3600000),
-		);
+				new Date(new Date(createdAt).getTime() + 3600000),
+			);
 
 			transaction.set.mockClear();
 			transaction.get.mockResolvedValue({

@@ -1261,7 +1261,7 @@ describe('JobService Unit Tests', () => {
 					type: 'expanded-analysis',
 					symbols: ['BINANCE:BTCUSDT'],
 					timeframe: '1h',
-				})
+				}),
 			);
 		});
 

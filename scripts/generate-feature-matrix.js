@@ -29,7 +29,6 @@ const fs = require('fs');
 const path = require('path');
 
 const REPO_ROOT = path.join(__dirname, '..');
-const SRC_ROOT = path.join(REPO_ROOT, 'src');
 const OUTPUT_PATH = path.join(REPO_ROOT, 'docs', 'FEATURE_MATRIX.md');
 const OPENAPI_PATH = path.join(REPO_ROOT, 'src', 'openapi', 'openapi.json');
 const STATUS_PATH = path.join(REPO_ROOT, 'src', 'controllers', 'status.js');

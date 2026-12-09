@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const assert = require('node:assert/strict');
 jest.unmock('firebase-admin');
 const admin = require('firebase-admin');
 const {
@@ -38,10 +39,10 @@ describe('Firestore emulator integration', () => {
 	let scannerPresetService;
 
 	beforeAll(async () => {
-		expect(PROJECT_ID).toBe('demo-cabros');
-		expect(FIRESTORE_HOST).toBe('127.0.0.1:8081');
-		expect(process.env.FIREBASE_SERVICE_ACCOUNT_JSON).toBeUndefined();
-		expect(process.env.GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined();
+		assert.equal(PROJECT_ID, 'demo-cabros');
+		assert.equal(FIRESTORE_HOST, '127.0.0.1:8081');
+		assert.equal(process.env.FIREBASE_SERVICE_ACCOUNT_JSON, undefined);
+		assert.equal(process.env.GOOGLE_APPLICATION_CREDENTIALS, undefined);
 
 		testEnvironment = await initializeTestEnvironment({
 			projectId: PROJECT_ID,

@@ -64,15 +64,15 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		res = {
 			statusCode: 200,
 			headers: {},
-			set: jest.fn(function (key, val) {
+			set: jest.fn(function(key, val) {
 				this.headers[key] = val;
 				return this;
 			}),
-			status: jest.fn(function (code) {
+			status: jest.fn(function(code) {
 				this.statusCode = code;
 				return this;
 			}),
-			json: jest.fn(function (data) {
+			json: jest.fn(function(data) {
 				this.data = data;
 				return this;
 			}),
@@ -107,9 +107,9 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		// Second call within 60s fails with 429
 		const res2 = {
 			headers: {},
-			set: jest.fn(function (k, v) { this.headers[k] = v; return this; }),
-			status: jest.fn(function (c) { this.statusCode = c; return this; }),
-			json: jest.fn(function (d) { this.data = d; return this; }),
+			set: jest.fn(function(k, v) { this.headers[k] = v; return this; }),
+			status: jest.fn(function(c) { this.statusCode = c; return this; }),
+			json: jest.fn(function(d) { this.data = d; return this; }),
 		};
 		await handler(req, res2);
 		expect(res2.status).toHaveBeenCalledWith(429);
@@ -137,8 +137,8 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		const res2 = {
 			headers: {},
 			set: jest.fn(),
-			status: jest.fn(function (c) { this.statusCode = c; return this; }),
-			json: jest.fn(function (d) { this.data = d; return this; }),
+			status: jest.fn(function(c) { this.statusCode = c; return this; }),
+			json: jest.fn(function(d) { this.data = d; return this; }),
 		};
 		await handler(req2, res2);
 		expect(res2.status).toHaveBeenCalledWith(200);
@@ -158,8 +158,8 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		const res2 = {
 			headers: {},
 			set: jest.fn(),
-			status: jest.fn(function (c) { this.statusCode = c; return this; }),
-			json: jest.fn(function (d) { this.data = d; return this; }),
+			status: jest.fn(function(c) { this.statusCode = c; return this; }),
+			json: jest.fn(function(d) { this.data = d; return this; }),
 		};
 		await handler(req2, res2);
 		expect(res2.status).toHaveBeenCalledWith(200);
@@ -169,8 +169,8 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		const res3 = {
 			headers: {},
 			set: jest.fn(),
-			status: jest.fn(function (c) { this.statusCode = c; return this; }),
-			json: jest.fn(function (d) { this.data = d; return this; }),
+			status: jest.fn(function(c) { this.statusCode = c; return this; }),
+			json: jest.fn(function(d) { this.data = d; return this; }),
 		};
 		await handler(req3, res3);
 		expect(res3.status).toHaveBeenCalledWith(429);
@@ -382,8 +382,8 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		const res2 = {
 			headers: {},
 			set: jest.fn(),
-			status: jest.fn(function (c) { this.statusCode = c; return this; }),
-			json: jest.fn(function (d) { this.data = d; return this; }),
+			status: jest.fn(function(c) { this.statusCode = c; return this; }),
+			json: jest.fn(function(d) { this.data = d; return this; }),
 		};
 		await handler(req2, res2);
 		expect(res2.status).toHaveBeenCalledWith(429);
@@ -578,8 +578,8 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		const liveRes = {
 			headers: {},
 			set: jest.fn(),
-			status: jest.fn(function (c) { this.statusCode = c; return this; }),
-			json: jest.fn(function (d) { this.data = d; return this; }),
+			status: jest.fn(function(c) { this.statusCode = c; return this; }),
+			json: jest.fn(function(d) { this.data = d; return this; }),
 		};
 
 		await handler(req, liveRes);
@@ -623,9 +623,9 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 			_resetForTesting();
 			const invalidRes = {
 				headers: {},
-				set: jest.fn(function (k, v) { this.headers[k] = v; return this; }),
-				status: jest.fn(function (c) { this.statusCode = c; return this; }),
-				json: jest.fn(function (d) { this.data = d; return this; }),
+				set: jest.fn(function(k, v) { this.headers[k] = v; return this; }),
+				status: jest.fn(function(c) { this.statusCode = c; return this; }),
+				json: jest.fn(function(d) { this.data = d; return this; }),
 			};
 			req.body = { dryRun: invalidValue };
 			await handler(req, invalidRes);

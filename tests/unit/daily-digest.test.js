@@ -189,7 +189,10 @@ describe('DailyDigestService Codex fixes', () => {
 		process.env.ENABLE_FIRESTORE_DIGEST_RUNS = 'true';
 		process.env.TELEGRAM_DIGEST_CHAT_ID = '-100123';
 	});
-	afterEach(() => { process.env = { ...savedEnv }; jest.clearAllMocks(); });
+	afterEach(() => {
+		process.env = { ...savedEnv };
+		jest.clearAllMocks();
+	});
 
 	test('spend amount and budget warning are MarkdownV2-escaped', async () => {
 		const svc = new DailyDigestService({
@@ -262,7 +265,10 @@ describe('DailyDigestService ranking units', () => {
 		process.env.ENABLE_FIRESTORE_DIGEST_RUNS = 'true';
 		process.env.TELEGRAM_DIGEST_CHAT_ID = '-100123';
 	});
-	afterEach(() => { process.env = { ...savedEnv }; jest.clearAllMocks(); });
+	afterEach(() => {
+		process.env = { ...savedEnv };
+		jest.clearAllMocks();
+	});
 
 	test('percentage return alone never ranks as R winner or scanner hit', async () => {
 		const svc = new DailyDigestService({
@@ -291,7 +297,10 @@ describe('DailyDigestService pagination', () => {
 		process.env.ENABLE_FIRESTORE_DIGEST_RUNS = 'true';
 		process.env.TELEGRAM_DIGEST_CHAT_ID = '-100123';
 	});
-	afterEach(() => { process.env = { ...savedEnv }; jest.clearAllMocks(); });
+	afterEach(() => {
+		process.env = { ...savedEnv };
+		jest.clearAllMocks();
+	});
 
 	test('pages through outcomes cursor so older high-R signals are ranked', async () => {
 		const listOutcomes = jest.fn()
@@ -318,7 +327,10 @@ describe('DailyDigestService Codex review follow-ups', () => {
 		process.env.ENABLE_FIRESTORE_DIGEST_RUNS = 'true';
 		process.env.TELEGRAM_DIGEST_CHAT_ID = '-100123';
 	});
-	afterEach(() => { process.env = { ...savedEnv }; jest.clearAllMocks(); });
+	afterEach(() => {
+		process.env = { ...savedEnv };
+		jest.clearAllMocks();
+	});
 
 	test('sanitizes Telegram errors so bot tokens are never stored or exposed', async () => {
 		const rawError = new Error('invalid json response body at https://api.telegram.org/bot987654321:AAFakeTokenForTest1234567890abcdef/sendMessage reason: Unexpected token');

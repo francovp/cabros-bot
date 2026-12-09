@@ -49,7 +49,7 @@ describe('Shadow-Mode Outcome Tracking Integration Tests', () => {
 	it('records signal outcome on /api/webhook/alert and exposes summary/export metrics', async () => {
 		// Mock klines for outcomes evaluation: open, high, low, close
 		mockGetKlines.mockResolvedValue([
-			[Math.floor((Date.now() - 3600000) / 300000) * 300000, "68000.00", "69000.00", "67000.00", "68500.00"],
+			[Math.floor((Date.now() - 3600000) / 300000) * 300000, '68000.00', '69000.00', '67000.00', '68500.00'],
 		]);
 
 		// 1. Post webhook alert with a clear TradingView BUY signal

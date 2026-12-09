@@ -754,7 +754,8 @@ describe('Market Scanner Report', () => {
 			expect(report).toContain('  - *Target:* $2,900.00 | Risk/Reward: 1.00x');
 		});
 
-		it('preserves BUY risk/reward levels for bollinger_scan with BUY trading_recommendation despite bearish HTF confluence', () => {			const results = [
+		it('preserves BUY risk/reward levels for bollinger_scan with BUY trading_recommendation despite bearish HTF confluence', () => {
+			const results = [
 				{
 					scan: 'bollinger_scan',
 					status: 'success',
@@ -787,7 +788,7 @@ describe('Market Scanner Report', () => {
 			expect(report).toContain('  - *Target:* $110.00 | Risk/Reward: 1.00x');
 		});
 
-			it('preserves BUY side for bollinger_scan with Spanish bullish breakout_type (alcista) against bearish HTF direction', () => {
+		it('preserves BUY side for bollinger_scan with Spanish bullish breakout_type (alcista) against bearish HTF direction', () => {
 			const results = [
 				{
 					scan: 'bollinger_scan',
@@ -884,9 +885,9 @@ describe('Market Scanner Report', () => {
 		});
 
 		it('covers support/resistance-based risk/reward formatting when support and resistance are present', () => {
-				const results = [
-					{
-						scan: 'top_gainers',
+			const results = [
+				{
+					scan: 'top_gainers',
 					status: 'success',
 					items: [
 						{
@@ -907,41 +908,41 @@ describe('Market Scanner Report', () => {
 			// Stop Loss = 95. Invalidation = 5
 			// Target = 110. RRR = 10 / 5 = 2.00x (favorable)
 			expect(report).toContain('1. SOLUSDT $100.00 (+4.5%)');
-				expect(report).toContain('  - *Stop Loss:* $95.00 (Invalidación: $5.00)');
-				expect(report).toContain('  - *Target:* $110.00 | Risk/Reward: 2.00x (favorable)');
+			expect(report).toContain('  - *Stop Loss:* $95.00 (Invalidación: $5.00)');
+			expect(report).toContain('  - *Target:* $110.00 | Risk/Reward: 2.00x (favorable)');
+		});
+
+		it('covers numbered support/resistance levels from TradingView payloads', () => {
+			const results = [
+				{
+					scan: 'top_gainers',
+					status: 'success',
+					items: [
+						{
+							symbol: 'BINANCE:LEVELUSDT',
+							changePercent: 4.5,
+							indicators: { close: 100 },
+							support_resistance: { support_1: 94, resistance_1: 112 },
+						},
+					],
+				},
+			];
+
+			const report = buildMarketScannerReport(results, {
+				exchange: 'BINANCE',
+				timeframe: '4h',
+				now: mockDate,
 			});
 
-			it('covers numbered support/resistance levels from TradingView payloads', () => {
-				const results = [
-					{
-						scan: 'top_gainers',
-						status: 'success',
-						items: [
-							{
-								symbol: 'BINANCE:LEVELUSDT',
-								changePercent: 4.5,
-								indicators: { close: 100 },
-								support_resistance: { support_1: 94, resistance_1: 112 },
-							},
-						],
-					},
-				];
+			expect(report).toContain('1. LEVELUSDT $100.00 (+4.5%)');
+			expect(report).toContain('  - *Stop Loss:* $94.00 (Invalidación: $6.00)');
+			expect(report).toContain('  - *Target:* $112.00 | Risk/Reward: 2.00x (favorable)');
+		});
 
-				const report = buildMarketScannerReport(results, {
-					exchange: 'BINANCE',
-					timeframe: '4h',
-					now: mockDate,
-				});
-
-				expect(report).toContain('1. LEVELUSDT $100.00 (+4.5%)');
-				expect(report).toContain('  - *Stop Loss:* $94.00 (Invalidación: $6.00)');
-				expect(report).toContain('  - *Target:* $112.00 | Risk/Reward: 2.00x (favorable)');
-			});
-
-			it('computes short-side risk/reward levels for top losers', () => {
-				const results = [
-					{
-						scan: 'top_losers',
+		it('computes short-side risk/reward levels for top losers', () => {
+			const results = [
+				{
+					scan: 'top_losers',
 					status: 'success',
 					items: [
 						{
@@ -965,10 +966,10 @@ describe('Market Scanner Report', () => {
 			expect(report).toContain('  - *Target:* $88.00 | Risk/Reward: 2.00x (favorable)');
 		});
 
-			it('computes short-side risk/reward levels for bearish breakouts', () => {
-				const results = [
-					{
-						scan: 'volume_breakout_scanner',
+		it('computes short-side risk/reward levels for bearish breakouts', () => {
+			const results = [
+				{
+					scan: 'volume_breakout_scanner',
 					status: 'success',
 					items: [
 						{
@@ -989,119 +990,119 @@ describe('Market Scanner Report', () => {
 			});
 
 			expect(report).toContain('1. DROPUSDT $50.00 (-4.0%) | Vol 2.4x 📉');
-				expect(report).toContain('  - *Stop Loss:* $55.00 (Invalidación: $5.00)');
-				expect(report).toContain('  - *Target:* $42.00 | Risk/Reward: 1.60x (neutral)');
+			expect(report).toContain('  - *Stop Loss:* $55.00 (Invalidación: $5.00)');
+			expect(report).toContain('  - *Target:* $42.00 | Risk/Reward: 1.60x (neutral)');
+		});
+
+		it('computes short-side risk/reward levels for smart volume sell recommendations', () => {
+			const results = [
+				{
+					scan: 'smart_volume_scanner',
+					status: 'success',
+					items: [
+						{
+							symbol: 'BINANCE:SELLUSDT',
+							changePercent: -5.0,
+							volume_ratio: 2.0,
+							trading_recommendation: 'STRONG SELL',
+							indicators: { close: 100, atr: 4 },
+						},
+					],
+				},
+			];
+
+			const report = buildMarketScannerReport(results, {
+				exchange: 'BINANCE',
+				timeframe: '4h',
+				now: mockDate,
 			});
 
-			it('computes short-side risk/reward levels for smart volume sell recommendations', () => {
-				const results = [
-					{
-						scan: 'smart_volume_scanner',
-						status: 'success',
-						items: [
-							{
-								symbol: 'BINANCE:SELLUSDT',
-								changePercent: -5.0,
-								volume_ratio: 2.0,
-								trading_recommendation: 'STRONG SELL',
-								indicators: { close: 100, atr: 4 },
-							},
-						],
-					},
-				];
+			expect(report).toContain('1. SELLUSDT $100.00 (-5.0%) | Vol 2.0x  STRONG SELL');
+			expect(report).toContain('  - *Stop Loss:* $106.00 (Invalidación: $6.00)');
+			expect(report).toContain('  - *Target:* $88.00 | Risk/Reward: 2.00x (favorable)');
+		});
 
-				const report = buildMarketScannerReport(results, {
-					exchange: 'BINANCE',
-					timeframe: '4h',
-					now: mockDate,
-				});
+		it('omits risk metadata when computed risk/reward is invalid', () => {
+			const results = [
+				{
+					scan: 'top_gainers',
+					status: 'success',
+					items: [
+						{
+							symbol: 'BINANCE:FLATUSDT',
+							changePercent: 1.2,
+							indicators: { close: 100, atr: 0 },
+						},
+					],
+				},
+			];
 
-				expect(report).toContain('1. SELLUSDT $100.00 (-5.0%) | Vol 2.0x  STRONG SELL');
-				expect(report).toContain('  - *Stop Loss:* $106.00 (Invalidación: $6.00)');
-				expect(report).toContain('  - *Target:* $88.00 | Risk/Reward: 2.00x (favorable)');
+			const report = buildMarketScannerReport(results, {
+				exchange: 'BINANCE',
+				timeframe: '4h',
+				now: mockDate,
 			});
 
-			it('omits risk metadata when computed risk/reward is invalid', () => {
-				const results = [
-					{
-						scan: 'top_gainers',
-						status: 'success',
-						items: [
-							{
-								symbol: 'BINANCE:FLATUSDT',
-								changePercent: 1.2,
-								indicators: { close: 100, atr: 0 },
-							},
-						],
-					},
-				];
+			expect(report).toContain('1. FLATUSDT $100.00 (+1.2%)');
+			expect(report).not.toContain('  - *Stop Loss:* $100.00');
+			expect(report).not.toContain('  - *Target:* $100.00');
+			expect(report).not.toContain('Risk/Reward:');
+		});
 
-				const report = buildMarketScannerReport(results, {
-					exchange: 'BINANCE',
-					timeframe: '4h',
-					now: mockDate,
-				});
+		it('omits risk metadata when ATR-derived levels are non-positive', () => {
+			const results = [
+				{
+					scan: 'top_gainers',
+					status: 'success',
+					items: [
+						{
+							symbol: 'BINANCE:TINYUSDT',
+							changePercent: 2.0,
+							indicators: { close: 0.01, atr: 0.02 },
+						},
+					],
+				},
+			];
 
-				expect(report).toContain('1. FLATUSDT $100.00 (+1.2%)');
-				expect(report).not.toContain('  - *Stop Loss:* $100.00');
-				expect(report).not.toContain('  - *Target:* $100.00');
-				expect(report).not.toContain('Risk/Reward:');
+			const report = buildMarketScannerReport(results, {
+				exchange: 'BINANCE',
+				timeframe: '4h',
+				now: mockDate,
 			});
 
-			it('omits risk metadata when ATR-derived levels are non-positive', () => {
-				const results = [
-					{
-						scan: 'top_gainers',
-						status: 'success',
-						items: [
-							{
-								symbol: 'BINANCE:TINYUSDT',
-								changePercent: 2.0,
-								indicators: { close: 0.01, atr: 0.02 },
-							},
-						],
-					},
-				];
+			expect(report).toContain('1. TINYUSDT $0.010000 (+2.0%)');
+			expect(report).not.toContain('$-0.020000');
+			expect(report).not.toContain('Risk/Reward:');
+		});
 
-				const report = buildMarketScannerReport(results, {
-					exchange: 'BINANCE',
-					timeframe: '4h',
-					now: mockDate,
-				});
+		it('classifies risk/reward using displayed precision', () => {
+			const results = [
+				{
+					scan: 'top_gainers',
+					status: 'success',
+					items: [
+						{
+							symbol: 'BINANCE:ROUNDUSDT',
+							changePercent: 2.0,
+							indicators: { close: 5.766732, atr: 0.076661 },
+						},
+					],
+				},
+			];
 
-				expect(report).toContain('1. TINYUSDT $0.010000 (+2.0%)');
-				expect(report).not.toContain('$-0.020000');
-				expect(report).not.toContain('Risk/Reward:');
+			const report = buildMarketScannerReport(results, {
+				exchange: 'BINANCE',
+				timeframe: '4h',
+				now: mockDate,
 			});
 
-			it('classifies risk/reward using displayed precision', () => {
-				const results = [
-					{
-						scan: 'top_gainers',
-						status: 'success',
-						items: [
-							{
-								symbol: 'BINANCE:ROUNDUSDT',
-								changePercent: 2.0,
-								indicators: { close: 5.766732, atr: 0.076661 },
-							},
-						],
-					},
-				];
+			expect(report).toContain('Risk/Reward: 2.00x (favorable)');
+		});
 
-				const report = buildMarketScannerReport(results, {
-					exchange: 'BINANCE',
-					timeframe: '4h',
-					now: mockDate,
-				});
-
-				expect(report).toContain('Risk/Reward: 2.00x (favorable)');
-			});
-
-			it('gracefully omits risk metadata when indicators are missing or incomplete', () => {
-				const results = [
-					{
-						scan: 'top_gainers',
+		it('gracefully omits risk metadata when indicators are missing or incomplete', () => {
+			const results = [
+				{
+					scan: 'top_gainers',
 					status: 'success',
 					items: [
 						{

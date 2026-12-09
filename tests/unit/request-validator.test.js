@@ -65,7 +65,7 @@ describe('requestValidator', () => {
 					instancePath: '',
 					keyword: 'required',
 					params: { missingProperty: 'text' },
-					message: "must have required property 'text'",
+					message: 'must have required property \'text\'',
 				},
 			];
 			const formatted = formatValidationErrors(ajvErrors);

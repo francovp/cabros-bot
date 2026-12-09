@@ -122,7 +122,6 @@ async function applyStartupJitter(maxJitterMs, options = {}) {
 		throw createAbortError();
 	}
 	await new Promise((resolve, reject) => {
-		let timer;
 		const cleanup = () => {
 			signal?.removeEventListener('abort', onAbort);
 		};
@@ -131,7 +130,7 @@ async function applyStartupJitter(maxJitterMs, options = {}) {
 			cleanup();
 			reject(createAbortError());
 		};
-		timer = setTimeout(() => {
+		const timer = setTimeout(() => {
 			cleanup();
 			resolve();
 		}, delay);

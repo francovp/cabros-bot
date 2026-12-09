@@ -609,9 +609,9 @@ describe('telegramAlertActions', () => {
 				'CUSTOM_TIMEOUT',
 			);
 
-			const rejectionExpectation = expect(opPromise).rejects.toThrow('Custom timeout');
+			const rejectionResult = opPromise.catch((error) => error);
 			await jest.advanceTimersByTimeAsync(1000);
-			await rejectionExpectation;
+			await expect(rejectionResult).resolves.toThrow('Custom timeout');
 
 			resolveOp('late data');
 			await Promise.resolve();

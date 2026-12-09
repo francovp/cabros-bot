@@ -411,7 +411,7 @@ const createTradingViewJobCommand = (type, command, buildPayload) => async (cont
 				await withTimeout(
 					(signal) => sendReadinessWarning(context, readinessWarning, signal),
 					getWarningReplyTimeoutMs(),
-					'Timeout sending MCP readiness warning'
+					'Timeout sending MCP readiness warning',
 				);
 			} catch (replyError) {
 				// A failed or timed-out warning reply must never block job creation.
@@ -2024,7 +2024,9 @@ const digestCmd = async (context) => {
 		sentryService.captureRuntimeError({ channel: 'telegram', error, extra: { command: 'digest', chatId } });
 		try {
 			await context.reply('No pude generar el digest ahora mismo. Intenta nuevamente más tarde.');
-		} catch {}
+		} catch {
+			// Reporting the original failure must remain fail-open.
+		}
 	} finally {
 		sentryService.endSpan(commandSpan);
 	}

@@ -99,20 +99,20 @@ describe('Firebase Hosting Configuration', () => {
 		const csp = getHeader(config, 'Content-Security-Policy');
 
 		expect(csp).toBeDefined();
-		expect(csp).toContain("default-src 'self'");
-		expect(csp).toContain("frame-ancestors 'none'");
-		expect(csp).toContain("base-uri 'self'");
-		expect(csp).toContain("form-action 'self'");
-		expect(csp).toContain("object-src 'none'");
-		expect(csp).toContain("script-src 'self'");
-		expect(csp).toContain("style-src 'self'");
-		expect(csp).toContain("img-src 'self'");
+		expect(csp).toContain('default-src \'self\'');
+		expect(csp).toContain('frame-ancestors \'none\'');
+		expect(csp).toContain('base-uri \'self\'');
+		expect(csp).toContain('form-action \'self\'');
+		expect(csp).toContain('object-src \'none\'');
+		expect(csp).toContain('script-src \'self\'');
+		expect(csp).toContain('style-src \'self\'');
+		expect(csp).toContain('img-src \'self\'');
 		expect(csp).toContain('https://identitytoolkit.googleapis.com');
 		expect(csp).toContain('https://securetoken.googleapis.com');
 		expect(csp).toContain('https://*.web.app');
 		expect(csp).toContain('https://*.firebaseapp.com');
 		expect(csp).toContain('https://cabros-bot-production.up.railway.app');
-		expect(csp).not.toContain("'unsafe-eval'");
+		expect(csp).not.toContain('\'unsafe-eval\'');
 		expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
 		expect(csp).not.toMatch(/default-src[^;]*'unsafe-inline'/);
 	});
@@ -147,7 +147,7 @@ describe('Firebase Hosting Configuration', () => {
 		expect(cspMatch).not.toBeNull();
 		const csp = cspMatch[2];
 		expect(csp).not.toContain('frame-ancestors');
-		expect(csp).toContain("default-src 'self'");
+		expect(csp).toContain('default-src \'self\'');
 		expect(csp).toContain('https://identitytoolkit.googleapis.com');
 		expect(csp).toContain('https://cabros-bot-production.up.railway.app');
 	});
@@ -203,7 +203,7 @@ describe('Firebase Hosting Configuration', () => {
 		expect(workflowContent).toMatch(/if: \$\{\{ github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository && github\.actor != 'dependabot\[bot\]' \}\}/);
 		expect(workflowContent).toContain('timeout-minutes: 15');
 		expect(workflowContent).toContain('group: ${{ github.workflow }}-${{ github.ref }}');
-		expect(workflowContent).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
-		expect(workflowContent).toContain("if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}");
+		expect(workflowContent).toContain('cancel-in-progress: ${{ github.event_name == \'pull_request\' }}');
+		expect(workflowContent).toContain('if: ${{ github.event_name == \'push\' && github.ref == \'refs/heads/master\' }}');
 	});
 });

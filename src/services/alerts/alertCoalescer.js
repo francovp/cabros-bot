@@ -53,8 +53,9 @@ class AlertCoalescer {
 		}
 		while (this.entries.size + this.detached.size >= this.maxEntries) {
 			const oldDetached = this.detached.values().next().value;
-			if (oldDetached) this.finish({ key: oldDetached.key, entry: oldDetached }, false);
-			else {
+			if (oldDetached) {
+				this.finish({ key: oldDetached.key, entry: oldDetached }, false);
+			} else {
 				const oldest = this.entries.keys().next().value;
 				const oldEntry = this.entries.get(oldest);
 				if (oldEntry.pending) this.finish({ key: oldest, entry: oldEntry }, false);

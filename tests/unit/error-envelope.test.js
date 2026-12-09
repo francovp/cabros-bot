@@ -103,7 +103,7 @@ describe('errorEnvelope', () => {
 			});
 
 			expect(envelope.requestId).toMatch(
-				/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+				/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
 			);
 		});
 
@@ -118,7 +118,7 @@ describe('errorEnvelope', () => {
 
 			expect(envelope.retryable).toBe(true);
 		});
-});
+	});
 
 	describe('sendError', () => {
 		it('emits the envelope on the Express response', () => {
@@ -144,14 +144,14 @@ describe('errorEnvelope', () => {
 			'returns true for retryable status %s',
 			(code) => {
 				expect(isRetryableStatus(code)).toBe(true);
-			}
+			},
 		);
 
 		it.each([200, 201, 204, 400, 401, 403, 404, 422])(
 			'returns false for non-retryable status %s',
 			(code) => {
 				expect(isRetryableStatus(code)).toBe(false);
-			}
+			},
 		);
 
 		it('returns false for non-integer status codes', () => {

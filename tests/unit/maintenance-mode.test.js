@@ -584,7 +584,7 @@ describe('maintenanceMode', () => {
 				},
 				expect.objectContaining({
 					signal: expect.any(AbortSignal),
-				})
+				}),
 			);
 		});
 
@@ -633,7 +633,7 @@ describe('maintenanceMode', () => {
 				},
 				expect.objectContaining({
 					signal: expect.any(AbortSignal),
-				})
+				}),
 			);
 
 			const reply = jest.fn().mockResolvedValue(undefined);

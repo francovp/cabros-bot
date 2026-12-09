@@ -1,7 +1,5 @@
 'use strict';
 
-/* global require, module, __dirname, console, process */
-
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');

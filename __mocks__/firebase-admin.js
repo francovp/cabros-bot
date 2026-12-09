@@ -294,16 +294,6 @@ const mockCert = jest.fn((sa) => ({ type: 'service_account_credential', sa }));
 const mockApplicationDefault = jest.fn(() => ({ type: 'application_default_credential' }));
 const mockDeleteFieldValue = jest.fn(() => ({ __deleteField: true }));
 
-const mockRunTransaction = jest.fn(async (updateFunction) => {
-	const transaction = {
-		get: async (docRef) => docRef.get(),
-		set: (docRef, data, options) => docRef.set(data, options),
-		update: (docRef, data) => docRef.update(data),
-		delete: (docRef) => docRef.delete(),
-	};
-	return updateFunction(transaction);
-});
-
 let apps = [];
 
 const firestore = jest.fn(() => ({ collection: mockCollection, batch: mockBatch }));

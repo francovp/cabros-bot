@@ -939,9 +939,9 @@ describe('Scanner presets API integration tests', () => {
 			.expect(200);
 
 		expect(updated.body.preset.name).toBe('my watchlist');
-		});
+	});
 
-			it('returns 400 without invoking MCP when a requested channel is disabled (GH-854 fail-fast)', async () => {
+	it('returns 400 without invoking MCP when a requested channel is disabled (GH-854 fail-fast)', async () => {
 		process.env.ENABLE_TELEGRAM_BOT = 'true';
 		process.env.ENABLE_WHATSAPP_ALERTS = 'false';
 

@@ -136,9 +136,6 @@ describe('claim-issue.sh renewal comment behavior', () => {
 		const patchLog = join(tempDir, 'patch.log');
 		const fallbackLog = join(tempDir, 'fallback.log');
 
-		// Tracks how many times comments are read (paginate calls)
-		let commentReadCount = 0;
-
 		const ghScript = [
 			'#!/usr/bin/env bash',
 			'echo "$*" >> ' + join(tempDir, 'calls.log'),
@@ -572,5 +569,4 @@ describe('claim-issue.sh renewal comment behavior', () => {
 		expect(result.status).toBe(2);
 	});
 });
-
 

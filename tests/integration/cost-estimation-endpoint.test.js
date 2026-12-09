@@ -119,7 +119,7 @@ describe('Cost estimation endpoints (Issue #745)', () => {
 		);
 	});
 
-		it('dryRun=cost returns 404 FEATURE_DISABLED when cost estimation is disabled', async () => {
+	it('dryRun=cost returns 404 FEATURE_DISABLED when cost estimation is disabled', async () => {
 		process.env.ENABLE_DRY_RUN_COST = 'false';
 		const res = await request(mount())
 			.post('/api/news-monitor?dryRun=cost')

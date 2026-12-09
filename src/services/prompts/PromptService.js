@@ -435,11 +435,13 @@ class PromptService {
 		if (!state.sentryCaptured && !state.sentryDisabled) {
 			try {
 				state.sentryDisabled = this.sentry.isEnabled?.() === false;
-				if (!state.sentryDisabled) state.sentryCaptured = this.sentry.captureInfo({
-					message: 'Langfuse prompt schema drift detected',
-					feature: 'prompt-drift',
-					extra: { promptName, version: version ?? null },
-				})?.captured === true;
+				if (!state.sentryDisabled) {
+					state.sentryCaptured = this.sentry.captureInfo({
+						message: 'Langfuse prompt schema drift detected',
+						feature: 'prompt-drift',
+						extra: { promptName, version: version ?? null },
+					})?.captured === true;
+				}
 			} catch (error) {
 				this.logger.warn?.('[PromptService] Sentry drift signal unavailable');
 			}

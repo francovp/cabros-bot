@@ -247,7 +247,7 @@ function idempotencyMiddleware(req, res, next) {
 			const releaseError = new Error(
 				isThrottled
 					? 'Initial idempotent request was rate limited or throttled'
-					: 'Initial idempotent request failed before a replayable response was available'
+					: 'Initial idempotent request failed before a replayable response was available',
 			);
 			releaseError.code = 'IDEMPOTENCY_RELEASED';
 			releaseError.statusCode = 409;

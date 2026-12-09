@@ -536,8 +536,9 @@
 		// 1. URL (?lang=...)
 		try {
 			let searchStr = '';
-			if (typeof search === 'string') searchStr = search;
-			else if (typeof window !== 'undefined' && window.location && window.location.search) {
+			if (typeof search === 'string') {
+				searchStr = search;
+			} else if (typeof window !== 'undefined' && window.location && window.location.search) {
 				searchStr = window.location.search;
 			}
 			if (searchStr) {

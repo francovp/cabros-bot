@@ -274,7 +274,7 @@ describe('queued job execution', () => {
 			},
 			requestMetadata: {
 				type: 'expanded-analysis',
-			symbols: ['BINANCE:BTCUSDT'],
+				symbols: ['BINANCE:BTCUSDT'],
 			},
 			deliveryCheckpoint: { status: 'in_flight', deliveryId: 'delivery-1' },
 		};
@@ -543,7 +543,7 @@ describe('queued job execution', () => {
 			const runPromise = service._runBackgroundJob('job-123', {}, null, null, 'worker-1');
 			await delay(30);
 			expect(service._executeExpandedAnalysis).toHaveBeenCalled();
-		expect(repository.renewClaim).toHaveBeenCalledWith('job-123', 'worker-1', 3);
+			expect(repository.renewClaim).toHaveBeenCalledWith('job-123', 'worker-1', 3);
 			finishExecution();
 			await runPromise;
 		} finally {
@@ -643,6 +643,21 @@ describe('queued job execution', () => {
 			if (previousLeaseMs === undefined) delete process.env.JOB_QUEUE_CLAIM_LEASE_MS;
 			else process.env.JOB_QUEUE_CLAIM_LEASE_MS = previousLeaseMs;
 		}
+	});
+
+	it('does not hide an error reading job state when final state is cancelled', async () => {
+		const job = { jobId: 'job-read-failure', type: 'expanded-analysis', status: 'processing' };
+		const readError = new Error('job state unavailable');
+		const repository = {
+			get: jest.fn().mockResolvedValueOnce(job).mockRejectedValueOnce(readError)
+				.mockResolvedValueOnce({ ...job, status: 'cancelled' }),
+			save: jest.fn().mockResolvedValue(job.jobId),
+		};
+		const service = new JobService(repository);
+		service._persistJob = jest.fn().mockResolvedValue(true);
+		service._executeExpandedAnalysis = jest.fn().mockRejectedValue(new Error('analysis failed'));
+		service._triggerCallbackIfConfigured = jest.fn().mockResolvedValue(undefined);
+		await expect(service._runBackgroundJob(job.jobId, {}, null, null)).rejects.toThrow('job state unavailable');
 	});
 
 	it('gracefully finalizes queued job cancellation during expanded analysis without claim loss', async () => {

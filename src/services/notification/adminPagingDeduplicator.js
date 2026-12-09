@@ -134,7 +134,7 @@ class AdminPagingDeduplicator {
 				this.cache.set(key, entry);
 
 				this.logger?.info?.(
-					`[AdminPagingDeduplicator] Suppressed duplicate admin page for fingerprint: ${key}`
+					`[AdminPagingDeduplicator] Suppressed duplicate admin page for fingerprint: ${key}`,
 				);
 				return true;
 			}

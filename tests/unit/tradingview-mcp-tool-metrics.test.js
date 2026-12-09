@@ -122,7 +122,7 @@ describe('TradingViewMcpService toolMetrics', () => {
 		const operation = jest.fn().mockRejectedValue(new Error('Job cancelled by user'));
 
 		await expect(
-			service._instrumentToolCall('coin_analysis', operation, { signal: controller.signal })
+			service._instrumentToolCall('coin_analysis', operation, { signal: controller.signal }),
 		).rejects.toThrow('Job cancelled by user');
 
 		const metrics = service.getToolMetrics();

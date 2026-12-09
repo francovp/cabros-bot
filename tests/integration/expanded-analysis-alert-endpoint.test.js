@@ -640,7 +640,7 @@ jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({
 			},
 			news: {
 				latest: [
-					{ title: 'Bitcoin surges past 68k', url: 'https://coindesk.com/btc', source: 'CoinDesk' }
+					{ title: 'Bitcoin surges past 68k', url: 'https://coindesk.com/btc', source: 'CoinDesk' },
 				],
 			},
 		});
@@ -738,7 +738,7 @@ jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({
 			expect.objectContaining({
 				symbol: 'NVDA',
 				side: 'BUY',
-			})
+			}),
 		);
 	});
 });

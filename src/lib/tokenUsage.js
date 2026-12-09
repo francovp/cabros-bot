@@ -586,7 +586,7 @@ class GlobalTokenCostBudgetTracker extends TokenUsageTracker {
 					if (typeof trackBackgroundTask === 'function') {
 						trackBackgroundTask(writePromise);
 					}
-				} catch (_) {}
+				} catch { /* Task tracking is best-effort; the promise remains handled. */ }
 				if (typeof writePromise.catch === 'function') {
 					writePromise.catch((err) => {
 						console.warn(`[TokenCostBudget] Failed to persist spend increment to Firestore: ${err.message}`);
@@ -729,7 +729,7 @@ class GlobalTokenCostBudgetTracker extends TokenUsageTracker {
 					if (typeof trackBackgroundTask === 'function') {
 						trackBackgroundTask(promise);
 					}
-				} catch (_) {}
+				} catch { /* Task tracking is best-effort; the promise remains handled. */ }
 				return promise;
 			} else if (type === 'warning') {
 				if (this.warningAlertSent) return Promise.resolve();
@@ -755,7 +755,7 @@ class GlobalTokenCostBudgetTracker extends TokenUsageTracker {
 					if (typeof trackBackgroundTask === 'function') {
 						trackBackgroundTask(promise);
 					}
-				} catch (_) {}
+				} catch { /* Task tracking is best-effort; the promise remains handled. */ }
 				return promise;
 			}
 			return Promise.resolve();
@@ -833,7 +833,7 @@ class GlobalTokenCostBudgetTracker extends TokenUsageTracker {
 			if (typeof trackBackgroundTask === 'function') {
 				trackBackgroundTask(claimPromise);
 			}
-		} catch (_) {}
+		} catch { /* Task tracking is best-effort; the promise remains handled. */ }
 
 		return claimPromise;
 	}

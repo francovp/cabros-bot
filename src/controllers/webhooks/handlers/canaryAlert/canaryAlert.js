@@ -87,7 +87,7 @@ function postCanaryAlert(botOrGetter) {
 
 		// 1. Validation stage
 		const validationStart = Date.now();
-		let alertText = (req.body && req.body.text !== undefined) ? req.body.text : DEFAULT_CANARY_ALERT_TEXT;
+		const alertText = (req.body && req.body.text !== undefined) ? req.body.text : DEFAULT_CANARY_ALERT_TEXT;
 
 		let validatedText = null;
 		let routing = null;

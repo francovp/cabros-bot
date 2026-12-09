@@ -268,7 +268,7 @@ describe('Alerts API Integration Tests', () => {
 		// The structured envelope adds success/retryable/requestId to the original
 		// {error, code} shape, so this can no longer be an exact match.
 		expect(res.body).toEqual(expect.objectContaining({
-			error: "Invalid include parameter 'unknown_field'. Allowed values: enrichment_summary.",
+			error: 'Invalid include parameter \'unknown_field\'. Allowed values: enrichment_summary.',
 			code: 'INVALID_REQUEST',
 		}));
 		expect(res.body).toEqual(expect.objectContaining({
@@ -1705,14 +1705,14 @@ describe('Alerts API Integration Tests', () => {
 
 		expect(alertHandler.processEnrichment).toHaveBeenCalledWith(
 			expect.objectContaining({ text: 'Replay me', source: 'webhook' }),
-			expect.objectContaining({ useTradingViewData: false })
+			expect.objectContaining({ useTradingViewData: false }),
 		);
 		expect(mockNotificationManager.sendToChannels).toHaveBeenCalledWith(
 			expect.objectContaining({
 				text: 'Replay me',
 				enriched: newEnrichment,
 			}),
-			['telegram']
+			['telegram'],
 		);
 		expect(alertStorageService.saveReplayAttempt).toHaveBeenCalledWith({
 			alertId: 'alert-123',
@@ -1764,7 +1764,7 @@ describe('Alerts API Integration Tests', () => {
 			expect.objectContaining({
 				reEnriched: true,
 				enrichmentData: newEnrichment,
-			})
+			}),
 		);
 	});
 
@@ -1792,19 +1792,19 @@ describe('Alerts API Integration Tests', () => {
 
 		expect(warnSpy).toHaveBeenCalledWith(
 			expect.stringContaining('[AlertReplay] Enrichment failed'),
-			expect.stringContaining('Enrichment service timed out')
+			expect.stringContaining('Enrichment service timed out'),
 		);
 		expect(mockNotificationManager.sendToChannels).toHaveBeenCalledWith(
 			expect.objectContaining({
 				text: 'Replay me',
 				enriched: { sentiment: 'original-data' },
 			}),
-			['telegram']
+			['telegram'],
 		);
 		expect(alertStorageService.saveReplayAttempt).toHaveBeenCalledWith(
 			expect.objectContaining({
 				reEnriched: false,
-			})
+			}),
 		);
 		expect(res.body.reEnriched).toBeUndefined();
 		expect(res.body.originalEnrichment).toEqual({ sentiment: 'original-data' });
@@ -1836,19 +1836,19 @@ describe('Alerts API Integration Tests', () => {
 
 		expect(alertHandler.processEnrichment).not.toHaveBeenCalled();
 		expect(warnSpy).toHaveBeenCalledWith(
-			expect.stringContaining('[AlertReplay] reEnrich requested but enrichment is disabled')
+			expect.stringContaining('[AlertReplay] reEnrich requested but enrichment is disabled'),
 		);
 		expect(mockNotificationManager.sendToChannels).toHaveBeenCalledWith(
 			expect.objectContaining({
 				text: 'Replay me',
 				enriched: { sentiment: 'original-data' },
 			}),
-			['telegram']
+			['telegram'],
 		);
 		expect(alertStorageService.saveReplayAttempt).toHaveBeenCalledWith(
 			expect.objectContaining({
 				reEnriched: false,
-			})
+			}),
 		);
 		expect(res.body.reEnriched).toBeUndefined();
 		warnSpy.mockRestore();

@@ -235,7 +235,7 @@ describe('WorkerHeartbeatMonitor', () => {
 			}),
 		};
 
-		let nowMs = recent.getTime() + 30 * 1000;
+		const nowMs = recent.getTime() + 30 * 1000;
 		const monitor = new WorkerHeartbeatMonitor({
 			getFirestore: () => firestore,
 			getSignalOutcomeWorkerStatus: () => ({ enabled: true, role: 'worker', intervalMs: 60000 }),

@@ -42,7 +42,7 @@ function isHttpUrl(value) {
 	if (!hasValue(value)) return false;
 	try {
 		return HTTP_PROTOCOLS.has(new URL(value).protocol);
-	} catch (_) {
+	} catch {
 		return false;
 	}
 }
@@ -54,7 +54,7 @@ function isDiscordWebhookUrl(value) {
 		return url.protocol === 'https:'
 			&& /^(?:discord\.com|discordapp\.com)$/i.test(url.hostname)
 			&& /^\/api\/webhooks\/[^/]+\/[^/?#]+$/.test(url.pathname);
-	} catch (_) {
+	} catch {
 		return false;
 	}
 }
@@ -103,7 +103,7 @@ function validateEnv(env = process.env) {
 			if (Object.keys(parsedRoutes).length === 0) {
 				addInvalid(warnings, 'TELEGRAM_TOPIC_ROUTES', 'must contain valid category:threadId mappings');
 			}
-		} catch (_) {
+		} catch {
 			addInvalid(warnings, 'TELEGRAM_TOPIC_ROUTES', 'must contain valid category:threadId mappings');
 		}
 	}
@@ -203,7 +203,7 @@ function validateEnv(env = process.env) {
 	if (hasValue(env.SIGNAL_OUTCOME_ENTRY_PRICE_SOURCES)) {
 		try {
 			parseEntryPriceSources(env.SIGNAL_OUTCOME_ENTRY_PRICE_SOURCES);
-		} catch (_) {
+		} catch {
 			addInvalid(warnings, 'SIGNAL_OUTCOME_ENTRY_PRICE_SOURCES', 'must contain only mcp, binance, twelve-data, or gemini providers');
 		}
 	}

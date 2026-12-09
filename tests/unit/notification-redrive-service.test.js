@@ -670,7 +670,7 @@ describe('NotificationRedriveService', () => {
 		});
 	});
 
-		describe('sweep and redrive', () => {
+	describe('sweep and redrive', () => {
 		it('compares supersession with reservation time instead of enqueue time', async () => {
 			const key = 'BINANCE|ETHUSDT|5m|BUY';
 			const channel = 'telegram:destination-a';
@@ -3161,7 +3161,7 @@ describe('NotificationRedriveService', () => {
 			const success = await service.persistWorkerTelemetry({ timeoutMs: 100 });
 			expect(success).toBe(true);
 			expect(persistedDeltaPayload).toEqual({
-					deliveredCount: 13,
+				deliveredCount: 13,
 				exhaustedCount: 6,
 			});
 			expect(persistedDeltaPayload.lastSweepAt).toBeUndefined();
@@ -3334,7 +3334,7 @@ describe('NotificationRedriveService', () => {
 				collection: jest.fn(() => ({
 					doc: jest.fn(() => ({ id: 'notification-redrive' })),
 				})),
-					runTransaction: jest.fn(async (updateFn) => {
+				runTransaction: jest.fn(async (updateFn) => {
 					transactionCalls += 1;
 					if (transactionCalls === 1) {
 						const error = new Error('validation rejected before commit');
@@ -4000,7 +4000,6 @@ describe('NotificationRedriveService', () => {
 		it('falls back to in-memory store when the Firestore query throws', async () => {
 			const failingFirestore = {
 				collection: jest.fn(() => ({
-					where: jest.fn().mockReturnThis(),
 					where: jest.fn().mockReturnThis(),
 					limit: jest.fn().mockReturnThis(),
 					get: jest.fn(async () => {

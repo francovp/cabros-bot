@@ -8,14 +8,19 @@ export default [
     js.configs.recommended,
     eslintConfigPrettier,
     {
+        files: ["scripts/**/*.js", ".agents/skills/**/scripts/**/*.js", "__mocks__/**/*.js"],
+        languageOptions: { sourceType: "commonjs", globals: { ...globals.node } }
+    },
+    {
+        files: ["scripts/**/*.mjs"],
+        languageOptions: { globals: { ...globals.nodeBuiltin } }
+    },
+    {
+        files: ["__mocks__/**/*.js"],
+        languageOptions: { globals: { ...jest.environments.globals.globals } }
+    },
+    {
         files: ["src/**/*.js", "*.js", "tests/**/*.js", "ops/**/*.js"],
-        languageOptions: {
-            ecmaVersion: 2022,
-            sourceType: "commonjs",
-            globals: {
-                ...globals.node
-            }
-        },
         rules: {
             "brace-style": ["error", "1tbs", { "allowSingleLine": true }],
             "comma-dangle": ["error", "always-multiline"],
@@ -61,16 +66,23 @@ export default [
         }
     },
     {
+        files: ["src/**/*.js", "*.js", "tests/**/*.js", "ops/**/*.js"],
+        ignores: ["tests/performance/load/**"],
+        languageOptions: { ecmaVersion: 2022, sourceType: "commonjs", globals: { ...globals.node } }
+    },
+    {
+        files: ["src/openapi/swagger-initializer.js"],
+        languageOptions: {
+            globals: { window: "readonly", SwaggerUIBundle: "readonly", SwaggerUIStandalonePreset: "readonly" }
+        }
+    },
+    {
+        files: ["src/admin/admin-request.js"],
+        languageOptions: { globals: { window: "readonly" } }
+    },
+    {
         files: ["tests/**/*.js", "tests/setup.js"],
         plugins: { jest },
-        languageOptions: {
-            ecmaVersion: 2022,
-            sourceType: "commonjs",
-            globals: {
-                ...globals.node,
-                ...jest.environments.globals.globals,
-            }
-        },
         rules: {
             ...jest.configs["flat/recommended"].rules,
             "max-nested-callbacks": "off",
@@ -83,5 +95,18 @@ export default [
             "no-prototype-builtins": "off",
             "no-shadow": "off"
         }
+    },
+    {
+        files: ["tests/**/*.js", "tests/setup.js"],
+        ignores: ["tests/performance/load/**"],
+        languageOptions: {
+            ecmaVersion: 2022,
+            sourceType: "commonjs",
+            globals: { ...globals.node, ...jest.environments.globals.globals, saveEnv: "readonly", restoreEnv: "readonly" }
+        }
+    },
+    {
+        files: ["tests/performance/load/*.js"],
+        languageOptions: { sourceType: "module", globals: { __ENV: "readonly", __VU: "readonly", __ITER: "readonly", open: "readonly" } }
     }
 ];

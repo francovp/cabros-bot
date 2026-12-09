@@ -44,7 +44,7 @@ describe('TelegramService', () => {
 			telegram: {
 				sendMessage: jest.fn()
 					.mockRejectedValueOnce({
-						description: "Bad Request: can't parse entities: Can't find end of Bold entity at byte offset 10",
+						description: 'Bad Request: can\'t parse entities: Can\'t find end of Bold entity at byte offset 10',
 					})
 					.mockResolvedValueOnce({ message_id: 201 }),
 			},
@@ -83,7 +83,7 @@ describe('TelegramService', () => {
 			telegram: {
 				sendMessage: jest.fn()
 					.mockRejectedValueOnce({
-						description: "Bad Request: can't parse entities",
+						description: 'Bad Request: can\'t parse entities',
 					})
 					.mockResolvedValueOnce({ message_id: 203 }),
 			},
@@ -325,7 +325,7 @@ describe('TelegramService', () => {
 			telegram: {
 				sendMessage: jest.fn()
 					.mockRejectedValueOnce({
-						description: "Bad Request: can't parse entities: Can't find end of Bold entity at byte offset 10",
+						description: 'Bad Request: can\'t parse entities: Can\'t find end of Bold entity at byte offset 10',
 					})
 					.mockResolvedValueOnce({ message_id: 202 }),
 			},
@@ -466,7 +466,7 @@ describe('TelegramService', () => {
 		const bot = {
 			telegram: {
 				sendMessage: jest.fn()
-					.mockRejectedValueOnce({ description: "Bad Request: can't parse entities" })
+					.mockRejectedValueOnce({ description: 'Bad Request: can\'t parse entities' })
 					.mockResolvedValueOnce({ message_id: 503 }),
 			},
 		};
