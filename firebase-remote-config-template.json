@@ -1271,6 +1271,13 @@
       },
       "description": "Bounded queue timeout when the LLM concurrency gate is at capacity (0 = shed immediately, no queue); shed/timeout deliveries fail open without enrichment. Ships with useInAppDefault so publishing preserves env/default.",
       "valueType": "NUMBER"
+    },
+    "ENABLE_LLM_ALERT_ENRICHMENT": {
+      "defaultValue": {
+        "useInAppDefault": true
+      },
+      "description": "Enable optional secondary LLM enrichment for news monitor alerts. Ships with useInAppDefault so publishing preserves env/default until explicitly overridden.",
+      "valueType": "BOOLEAN"
     }
   },
   "version": {

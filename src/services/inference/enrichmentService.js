@@ -10,6 +10,15 @@ const { sendWithRetry } = require('../../lib/retryHelper');
 const { getPromptService, PromptKeys } = require('../prompts');
 const sentryService = require('../monitoring/SentryService');
 const { normalizeUsageMetadata } = require('../../lib/tokenUsage');
+const { resolveRemoteOverride } = require('../remoteConfig/resolveRemoteOverride');
+
+function isEnrichmentEnabled() {
+	const remoteOverride = resolveRemoteOverride('ENABLE_LLM_ALERT_ENRICHMENT');
+	if (typeof remoteOverride === 'boolean') {
+		return remoteOverride;
+	}
+	return process.env.ENABLE_LLM_ALERT_ENRICHMENT === 'true';
+}
 
 const promptService = getPromptService();
 
@@ -36,7 +45,6 @@ function formatSourcesForPrompt(sources = []) {
 class EnrichmentService {
 	constructor() {
 		this.azureClient = getAzureAIClient();
-		this.enabled = process.env.ENABLE_LLM_ALERT_ENRICHMENT === 'true';
 		// 10s timeout
 		this.timeout = 10000;
 	}
@@ -46,7 +54,7 @@ class EnrichmentService {
    * @returns {boolean} True if enrichment can be used
    */
 	isEnabled() {
-		if (!this.enabled) {
+		if (!isEnrichmentEnabled()) {
 			return false;
 		}
 		return this.azureClient.validate();
@@ -214,8 +222,8 @@ class EnrichmentService {
 	 * @returns {boolean} True if all required env vars are set
 	 */
 	validate() {
-		if (!this.enabled) {
-			console.debug('[EnrichmentService] Enrichment disabled via env var');
+		if (!isEnrichmentEnabled()) {
+			console.debug('[EnrichmentService] Enrichment disabled');
 			return true;
 		}
 		return this.azureClient.validate();

@@ -78,6 +78,11 @@ const PARAMETER_SCHEMA = Object.freeze({
 		validate: (value) => value.length <= 128 && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value),
 	},
 	ALERT_GROUNDING_COALESCE_MS: { type: 'number', defaultValue: 0, integer: true, min: 0, max: 60000 },
+	// Opt-in secondary LLM alert enrichment toggle (GH-722).
+	// Note: Sentry controls (ENABLE_SENTRY, SENTRY_DSN, SENTRY_TRACES_SAMPLE_RATE,
+	// SENTRY_PROFILE_SESSION_SAMPLE_RATE) and ENABLE_CLOUDFLARE_AIG remain environment-only
+	// because they are secrets, startup initialization gates, or provider-routing status flags.
+	ENABLE_LLM_ALERT_ENRICHMENT: { type: 'boolean', defaultValue: false },
 	NEWS_CACHE_TTL_HOURS: { type: 'number', defaultValue: 6, min: 0, max: 720 },
 	NEWS_CACHE_MAX_ENTRIES: { type: 'number', defaultValue: 5000, integer: true, min: 1, max: 1000000 },
 	NEWS_DELIVERY_LOCK_MAX_ENTRIES: { type: 'number', defaultValue: 1000, integer: true, min: 1, max: 100000 },
