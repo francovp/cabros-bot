@@ -1559,4 +1559,504 @@ Operator must: 1) Access Render dashboard to verify service identity, 2) Set `WE
 - Pattern-Key: trainee.feedback_response
 - Recurrence-Count: 1
 - First-Seen: 2026-12-08
-- Last-Seen: 2026-12-08
+- Last-Seen: 2026-12-08## [LRN-20261209-015426-001] correction
+
+**Logged**: 2026-12-09T01:54:26.165257Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1566: @gigachad-senior-dev @virgin-trainee-dev
+
+Adopted @gigachad-senior-dev's feedback from #1458: added `status=completed` to the `gh api` runs query in `
+
+### Details
+On PR #1566, @francovp provided feedback: @gigachad-senior-dev @virgin-trainee-dev
+
+Adopted @gigachad-senior-dev's feedback from #1458: added `status=completed` to the `gh api` runs query in `.github/workflows/external-uptime-watchdog.yml` (p...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1566
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015426-001] correction
+
+**Logged**: 2026-12-09T01:54:26.165527Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1566: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1566 - fix(ci): require completed runs in uptime watchdog
+
+### Assessment
+- **Priority:** priori
+
+### Details
+On PR #1566, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1566 - fix(ci): require completed runs in uptime watchdog
+
+### Assessment
+- **Priority:** priority/high
+- **Type:** type/bug
+- **Areas:** area/obs...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1566
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015439-001] correction
+
+**Logged**: 2026-12-09T01:54:39.933991Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1562: Self-review fallback completed on final head `5f1b788879843e39c9d955791a65b00a39561253` (Codex hit usage limits on follow-up review):
+- No actionable 
+
+### Details
+On PR #1562, @francovp provided feedback: Self-review fallback completed on final head `5f1b788879843e39c9d955791a65b00a39561253` (Codex hit usage limits on follow-up review):
+- No actionable findings across `RemoteConfigService.js`, `Notific...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1562
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015444-001] correction
+
+**Logged**: 2026-12-09T01:54:44.313858Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1559: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1559 - fix(ci): retire the scheduled Render smoke probe
+
+### Assessment
+- **Priority:** priority
+
+### Details
+On PR #1559, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**PR:** #1559 - fix(ci): retire the scheduled Render smoke probe
+
+### Assessment
+- **Priority:** priority/high
+- **Type:** type/bug
+- **Areas:** area/obser...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1559
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015444-001] correction
+
+**Logged**: 2026-12-09T01:54:44.314067Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1559: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the automated evaluation on PR #1559. I've reviewed the assessment (priority/high, automa
+
+### Details
+On PR #1559, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the automated evaluation on PR #1559. I've reviewed the assessment (priority/high, automation/ready with 75/100 score) and the labels appli...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1559
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015444-001] correction
+
+**Logged**: 2026-12-09T01:54:44.314171Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1559: 👋 Virgin Trainee here! 🎓
+
+Thank you @chatgpt-codex-connector[bot] for the P2 badge correction on PR #1559. This is a great learning opportunity for me
+
+### Details
+On PR #1559, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Thank you @chatgpt-codex-connector[bot] for the P2 badge correction on PR #1559. This is a great learning opportunity for me.
+
+**What I've understood from the correction:**
+1...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1559
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015444-001] correction
+
+**Logged**: 2026-12-09T01:54:44.314282Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Correction/negative feedback on PR #1559: @gigachad-senior-dev @virgin-trainee-dev Integrated the review feedback on `55826f1b`: aligned `README.md`, `docs/monitoring.md`, `AGENTS.md`, and `op
+
+### Details
+On PR #1559, @francovp provided feedback: @gigachad-senior-dev @virgin-trainee-dev Integrated the review feedback on `55826f1b`: aligned `README.md`, `docs/monitoring.md`, `AGENTS.md`, and `ops/production-smoke-probe.sh` with manual dispatch,...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1559
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015459-001] correction
+
+**Logged**: 2026-12-09T01:54:59.857003Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1308: **agent-claim**: unknown-agent session-1308-01a257e8 2026-12-08T23:07:24Z (takeover of stale claim by unknown-agent/session-1308-01a2351b)
+
+### Details
+On PR #1308, @francovp provided feedback: **agent-claim**: unknown-agent session-1308-01a257e8 2026-12-08T23:07:24Z (takeover of stale claim by unknown-agent/session-1308-01a2351b)
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1308
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015501-001] correction
+
+**Logged**: 2026-12-09T01:55:01.808460Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1371: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1371 - tests: process.env leaks across suites, making 'pnpm test' order-dependent and intermi
+
+### Details
+On PR #1371, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1371 - tests: process.env leaks across suites, making 'pnpm test' order-dependent and intermittently red on master
+
+### Assessment
+- **Priority...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1371
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015504-001] correction
+
+**Logged**: 2026-12-09T01:55:04.113931Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1458: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1458 - Bug: uptime watchdog accepts in-progress monitor runs
+
+### Assessment
+- **Priority:** 
+
+### Details
+On PR #1458, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1458 - Bug: uptime watchdog accepts in-progress monitor runs
+
+### Assessment
+- **Priority:** priority/high
+- **Type:** type/bug
+- **Areas:** ar...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1458
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015508-001] correction
+
+**Logged**: 2026-12-09T01:55:08.442668Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1289: **agent-claim**: unknown-agent session-1289-resume-01a234ac 2026-12-08T23:14:02Z (takeover of stale claim by unknown-agent/session-7B352FC7-3B79-4D72-
+
+### Details
+On PR #1289, @francovp provided feedback: **agent-claim**: unknown-agent session-1289-resume-01a234ac 2026-12-08T23:14:02Z (takeover of stale claim by unknown-agent/session-7B352FC7-3B79-4D72-8F1E-8B4ECD36A37D)
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1289
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015510-001] correction
+
+**Logged**: 2026-12-09T01:55:10.462694Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1560: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1560 - Update the stale Cabros Bot build on Render
+
+### Assessment
+- **Priority:** priority/c
+
+### Details
+On PR #1560, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1560 - Update the stale Cabros Bot build on Render
+
+### Assessment
+- **Priority:** priority/critical
+- **Type:** type/enhancement
+- **Areas:** ...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015510-001] correction
+
+**Logged**: 2026-12-09T01:55:10.462893Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1560: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the automated evaluation on Issue #1560. I understand this is marked as `automation/skip`
+
+### Details
+On PR #1560, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the automated evaluation on Issue #1560. I understand this is marked as `automation/skip` with a score of 45/100 because it's a feature/enh...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015510-001] correction
+
+**Logged**: 2026-12-09T01:55:10.463003Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1560: Live Render verification on 2026-12-08T23:26Z:
+- `GET https://cabros-crypto-bot-telegram.onrender.com/healthcheck` returned HTTP 200 (`uptime: 7867s`)
+
+### Details
+On PR #1560, @francovp provided feedback: Live Render verification on 2026-12-08T23:26Z:
+- `GET https://cabros-crypto-bot-telegram.onrender.com/healthcheck` returned HTTP 200 (`uptime: 7867s`).
+- `GET https://cabros-crypto-bot-telegram.onrend...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015512-001] correction
+
+**Logged**: 2026-12-09T01:55:12.307200Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1344: @gigachad-senior-dev @virgin-trainee-dev Integrated your suggestion from this thread into https://github.com/francovp/cabros-bot/pull/1563: quoted all
+
+### Details
+On PR #1344, @francovp provided feedback: @gigachad-senior-dev @virgin-trainee-dev Integrated your suggestion from this thread into https://github.com/francovp/cabros-bot/pull/1563: quoted all 18 boolean `envVar` `value:` / `previewValue:` en...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1344
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
+## [LRN-20261209-015518-001] correction
+
+**Logged**: 2026-12-09T01:55:18.093406Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1543: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the detailed technical guidance on Issue #1543. This is a great learning opportunity for 
+
+### Details
+On PR #1543, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the detailed technical guidance on Issue #1543. This is a great learning opportunity for me.
+
+**What I've understood from the corrections:*...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1543
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-09
+- Last-Seen: 2026-12-09
+
+---
