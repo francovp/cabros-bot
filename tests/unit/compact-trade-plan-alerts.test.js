@@ -204,6 +204,24 @@ describe('Telegram and WhatsApp parity and MarkdownV2 escaping', () => {
 		expect(tg).not.toContain('Grounding');
 	});
 
+	it('prioritizes contradictory confluence warning even when S/R, volume, HTF and RSI/ADX are present', async () => {
+		const wa = await new WhatsApp().formatWebhookAlert({
+			original_text: 'BINANCE:BTCUSDT (1h) BUY',
+			current_price: 100,
+			technical_levels: { supports: ['98'], resistances: ['105'] },
+			insights: [
+				'Volume confirms: YES (1.50x avg)',
+				'Confluencia contradictoria: SELL · Señales Mixtas ⚠️ · Confianza: high',
+			],
+			rsi: 75,
+			adx: 30,
+			multiTimeframeData: { alignment: { net_score: 2 } },
+		});
+
+		expect(wa).toContain('Confluencia contradictoria: SELL');
+		expect(nonEmptyLines(wa).length).toBeLessThanOrEqual(8);
+	});
+
 	it('retains ambiguous or malformed Entry trigger lines in delivered alerts', async () => {
 		const wa = await new WhatsApp().formatWebhookAlert({
 			original_text: 'BINANCE:BTCUSDT (1h) BUY\nEntry trigger: 101 USD',

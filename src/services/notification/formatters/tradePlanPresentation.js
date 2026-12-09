@@ -254,6 +254,9 @@ function buildTechnicalEvidenceLines(enriched, { timeframe, refPrice, insights }
 		indicatorParts.push(`ADX${tfLabel}: ${Number(adx.toFixed(1))}`);
 	}
 
+	const collapseLine = text => String(text).replace(/\s*\r?\n+\s*/g, ' ').trim();
+	const contradictoryConfluence = insights.find(line => /^Confluencia contradictoria:/i.test(line));
+
 	const lines = [];
 	const line1Parts = [...srParts];
 	if (volPart) line1Parts.push(volPart);
@@ -261,19 +264,24 @@ function buildTechnicalEvidenceLines(enriched, { timeframe, refPrice, insights }
 		lines.push(line1Parts.join(' · '));
 	}
 
+	if (contradictoryConfluence) {
+		lines.push(collapseLine(contradictoryConfluence));
+	}
+
 	const line2Parts = [];
 	if (htfLine) line2Parts.push(htfLine);
 	if (indicatorParts.length > 0) line2Parts.push(indicatorParts.join(' · '));
-	if (line2Parts.length > 0) {
+	if (line2Parts.length > 0 && lines.length < 2) {
 		lines.push(line2Parts.join(' · '));
 	}
 
 	if (lines.length < 2) {
 		const rationale = insights.find(
-			line => !REDUNDANT_INSIGHT_PATTERNS.some(re => re.test(line)),
+			line => line !== contradictoryConfluence
+				&& !REDUNDANT_INSIGHT_PATTERNS.some(re => re.test(line)),
 		);
 		if (rationale) {
-			const singleLine = rationale.replace(/\s*\r?\n+\s*/g, ' ').trim();
+			const singleLine = collapseLine(rationale);
 			if (singleLine) lines.push(singleLine);
 		}
 	}
