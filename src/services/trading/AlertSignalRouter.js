@@ -283,8 +283,9 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 		return { executed: false, reason: 'COOLDOWN_ACTIVE' };
 	}
 
+	let guardResult = null;
 	if (side === 'BUY') {
-		const guardResult = await portfolioRiskGuardService.evaluateBuyGuardrails({
+		guardResult = await portfolioRiskGuardService.evaluateBuyGuardrails({
 			environment: binanceConfig.environment,
 			orderNotional: order.quoteOrderQty,
 			dryRun: config.dryRun,
@@ -316,13 +317,41 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 			exchange: parsed.exchange || 'BINANCE', symbol, timeframe, side,
 			quoteOrderQty: order.quoteOrderQty, environment: binanceConfig.environment,
 		});
-		const reservation = await reserveAutoTrade(signalId, fingerprint, {
-			cooldownKey, cooldownMs: config.cooldownBars * TIMEFRAME_BAR_MS[timeframe],
-		});
+		const reserveOptions = {
+			cooldownKey,
+			cooldownMs: config.cooldownBars * TIMEFRAME_BAR_MS[timeframe],
+		};
+		if (
+			side === 'BUY'
+			&& guardResult
+			&& guardResult.configured !== false
+			&& guardResult.limits
+			&& (guardResult.limits.maxOpenPositions !== null || guardResult.limits.maxTotalExposure !== null)
+		) {
+			reserveOptions.portfolioCapacity = {
+				environment: binanceConfig.environment,
+				symbol,
+				orderNotional: order.quoteOrderQty,
+				baseOpenSymbols: guardResult.metrics?.openSymbols || [],
+				baseExposureQuote: guardResult.metrics?.totalExposureQuote || 0,
+				maxOpenPositions: guardResult.limits.maxOpenPositions,
+				maxTotalExposure: guardResult.limits.maxTotalExposure,
+			};
+		}
+		const reservation = await reserveAutoTrade(signalId, fingerprint, reserveOptions);
 		if (reservation.state === 'unavailable') return { executed: false, reason: 'DURABLE_RESERVATION_UNAVAILABLE' };
 		if (reservation.state === 'conflict') return { executed: false, reason: 'SIGNAL_ID_CONFLICT' };
 		if (reservation.state === 'duplicate') return { executed: false, reason: 'SIGNAL_ALREADY_RESERVED' };
 		if (reservation.state === 'cooldown') return { executed: false, reason: 'COOLDOWN_ACTIVE' };
+		if (reservation.state === 'risk_limit') {
+			return {
+				executed: false,
+				reason: reservation.reason,
+				symbol,
+				side,
+				...(expectancySnapshot ? { expectancySnapshot } : {}),
+			};
+		}
 		if (reservation.state !== 'reserved') return { executed: false, reason: 'DURABLE_RESERVATION_UNAVAILABLE' };
 
 		// The durable claim is committed before Binance work starts. The task is

@@ -100,6 +100,7 @@ describe('PortfolioRiskGuardService (#1497)', () => {
 
 		expect(metrics).toEqual({
 			openPositions: 1,
+			openSymbols: ['BTCUSDT'],
 			totalExposureQuote: 75,
 			dailyRealizedLossQuote: 35,
 			consecutiveLosses: 2,
@@ -311,6 +312,57 @@ describe('PortfolioRiskGuardService (#1497)', () => {
 			allowed: false,
 			reason: 'RISK_STATE_UNAVAILABLE',
 		});
+
+		const truncatedService = createPortfolioRiskGuardService({
+			tradeLedger: {
+				isEnabled: () => true,
+				isConfigured: () => true,
+				listFills: jest.fn().mockResolvedValue({ fills: [], scanTruncated: true }),
+			},
+		});
+		const truncatedResult = await truncatedService.evaluateBuyGuardrails({
+			environment: 'testnet',
+			orderNotional: 50,
+			dryRun: false,
+		});
+		expect(truncatedResult).toEqual({
+			allowed: false,
+			reason: 'RISK_STATE_UNAVAILABLE',
+		});
+	});
+
+	test('dryRun evaluation does not persist global pause or notify operator on loss limit breach', async () => {
+		process.env.AUTO_TRADE_MAX_DAILY_LOSS = '25';
+		process.env.ENABLE_TRADE_LEDGER = 'true';
+
+		const pause = jest.fn();
+		const notifyOperator = jest.fn();
+		const service = createPortfolioRiskGuardService({
+			tradeLedger: {
+				isEnabled: () => true,
+				isConfigured: () => true,
+				listFills: jest.fn().mockResolvedValue({
+					fills: [
+						makeFill({ symbol: 'BTCUSDT', side: 'BUY', qty: '1', price: '100', quoteQty: '100', filledAt: '2026-12-09T01:00:00.000Z', tradeId: '1', binanceOrderId: '1' }),
+						makeFill({ symbol: 'BTCUSDT', side: 'SELL', qty: '1', price: '70', quoteQty: '70', filledAt: '2026-12-09T02:00:00.000Z', tradeId: '2', binanceOrderId: '2' }),
+					],
+				}),
+			},
+			tradingControl: { getPauseState: jest.fn(), pause },
+			notifyOperator,
+		});
+
+		const result = await service.evaluateBuyGuardrails({
+			environment: 'testnet',
+			orderNotional: 50,
+			dryRun: true,
+			now: '2026-12-09T03:00:00.000Z',
+		});
+
+		expect(result.allowed).toBe(false);
+		expect(result.reason).toBe('DAILY_LOSS_LIMIT_REACHED');
+		expect(pause).not.toHaveBeenCalled();
+		expect(notifyOperator).not.toHaveBeenCalled();
 	});
 
 	test('AlertSignalRouter blocks BUY before durable reservation when guardrail trips and status exposes riskGuards', async () => {

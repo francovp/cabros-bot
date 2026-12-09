@@ -113,6 +113,7 @@ function computePortfolioRiskMetrics({ fills = [], now } = {}) {
 
 	return {
 		openPositions,
+		openSymbols: [...openQtyBySymbol.keys()].filter((sym) => (openQtyBySymbol.get(sym) || 0n) > 0n),
 		totalExposureQuote: unitsToNumber(totalExposureUnits),
 		dailyRealizedLossQuote: unitsToNumber(dailyRealizedLossUnits),
 		consecutiveLosses,
@@ -200,7 +201,14 @@ function createPortfolioRiskGuardService({
 		}
 
 		try {
-			const { fills } = await tradeLedger.listFills({ environment });
+			const result = await tradeLedger.listFills({ environment });
+			if (result && result.scanTruncated === true) {
+				log.warn?.('[PortfolioRiskGuardService] trade ledger scan truncated; failing closed for risk state');
+				state.ledgerAvailable = false;
+				state.lastEvaluatedAt = new Date().toISOString();
+				return { available: false, metrics: null, scanTruncated: true };
+			}
+			const fills = Array.isArray(result?.fills) ? result.fills : [];
 			const metrics = computePortfolioRiskMetrics({ fills, now });
 			state.ledgerAvailable = true;
 			state.utilization = metrics;
@@ -231,19 +239,23 @@ function createPortfolioRiskGuardService({
 
 		if (limits.maxDailyLoss !== null && metrics.dailyRealizedLossQuote >= limits.maxDailyLoss) {
 			state.lastTriggeredGuard = 'DAILY_LOSS_LIMIT_REACHED';
-			await handleAutoPause({ reason: 'DAILY_LOSS_LIMIT_REACHED', environment, metrics, limits });
-			return { allowed: false, reason: 'DAILY_LOSS_LIMIT_REACHED', metrics };
+			if (!dryRun) {
+				await handleAutoPause({ reason: 'DAILY_LOSS_LIMIT_REACHED', environment, metrics, limits });
+			}
+			return { allowed: false, reason: 'DAILY_LOSS_LIMIT_REACHED', metrics, limits };
 		}
 
 		if (limits.maxConsecutiveLosses !== null && metrics.consecutiveLosses >= limits.maxConsecutiveLosses) {
 			state.lastTriggeredGuard = 'LOSS_STREAK_LIMIT_REACHED';
-			await handleAutoPause({ reason: 'LOSS_STREAK_LIMIT_REACHED', environment, metrics, limits });
-			return { allowed: false, reason: 'LOSS_STREAK_LIMIT_REACHED', metrics };
+			if (!dryRun) {
+				await handleAutoPause({ reason: 'LOSS_STREAK_LIMIT_REACHED', environment, metrics, limits });
+			}
+			return { allowed: false, reason: 'LOSS_STREAK_LIMIT_REACHED', metrics, limits };
 		}
 
 		if (limits.maxOpenPositions !== null && metrics.openPositions >= limits.maxOpenPositions) {
 			state.lastTriggeredGuard = 'MAX_OPEN_POSITIONS_REACHED';
-			return { allowed: false, reason: 'MAX_OPEN_POSITIONS_REACHED', metrics };
+			return { allowed: false, reason: 'MAX_OPEN_POSITIONS_REACHED', metrics, limits };
 		}
 
 		if (
@@ -254,10 +266,10 @@ function createPortfolioRiskGuardService({
 			)
 		) {
 			state.lastTriggeredGuard = 'MAX_EXPOSURE_REACHED';
-			return { allowed: false, reason: 'MAX_EXPOSURE_REACHED', metrics };
+			return { allowed: false, reason: 'MAX_EXPOSURE_REACHED', metrics, limits };
 		}
 
-		return { allowed: true, metrics };
+		return { allowed: true, metrics, limits };
 	}
 
 	async function refreshStatus({ environment = 'testnet', now } = {}) {
