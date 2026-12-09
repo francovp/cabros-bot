@@ -522,6 +522,21 @@ class NotificationManager {
 	}
 
 	/**
+	 * Public non-recursive operator paging entrypoint for internal services.
+	 * Fail-open: never throws and never rejects.
+	 * @param {Object} params
+	 * @param {string} params.message - Plain-text page body
+	 * @param {string} params.pageType - Page identifier used for telemetry only
+	 * @param {string} [params.pagingFingerprint] - Optional precomputed deduplication fingerprint
+	 * @param {boolean} [params.dedupChecked=false] - Whether caller already enforced cooldown/dedup
+	 * @returns {Promise<{delivered: boolean, channel: string|null, attempts: Array}>}
+	 */
+	sendAdminPage(params = {}) {
+		const safeParams = params && typeof params === 'object' ? params : {};
+		return this._dispatchAdminPage(safeParams);
+	}
+
+	/**
 	 * Deliver an operator page over the non-recursive admin path.
 	 *
 	 * Primary destination is the Telegram admin chat. When that page cannot be delivered,
@@ -536,83 +551,94 @@ class NotificationManager {
 	 * @param {string} params.pageType - Page identifier used for telemetry only
 	 * @returns {Promise<{delivered: boolean, channel: string|null, attempts: Array<{channel: string, success: boolean, error?: string, category?: string, attemptCount?: number, statusCode?: number|null}>}>}
 	 */
-	async _dispatchAdminPage({ message, pageType, pagingFingerprint, dedupChecked }) {
+	async _dispatchAdminPage(params = {}) {
+		const { message, pageType, pagingFingerprint, dedupChecked } =
+			params && typeof params === 'object' ? params : {};
 		const attempts = [];
-		const adminChatId = process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID;
-		const telegramService = this.channels.get('telegram');
-
-		if (adminChatId && this.isTelegramAdminDeliveryEligible(telegramService)) {
-			const startedAt = Date.now();
-			let result;
-			try {
-				result = await telegramService.send({
-					text: message,
-					telegramChatId: adminChatId,
-					pagingFingerprint,
-					dedupChecked,
-				});
-			} catch (error) {
-				result = { success: false, error: error.message };
-			}
-			const normalized = this._normalizeAdminAttempt('telegram', result, Date.now() - startedAt);
-			attempts.push(normalized);
-			this._recordAdminPagingAttempt(pageType, 'telegram', normalized);
-			if (normalized.success) {
-				console.info(`[NotificationManager] Admin ${pageType} notification sent via telegram`);
-				return { delivered: true, channel: 'telegram', attempts };
-			}
-			console.error(`[NotificationManager] Admin ${pageType} notification failed on telegram: ${normalized.error}`);
-		} else {
-			const reason = !adminChatId ? 'admin chat is not configured' : 'telegram is not eligible for admin delivery';
-			console.warn(`[NotificationManager] ${reason}; admin ${pageType} notification falling back to alternate channels`);
-			// Deliberately NOT recorded as a channel attempt. Nothing was sent to
-			// telegram, so counting it as a failure made consecutiveFailures - the
-			// documented signal for uptime monitoring to page on - climb without bound
-			// for an operator who never configured admin paging, and asserted in
-			// byChannel that telegram was tried N times when it was tried zero times.
-			// That is the phantom-alarm failure this work set out to prevent.
+		if (typeof message !== 'string' || message.trim().length === 0) {
+			return { delivered: false, channel: null, attempts };
 		}
 
-		for (const channel of this.getAdminPagingFallbackChannels()) {
-			const startedAt = Date.now();
-			let result;
-			try {
-				result = await channel.send({ text: message });
-			} catch (error) {
-				result = { success: false, error: error.message };
+		try {
+			const adminChatId = process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID;
+			const telegramService = this.channels.get('telegram');
+
+			if (adminChatId && this.isTelegramAdminDeliveryEligible(telegramService)) {
+				const startedAt = Date.now();
+				let result;
+				try {
+					result = await telegramService.send({
+						text: message,
+						telegramChatId: adminChatId,
+						pagingFingerprint,
+						dedupChecked,
+					});
+				} catch (error) {
+					result = { success: false, error: error?.message || String(error) };
+				}
+				const normalized = this._normalizeAdminAttempt('telegram', result, Date.now() - startedAt);
+				attempts.push(normalized);
+				this._recordAdminPagingAttempt(pageType, 'telegram', normalized);
+				if (normalized.success) {
+					console.info(`[NotificationManager] Admin ${pageType} notification sent via telegram`);
+					return { delivered: true, channel: 'telegram', attempts };
+				}
+				console.error(`[NotificationManager] Admin ${pageType} notification failed on telegram: ${normalized.error}`);
+			} else {
+				const reason = !adminChatId ? 'admin chat is not configured' : 'telegram is not eligible for admin delivery';
+				console.warn(`[NotificationManager] ${reason}; admin ${pageType} notification falling back to alternate channels`);
+				// Deliberately NOT recorded as a channel attempt. Nothing was sent to
+				// telegram, so counting it as a failure made consecutiveFailures - the
+				// documented signal for uptime monitoring to page on - climb without bound
+				// for an operator who never configured admin paging, and asserted in
+				// byChannel that telegram was tried N times when it was tried zero times.
+				// That is the phantom-alarm failure this work set out to prevent.
 			}
-			const normalized = this._normalizeAdminAttempt(channel.name, result, Date.now() - startedAt);
-			attempts.push(normalized);
-			this._recordAdminPagingAttempt(pageType, channel.name, normalized);
-			if (normalized.success) {
-				console.info(`[NotificationManager] Admin ${pageType} notification delivered via fallback channel ${channel.name}`);
-				return { delivered: true, channel: channel.name, attempts };
+
+			for (const channel of this.getAdminPagingFallbackChannels()) {
+				const startedAt = Date.now();
+				let result;
+				try {
+					result = await channel.send({ text: message });
+				} catch (error) {
+					result = { success: false, error: error?.message || String(error) };
+				}
+				const normalized = this._normalizeAdminAttempt(channel.name, result, Date.now() - startedAt);
+				attempts.push(normalized);
+				this._recordAdminPagingAttempt(pageType, channel.name, normalized);
+				if (normalized.success) {
+					console.info(`[NotificationManager] Admin ${pageType} notification delivered via fallback channel ${channel.name}`);
+					return { delivered: true, channel: channel.name, attempts };
+				}
+				console.error(`[NotificationManager] Admin ${pageType} notification failed on fallback channel ${channel.name}: ${normalized.error}`);
 			}
-			console.error(`[NotificationManager] Admin ${pageType} notification failed on fallback channel ${channel.name}: ${normalized.error}`);
+
+			// Every operator destination is unavailable. Make the blackout visible in Sentry so
+			// sustained failure is not only in process logs.
+			sentryService.captureExternalFailure({
+				channel: 'admin-paging',
+				feature: 'admin-paging',
+				external: {
+					provider: 'admin-paging',
+					attemptCount: attempts.length,
+					durationMs: attempts.reduce((total, attempt) => total + (attempt.durationMs || 0), 0),
+					lastErrorMessage: attempts
+						.map(attempt => `${attempt.channel}: ${attempt.error || 'Unknown error'}`)
+						.join('; '),
+					lastErrorCode: 'ADMIN_PAGING_UNDELIVERABLE',
+				},
+				extra: {
+					page_type: pageType,
+					attempted_channels: attempts.map(attempt => attempt.channel).join(','),
+				},
+			});
+			console.error(`[NotificationManager] Admin ${pageType} notification undeliverable on every operator channel`);
+
+			return { delivered: false, channel: null, attempts };
+		} catch (unexpectedError) {
+			console.warn('[NotificationManager] Unexpected admin paging failure:', unexpectedError?.message || String(unexpectedError));
+			return { delivered: false, channel: null, attempts };
 		}
-
-		// Every operator destination is unavailable. Make the blackout visible in Sentry so
-		// sustained failure is not only in process logs.
-		sentryService.captureExternalFailure({
-			channel: 'admin-paging',
-			feature: 'admin-paging',
-			external: {
-				provider: 'admin-paging',
-				attemptCount: attempts.length,
-				durationMs: attempts.reduce((total, attempt) => total + (attempt.durationMs || 0), 0),
-				lastErrorMessage: attempts
-					.map(attempt => `${attempt.channel}: ${attempt.error || 'Unknown error'}`)
-					.join('; '),
-				lastErrorCode: 'ADMIN_PAGING_UNDELIVERABLE',
-			},
-			extra: {
-				page_type: pageType,
-				attempted_channels: attempts.map(attempt => attempt.channel).join(','),
-			},
-		});
-		console.error(`[NotificationManager] Admin ${pageType} notification undeliverable on every operator channel`);
-
-		return { delivered: false, channel: null, attempts };
 	}
 
 	/**

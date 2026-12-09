@@ -406,6 +406,8 @@ When signal-outcome tracking is disabled, or when no measurements exist in the r
 - `FIREBASE_REMOTE_CONFIG_REFRESH_INTERVAL_MS` - Bounded refresh cadence (default: `900000`, maximum: `86400000`)
 - `FIREBASE_REMOTE_CONFIG_LOAD_TIMEOUT_MS` - Maximum template-load wait (default: `10000`, maximum: `30000`)
 - `FIREBASE_REMOTE_CONFIG_MAX_AGE_MS` - Maximum age of a successful template before environment/default fallback (default: `3600000`, maximum: `604800000`)
+- `FIREBASE_REMOTE_CONFIG_ALERT_FAILURE_THRESHOLD` - Consecutive Remote Config load failures before paging operators and recording a Sentry failure (default: `3`, bounds `1`–`100`; environment-only loader setting excluded from Remote Config because it governs alerting when template loads fail)
+- `FIREBASE_REMOTE_CONFIG_PAGE_COOLDOWN_MS` - Minimum cooldown in milliseconds between repeat Remote Config outage or staleness operator pages (default: `3600000`, bounds `1000`–`86400000`; environment-only loader setting excluded from Remote Config for the same reason)
 
 ##### Worker startup jitter
 
