@@ -1,6 +1,6 @@
 'use strict';
 
-const { parseTradingViewSignal } = require('../../tradingview/parseTradingViewSignal');
+const { parseTradingViewSignal, normalizeTradingViewTimeframe } = require('../../tradingview/parseTradingViewSignal');
 const { toPositiveFiniteNumber, computeDeterministicRiskReward } = require('../../tradingview/riskRewardMath');
 const { formatHtfAlignment } = require('./htfAlignmentFormatter');
 const { formatSignalClassMarker } = require('./signalClassMarker');
@@ -134,6 +134,26 @@ function tradePlanPresentation(enriched = {}) {
 			.trim())
 		.filter(Boolean);
 	return { fields, insights };
+}
+
+function getRejectedEntryTriggerLines(originalText) {
+	if (typeof originalText !== 'string') return [];
+	const triggerLines = originalText
+		.split(/\r?\n/)
+		.map(line => line.trim())
+		.filter(line => /^entry trigger[ \t]*:/i.test(line));
+	if (triggerLines.length === 0) return [];
+	if (extractEntryTrigger(originalText) !== null) return [];
+	return triggerLines;
+}
+
+function resolveDisplayTimeframe(signal) {
+	if (!signal) return '';
+	if (signal.rawTimeframe
+		&& normalizeTradingViewTimeframe(signal.rawTimeframe, '1h') !== normalizeTradingViewTimeframe(signal.rawTimeframe, '1D')) {
+		return signal.rawTimeframe;
+	}
+	return signal.timeframe || signal.rawTimeframe || '';
 }
 
 function parseNumericLevel(raw) {
@@ -293,7 +313,7 @@ function buildCompactTradePlanAlert(enriched = {}, options = {}) {
 	const sideEmoji = side === 'BUY' ? '🟢' : '🔴';
 	const sideEs = side === 'BUY' ? 'COMPRA' : 'VENTA';
 	const symbolLabel = signal.exchange ? `${signal.exchange}:${signal.symbol}` : signal.symbol;
-	const timeframe = signal.timeframe || '';
+	const timeframe = resolveDisplayTimeframe(signal);
 	const signalClass = options.signalClass || safeEnriched.signalClass;
 	const marker = formatSignalClassMarker(signalClass, { markdownV2: false });
 	const headerParts = [`${sideEmoji} ${sideEs}`, symbolLabel + (timeframe ? ` (${timeframe})` : '')];
@@ -336,11 +356,15 @@ function buildCompactTradePlanAlert(enriched = {}, options = {}) {
 	}
 
 	const { insights } = tradePlanPresentation(safeEnriched);
-	const evidenceLines = buildTechnicalEvidenceLines(safeEnriched, {
+	const rejectedTriggers = getRejectedEntryTriggerLines(safeEnriched.original_text);
+	const baseEvidence = buildTechnicalEvidenceLines(safeEnriched, {
 		timeframe,
 		refPrice: entry,
 		insights,
 	});
+	const evidenceLines = rejectedTriggers.length > 0
+		? [rejectedTriggers.join(' · '), ...baseEvidence].slice(0, 2)
+		: baseEvidence;
 	const sentimentLine = formatSpanishSentiment(safeEnriched.sentiment, safeEnriched.sentiment_score);
 
 	return {

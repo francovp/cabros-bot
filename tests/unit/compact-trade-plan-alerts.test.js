@@ -175,4 +175,27 @@ describe('Telegram and WhatsApp parity and MarkdownV2 escaping', () => {
 		expect(wa).not.toContain('Levels provisional');
 		expect(wa).toContain('Plan: no verificado');
 	});
+
+	it('preserves caller rawTimeframe when normalization falls back (e.g. 30m)', async () => {
+		const wa = await new WhatsApp().formatWebhookAlert({
+			original_text: 'BINANCE:BTCUSDT (30) BUY',
+			current_price: 100,
+		});
+
+		expect(wa).toContain('BINANCE:BTCUSDT (30)');
+		expect(wa).not.toContain('(1h)');
+	});
+
+	it('retains ambiguous or malformed Entry trigger lines in delivered alerts', async () => {
+		const wa = await new WhatsApp().formatWebhookAlert({
+			original_text: 'BINANCE:BTCUSDT (1h) BUY\nEntry trigger: 101 USD',
+			current_price: 100,
+			invalidation_level: 95,
+			target_level: 110,
+			levelsSource: 'tradingview-mcp',
+		});
+
+		expect(wa).toContain('Entry trigger: 101 USD');
+		expect(wa).not.toContain('Entrada:');
+	});
 });
