@@ -122,7 +122,11 @@ class CabrosBotClient {
 			throw new TypeError('CabrosBotClient timeoutMs must be a positive finite number');
 		}
 
-		this._baseUrl = config.baseUrl.trim().replace(/\/+$/, '');
+		let baseUrl = config.baseUrl.trim();
+		while (baseUrl.endsWith('/')) {
+			baseUrl = baseUrl.slice(0, -1);
+		}
+		this._baseUrl = baseUrl;
 		this.#apiKey = config.apiKey;
 		this._fetch = fetchImpl;
 		this._timeoutMs = timeoutMs;
