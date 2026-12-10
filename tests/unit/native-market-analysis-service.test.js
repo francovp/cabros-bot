@@ -126,6 +126,11 @@ describe('NativeMarketAnalysisService', () => {
 		expect(res.supported).toBe(true);
 		expect(res.status).toBe('ok');
 		expect(res.volume_ratio).toBeGreaterThan(1);
+		expect(res.volume_analysis).toEqual(expect.objectContaining({
+			volume_ratio: res.volume_ratio,
+			obv_trend: res.obv_trend,
+			price_volume_confirmation: res.price_volume_confirmation,
+		}));
 		expect(['bullish', 'bearish', 'neutral']).toContain(res.obv_trend);
 		expect(['confirmed', 'divergent', 'neutral']).toContain(res.price_volume_confirmation);
 	});
@@ -169,17 +174,40 @@ describe('NativeMarketAnalysisService', () => {
 		});
 
 		const service = new NativeMarketAnalysisService({ fetchImpl: fetchMock });
-		const bt = await service.runStrategyResearch('backtest_strategy', {
+		const btNoCost = await service.runStrategyResearch('backtest_strategy', {
 			symbol: 'BTCUSDT',
 			exchange: 'BINANCE',
 			strategy: 'ut_bot',
 			timeframe: '4h',
 		});
-		expect(bt.supported).toBe(true);
-		expect(bt.status).toBe('ok');
-		expect(bt.provider).toBe('native-strategy-research');
-		expect(typeof bt.win_rate).toBe('number');
-		expect(typeof bt.total_return_pct).toBe('number');
+		expect(btNoCost.supported).toBe(true);
+		expect(btNoCost.status).toBe('ok');
+		expect(btNoCost.provider).toBe('native-strategy-research');
+		expect(typeof btNoCost.win_rate).toBe('number');
+		expect(typeof btNoCost.total_return_pct).toBe('number');
+
+		const btWithCost = await service.runStrategyResearch('backtest_strategy', {
+			symbol: 'BTCUSDT',
+			exchange: 'BINANCE',
+			strategy: 'ut_bot',
+			timeframe: '4h',
+			commission_pct: 5,
+			slippage_pct: 2,
+		});
+		expect(btWithCost.total_return_pct).toBeLessThan(btNoCost.total_return_pct);
+
+		const wf = await service.runStrategyResearch('walk_forward_backtest_strategy', {
+			symbol: 'BTCUSDT',
+			exchange: 'BINANCE',
+			strategy: 'ut_bot',
+			timeframe: '4h',
+			n_splits: 2,
+			train_ratio: 0.6,
+		});
+		expect(wf.status).toBe('ok');
+		expect(wf.n_splits).toBe(2);
+		expect(wf.train_ratio).toBe(0.6);
+		expect(wf.folds).toHaveLength(2);
 
 		const cmp = await service.runStrategyResearch('compare_strategies', {
 			symbol: 'BTCUSDT',

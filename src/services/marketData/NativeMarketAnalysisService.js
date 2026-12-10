@@ -505,6 +505,16 @@ class NativeMarketAnalysisService {
 			return analysis;
 		}
 		const vp = analysis.volume_profile || {};
+		const confirmed = vp.price_volume_confirmation === 'confirmed';
+		const volumeAnalysis = {
+			volume_ratio: vp.volume_ratio ?? null,
+			volume_sma: vp.volume_sma ?? null,
+			current_volume: vp.current_volume ?? null,
+			obv_trend: vp.obv_trend ?? 'neutral',
+			vwap: vp.vwap ?? null,
+			price_volume_confirmation: vp.price_volume_confirmation ?? 'neutral',
+			confirmed,
+		};
 		return {
 			supported: true,
 			status: 'ok',
@@ -515,13 +525,14 @@ class NativeMarketAnalysisService {
 			timeframe: analysis.timeframe,
 			price_data: analysis.price_data,
 			indicators: analysis.indicators,
-			volume_ratio: vp.volume_ratio ?? null,
-			volume_sma: vp.volume_sma ?? null,
-			obv_trend: vp.obv_trend ?? 'neutral',
-			vwap: vp.vwap ?? null,
-			price_volume_confirmation: vp.price_volume_confirmation ?? 'neutral',
+			volume_analysis: volumeAnalysis,
+			volume_ratio: volumeAnalysis.volume_ratio,
+			volume_sma: volumeAnalysis.volume_sma,
+			obv_trend: volumeAnalysis.obv_trend,
+			vwap: volumeAnalysis.vwap,
+			price_volume_confirmation: volumeAnalysis.price_volume_confirmation,
 			recommendation: analysis.recommendation,
-			confirmed: vp.price_volume_confirmation === 'confirmed',
+			confirmed,
 		};
 	}
 
@@ -681,11 +692,19 @@ class NativeMarketAnalysisService {
 		};
 	}
 
-	_simulateStrategy(candles, strategyName) {
+	_simulateStrategy(candles, strategyName, simOptions = {}) {
 		const normalized = String(strategyName || '').trim().toLowerCase();
 		if (!STRATEGY_SET.has(normalized)) {
 			return null;
 		}
+		const commissionPct = Number.isFinite(Number(simOptions.commission_pct)) && Number(simOptions.commission_pct) >= 0
+			? Number(simOptions.commission_pct)
+			: 0;
+		const slippagePct = Number.isFinite(Number(simOptions.slippage_pct)) && Number(simOptions.slippage_pct) >= 0
+			? Number(simOptions.slippage_pct)
+			: 0;
+		const feeRate = commissionPct / 100;
+		const slipRate = slippagePct / 100;
 		const closes = candles.map((c) => c.close);
 		const signals = new Array(candles.length).fill(null);
 
@@ -734,9 +753,12 @@ class NativeMarketAnalysisService {
 			const sig = signals[i];
 			const price = candles[i].close;
 			if (sig === 'BUY' && entryPrice === null) {
-				entryPrice = price;
+				entryPrice = price * (1 + slipRate);
 			} else if (sig === 'SELL' && entryPrice !== null) {
-				const ret = (price - entryPrice) / entryPrice;
+				const exitPrice = price * (1 - slipRate);
+				const entryCost = entryPrice * (1 + feeRate);
+				const exitProceeds = exitPrice * (1 - feeRate);
+				const ret = entryCost > 0 ? (exitProceeds - entryCost) / entryCost : 0;
 				equity *= (1 + ret);
 				if (ret >= 0) {
 					wins += 1;
@@ -745,7 +767,7 @@ class NativeMarketAnalysisService {
 					losses += 1;
 					grossLoss += Math.abs(ret);
 				}
-				trades.push({ entryPrice, exitPrice: price, returnPct: roundNumber(ret * 100, 2) });
+				trades.push({ entryPrice: roundNumber(entryPrice), exitPrice: roundNumber(exitPrice), returnPct: roundNumber(ret * 100, 2) });
 				entryPrice = null;
 				if (equity > peak) peak = equity;
 				const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
@@ -814,6 +836,11 @@ class NativeMarketAnalysisService {
 			};
 		}
 
+		const simOptions = {
+			commission_pct: args.commission_pct,
+			slippage_pct: args.slippage_pct,
+		};
+
 		if (toolName === 'compare_strategies') {
 			const requested = Array.isArray(args.strategies) && args.strategies.length > 0
 				? args.strategies
@@ -827,7 +854,7 @@ class NativeMarketAnalysisService {
 					reason: `Unsupported native strategy: ${unsupported.join(', ')}`,
 				});
 			}
-			const comparisons = requested.map((s) => this._simulateStrategy(feed.candles, s));
+			const comparisons = requested.map((s) => this._simulateStrategy(feed.candles, s, simOptions));
 			const ranked = comparisons.slice().sort((a, b) => b.total_return_pct - a.total_return_pct);
 			return {
 				supported: true,
@@ -853,9 +880,39 @@ class NativeMarketAnalysisService {
 		}
 
 		if (toolName === 'walk_forward_backtest_strategy') {
-			const splitIdx = Math.floor(feed.candles.length * 0.7);
-			const inSample = this._simulateStrategy(feed.candles.slice(0, splitIdx), strategyName);
-			const outOfSample = this._simulateStrategy(feed.candles.slice(splitIdx), strategyName);
+			const nSplits = Number.isInteger(args.n_splits) && args.n_splits >= 1 ? args.n_splits : 3;
+			const trainRatio = Number.isFinite(args.train_ratio) && args.train_ratio > 0 && args.train_ratio < 1
+				? args.train_ratio
+				: 0.7;
+			const totalBars = feed.candles.length;
+			const foldSize = Math.floor(totalBars / nSplits);
+			if (foldSize < 25) {
+				return {
+					supported: true,
+					status: 'insufficient_history',
+					provider: 'native-strategy-research',
+					dataSource: feed.dataSource,
+					symbol: normSymbol,
+					exchange: normExchange,
+					timeframe,
+					strategy: strategyName,
+					n_splits: nSplits,
+					train_ratio: trainRatio,
+				};
+			}
+			const folds = [];
+			for (let f = 0; f < nSplits; f += 1) {
+				const start = f * foldSize;
+				const end = f === nSplits - 1 ? totalBars : start + foldSize;
+				const slice = feed.candles.slice(start, end);
+				const splitIdx = Math.max(15, Math.min(slice.length - 10, Math.floor(slice.length * trainRatio)));
+				folds.push({
+					fold: f + 1,
+					in_sample: this._simulateStrategy(slice.slice(0, splitIdx), strategyName, simOptions),
+					out_of_sample: this._simulateStrategy(slice.slice(splitIdx), strategyName, simOptions),
+				});
+			}
+			const latestFold = folds[folds.length - 1];
 			return {
 				supported: true,
 				status: 'ok',
@@ -865,12 +922,15 @@ class NativeMarketAnalysisService {
 				exchange: normExchange,
 				timeframe,
 				strategy: strategyName,
-				in_sample: inSample,
-				out_of_sample: outOfSample,
+				n_splits: nSplits,
+				train_ratio: trainRatio,
+				folds,
+				in_sample: latestFold.in_sample,
+				out_of_sample: latestFold.out_of_sample,
 			};
 		}
 
-		const backtest = this._simulateStrategy(feed.candles, strategyName);
+		const backtest = this._simulateStrategy(feed.candles, strategyName, simOptions);
 		return {
 			supported: true,
 			status: 'ok',
