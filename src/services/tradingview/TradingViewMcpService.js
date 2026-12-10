@@ -1016,7 +1016,58 @@ class TradingViewMcpService {
 					signal: nativeSignal,
 				});
 				if (nativeAnalysis && nativeAnalysis.supported !== false && nativeAnalysis.status === 'ok') {
-					this._recordEnrichmentStatus('full');
+					const volumeConfirmationEnabled = Boolean(getRuntimeConfig().ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION);
+					const confluenceEnabled = process.env.ENABLE_TRADINGVIEW_CONFLUENCE_ENRICHMENT === 'true';
+					const multiTimeframeEnabled = process.env.ENABLE_TRADINGVIEW_CONFLUENCE_MULTI_TIMEFRAME === 'true';
+
+					let volumeAnalysis = null;
+					if (volumeConfirmationEnabled) {
+						try {
+							const volRes = await nativeMarketAnalysisService.analyzeVolumeConfirmation({
+								symbol,
+								exchange: requestedExchange,
+								timeframe,
+								signal: nativeSignal,
+							});
+							if (volRes && volRes.supported !== false && volRes.status === 'ok') {
+								volumeAnalysis = volRes;
+							}
+						} catch (err) {
+							this.logger?.warn?.(`[TradingViewMcpService] Native volume confirmation fallback failed: ${err.message}`);
+						}
+					}
+
+					let multiTimeframeAnalysis = null;
+					if (multiTimeframeEnabled || confluenceEnabled) {
+						try {
+							const mtfRes = await nativeMarketAnalysisService.analyzeMultiTimeframe({
+								symbol,
+								exchange: requestedExchange,
+								signal: nativeSignal,
+							});
+							if (mtfRes && mtfRes.supported !== false && mtfRes.status === 'ok') {
+								multiTimeframeAnalysis = mtfRes;
+							}
+						} catch (err) {
+							this.logger?.warn?.(`[TradingViewMcpService] Native multi-timeframe fallback failed: ${err.message}`);
+						}
+					}
+
+					const confluenceAnalysis = confluenceEnabled && multiTimeframeAnalysis
+						? {
+							recommendation: multiTimeframeAnalysis.recommendation?.action || 'HOLD',
+							action: multiTimeframeAnalysis.recommendation?.action || 'HOLD',
+							confidence: multiTimeframeAnalysis.alignment?.confidence || 'medium',
+							htf_alignment: multiTimeframeAnalysis.htf_alignment,
+						}
+						: null;
+
+					const anyOptionalMissing = (volumeConfirmationEnabled && !volumeAnalysis)
+						|| (multiTimeframeEnabled && !multiTimeframeAnalysis)
+						|| (confluenceEnabled && !confluenceAnalysis);
+					const enrichmentStatus = anyOptionalMissing ? 'partial' : 'full';
+
+					this._recordEnrichmentStatus(enrichmentStatus);
 					return this._toEnrichedAlert(
 						parsedSignal.rawText || '',
 						{
@@ -1026,10 +1077,10 @@ class TradingViewMcpService {
 							side: parsedSignal.side,
 						},
 						nativeAnalysis,
-						null,
-						null,
-						null,
-						'full',
+						volumeAnalysis,
+						confluenceAnalysis,
+						multiTimeframeAnalysis,
+						enrichmentStatus,
 						{
 							requestedExchange,
 							mappedExchange: requestedExchange,
