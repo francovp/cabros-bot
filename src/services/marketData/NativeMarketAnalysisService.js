@@ -894,6 +894,9 @@ class NativeMarketAnalysisService {
 		}
 
 		// Long-only spot simulation over closed bars
+		const startIndex = Number.isInteger(simOptions.startIndex) && simOptions.startIndex > 0
+			? Math.min(simOptions.startIndex, candles.length)
+			: 0;
 		let entryPrice = null;
 		let equity = 100;
 		let peak = 100;
@@ -904,7 +907,7 @@ class NativeMarketAnalysisService {
 		let grossLoss = 0;
 		const trades = [];
 
-		for (let i = 0; i < candles.length; i += 1) {
+		for (let i = startIndex; i < candles.length; i += 1) {
 			const sig = signals[i];
 			const price = candles[i].close;
 			if (sig === 'BUY' && entryPrice === null) {
@@ -1082,7 +1085,7 @@ class NativeMarketAnalysisService {
 				folds.push({
 					fold: f + 1,
 					in_sample: this._simulateStrategy(slice.slice(0, splitIdx), strategyName, simOptions),
-					out_of_sample: this._simulateStrategy(slice.slice(splitIdx), strategyName, simOptions),
+					out_of_sample: this._simulateStrategy(slice, strategyName, { ...simOptions, startIndex: splitIdx }),
 				});
 			}
 			const latestFold = folds[folds.length - 1];

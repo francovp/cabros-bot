@@ -382,4 +382,26 @@ describe('NativeMarketAnalysisService', () => {
 			expect(feed.candles[i].openTime).toBeGreaterThanOrEqual(feed.candles[i - 1].openTime);
 		}
 	});
+
+	test('walk_forward_backtest_strategy warms OOS indicators with preceding training bars', async () => {
+		// 100 bars with sinusoidal oscillation so EMA(9/21) crosses inside short 15-bar OOS partitions
+		const oscillating = makeBinanceKlines(100, 100, 0).map((row, i) => {
+			const price = 100 + Math.sin(i / 3) * 15;
+			return [row[0], String(price), String(price * 1.01), String(price * 0.99), String(price), row[5], row[6]];
+		});
+		const service = new NativeMarketAnalysisService({
+			fetchImpl: jest.fn(async () => ({ ok: true, status: 200, json: async () => oscillating })),
+		});
+		const wf = await service.runStrategyResearch('walk_forward_backtest_strategy', {
+			symbol: 'BTCUSDT',
+			exchange: 'BINANCE',
+			strategy: 'ema_cross',
+			timeframe: '4h',
+			n_splits: 2,
+			train_ratio: 0.7,
+		});
+		expect(wf.status).toBe('ok');
+		const totalOosTrades = wf.folds.reduce((sum, f) => sum + f.out_of_sample.trades_count, 0);
+		expect(totalOosTrades).toBeGreaterThan(0);
+	});
 });

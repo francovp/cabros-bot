@@ -117,7 +117,9 @@ function getCompareStrategies() {
 			return handleResearchError(error, res, { requestId, startTime, toolName });
 		}
 
+		const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 		const cacheParams = {
+			provider: useNative ? 'native' : 'mcp',
 			symbol: parsed.symbol,
 			exchange: parsed.exchange,
 			interval: parsed.interval,
@@ -160,7 +162,6 @@ function getCompareStrategies() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
-			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 			const result = useNative
 				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
 					signal: controller.signal,
@@ -233,6 +234,7 @@ function postWalkForward() {
 		}
 
 		const cacheParams = {
+			provider: useNative ? 'native' : 'mcp',
 			symbol: parsed.symbol,
 			exchange: parsed.exchange,
 			strategy: parsed.strategy,
@@ -284,7 +286,6 @@ function postWalkForward() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
-			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 			const result = useNative
 				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
 					signal: controller.signal,
@@ -359,6 +360,7 @@ function postBacktest() {
 		}
 
 		const cacheParams = {
+			provider: useNative ? 'native' : 'mcp',
 			symbol: parsed.symbol,
 			exchange: parsed.exchange,
 			strategy: parsed.strategy,
@@ -406,7 +408,6 @@ function postBacktest() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
-			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 			const result = useNative
 				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
 					signal: controller.signal,
