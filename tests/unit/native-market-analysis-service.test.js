@@ -296,4 +296,55 @@ describe('NativeMarketAnalysisService', () => {
 		expect(sim.trades_count).toBeGreaterThanOrEqual(1);
 		expect(sim.max_drawdown_pct).toBeGreaterThan(20);
 	});
+
+	test('_simulateStrategy includes terminal open-position value in total_return_pct', () => {
+		const candles = [];
+		for (let i = 0; i < 20; i += 1) {
+			candles.push({ open: 100, high: 101, low: 99, close: 100, volume: 1000 });
+		}
+		// Drop to trigger RSI < 30 entry and stay depressed at 50 without exiting
+		for (const p of [96, 95, 80, 65, 50, 50, 50]) {
+			candles.push({ open: p, high: p, low: p, close: p, volume: 1000 });
+		}
+		const service = new NativeMarketAnalysisService({ fetchImpl: jest.fn() });
+		const sim = service._simulateStrategy(candles, 'rsi_reversion');
+		expect(sim.total_return_pct).toBeLessThan(-10);
+	});
+
+	test('runScanner populates indicators.close, honors bbw_threshold, and fails when all technical candidates reject', async () => {
+		const tickers = [
+			{ symbol: 'BTCUSDT', lastPrice: '100', priceChangePercent: '3.2', quoteVolume: '50000000' },
+		];
+		// Tight-bandwidth candles (~0.008)
+		const flatKlines = makeBinanceKlines(60, 100, 0).map((row, idx) => {
+			const p = 100 + (idx % 2 === 0 ? 0.2 : -0.2);
+			return [row[0], String(p), String(p + 0.1), String(p - 0.1), String(p), row[5], row[6]];
+		});
+
+		const fetchOk = jest.fn(async (url) => ({
+			ok: true,
+			status: 200,
+			json: async () => (String(url).includes('/ticker/24hr') ? tickers : flatKlines),
+		}));
+
+		const service = new NativeMarketAnalysisService({ fetchImpl: fetchOk });
+		const gainers = await service.runScanner('top_gainers', { exchange: 'BINANCE', limit: 1 });
+		expect(gainers.results[0].indicators).toEqual({ close: 100 });
+
+		const tight = await service.runScanner('bollinger_scan', { exchange: 'BINANCE', bbw_threshold: 0.001 });
+		expect(tight.results).toHaveLength(0);
+
+		const loose = await service.runScanner('bollinger_scan', { exchange: 'BINANCE', bbw_threshold: 0.1 });
+		expect(loose.results).toHaveLength(1);
+		expect(loose.results[0].indicators.close).toBe(100);
+
+		const fetchFailKlines = jest.fn(async (url) => {
+			if (String(url).includes('/ticker/24hr')) {
+				return { ok: true, status: 200, json: async () => tickers };
+			}
+			throw new Error('kline network failure');
+		});
+		const failService = new NativeMarketAnalysisService({ fetchImpl: fetchFailKlines });
+		await expect(failService.runScanner('bollinger_scan', { exchange: 'BINANCE' })).rejects.toThrow('kline network failure');
+	});
 });

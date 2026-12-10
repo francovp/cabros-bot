@@ -670,13 +670,17 @@ class NativeMarketAnalysisService {
 			))
 			.map((t) => {
 				const changePct = roundNumber(Number(t.priceChangePercent), 2);
+				const price = Number(t.lastPrice);
 				return {
 					symbol: t.symbol,
 					exchange: 'BINANCE',
-					price: Number(t.lastPrice),
+					price,
 					changePercent: changePct,
 					change_percent: changePct,
 					volume: roundNumber(Number(t.quoteVolume), 2),
+					indicators: {
+						close: price,
+					},
 				};
 			});
 
@@ -729,24 +733,40 @@ class NativeMarketAnalysisService {
 			})),
 		);
 
+		const bbwThreshold = Number.isFinite(Number(args.bbw_threshold)) && Number(args.bbw_threshold) > 0
+			? Number(args.bbw_threshold)
+			: 0.05;
+
 		const matched = [];
+		let evaluatedCount = 0;
+		let firstError = null;
 		evaluations.forEach((outcome, idx) => {
-			if (outcome.status !== 'fulfilled' || !outcome.value || !Array.isArray(outcome.value.candles)) {
+			if (outcome.status === 'rejected') {
+				if (!firstError) firstError = outcome.reason;
 				return;
 			}
+			if (!outcome.value || !Array.isArray(outcome.value.candles)) {
+				return;
+			}
+			evaluatedCount += 1;
 			const candles = outcome.value.candles;
 			const base = candidates[idx];
 			const vp = computeVolumeProfile(candles, 20);
 			const closes = candles.map((c) => c.close);
 			const bb = computeBollingerBands(closes, 20, 2);
 			const rsi = computeRsi(closes, 14);
+			const indicators = {
+				...base.indicators,
+				...(rsi !== null ? { RSI: rsi, rsi } : {}),
+			};
 
 			if (scanType === 'bollinger_scan' && bb) {
-				const squeeze = bb.bandwidth <= 0.06;
+				const squeeze = bb.bandwidth <= bbwThreshold;
 				const breakout = base.price > bb.upper || base.price < bb.lower;
 				if (squeeze || breakout) {
 					matched.push({
 						...base,
+						indicators,
 						bandwidth: bb.bandwidth,
 						signal: base.price > bb.upper ? 'upper_breakout' : base.price < bb.lower ? 'lower_breakout' : 'squeeze',
 						rsi,
@@ -756,6 +776,7 @@ class NativeMarketAnalysisService {
 				if ((vp.volume_ratio || 0) >= 1.2) {
 					matched.push({
 						...base,
+						indicators,
 						volume_ratio: vp.volume_ratio,
 						obv_trend: vp.obv_trend,
 						price_volume_confirmation: vp.price_volume_confirmation,
@@ -764,6 +785,15 @@ class NativeMarketAnalysisService {
 				}
 			}
 		});
+
+		if (options.signal && options.signal.aborted) {
+			const abortErr = new Error('Scanner aborted');
+			abortErr.name = 'AbortError';
+			throw abortErr;
+		}
+		if (candidates.length > 0 && evaluatedCount === 0) {
+			throw firstError instanceof Error ? firstError : new Error('All technical scanner candidate evaluations failed');
+		}
 
 		const items = matched.slice(0, limit);
 		return {
@@ -871,6 +901,15 @@ class NativeMarketAnalysisService {
 			if (dd > maxDrawdown) maxDrawdown = dd;
 		}
 
+		let finalEquity = equity;
+		if (entryPrice !== null && candles.length > 0) {
+			const lastPrice = candles[candles.length - 1].close;
+			const entryCost = entryPrice * (1 + feeRate);
+			const markProceeds = lastPrice * (1 - slipRate) * (1 - feeRate);
+			const unrealizedRet = entryCost > 0 ? (markProceeds - entryCost) / entryCost : 0;
+			finalEquity = equity * (1 + unrealizedRet);
+		}
+
 		const totalTrades = wins + losses;
 		const winRate = totalTrades > 0 ? roundNumber((wins / totalTrades) * 100, 2) : 0;
 		const profitFactor = grossLoss > 0 ? roundNumber(grossProfit / grossLoss, 2) : (grossProfit > 0 ? 99 : 0);
@@ -879,7 +918,7 @@ class NativeMarketAnalysisService {
 			strategy: normalized,
 			trades_count: totalTrades,
 			win_rate: winRate,
-			total_return_pct: roundNumber(equity - 100, 2),
+			total_return_pct: roundNumber(finalEquity - 100, 2),
 			max_drawdown_pct: roundNumber(maxDrawdown, 2),
 			profit_factor: profitFactor,
 			trades: trades.slice(-20),

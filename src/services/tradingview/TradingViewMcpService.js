@@ -687,6 +687,10 @@ class TradingViewMcpService {
 			const { intervalMs } = this.getWarmupConfig();
 			this.warmupSchedulerTimer = setTimeout(async () => {
 				if (!this.isWarmupSchedulerRunning) return;
+				if (resolveProviderMode() === 'native') {
+					scheduleNext();
+					return;
+				}
 				try {
 					await this.probeWarmup();
 				} catch (err) {
