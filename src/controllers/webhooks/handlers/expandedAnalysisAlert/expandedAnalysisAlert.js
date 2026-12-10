@@ -277,6 +277,9 @@ async function analyzeSymbols({ symbols, timeframe, includeMultiTimeframe, analy
 						requested_timeframe: timeframe,
 					}
 					: await tradingViewMcpService.analyzeSymbolIdentifier(analysisRequest);
+				if (useNative && (!analysis || analysis.supported === false || analysis.status !== 'ok')) {
+					throw new Error((analysis && analysis.reason) || `Native analysis unavailable for ${input.raw}`);
+				}
 				let multiTimeframe = null;
 				if (includeMultiTimeframe) {
 					try {

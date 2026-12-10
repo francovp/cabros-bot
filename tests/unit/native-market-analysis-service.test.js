@@ -347,4 +347,35 @@ describe('NativeMarketAnalysisService', () => {
 		const failService = new NativeMarketAnalysisService({ fetchImpl: fetchFailKlines });
 		await expect(failService.runScanner('bollinger_scan', { exchange: 'BINANCE' })).rejects.toThrow('kline network failure');
 	});
+
+	test('top_losers excludes positive-return tickers, analyzeSymbol emits BB_upper/BB_lower, and fetchCandles paginates >1000 bars', async () => {
+		const onlyGainers = [
+			{ symbol: 'BTCUSDT', lastPrice: '90000', priceChangePercent: '3.2', quoteVolume: '50000000' },
+			{ symbol: 'ETHUSDT', lastPrice: '3200', priceChangePercent: '1.1', quoteVolume: '30000000' },
+		];
+		const service = new NativeMarketAnalysisService({
+			fetchImpl: jest.fn(async () => ({ ok: true, status: 200, json: async () => onlyGainers })),
+		});
+		const losers = await service.runScanner('top_losers', { exchange: 'BINANCE', limit: 5 });
+		expect(losers.results).toHaveLength(0);
+
+		const klines = makeBinanceKlines(60, 100, 1);
+		const analysisService = new NativeMarketAnalysisService({
+			fetchImpl: jest.fn(async () => ({ ok: true, status: 200, json: async () => klines })),
+		});
+		const analysis = await analysisService.analyzeSymbol({ symbol: 'BTCUSDT', exchange: 'BINANCE', timeframe: '1h' });
+		expect(analysis.technical_indicators.BB_upper).toBeGreaterThan(0);
+		expect(analysis.technical_indicators.BB_lower).toBeGreaterThan(0);
+		expect(analysis.bollinger_bands).toEqual(expect.objectContaining({ upper: analysis.technical_indicators.BB_upper }));
+
+		const page1 = makeBinanceKlines(1000, 100, 0.1);
+		const page2 = makeBinanceKlines(500, 50, 0.1).map((row, idx) => [row[0] - 1000 * 3600000 + idx * 3600000, ...row.slice(1)]);
+		const pagedFetch = jest.fn()
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => page1 })
+			.mockResolvedValueOnce({ ok: true, status: 200, json: async () => page2 });
+		const pagedService = new NativeMarketAnalysisService({ fetchImpl: pagedFetch });
+		const feed = await pagedService.fetchCandles({ symbol: 'BTCUSDT', exchange: 'BINANCE', timeframe: '1h', limit: 1500 });
+		expect(pagedFetch).toHaveBeenCalledTimes(2);
+		expect(feed.candles.length).toBe(1500);
+	});
 });

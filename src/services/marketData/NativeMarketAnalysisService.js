@@ -275,18 +275,49 @@ class NativeMarketAnalysisService {
 
 		if (CRYPTO_EXCHANGE_SET.has(normExchange)) {
 			const interval = BINANCE_INTERVAL_MAP[normTf] || '1h';
-			const safeLimit = Math.max(20, Math.min(Number(limit) || 200, 1000));
-			const rows = await this._fetchBinanceJson(
-				`/api/v3/klines?symbol=${encodeURIComponent(normSymbol)}&interval=${encodeURIComponent(interval)}&limit=${safeLimit}`,
-				signal,
-			);
+			const safeLimit = Math.max(20, Math.min(Number(limit) || 200, 10000));
+			if (safeLimit <= 1000) {
+				const rows = await this._fetchBinanceJson(
+					`/api/v3/klines?symbol=${encodeURIComponent(normSymbol)}&interval=${encodeURIComponent(interval)}&limit=${safeLimit}`,
+					signal,
+				);
+				return {
+					supported: true,
+					dataSource: 'binance-spot',
+					symbol: normSymbol,
+					exchange: normExchange,
+					timeframe: normTf,
+					candles: parseBinanceKlines(rows),
+				};
+			}
+			// Paginate backwards via endTime so long backtest periods (e.g., 1y of 1h = 8,760 bars) are not silently truncated at 1,000.
+			const allRows = [];
+			let endTimeMs = null;
+			let remaining = safeLimit;
+			const maxPages = 12;
+			for (let page = 0; page < maxPages && remaining > 0; page += 1) {
+				const pageLimit = Math.min(remaining, 1000);
+				const qs = new URLSearchParams({
+					symbol: normSymbol,
+					interval,
+					limit: String(pageLimit),
+				});
+				if (endTimeMs !== null) qs.set('endTime', String(endTimeMs));
+				const rows = await this._fetchBinanceJson(`/api/v3/klines?${qs.toString()}`, signal);
+				if (!Array.isArray(rows) || rows.length === 0) break;
+				allRows.push(...rows);
+				remaining -= rows.length;
+				const oldestOpenTime = Number(rows[0] && rows[0][0]);
+				if (!Number.isFinite(oldestOpenTime) || rows.length < pageLimit) break;
+				endTimeMs = oldestOpenTime - 1;
+			}
 			return {
 				supported: true,
 				dataSource: 'binance-spot',
 				symbol: normSymbol,
 				exchange: normExchange,
 				timeframe: normTf,
-				candles: parseBinanceKlines(rows),
+				candles: parseBinanceKlines(allRows).slice(-safeLimit),
 			};
 		}
 
@@ -397,6 +428,9 @@ class NativeMarketAnalysisService {
 				bb_upper: ind.bollinger ? ind.bollinger.upper : null,
 				bb_middle: ind.bollinger ? ind.bollinger.middle : null,
 				bb_lower: ind.bollinger ? ind.bollinger.lower : null,
+				BB_upper: ind.bollinger ? ind.bollinger.upper : null,
+				BB_middle: ind.bollinger ? ind.bollinger.middle : null,
+				BB_lower: ind.bollinger ? ind.bollinger.lower : null,
 				volume_ratio: ind.volume_ratio ?? null,
 			};
 
@@ -424,6 +458,7 @@ class NativeMarketAnalysisService {
 				},
 				indicators: analysis.indicators,
 				technical_indicators: technicalIndicators,
+				bollinger_bands: ind.bollinger || null,
 				volume_profile: analysis.volumeProfile,
 				support_levels: analysis.support_levels,
 				resistance_levels: analysis.resistance_levels,
@@ -703,6 +738,7 @@ class NativeMarketAnalysisService {
 
 		if (scanType === 'top_losers') {
 			const items = liquidUsdt
+				.filter((t) => (t.change_percent || 0) < 0)
 				.sort((a, b) => (a.change_percent || 0) - (b.change_percent || 0))
 				.slice(0, limit);
 			return {
@@ -940,7 +976,7 @@ class NativeMarketAnalysisService {
 		}
 		const tfMs = TIMEFRAME_MS[timeframe] || TIMEFRAME_MS['4h'];
 		const requestedBars = periodDays
-			? Math.max(30, Math.min(Math.ceil((periodDays * 24 * 60 * 60 * 1000) / tfMs), 1000))
+			? Math.max(30, Math.min(Math.ceil((periodDays * 24 * 60 * 60 * 1000) / tfMs), 10000))
 			: 300;
 
 		const feed = await this.fetchCandles({

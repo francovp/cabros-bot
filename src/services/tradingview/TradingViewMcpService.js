@@ -668,7 +668,7 @@ class TradingViewMcpService {
 		const mode = resolveProviderMode();
 		if (mode === 'native') return true;
 		if (mode === 'mcp') return false;
-		return this.isBreakerOpen();
+		return !this.isEnabled() || this.isBreakerOpen();
 	}
 
 	startWarmupScheduler() {
@@ -984,6 +984,34 @@ class TradingViewMcpService {
 	}
 
 	async enrichFromSignal(parsedSignal, options = {}) {
+		if (resolveProviderMode() === 'native') {
+			try {
+				const cfg = this.getConfig();
+				const symbol = parsedSignal.symbol.toUpperCase();
+				const requestedExchange = (parsedSignal.exchange || cfg.defaultExchange).toUpperCase();
+				const timeframe = normalizeTradingViewTimeframe(parsedSignal.timeframe || parsedSignal.rawTimeframe, cfg.defaultTimeframe);
+				const nativeAnalysis = await nativeMarketAnalysisService.analyzeSymbol({
+					symbol,
+					exchange: requestedExchange,
+					timeframe,
+					signal: options.signal,
+				});
+				if (nativeAnalysis && nativeAnalysis.supported !== false && nativeAnalysis.status === 'ok') {
+					this._recordEnrichmentStatus('success');
+					return {
+						symbol,
+						exchange: requestedExchange,
+						timeframe,
+						analysis: nativeAnalysis,
+						provider: 'native',
+					};
+				}
+			} catch (err) {
+				this.logger?.warn?.(`[TradingViewMcpService] Native enrichment fallback failed: ${err.message}`);
+			}
+			this._recordEnrichmentStatus('failed');
+			return null;
+		}
 		if (this.isBreakerOpen()) {
 			this.logger?.info?.(`[TradingViewMcpService] Circuit breaker is OPEN (${this.consecutiveFailures} consecutive failures); skipping enrichment to fail open immediately.`);
 			this._recordEnrichmentStatus('failed');
