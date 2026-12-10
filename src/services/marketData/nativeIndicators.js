@@ -17,7 +17,10 @@ const MIN_ANALYSIS_CANDLES = 15;
 
 function roundNumber(value, decimals = 6) {
 	if (!Number.isFinite(value)) return null;
-	const factor = 10 ** decimals;
+	const effectiveDecimals = (decimals >= 6 && value !== 0 && Math.abs(value) < 1)
+		? Math.min(12, Math.max(decimals, Math.ceil(-Math.log10(Math.abs(value))) + 5))
+		: decimals;
+	const factor = 10 ** effectiveDecimals;
 	return Math.round(value * factor) / factor;
 }
 
@@ -95,6 +98,7 @@ function computeRsi(closes, period = 14) {
 		avgLoss = (avgLoss * (period - 1) + loss) / period;
 	}
 
+	if (avgGain === 0 && avgLoss === 0) return 50;
 	if (avgLoss === 0) return 100;
 	const rs = avgGain / avgLoss;
 	return roundNumber(100 - (100 / (1 + rs)), 2);

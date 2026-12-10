@@ -228,7 +228,7 @@ describe('NativeMarketAnalysisService', () => {
 		expect(cmp.supported).toBe(true);
 		expect(cmp.timeframe).toBe('1D');
 		expect(cmp.results).toHaveLength(2);
-		expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('interval=1d') && String(c[0]).includes('limit=365'))).toBe(true);
+		expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('interval=1d') && String(c[0]).includes('limit=366'))).toBe(true);
 
 		const unsupported = await service.runStrategyResearch('backtest_strategy', {
 			symbol: 'BTCUSDT',
@@ -425,5 +425,59 @@ describe('NativeMarketAnalysisService', () => {
 		expect(wf.status).toBe('ok');
 		const totalOosTrades = wf.folds.reduce((sum, f) => sum + f.out_of_sample.trades_count, 0);
 		expect(totalOosTrades).toBeGreaterThan(0);
+	});
+
+	test('preserves low-priced precision, returns neutral RSI on flat series, and excludes unfinished candles from research', async () => {
+		const { computeRsi, analyzeCandles } = require('../../src/services/marketData/nativeIndicators');
+		const flatCloses = new Array(60).fill(100);
+		expect(computeRsi(flatCloses, 14)).toBe(50);
+		const flatCandles = flatCloses.map((p, idx) => ({
+			openTime: idx * 3600000,
+			closeTime: idx * 3600000 + 3599999,
+			open: p,
+			high: p,
+			low: p,
+			close: p,
+			volume: 1000,
+		}));
+		expect(analyzeCandles(flatCandles).recommendation).toBe('NEUTRAL');
+
+		const microCandles = Array.from({ length: 40 }, (_, i) => ({
+			openTime: i * 3600000,
+			closeTime: i * 3600000 + 3599999,
+			open: 0.00000042,
+			high: 0.00000044,
+			low: 0.00000040,
+			close: 0.00000042 + (i % 2) * 0.00000001,
+			volume: 1000,
+		}));
+		const microAnalysis = analyzeCandles(microCandles);
+		expect(microAnalysis.currentPrice).toBeGreaterThan(0);
+		expect(microAnalysis.indicators.atr).toBeGreaterThan(0);
+		expect(microAnalysis.indicators.bollinger.upper).toBeGreaterThan(0);
+
+		const nowMs = 1700000000000;
+		const klinesWithUnfinished = makeBinanceKlines(40, 100, 0).map((row, i) => [
+			nowMs - (40 - i) * 3600000,
+			row[1],
+			row[2],
+			row[3],
+			row[4],
+			row[5],
+			i === 39 ? nowMs + 1800000 : nowMs - (39 - i) * 3600000 - 1,
+		]);
+		const spySim = jest.spyOn(NativeMarketAnalysisService.prototype, '_simulateStrategy');
+		const service = new NativeMarketAnalysisService({
+			now: () => nowMs,
+			fetchImpl: jest.fn(async () => ({ ok: true, status: 200, json: async () => klinesWithUnfinished })),
+		});
+		await service.runStrategyResearch('backtest_strategy', {
+			symbol: 'BTCUSDT',
+			exchange: 'BINANCE',
+			strategy: 'ut_bot',
+		});
+		expect(spySim).toHaveBeenCalledWith(expect.arrayContaining([]), 'ut_bot', expect.anything());
+		expect(spySim.mock.calls[0][0]).toHaveLength(39);
+		spySim.mockRestore();
 	});
 });

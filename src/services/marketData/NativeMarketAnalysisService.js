@@ -995,7 +995,7 @@ class NativeMarketAnalysisService {
 			symbol: normSymbol,
 			exchange: normExchange,
 			timeframe,
-			limit: requestedBars,
+			limit: Math.min(requestedBars + 1, 10000),
 			signal: options.signal,
 		});
 
@@ -1007,7 +1007,12 @@ class NativeMarketAnalysisService {
 				reason: feed.reason,
 			});
 		}
-		if (!Array.isArray(feed.candles) || feed.candles.length < 30) {
+		const nowMs = this._now();
+		const closedCandles = Array.isArray(feed.candles)
+			? feed.candles.filter((c) => !Number.isFinite(c.closeTime) || c.closeTime <= nowMs).slice(-requestedBars)
+			: [];
+		feed.candles = closedCandles;
+		if (closedCandles.length < 30) {
 			return {
 				supported: true,
 				status: 'insufficient_history',
