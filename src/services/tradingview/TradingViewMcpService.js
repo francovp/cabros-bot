@@ -668,7 +668,7 @@ class TradingViewMcpService {
 		const mode = resolveProviderMode();
 		if (mode === 'native') return true;
 		if (mode === 'mcp') return false;
-		return !this.isEnabled() || this.isBreakerOpen();
+		return this.isBreakerOpen();
 	}
 
 	startWarmupScheduler() {
