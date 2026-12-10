@@ -5,6 +5,8 @@ const admin = require('firebase-admin');
 const { createHash } = require('node:crypto');
 const AlertStorageService = require('./AlertStorageService');
 const dailyRollupService = require('./SignalOutcomeDailyRollupService');
+const { firestoreWriteMetricsService } = require('./FirestoreWriteMetricsService');
+const { classifyFirestoreError, FIRESTORE_ERROR_CATEGORIES } = require('./firestoreErrorCategories');
 const equityMarketDataService = require('./EquityMarketDataService');
 const geminiPriceService = require('../grounding/geminiPriceService');
 const { trackBackgroundTask } = require('../../lib/backgroundTaskTracker');
@@ -5114,6 +5116,7 @@ async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchan
 
 	const firestore = AlertStorageService.getFirestore();
 	if (!firestore) {
+		firestoreWriteMetricsService.recordReadFailure('signalOutcomes', FIRESTORE_ERROR_CATEGORIES.UNINITIALIZED);
 		const error = new Error('Signal outcome change persistence is unavailable');
 		error.code = 'PERSISTENCE_UNAVAILABLE';
 		throw error;
@@ -5159,7 +5162,9 @@ async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchan
 		let snapshot;
 		try {
 			snapshot = await query.get();
+			firestoreWriteMetricsService.recordReadSuccess('signalOutcomes');
 		} catch (cause) {
+			firestoreWriteMetricsService.recordReadFailure('signalOutcomes', classifyFirestoreError(cause));
 			const error = new Error('Signal outcome change persistence is unavailable');
 			error.code = 'PERSISTENCE_UNAVAILABLE';
 			error.cause = cause;

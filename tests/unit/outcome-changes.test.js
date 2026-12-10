@@ -174,6 +174,7 @@ describe('GET /api/outcomes/changes & incremental outcome change persistence', (
 		process.env.BINANCE_TRADING_API_KEY = 'trading-secret-key';
 		process.env.OUTCOME_CHANGES_API_KEY = 'outcome-changes-readonly-key';
 		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
 	});
 
 	afterAll(() => {
@@ -509,6 +510,38 @@ describe('GET /api/outcomes/changes & incremental outcome change persistence', (
 			const res = await signalOutcomeService.listOutcomeChanges({ limit: 50 });
 			expect(res.changes.map((c) => c.eventId)).toEqual(['retained-1:1h']);
 			expect(res.hasMore).toBe(false);
+		});
+
+		test('returns 403 FEATURE_DISABLED without querying Firestore when ENABLE_SIGNAL_OUTCOME_TRACKING=false', async () => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'false';
+			const app = buildApp();
+			const res = await request(app)
+				.get('/api/outcomes/changes')
+				.set('x-api-key', 'outcome-changes-readonly-key');
+
+			expect(res.status).toBe(403);
+			expect(res.body.code).toBe('FEATURE_DISABLED');
+			expect(getFirestore).not.toHaveBeenCalled();
+		});
+
+		test('records Firestore read success and failure metrics for change-feed queries', async () => {
+			const { firestoreWriteMetricsService } = require('../../src/services/storage/FirestoreWriteMetricsService');
+			const successSpy = jest.spyOn(firestoreWriteMetricsService, 'recordReadSuccess');
+			const failureSpy = jest.spyOn(firestoreWriteMetricsService, 'recordReadFailure');
+
+			const { db } = createInMemoryChangesFirestore([]);
+			getFirestore.mockReturnValueOnce(db);
+			await signalOutcomeService.listOutcomeChanges({ limit: 10 });
+			expect(successSpy).toHaveBeenCalledWith('signalOutcomes');
+
+			getFirestore.mockReturnValueOnce(null);
+			await expect(signalOutcomeService.listOutcomeChanges({ limit: 10 })).rejects.toMatchObject({
+				code: 'PERSISTENCE_UNAVAILABLE',
+			});
+			expect(failureSpy).toHaveBeenCalledWith('signalOutcomes', 'uninitialized');
+
+			successSpy.mockRestore();
+			failureSpy.mockRestore();
 		});
 	});
 });

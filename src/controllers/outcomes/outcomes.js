@@ -963,6 +963,13 @@ function handleError(error, req, res, route) {
  */
 function listOutcomeChanges(req, res) {
 	return handleAsync(req, res, '/api/outcomes/changes', async () => {
+		if (!signalOutcomeService.isEnabled()) {
+			return sendErrorFrom(res, 403, {
+				error: 'Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.',
+				code: 'FEATURE_DISABLED',
+			});
+		}
+
 		const limit = parseLimit(req.query.limit);
 		if (limit === null) {
 			return sendErrorFrom(res, 400, {
