@@ -106,7 +106,8 @@ function postMarketScannerAlert(botOrGetter) {
 				});
 			}
 			const timeoutMs = getMarketScannerTimeoutMs();
-			const mcpUnavailable = getMcpUnavailableReason();
+			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+			const mcpUnavailable = useNative ? null : getMcpUnavailableReason();
 			if (mcpUnavailable) {
 				const scanResults = buildSkippedScanResults(parsed.scans, mcpUnavailable);
 				console.debug(`[MarketScanner] ${mcpUnavailable}`);

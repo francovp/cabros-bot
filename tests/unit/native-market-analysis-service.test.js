@@ -43,6 +43,8 @@ describe('NativeMarketAnalysisService', () => {
 		expect(res.dataSource).toBe('binance-spot');
 		expect(res.price_data.current_price).toBeGreaterThan(40000);
 		expect(res.indicators.rsi).toBeGreaterThan(0);
+		expect(res.technical_indicators.rsi).toBe(res.indicators.rsi);
+		expect(res.technical_indicators.macd).toBe(res.indicators.macd.macd);
 		expect(res.support_levels.length).toBeGreaterThan(0);
 		expect(res.resistance_levels.length).toBeGreaterThan(0);
 		expect(res.invalidation_level).toBeGreaterThan(0);
@@ -153,6 +155,7 @@ describe('NativeMarketAnalysisService', () => {
 		expect(gainers.supported).toBe(true);
 		expect(gainers.results.map((r) => r.symbol)).toEqual(['SOLUSDT', 'BTCUSDT']);
 		expect(gainers.result.map((r) => r.symbol)).toEqual(['SOLUSDT', 'BTCUSDT']);
+		expect(gainers.result[0].changePercent).toBe(8.2);
 
 		const losers = await service.runScanner('top_losers', { exchange: 'BINANCE', limit: 1 });
 		expect(losers.results.map((r) => r.symbol)).toEqual(['ETHUSDT']);

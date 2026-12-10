@@ -381,6 +381,24 @@ class NativeMarketAnalysisService {
 			this._metrics.successes += 1;
 			this._metrics.lastSuccessAt = new Date(this._now()).toISOString();
 
+			const ind = analysis.indicators || {};
+			const technicalIndicators = {
+				rsi: ind.rsi ?? null,
+				ema20: ind.ema20 ?? null,
+				ema50: ind.ema50 ?? null,
+				ema200: ind.ema200 ?? null,
+				sma20: ind.sma20 ?? null,
+				atr: ind.atr ?? null,
+				adx: ind.adx ? ind.adx.adx : null,
+				macd: ind.macd ? ind.macd.macd : null,
+				macd_signal: ind.macd ? ind.macd.signal : null,
+				macd_histogram: ind.macd ? ind.macd.histogram : null,
+				bb_upper: ind.bollinger ? ind.bollinger.upper : null,
+				bb_middle: ind.bollinger ? ind.bollinger.middle : null,
+				bb_lower: ind.bollinger ? ind.bollinger.lower : null,
+				volume_ratio: ind.volume_ratio ?? null,
+			};
+
 			return {
 				supported: true,
 				status: 'ok',
@@ -404,6 +422,7 @@ class NativeMarketAnalysisService {
 					change_percent: changePct,
 				},
 				indicators: analysis.indicators,
+				technical_indicators: technicalIndicators,
 				volume_profile: analysis.volumeProfile,
 				support_levels: analysis.support_levels,
 				resistance_levels: analysis.resistance_levels,
@@ -505,6 +524,18 @@ class NativeMarketAnalysisService {
 			return analysis;
 		}
 		const vp = analysis.volume_profile || {};
+		if (!Number.isFinite(vp.volume_sma) || vp.volume_sma <= 0) {
+			return {
+				supported: true,
+				status: 'unavailable',
+				provider: PROVIDER_NAME,
+				dataSource: analysis.dataSource,
+				symbol: analysis.symbol,
+				exchange: analysis.exchange,
+				timeframe: analysis.timeframe,
+				reason: 'volume_data_unavailable',
+			};
+		}
 		const confirmed = vp.price_volume_confirmation === 'confirmed';
 		const volumeAnalysis = {
 			volume_ratio: vp.volume_ratio ?? null,
@@ -585,13 +616,17 @@ class NativeMarketAnalysisService {
 				&& Number(t.quoteVolume) >= minQuoteVolume
 				&& Number(t.lastPrice) > 0
 			))
-			.map((t) => ({
-				symbol: t.symbol,
-				exchange: 'BINANCE',
-				price: Number(t.lastPrice),
-				change_percent: roundNumber(Number(t.priceChangePercent), 2),
-				volume: roundNumber(Number(t.quoteVolume), 2),
-			}));
+			.map((t) => {
+				const changePct = roundNumber(Number(t.priceChangePercent), 2);
+				return {
+					symbol: t.symbol,
+					exchange: 'BINANCE',
+					price: Number(t.lastPrice),
+					changePercent: changePct,
+					change_percent: changePct,
+					volume: roundNumber(Number(t.quoteVolume), 2),
+				};
+			});
 
 		if (scanType === 'top_gainers') {
 			const items = liquidUsdt

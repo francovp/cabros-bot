@@ -652,6 +652,10 @@ async function getHistoricalBars({ symbol, exchange, interval, startTime, endTim
 		if (timestamp === null || open === null || high === null || low === null || close === null) {
 			return null;
 		}
+		const rawVolume = value && value.volume !== undefined && value.volume !== null ? Number(value.volume) : null;
+		if (Number.isFinite(rawVolume) && rawVolume >= 0) {
+			return [timestamp, String(open), String(high), String(low), String(close), String(rawVolume)];
+		}
 		return [timestamp, String(open), String(high), String(low), String(close)];
 	}).filter((bar) => bar && bar[0] >= startTime && bar[0] <= endTime);
 
