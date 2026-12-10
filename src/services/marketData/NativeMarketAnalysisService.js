@@ -1,0 +1,836 @@
+'use strict';
+
+/* global fetch, AbortController */
+
+/**
+ * Native Market Analysis Service (issue #1590).
+ *
+ * Replaces TradingView MCP calls for supported crypto (Binance Spot) and
+ * equity/FX (Twelve Data) markets using deterministic indicator, volume,
+ * scanner, and strategy-research calculations over real OHLCV candles.
+ *
+ * Unsupported markets, exchanges, or strategies return an explicit
+ * `{ supported: false, status: 'unsupported', reason, provider }` payload
+ * rather than fabricating prices, risk levels, or backtest metrics.
+ */
+
+const {
+	analyzeCandles,
+	computeSmaSeries,
+	computeEmaSeries,
+	computeRsi,
+	computeBollingerBands,
+	computeVolumeProfile,
+	roundNumber,
+} = require('./nativeIndicators');
+const {
+	SUPPORTED_CRYPTO_EXCHANGES,
+	SUPPORTED_EQUITY_EXCHANGES,
+	SUPPORTED_NATIVE_STRATEGIES,
+} = require('./capabilityMatrix');
+const { evaluateUtBot } = require('../utBot/utBotEvaluator');
+const { normalizeTradingViewTimeframe } = require('../tradingview/parseTradingViewSignal');
+const { calculateFallbackRiskLevels } = require('../tradingview/fallbackTradePlan');
+const equityMarketDataService = require('../storage/EquityMarketDataService');
+
+const PROVIDER_NAME = 'native-market-analysis';
+const DEFAULT_BINANCE_DATA_BASE_URL = 'https://api.binance.com';
+const DEFAULT_HTTP_TIMEOUT_MS = 10000;
+const DEFAULT_MTF_TIMEFRAMES = Object.freeze(['15m', '1h', '4h', '1D']);
+
+const BINANCE_INTERVAL_MAP = Object.freeze({
+	'1m': '1m',
+	'5m': '5m',
+	'15m': '15m',
+	'30m': '30m',
+	'1h': '1h',
+	'4h': '4h',
+	'1D': '1d',
+	'1W': '1w',
+	'1M': '1M',
+});
+
+const CRYPTO_EXCHANGE_SET = new Set(SUPPORTED_CRYPTO_EXCHANGES);
+const EQUITY_EXCHANGE_SET = new Set(SUPPORTED_EQUITY_EXCHANGES);
+const STRATEGY_SET = new Set(SUPPORTED_NATIVE_STRATEGIES);
+
+function resolveBinanceBaseUrl() {
+	const raw = process.env.BINANCE_DATA_BASE_URL;
+	if (!raw || !String(raw).trim()) return DEFAULT_BINANCE_DATA_BASE_URL;
+	try {
+		const parsed = new URL(String(raw).trim());
+		if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+			return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+		}
+	} catch {
+		// fall through to default
+	}
+	return DEFAULT_BINANCE_DATA_BASE_URL;
+}
+
+function normalizeSymbol(rawSymbol) {
+	if (typeof rawSymbol !== 'string') return '';
+	const trimmed = rawSymbol.trim().toUpperCase();
+	if (!trimmed) return '';
+	const parts = trimmed.split(':');
+	return parts.length > 1 ? parts[parts.length - 1] : trimmed;
+}
+
+function normalizeExchange(rawExchange, symbol) {
+	if (typeof rawExchange === 'string' && rawExchange.trim()) {
+		return rawExchange.trim().toUpperCase();
+	}
+	if (typeof symbol === 'string' && /(USDT|USDC|BUSD|FDUSD|BTC|ETH|BNB)$/i.test(symbol.trim())) {
+		return 'BINANCE';
+	}
+	return '';
+}
+
+function isSupportedExchange(exchange) {
+	return CRYPTO_EXCHANGE_SET.has(exchange) || EQUITY_EXCHANGE_SET.has(exchange);
+}
+
+function unsupportedPayload({ symbol, exchange, capability, reason }) {
+	return {
+		supported: false,
+		status: 'unsupported',
+		provider: PROVIDER_NAME,
+		capability: capability || 'analysis',
+		symbol: symbol || null,
+		exchange: exchange || null,
+		reason: reason || `Unsupported exchange or market: ${exchange || 'unknown'}`,
+	};
+}
+
+function buildAbortSignal(externalSignal, timeoutMs = DEFAULT_HTTP_TIMEOUT_MS) {
+	const controller = new AbortController();
+	const timerId = setTimeout(() => controller.abort(new Error(`Native market data timeout after ${timeoutMs}ms`)), timeoutMs);
+	let onAbort = null;
+	if (externalSignal) {
+		if (externalSignal.aborted) {
+			controller.abort(externalSignal.reason);
+		} else {
+			onAbort = () => controller.abort(externalSignal.reason);
+			externalSignal.addEventListener('abort', onAbort, { once: true });
+		}
+	}
+	return {
+		signal: controller.signal,
+		cleanup: () => {
+			clearTimeout(timerId);
+			if (externalSignal && onAbort) {
+				externalSignal.removeEventListener('abort', onAbort);
+			}
+		},
+	};
+}
+
+function parseBinanceKlines(rows) {
+	if (!Array.isArray(rows)) return [];
+	return rows
+		.map((row) => {
+			if (!Array.isArray(row) || row.length < 7) return null;
+			const openTime = Number(row[0]);
+			const open = Number(row[1]);
+			const high = Number(row[2]);
+			const low = Number(row[3]);
+			const close = Number(row[4]);
+			const volume = Number(row[5]);
+			const closeTime = Number(row[6]);
+			if (![openTime, open, high, low, close, volume, closeTime].every(Number.isFinite)) {
+				return null;
+			}
+			return { openTime, closeTime, open, high, low, close, volume };
+		})
+		.filter(Boolean);
+}
+
+function parseEquityCandles(rows) {
+	if (!Array.isArray(rows)) return [];
+	return rows
+		.map((row) => {
+			if (!row || typeof row !== 'object') return null;
+			const open = Number(row.open);
+			const high = Number(row.high);
+			const low = Number(row.low);
+			const close = Number(row.close);
+			const volume = Number.isFinite(Number(row.volume)) ? Number(row.volume) : 0;
+			const timeMs = row.datetime ? Date.parse(row.datetime) : Number(row.openTime || row.timestamp || 0);
+			if (![open, high, low, close].every(Number.isFinite)) return null;
+			return {
+				openTime: Number.isFinite(timeMs) ? timeMs : 0,
+				closeTime: Number.isFinite(timeMs) ? timeMs : 0,
+				open,
+				high,
+				low,
+				close,
+				volume,
+			};
+		})
+		.filter(Boolean)
+		.sort((a, b) => a.openTime - b.openTime);
+}
+
+class NativeMarketAnalysisService {
+	constructor(options = {}) {
+		this._fetch = options.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+		this._equityService = options.equityMarketDataService || equityMarketDataService;
+		this._now = options.now || (() => Date.now());
+		this._metrics = {
+			requests: 0,
+			successes: 0,
+			unsupported: 0,
+			failures: 0,
+			lastSuccessAt: null,
+			lastError: null,
+		};
+	}
+
+	getStatus() {
+		return {
+			provider: PROVIDER_NAME,
+			enabled: true,
+			supportedCryptoExchanges: SUPPORTED_CRYPTO_EXCHANGES,
+			supportedEquityExchanges: SUPPORTED_EQUITY_EXCHANGES,
+			supportedStrategies: SUPPORTED_NATIVE_STRATEGIES,
+			metrics: { ...this._metrics },
+		};
+	}
+
+	async _fetchBinanceJson(path, signal) {
+		if (!this._fetch) {
+			throw new Error('Global fetch is unavailable for Binance market data');
+		}
+		const url = `${resolveBinanceBaseUrl()}${path}`;
+		const { signal: combinedSignal, cleanup } = buildAbortSignal(signal);
+		try {
+			const res = await this._fetch(url, {
+				method: 'GET',
+				headers: { Accept: 'application/json' },
+				signal: combinedSignal,
+			});
+			if (!res.ok) {
+				const err = new Error(`Binance HTTP ${res.status}`);
+				err.status = res.status;
+				throw err;
+			}
+			return await res.json();
+		} finally {
+			cleanup();
+		}
+	}
+
+	async fetchCandles({ symbol, exchange, timeframe = '1h', limit = 200, signal }) {
+		const normSymbol = normalizeSymbol(symbol);
+		const normExchange = normalizeExchange(exchange, normSymbol);
+		const normTf = normalizeTradingViewTimeframe(timeframe, '1h');
+
+		if (!normSymbol) {
+			return { supported: false, reason: 'missing_symbol', symbol: normSymbol, exchange: normExchange };
+		}
+		if (!isSupportedExchange(normExchange)) {
+			return {
+				supported: false,
+				reason: `unsupported_exchange:${normExchange || 'unknown'}`,
+				symbol: normSymbol,
+				exchange: normExchange,
+			};
+		}
+
+		if (CRYPTO_EXCHANGE_SET.has(normExchange)) {
+			const interval = BINANCE_INTERVAL_MAP[normTf] || '1h';
+			const safeLimit = Math.max(20, Math.min(Number(limit) || 200, 1000));
+			const rows = await this._fetchBinanceJson(
+				`/api/v3/klines?symbol=${encodeURIComponent(normSymbol)}&interval=${encodeURIComponent(interval)}&limit=${safeLimit}`,
+				signal,
+			);
+			return {
+				supported: true,
+				dataSource: 'binance-spot',
+				symbol: normSymbol,
+				exchange: normExchange,
+				timeframe: normTf,
+				candles: parseBinanceKlines(rows),
+			};
+		}
+
+		// Equity / FX via Twelve Data
+		const status = this._equityService && typeof this._equityService.getStatus === 'function'
+			? this._equityService.getStatus()
+			: { configured: false, enabled: false };
+		if (!status.configured || !status.enabled || typeof this._equityService.getCandlesticks !== 'function') {
+			return {
+				supported: false,
+				reason: 'twelve_data_not_configured',
+				symbol: normSymbol,
+				exchange: normExchange,
+			};
+		}
+		const rawCandles = await this._equityService.getCandlesticks({
+			symbol: normSymbol,
+			exchange: normExchange,
+			timeframe: normTf,
+			limit: Math.max(20, Math.min(Number(limit) || 200, 500)),
+		});
+		return {
+			supported: true,
+			dataSource: 'twelve-data',
+			symbol: normSymbol,
+			exchange: normExchange,
+			timeframe: normTf,
+			candles: parseEquityCandles(rawCandles),
+		};
+	}
+
+	async analyzeSymbol({ symbol, exchange, timeframe = '1h', signal } = {}) {
+		this._metrics.requests += 1;
+		const normSymbol = normalizeSymbol(symbol);
+		const normExchange = normalizeExchange(exchange, normSymbol);
+		const normTf = normalizeTradingViewTimeframe(timeframe, '1h');
+
+		try {
+			const feed = await this.fetchCandles({
+				symbol: normSymbol,
+				exchange: normExchange,
+				timeframe: normTf,
+				limit: 220,
+				signal,
+			});
+
+			if (!feed.supported) {
+				this._metrics.unsupported += 1;
+				return unsupportedPayload({
+					symbol: normSymbol,
+					exchange: normExchange,
+					capability: 'coin_analysis',
+					reason: feed.reason,
+				});
+			}
+
+			const analysis = analyzeCandles(feed.candles, { timeframe: normTf });
+			if (analysis.status !== 'ok') {
+				this._metrics.failures += 1;
+				return {
+					supported: true,
+					status: analysis.status,
+					provider: PROVIDER_NAME,
+					dataSource: feed.dataSource,
+					symbol: normSymbol,
+					exchange: normExchange,
+					timeframe: normTf,
+					recommendation: 'UNAVAILABLE',
+					reason: analysis.status,
+				};
+			}
+
+			const latestCandle = feed.candles[feed.candles.length - 1];
+			const prevCandle = feed.candles.length > 1 ? feed.candles[feed.candles.length - 2] : null;
+			const changePct = prevCandle && prevCandle.close > 0
+				? roundNumber(((latestCandle.close - prevCandle.close) / prevCandle.close) * 100, 2)
+				: null;
+
+			const riskSide = (analysis.recommendation === 'SELL' || analysis.recommendation === 'STRONG_SELL')
+				? 'SELL'
+				: 'BUY';
+			const riskPlan = calculateFallbackRiskLevels(analysis.currentPrice, normTf, riskSide);
+			const atr = analysis.indicators && analysis.indicators.atr;
+
+			this._metrics.successes += 1;
+			this._metrics.lastSuccessAt = new Date(this._now()).toISOString();
+
+			return {
+				supported: true,
+				status: 'ok',
+				provider: PROVIDER_NAME,
+				dataSource: feed.dataSource,
+				freshness: {
+					fetchedAt: this._metrics.lastSuccessAt,
+					latestCandleTime: analysis.latestCandleTime,
+				},
+				symbol: normSymbol,
+				exchange: normExchange,
+				timeframe: normTf,
+				current_price: analysis.currentPrice,
+				price_data: {
+					current_price: analysis.currentPrice,
+					open: roundNumber(latestCandle.open),
+					high: roundNumber(latestCandle.high),
+					low: roundNumber(latestCandle.low),
+					close: roundNumber(latestCandle.close),
+					volume: roundNumber(latestCandle.volume, 4),
+					change_percent: changePct,
+				},
+				indicators: analysis.indicators,
+				volume_profile: analysis.volumeProfile,
+				support_levels: analysis.support_levels,
+				resistance_levels: analysis.resistance_levels,
+				expected_opening_range: Number.isFinite(atr) && atr > 0
+					? { status: 'available', atr, provider: PROVIDER_NAME }
+					: { status: 'unavailable', reason: 'ATR unavailable' },
+				recommendation: analysis.recommendation,
+				confidence: analysis.confidence,
+				reasons: analysis.reasons,
+				invalidation_level: riskPlan ? riskPlan.invalidation_level : null,
+				target_level: riskPlan ? riskPlan.target_level : null,
+				risk_reward_ratio: riskPlan ? riskPlan.risk_reward_ratio : null,
+				levelsSource: riskPlan ? riskPlan.levelsSource : null,
+			};
+		} catch (error) {
+			this._metrics.failures += 1;
+			this._metrics.lastError = error.message;
+			throw error;
+		}
+	}
+
+	async analyzeMultiTimeframe({ symbol, exchange, timeframes = DEFAULT_MTF_TIMEFRAMES, signal } = {}) {
+		const normSymbol = normalizeSymbol(symbol);
+		const normExchange = normalizeExchange(exchange, normSymbol);
+		if (!isSupportedExchange(normExchange)) {
+			this._metrics.unsupported += 1;
+			return unsupportedPayload({
+				symbol: normSymbol,
+				exchange: normExchange,
+				capability: 'multi_timeframe_analysis',
+				reason: `unsupported_exchange:${normExchange || 'unknown'}`,
+			});
+		}
+
+		const tfList = Array.isArray(timeframes) && timeframes.length > 0 ? timeframes : DEFAULT_MTF_TIMEFRAMES;
+		const settled = await Promise.allSettled(
+			tfList.map((tf) => this.analyzeSymbol({ symbol: normSymbol, exchange: normExchange, timeframe: tf, signal })),
+		);
+
+		const timeframeResults = {};
+		let bullishCount = 0;
+		let bearishCount = 0;
+		let validCount = 0;
+
+		tfList.forEach((tf, index) => {
+			const outcome = settled[index];
+			if (outcome.status === 'fulfilled' && outcome.value && outcome.value.status === 'ok') {
+				const val = outcome.value;
+				validCount += 1;
+				timeframeResults[tf] = {
+					recommendation: val.recommendation,
+					current_price: val.current_price,
+					rsi: val.indicators ? val.indicators.rsi : null,
+					ema20: val.indicators ? val.indicators.ema20 : null,
+					ema50: val.indicators ? val.indicators.ema50 : null,
+				};
+				if (val.recommendation === 'BUY' || val.recommendation === 'STRONG_BUY') bullishCount += 1;
+				else if (val.recommendation === 'SELL' || val.recommendation === 'STRONG_SELL') bearishCount += 1;
+			} else {
+				timeframeResults[tf] = {
+					recommendation: 'UNAVAILABLE',
+					error: outcome.status === 'rejected' ? outcome.reason.message : (outcome.value && outcome.value.reason) || 'unavailable',
+				};
+			}
+		});
+
+		let alignment = 'unavailable';
+		if (validCount > 0) {
+			if (bullishCount > bearishCount && bullishCount >= Math.ceil(validCount / 2)) alignment = 'bullish';
+			else if (bearishCount > bullishCount && bearishCount >= Math.ceil(validCount / 2)) alignment = 'bearish';
+			else if (bullishCount > 0 && bearishCount > 0) alignment = 'mixed';
+			else alignment = 'neutral';
+		}
+
+		return {
+			supported: true,
+			status: validCount > 0 ? 'ok' : 'unavailable',
+			provider: PROVIDER_NAME,
+			symbol: normSymbol,
+			exchange: normExchange,
+			timeframes: timeframeResults,
+			alignment,
+			htf_alignment: alignment,
+			summary: {
+				evaluated: validCount,
+				total: tfList.length,
+				bullish: bullishCount,
+				bearish: bearishCount,
+			},
+		};
+	}
+
+	async analyzeVolumeConfirmation({ symbol, exchange, timeframe = '1h', signal } = {}) {
+		const analysis = await this.analyzeSymbol({ symbol, exchange, timeframe, signal });
+		if (analysis.supported === false) {
+			return { ...analysis, capability: 'volume_confirmation_analysis' };
+		}
+		if (analysis.status !== 'ok') {
+			return analysis;
+		}
+		const vp = analysis.volume_profile || {};
+		return {
+			supported: true,
+			status: 'ok',
+			provider: PROVIDER_NAME,
+			dataSource: analysis.dataSource,
+			symbol: analysis.symbol,
+			exchange: analysis.exchange,
+			timeframe: analysis.timeframe,
+			price_data: analysis.price_data,
+			indicators: analysis.indicators,
+			volume_ratio: vp.volume_ratio ?? null,
+			volume_sma: vp.volume_sma ?? null,
+			obv_trend: vp.obv_trend ?? 'neutral',
+			vwap: vp.vwap ?? null,
+			price_volume_confirmation: vp.price_volume_confirmation ?? 'neutral',
+			recommendation: analysis.recommendation,
+			confirmed: vp.price_volume_confirmation === 'confirmed',
+		};
+	}
+
+	async analyzeCombined({ symbol, exchange, timeframe = '1h', includeMultiTimeframe = false, signal } = {}) {
+		const primary = await this.analyzeSymbol({ symbol, exchange, timeframe, signal });
+		if (primary.supported === false || primary.status !== 'ok') {
+			return primary;
+		}
+		let multiTimeframe = null;
+		if (includeMultiTimeframe) {
+			multiTimeframe = await this.analyzeMultiTimeframe({ symbol, exchange, signal });
+		}
+		return {
+			...primary,
+			volume_confirmation: {
+				volume_ratio: primary.volume_profile ? primary.volume_profile.volume_ratio : null,
+				obv_trend: primary.volume_profile ? primary.volume_profile.obv_trend : 'neutral',
+				price_volume_confirmation: primary.volume_profile ? primary.volume_profile.price_volume_confirmation : 'neutral',
+			},
+			...(multiTimeframe ? { multi_timeframe: multiTimeframe } : {}),
+		};
+	}
+
+	async runScanner(scanType, args = {}, options = {}) {
+		const exchange = normalizeExchange(args.exchange || 'BINANCE', '');
+		if (!CRYPTO_EXCHANGE_SET.has(exchange)) {
+			this._metrics.unsupported += 1;
+			return unsupportedPayload({
+				symbol: null,
+				exchange,
+				capability: scanType,
+				reason: `Native scanner supports BINANCE Spot only (requested: ${exchange || 'unknown'})`,
+			});
+		}
+
+		const limit = Math.max(1, Math.min(Number(args.limit) || 10, 25));
+		const minQuoteVolume = Number(args.min_volume) > 0 ? Number(args.min_volume) : 5_000_000;
+		const timeframe = normalizeTradingViewTimeframe(args.timeframe || '1h', '1h');
+		const tickers = await this._fetchBinanceJson('/api/v3/ticker/24hr', options.signal);
+		if (!Array.isArray(tickers)) {
+			throw new Error('Unexpected Binance 24hr ticker payload');
+		}
+
+		const liquidUsdt = tickers
+			.filter((t) => (
+				t
+				&& typeof t.symbol === 'string'
+				&& t.symbol.endsWith('USDT')
+				&& !/(UPUSDT|DOWNUSDT|BULLUSDT|BEARUSDT)$/.test(t.symbol)
+				&& Number(t.quoteVolume) >= minQuoteVolume
+				&& Number(t.lastPrice) > 0
+			))
+			.map((t) => ({
+				symbol: t.symbol,
+				exchange: 'BINANCE',
+				price: Number(t.lastPrice),
+				change_percent: roundNumber(Number(t.priceChangePercent), 2),
+				volume: roundNumber(Number(t.quoteVolume), 2),
+			}));
+
+		if (scanType === 'top_gainers') {
+			const items = liquidUsdt
+				.sort((a, b) => (b.change_percent || 0) - (a.change_percent || 0))
+				.slice(0, limit);
+			return {
+				supported: true,
+				status: 'ok',
+				provider: PROVIDER_NAME,
+				dataSource: 'binance-spot',
+				scanType,
+				exchange: 'BINANCE',
+				timeframe,
+				results: items,
+			};
+		}
+
+		if (scanType === 'top_losers') {
+			const items = liquidUsdt
+				.sort((a, b) => (a.change_percent || 0) - (b.change_percent || 0))
+				.slice(0, limit);
+			return {
+				supported: true,
+				status: 'ok',
+				provider: PROVIDER_NAME,
+				dataSource: 'binance-spot',
+				scanType,
+				exchange: 'BINANCE',
+				timeframe,
+				results: items,
+			};
+		}
+
+		// Technical scanners: evaluate top liquid symbols by 24h quote volume (bounded to 15 symbols)
+		const candidates = liquidUsdt
+			.sort((a, b) => (b.volume || 0) - (a.volume || 0))
+			.slice(0, Math.min(15, Math.max(limit, 8)));
+
+		const evaluations = await Promise.allSettled(
+			candidates.map((c) => this.fetchCandles({
+				symbol: c.symbol,
+				exchange: 'BINANCE',
+				timeframe,
+				limit: 60,
+				signal: options.signal,
+			})),
+		);
+
+		const matched = [];
+		evaluations.forEach((outcome, idx) => {
+			if (outcome.status !== 'fulfilled' || !outcome.value || !Array.isArray(outcome.value.candles)) {
+				return;
+			}
+			const candles = outcome.value.candles;
+			const base = candidates[idx];
+			const vp = computeVolumeProfile(candles, 20);
+			const closes = candles.map((c) => c.close);
+			const bb = computeBollingerBands(closes, 20, 2);
+			const rsi = computeRsi(closes, 14);
+
+			if (scanType === 'bollinger_scan' && bb) {
+				const squeeze = bb.bandwidth <= 0.06;
+				const breakout = base.price > bb.upper || base.price < bb.lower;
+				if (squeeze || breakout) {
+					matched.push({
+						...base,
+						bandwidth: bb.bandwidth,
+						signal: base.price > bb.upper ? 'upper_breakout' : base.price < bb.lower ? 'lower_breakout' : 'squeeze',
+						rsi,
+					});
+				}
+			} else if ((scanType === 'volume_breakout_scanner' || scanType === 'smart_volume_scanner') && vp) {
+				if ((vp.volume_ratio || 0) >= 1.2) {
+					matched.push({
+						...base,
+						volume_ratio: vp.volume_ratio,
+						obv_trend: vp.obv_trend,
+						price_volume_confirmation: vp.price_volume_confirmation,
+						rsi,
+					});
+				}
+			}
+		});
+
+		return {
+			supported: true,
+			status: 'ok',
+			provider: PROVIDER_NAME,
+			dataSource: 'binance-spot',
+			scanType,
+			exchange: 'BINANCE',
+			timeframe,
+			results: matched.slice(0, limit),
+		};
+	}
+
+	_simulateStrategy(candles, strategyName) {
+		const normalized = String(strategyName || '').trim().toLowerCase();
+		if (!STRATEGY_SET.has(normalized)) {
+			return null;
+		}
+		const closes = candles.map((c) => c.close);
+		const signals = new Array(candles.length).fill(null);
+
+		if (normalized === 'ut_bot') {
+			const ut = evaluateUtBot(candles);
+			ut.bars.forEach((bar, i) => {
+				if (bar.signal === 'long') signals[i] = 'BUY';
+				else if (bar.signal === 'short') signals[i] = 'SELL';
+			});
+		} else if (normalized === 'ema_cross') {
+			const fast = computeEmaSeries(closes, 9);
+			const slow = computeEmaSeries(closes, 21);
+			for (let i = 1; i < closes.length; i += 1) {
+				if (fast[i] !== null && slow[i] !== null && fast[i - 1] !== null && slow[i - 1] !== null) {
+					if (fast[i] > slow[i] && fast[i - 1] <= slow[i - 1]) signals[i] = 'BUY';
+					else if (fast[i] < slow[i] && fast[i - 1] >= slow[i - 1]) signals[i] = 'SELL';
+				}
+			}
+		} else if (normalized === 'rsi_reversion') {
+			for (let i = 15; i < closes.length; i += 1) {
+				const rsi = computeRsi(closes.slice(0, i + 1), 14);
+				if (rsi !== null && rsi < 30) signals[i] = 'BUY';
+				else if (rsi !== null && rsi > 70) signals[i] = 'SELL';
+			}
+		} else if (normalized === 'bollinger_breakout') {
+			const sma = computeSmaSeries(closes, 20);
+			for (let i = 20; i < closes.length; i += 1) {
+				const bb = computeBollingerBands(closes.slice(0, i + 1), 20, 2);
+				if (bb && closes[i] > bb.upper) signals[i] = 'BUY';
+				else if (sma[i] !== null && closes[i] < sma[i]) signals[i] = 'SELL';
+			}
+		}
+
+		// Long-only spot simulation over closed bars
+		let entryPrice = null;
+		let equity = 100;
+		let peak = 100;
+		let maxDrawdown = 0;
+		let wins = 0;
+		let losses = 0;
+		let grossProfit = 0;
+		let grossLoss = 0;
+		const trades = [];
+
+		for (let i = 0; i < candles.length; i += 1) {
+			const sig = signals[i];
+			const price = candles[i].close;
+			if (sig === 'BUY' && entryPrice === null) {
+				entryPrice = price;
+			} else if (sig === 'SELL' && entryPrice !== null) {
+				const ret = (price - entryPrice) / entryPrice;
+				equity *= (1 + ret);
+				if (ret >= 0) {
+					wins += 1;
+					grossProfit += ret;
+				} else {
+					losses += 1;
+					grossLoss += Math.abs(ret);
+				}
+				trades.push({ entryPrice, exitPrice: price, returnPct: roundNumber(ret * 100, 2) });
+				entryPrice = null;
+				if (equity > peak) peak = equity;
+				const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
+				if (dd > maxDrawdown) maxDrawdown = dd;
+			}
+		}
+
+		const totalTrades = wins + losses;
+		const winRate = totalTrades > 0 ? roundNumber((wins / totalTrades) * 100, 2) : 0;
+		const profitFactor = grossLoss > 0 ? roundNumber(grossProfit / grossLoss, 2) : (grossProfit > 0 ? 99 : 0);
+
+		return {
+			strategy: normalized,
+			trades_count: totalTrades,
+			win_rate: winRate,
+			total_return_pct: roundNumber(equity - 100, 2),
+			max_drawdown_pct: roundNumber(maxDrawdown, 2),
+			profit_factor: profitFactor,
+			trades: trades.slice(-20),
+		};
+	}
+
+	async runStrategyResearch(toolName, args = {}, options = {}) {
+		const normSymbol = normalizeSymbol(args.symbol);
+		const normExchange = normalizeExchange(args.exchange || 'BINANCE', normSymbol);
+		const timeframe = normalizeTradingViewTimeframe(args.timeframe || '4h', '4h');
+
+		const feed = await this.fetchCandles({
+			symbol: normSymbol,
+			exchange: normExchange,
+			timeframe,
+			limit: 300,
+			signal: options.signal,
+		});
+
+		if (!feed.supported) {
+			return unsupportedPayload({
+				symbol: normSymbol,
+				exchange: normExchange,
+				capability: toolName,
+				reason: feed.reason,
+			});
+		}
+		if (!Array.isArray(feed.candles) || feed.candles.length < 30) {
+			return {
+				supported: true,
+				status: 'insufficient_history',
+				provider: 'native-strategy-research',
+				dataSource: feed.dataSource,
+				symbol: normSymbol,
+				exchange: normExchange,
+				timeframe,
+			};
+		}
+
+		if (toolName === 'compare_strategies') {
+			const requested = Array.isArray(args.strategies) && args.strategies.length > 0
+				? args.strategies
+				: SUPPORTED_NATIVE_STRATEGIES;
+			const unsupported = requested.filter((s) => !STRATEGY_SET.has(String(s).trim().toLowerCase()));
+			if (unsupported.length > 0) {
+				return unsupportedPayload({
+					symbol: normSymbol,
+					exchange: normExchange,
+					capability: toolName,
+					reason: `Unsupported native strategy: ${unsupported.join(', ')}`,
+				});
+			}
+			const comparisons = requested.map((s) => this._simulateStrategy(feed.candles, s));
+			const ranked = comparisons.slice().sort((a, b) => b.total_return_pct - a.total_return_pct);
+			return {
+				supported: true,
+				status: 'ok',
+				provider: 'native-strategy-research',
+				dataSource: feed.dataSource,
+				symbol: normSymbol,
+				exchange: normExchange,
+				timeframe,
+				results: ranked,
+				best_strategy: ranked[0] ? ranked[0].strategy : null,
+			};
+		}
+
+		const strategyName = args.strategy || 'ut_bot';
+		if (!STRATEGY_SET.has(String(strategyName).trim().toLowerCase())) {
+			return unsupportedPayload({
+				symbol: normSymbol,
+				exchange: normExchange,
+				capability: toolName,
+				reason: `Unsupported native strategy: ${strategyName}`,
+			});
+		}
+
+		if (toolName === 'walk_forward_backtest_strategy') {
+			const splitIdx = Math.floor(feed.candles.length * 0.7);
+			const inSample = this._simulateStrategy(feed.candles.slice(0, splitIdx), strategyName);
+			const outOfSample = this._simulateStrategy(feed.candles.slice(splitIdx), strategyName);
+			return {
+				supported: true,
+				status: 'ok',
+				provider: 'native-strategy-research',
+				dataSource: feed.dataSource,
+				symbol: normSymbol,
+				exchange: normExchange,
+				timeframe,
+				strategy: strategyName,
+				in_sample: inSample,
+				out_of_sample: outOfSample,
+			};
+		}
+
+		const backtest = this._simulateStrategy(feed.candles, strategyName);
+		return {
+			supported: true,
+			status: 'ok',
+			provider: 'native-strategy-research',
+			dataSource: feed.dataSource,
+			symbol: normSymbol,
+			exchange: normExchange,
+			timeframe,
+			...backtest,
+		};
+	}
+}
+
+const nativeMarketAnalysisService = new NativeMarketAnalysisService();
+
+module.exports = {
+	NativeMarketAnalysisService,
+	nativeMarketAnalysisService,
+	PROVIDER_NAME,
+	normalizeSymbol,
+	normalizeExchange,
+	isSupportedExchange,
+};

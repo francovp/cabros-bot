@@ -327,6 +327,9 @@ function buildTradingViewMcpProbe(opts) {
 	const getReadiness = opts.getReadiness;
 	const timeoutMs = opts.timeoutMs;
 	return async function probeTradingViewMcp() {
+		if (String(process.env.MARKET_ANALYSIS_PROVIDER || '').trim().toLowerCase() === 'native') {
+			return skippedResult('native_provider_active');
+		}
 		if (!isEnabled(process.env.ENABLE_TRADINGVIEW_MCP_ENRICHMENT)
 			&& !isEnabled(process.env.ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION)
 			&& !isEnabled(process.env.ENABLE_TRADINGVIEW_CONFLUENCE_ENRICHMENT)

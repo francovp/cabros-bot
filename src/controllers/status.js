@@ -41,6 +41,8 @@ function getChartRendererStatus() {
 	};
 }
 const { tradingViewMcpService } = require('../services/tradingview/TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../services/marketData/NativeMarketAnalysisService');
+const { resolveProviderMode } = require('../services/marketData/capabilityMatrix');
 const { binanceOrderService } = require('../services/trading/BinanceOrderService');
 const { getDemoStatus } = require('./demo');
 const { binanceOrderAuditService } = require('../services/trading/BinanceOrderAuditService');
@@ -845,6 +847,8 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			groundingCoalescing: getCoalescingStatus(),
 			...(grounding ? { grounding } : {}),
 			tradingViewMcp,
+			nativeMarketAnalysis: nativeMarketAnalysisService.getStatus(),
+			marketAnalysisProvider: resolveProviderMode(),
 			tradingViewVolumeConfirmation,
 			tradingViewStrategyResearch,
 			firestore,

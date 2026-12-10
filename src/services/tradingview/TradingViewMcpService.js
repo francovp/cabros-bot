@@ -34,6 +34,8 @@ const { hasConfluenceEvidence } = require('./confluenceEvidence');
 const remoteConfigService = require('../remoteConfig/RemoteConfigService');
 const { getRuntimeConfig } = remoteConfigService;
 const alertStorageService = require('../storage/AlertStorageService');
+const { nativeMarketAnalysisService } = require('../marketData/NativeMarketAnalysisService');
+const { resolveProviderMode } = require('../marketData/capabilityMatrix');
 
 // GH-1229: the heuristic risk plan is a SECONDARY source only. It is loaded lazily
 // so this module never pulls in the market-data clients at require time.
@@ -658,7 +660,14 @@ class TradingViewMcpService {
 		}
 	}
 
+	_shouldUseNativeProvider() {
+		return resolveProviderMode() === 'native';
+	}
+
 	startWarmupScheduler() {
+		if (resolveProviderMode() === 'native') {
+			return false;
+		}
 		if (this.isWarmupSchedulerRunning) {
 			return true;
 		}
@@ -760,6 +769,14 @@ class TradingViewMcpService {
 	}
 
 	getMcpToolsSync() {
+		if (this._shouldUseNativeProvider()) {
+			return {
+				discovered: [],
+				wired: {},
+				discoveredAt: null,
+				discoveredSource: 'native-provider-active',
+			};
+		}
 		if (!this.mcpToolInventory) {
 			return {
 				discovered: [],
@@ -1306,6 +1323,9 @@ class TradingViewMcpService {
 	}
 
 	async callCoinAnalysis({ symbol, exchange, timeframe, signal }) {
+		if (this._shouldUseNativeProvider()) {
+			return nativeMarketAnalysisService.analyzeSymbol({ symbol, exchange, timeframe, signal });
+		}
 		const cacheOutcome = { hit: false };
 		return this._withRuntimeStatus(async () => {
 			const rpcResult = await this._callTool('coin_analysis', {
@@ -1332,6 +1352,17 @@ class TradingViewMcpService {
 	}
 
 	async analyzeSymbolIdentifier({ raw, exchange, symbol, timeframe, analysisMode, signal }) {
+		if (this._shouldUseNativeProvider()) {
+			const nativeResult = analysisMode === 'combined'
+				? await nativeMarketAnalysisService.analyzeCombined({ symbol, exchange, timeframe, signal })
+				: await nativeMarketAnalysisService.analyzeSymbol({ symbol, exchange, timeframe, signal });
+			return {
+				...nativeResult,
+				requested_symbol: raw,
+				requested_exchange: exchange,
+				requested_timeframe: timeframe,
+			};
+		}
 		const cfg = this.getConfig();
 		const result = await sendWithRetry(async () => {
 			try {
@@ -1371,6 +1402,9 @@ class TradingViewMcpService {
 	}
 
 	async callCombinedAnalysis({ symbol, exchange, timeframe, signal }) {
+		if (this._shouldUseNativeProvider()) {
+			return nativeMarketAnalysisService.analyzeCombined({ symbol, exchange, timeframe, signal });
+		}
 		const cacheOutcome = { hit: false };
 		return this._withRuntimeStatus(async () => {
 			const rpcResult = await this._callTool('combined_analysis', {
@@ -1397,6 +1431,9 @@ class TradingViewMcpService {
 	}
 
 	async callMultiTimeframeAnalysis({ symbol, exchange, signal }) {
+		if (this._shouldUseNativeProvider()) {
+			return nativeMarketAnalysisService.analyzeMultiTimeframe({ symbol, exchange, signal });
+		}
 		const cacheOutcome = { hit: false };
 		return this._withRuntimeStatus(async () => {
 			const rpcResult = await this._callTool('multi_timeframe_analysis', {
@@ -1422,6 +1459,17 @@ class TradingViewMcpService {
 	}
 
 	async callMultiAgentAnalysis({ symbol, exchange, timeframe, signal }) {
+		if (this._shouldUseNativeProvider()) {
+			return {
+				supported: false,
+				status: 'unsupported',
+				provider: 'native-market-analysis',
+				symbol,
+				exchange,
+				timeframe,
+				reason: 'multi_agent_analysis requires TradingView MCP',
+			};
+		}
 		const cacheOutcome = { hit: false };
 		return this._withRuntimeStatus(async () => {
 			const rpcResult = await this._callTool('multi_agent_analysis', {
@@ -1444,6 +1492,9 @@ class TradingViewMcpService {
 	}
 
 	async callVolumeConfirmation({ symbol, exchange, timeframe, signal }) {
+		if (this._shouldUseNativeProvider()) {
+			return nativeMarketAnalysisService.analyzeVolumeConfirmation({ symbol, exchange, timeframe, signal });
+		}
 		const cacheOutcome = { hit: false };
 		return this._withRuntimeStatus(async () => {
 			const fullSymbol = symbol.includes(':') ? symbol : `${exchange}:${symbol}`;
@@ -1476,6 +1527,9 @@ class TradingViewMcpService {
 	}
 
 	async callStrategyResearch(toolName, args = {}, options = {}) {
+		if (this._shouldUseNativeProvider()) {
+			return nativeMarketAnalysisService.runStrategyResearch(toolName, args, options);
+		}
 		const { signal } = options;
 
 		try {
@@ -1525,6 +1579,9 @@ class TradingViewMcpService {
 	}
 
 	async callScanTool(toolName, args = {}, options = {}) {
+		if (this._shouldUseNativeProvider()) {
+			return nativeMarketAnalysisService.runScanner(toolName, args, options);
+		}
 		const { signal } = options;
 		const cfg = this.getConfig();
 		const cacheOutcome = { hit: false };

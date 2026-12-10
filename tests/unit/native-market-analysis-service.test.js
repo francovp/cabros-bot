@@ -1,0 +1,198 @@
+'use strict';
+
+const { NativeMarketAnalysisService } = require('../../src/services/marketData/NativeMarketAnalysisService');
+
+function makeBinanceKlines(count = 60, startPrice = 50000, step = 120) {
+	const baseTime = 1700000000000;
+	return Array.from({ length: count }, (_, i) => {
+		const open = startPrice + i * step;
+		const close = open + step * 0.8;
+		const high = Math.max(open, close) * 1.008;
+		const low = Math.min(open, close) * 0.992;
+		const vol = 100 + (i === count - 1 ? 250 : i % 10);
+		return [
+			baseTime + i * 3600_000,
+			String(open),
+			String(high),
+			String(low),
+			String(close),
+			String(vol),
+			baseTime + (i + 1) * 3600_000 - 1,
+		];
+	});
+}
+
+describe('NativeMarketAnalysisService', () => {
+	test('analyzeSymbol computes indicators and risk plan from Binance Spot klines with zero MCP calls', async () => {
+		const klines = makeBinanceKlines(60, 40000, 100);
+		const fetchMock = jest.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			json: async () => klines,
+		});
+
+		const service = new NativeMarketAnalysisService({ fetchImpl: fetchMock });
+		const res = await service.analyzeSymbol({ symbol: 'BTCUSDT', exchange: 'BINANCE', timeframe: '4h' });
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(fetchMock.mock.calls[0][0]).toContain('/api/v3/klines');
+		expect(fetchMock.mock.calls[0][0]).not.toContain('tradingview');
+		expect(res.supported).toBe(true);
+		expect(res.status).toBe('ok');
+		expect(res.provider).toBe('native-market-analysis');
+		expect(res.dataSource).toBe('binance-spot');
+		expect(res.price_data.current_price).toBeGreaterThan(40000);
+		expect(res.indicators.rsi).toBeGreaterThan(0);
+		expect(res.support_levels.length).toBeGreaterThan(0);
+		expect(res.resistance_levels.length).toBeGreaterThan(0);
+		expect(res.invalidation_level).toBeGreaterThan(0);
+		expect(res.target_level).toBeGreaterThan(0);
+	});
+
+	test('analyzeSymbol supports equity/FX exchanges via EquityMarketDataService', async () => {
+		const equityCandles = Array.from({ length: 40 }, (_, i) => ({
+			datetime: `2026-11-${String((i % 28) + 1).padStart(2, '0')}T10:00:00Z`,
+			open: 180 + i * 0.5,
+			high: 182 + i * 0.5,
+			low: 179 + i * 0.5,
+			close: 181 + i * 0.5,
+			volume: 100000 + i * 1000,
+		}));
+		const equityMock = {
+			getStatus: () => ({ configured: true, enabled: true }),
+			getCandlesticks: jest.fn().mockResolvedValue(equityCandles),
+		};
+
+		const service = new NativeMarketAnalysisService({
+			fetchImpl: jest.fn(),
+			equityMarketDataService: equityMock,
+		});
+		const res = await service.analyzeSymbol({ symbol: 'AAPL', exchange: 'NASDAQ', timeframe: '1D' });
+
+		expect(equityMock.getCandlesticks).toHaveBeenCalledTimes(1);
+		expect(res.supported).toBe(true);
+		expect(res.dataSource).toBe('twelve-data');
+		expect(res.price_data.current_price).toBeGreaterThan(180);
+	});
+
+	test('returns explicit unsupported status for unsupported exchanges without fabricating data', async () => {
+		const service = new NativeMarketAnalysisService({ fetchImpl: jest.fn() });
+		const res = await service.analyzeSymbol({ symbol: 'BTCUSDT', exchange: 'BYBIT', timeframe: '1h' });
+
+		expect(res.supported).toBe(false);
+		expect(res.status).toBe('unsupported');
+		expect(res.provider).toBe('native-market-analysis');
+		expect(res.price_data).toBeUndefined();
+		expect(res.current_price).toBeUndefined();
+	});
+
+	test('analyzeMultiTimeframe evaluates multiple timeframes and computes alignment', async () => {
+		const klines = makeBinanceKlines(60, 100, 1);
+		const fetchMock = jest.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			json: async () => klines,
+		});
+
+		const service = new NativeMarketAnalysisService({ fetchImpl: fetchMock });
+		const res = await service.analyzeMultiTimeframe({
+			symbol: 'ETHUSDT',
+			exchange: 'BINANCE',
+			timeframes: ['1h', '4h', '1D'],
+		});
+
+		expect(res.supported).toBe(true);
+		expect(res.status).toBe('ok');
+		expect(Object.keys(res.timeframes)).toEqual(['1h', '4h', '1D']);
+		expect(['bullish', 'bearish', 'mixed', 'neutral']).toContain(res.alignment);
+	});
+
+	test('analyzeVolumeConfirmation returns volume ratio, OBV trend, and confirmation status', async () => {
+		const klines = makeBinanceKlines(40, 200, 2);
+		const fetchMock = jest.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			json: async () => klines,
+		});
+
+		const service = new NativeMarketAnalysisService({ fetchImpl: fetchMock });
+		const res = await service.analyzeVolumeConfirmation({
+			symbol: 'SOLUSDT',
+			exchange: 'BINANCE',
+			timeframe: '1h',
+		});
+
+		expect(res.supported).toBe(true);
+		expect(res.status).toBe('ok');
+		expect(res.volume_ratio).toBeGreaterThan(1);
+		expect(['bullish', 'bearish', 'neutral']).toContain(res.obv_trend);
+		expect(['confirmed', 'divergent', 'neutral']).toContain(res.price_volume_confirmation);
+	});
+
+	test('runScanner handles top_gainers/top_losers on BINANCE and rejects non-Binance exchanges', async () => {
+		const tickers = [
+			{ symbol: 'BTCUSDT', lastPrice: '90000', priceChangePercent: '4.5', quoteVolume: '50000000' },
+			{ symbol: 'ETHUSDT', lastPrice: '3200', priceChangePercent: '-2.1', quoteVolume: '30000000' },
+			{ symbol: 'SOLUSDT', lastPrice: '210', priceChangePercent: '8.2', quoteVolume: '20000000' },
+			{ symbol: 'ILLIQUIDUSDT', lastPrice: '1', priceChangePercent: '99.0', quoteVolume: '100' },
+		];
+		const fetchMock = jest.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			json: async () => tickers,
+		});
+
+		const service = new NativeMarketAnalysisService({ fetchImpl: fetchMock });
+		const gainers = await service.runScanner('top_gainers', { exchange: 'BINANCE', limit: 2 });
+		expect(gainers.supported).toBe(true);
+		expect(gainers.results.map((r) => r.symbol)).toEqual(['SOLUSDT', 'BTCUSDT']);
+
+		const losers = await service.runScanner('top_losers', { exchange: 'BINANCE', limit: 1 });
+		expect(losers.results.map((r) => r.symbol)).toEqual(['ETHUSDT']);
+
+		const equityScan = await service.runScanner('top_gainers', { exchange: 'NASDAQ' });
+		expect(equityScan.supported).toBe(false);
+		expect(equityScan.status).toBe('unsupported');
+	});
+
+	test('runStrategyResearch backtests supported strategies and rejects unsupported ones', async () => {
+		const oscillatingKlines = makeBinanceKlines(120, 100, 0).map((row, i) => {
+			const price = 100 + Math.sin(i / 4) * 10;
+			return [row[0], String(price), String(price * 1.02), String(price * 0.98), String(price), row[5], row[6]];
+		});
+		const fetchMock = jest.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			json: async () => oscillatingKlines,
+		});
+
+		const service = new NativeMarketAnalysisService({ fetchImpl: fetchMock });
+		const bt = await service.runStrategyResearch('backtest_strategy', {
+			symbol: 'BTCUSDT',
+			exchange: 'BINANCE',
+			strategy: 'ut_bot',
+			timeframe: '4h',
+		});
+		expect(bt.supported).toBe(true);
+		expect(bt.status).toBe('ok');
+		expect(bt.provider).toBe('native-strategy-research');
+		expect(typeof bt.win_rate).toBe('number');
+		expect(typeof bt.total_return_pct).toBe('number');
+
+		const cmp = await service.runStrategyResearch('compare_strategies', {
+			symbol: 'BTCUSDT',
+			exchange: 'BINANCE',
+			strategies: ['ut_bot', 'ema_cross'],
+		});
+		expect(cmp.supported).toBe(true);
+		expect(cmp.results).toHaveLength(2);
+
+		const unsupported = await service.runStrategyResearch('backtest_strategy', {
+			symbol: 'BTCUSDT',
+			exchange: 'BINANCE',
+			strategy: 'custom_pine_v5_magic',
+		});
+		expect(unsupported.supported).toBe(false);
+		expect(unsupported.status).toBe('unsupported');
+	});
+});
