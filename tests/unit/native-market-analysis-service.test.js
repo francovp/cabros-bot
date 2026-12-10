@@ -367,6 +367,28 @@ describe('NativeMarketAnalysisService', () => {
 		expect(analysis.technical_indicators.BB_upper).toBeGreaterThan(0);
 		expect(analysis.technical_indicators.BB_lower).toBeGreaterThan(0);
 		expect(analysis.bollinger_bands).toEqual(expect.objectContaining({ upper: analysis.technical_indicators.BB_upper }));
+		expect(analysis.support_resistance).toEqual({
+			supports: analysis.support_levels,
+			resistances: analysis.resistance_levels,
+		});
+
+		const lowerBreakoutTickers = [
+			{ symbol: 'BTCUSDT', lastPrice: '50', priceChangePercent: '-5.0', quoteVolume: '50000000' },
+		];
+		const flatKlines = makeBinanceKlines(60, 100, 0);
+		const lowerService = new NativeMarketAnalysisService({
+			fetchImpl: jest.fn(async (url) => ({
+				ok: true,
+				status: 200,
+				json: async () => (String(url).includes('/ticker/24hr') ? lowerBreakoutTickers : flatKlines),
+			})),
+		});
+		const lowerScan = await lowerService.runScanner('bollinger_scan', { exchange: 'BINANCE' });
+		expect(lowerScan.results[0]).toEqual(expect.objectContaining({
+			signal: 'lower_breakout',
+			breakout_type: 'bearish',
+			trading_recommendation: 'SELL',
+		}));
 
 		const page1 = makeBinanceKlines(1000, 100, 0.1);
 		const page2 = makeBinanceKlines(500, 50, 0.1).map((row, idx) => [row[0] - 1000 * 3600000 + idx * 3600000, ...row.slice(1)]);

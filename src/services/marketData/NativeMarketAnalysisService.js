@@ -464,6 +464,10 @@ class NativeMarketAnalysisService {
 				volume_profile: analysis.volumeProfile,
 				support_levels: analysis.support_levels,
 				resistance_levels: analysis.resistance_levels,
+				support_resistance: {
+					supports: analysis.support_levels,
+					resistances: analysis.resistance_levels,
+				},
 				expected_opening_range: Number.isFinite(atr) && atr > 0
 					? { status: 'available', atr, provider: PROVIDER_NAME }
 					: { status: 'unavailable', reason: 'ATR unavailable' },
@@ -800,13 +804,16 @@ class NativeMarketAnalysisService {
 
 			if (scanType === 'bollinger_scan' && bb) {
 				const squeeze = bb.bandwidth <= bbwThreshold;
-				const breakout = base.price > bb.upper || base.price < bb.lower;
-				if (squeeze || breakout) {
+				const upperBreakout = base.price > bb.upper;
+				const lowerBreakout = base.price < bb.lower;
+				if (squeeze || upperBreakout || lowerBreakout) {
 					matched.push({
 						...base,
 						indicators,
 						bandwidth: bb.bandwidth,
-						signal: base.price > bb.upper ? 'upper_breakout' : base.price < bb.lower ? 'lower_breakout' : 'squeeze',
+						signal: upperBreakout ? 'upper_breakout' : lowerBreakout ? 'lower_breakout' : 'squeeze',
+						breakout_type: upperBreakout ? 'bullish' : lowerBreakout ? 'bearish' : 'neutral',
+						trading_recommendation: upperBreakout ? 'BUY' : lowerBreakout ? 'SELL' : 'HOLD',
 						rsi,
 					});
 				}
