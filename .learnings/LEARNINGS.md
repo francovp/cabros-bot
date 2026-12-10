@@ -4443,3 +4443,134 @@ Review the feedback and adjust approach accordingly.
 - Last-Seen: 2026-12-10
 
 ---
+## [LRN-20261210-100327-6491] correction
+
+**Logged**: 2026-12-10T10:03:27.476699Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+Closing as already implemented and merged in PR #1445 (https://github.com/francovp/cabros-bot/pull/1445) on 2026-12-01. Verified on `master` that `.agents/skills/issue-automator/SKILL.md`, `.agents/sk...
+
+### Details
+Correction from @francovp on Item #1394:
+
+> Closing as already implemented and merged in PR #1445 (https://github.com/francovp/cabros-bot/pull/1445) on 2026-12-01. Verified on `master` that `.agents/skills/issue-automator/SKILL.md`, `.agents/skills/issue-automator/references/readiness-and-verification.md`, and `.github/workflows/node.js.yml` avoid `[skip ci]` and preserve `.github/workflows/secret-scan.yml` for documentation-only changes, with `tests/unit/security-workflows.test.js` passing.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1394#issuecomment-7570064531
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: user_feedback
+- Related Files: TBD
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/1394#issuecomment-7570064531
+- Pattern-Key: harden.feedback_response
+
+---
+## [LRN-20261210-100327-9464] correction
+
+**Logged**: 2026-12-10T10:03:27.476899Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+Closing: the quoted comment on PR #1013 was a Q&A observation from `virgin-trainee-dev[bot]` (TTL-cached Firestore heartbeats avoid Pub/Sub infra overhead, and LLM/prompt readiness is already exposed ...
+
+### Details
+Correction from @francovp on Item #1520:
+
+> Closing: the quoted comment on PR #1013 was a Q&A observation from `virgin-trainee-dev[bot]` (TTL-cached Firestore heartbeats avoid Pub/Sub infra overhead, and LLM/prompt readiness is already exposed separately via `/api/status` and `/ready?depth=dependencies`). <!-- suggestion-addressed -->
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1520#issuecomment-7570187283
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: user_feedback
+- Related Files: TBD
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/1520#issuecomment-7570187283
+- Pattern-Key: harden.feedback_response
+
+---
+## [LRN-20261210-100327-2b5b] correction
+
+**Logged**: 2026-12-10T10:03:27.478039Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+Correction (without shell-expanded backticks):
+
+Answered from current implementation (`tests/helpers/perfBudget.js`, `tests/integration/perf-budget.test.js`, `tests/performance/budgets.json`):
+
+1. **N...
+
+### Details
+Correction from @francovp on Item #1522:
+
+> Correction (without shell-expanded backticks):
+
+Answered from current implementation (`tests/helpers/perfBudget.js`, `tests/integration/perf-budget.test.js`, `tests/performance/budgets.json`):
+
+1. **No permissive default for new endpoints**: `getBudget(route)` in `tests/helpers/perfBudget.js` requires every exercised route to have an explicit `p95Ms` entry in `tests/performance/budgets.json` and throws immediately if it is missing.
+2. **Cold-start handling**: `tests/integration/perf-budget.test.js` executes 1 unmeasured warmup request (`sendRouteRequest`) before sampling 20 iterations (`ITERATIONS = 20`) and taking the nearest-rank p95 (index 18), with a 1.5x soft warning envelope, a 2x hard limit, and the `PERF_BUDGET_RELAXED=true` escape hatch for slow CI runners.
+
+<!-- suggestion-addressed -->
+
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1522#issuecomment-7571293257
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: user_feedback
+- Related Files: TBD
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/1522#issuecomment-7571293257
+- Pattern-Key: harden.feedback_response
+
+---
+## [LRN-20261210-100327-9b18] correction
+
+**Logged**: 2026-12-10T10:03:27.478139Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+Answered from `src/services/remoteConfig/RemoteConfigService.js`:
+
+Yes — Remote Config is cached in-memory and never fetched per API request. `RemoteConfigService` loads the server template on a bound...
+
+### Details
+Correction from @francovp on Item #1529:
+
+> Answered from `src/services/remoteConfig/RemoteConfigService.js`:
+
+Yes — Remote Config is cached in-memory and never fetched per API request. `RemoteConfigService` loads the server template on a bounded background refresh interval (`DEFAULT_REFRESH_INTERVAL_MS = 15 * 60 * 1000`, 15 minutes, with `DEFAULT_LOAD_TIMEOUT_MS = 10 * 1000` and `DEFAULT_MAX_AGE_MS = 60 * 60 * 1000`), so high-frequency API requests read synchronously from the cached snapshot without triggering Firebase calls.
+
+Closing as addressed; no code change needed. <!-- suggestion-addressed -->
+
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1529#issuecomment-7571379295
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: user_feedback
+- Related Files: TBD
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/1529#issuecomment-7571379295
+- Pattern-Key: harden.feedback_response
+
+---
