@@ -52,6 +52,7 @@ const {
 const { postPremarket } = require('../controllers/premarket/premarket');
 const {
 	listOutcomes,
+	listOutcomeChanges,
 	summarizeOutcomes,
 	getOutcomesLeaderboard,
 	getOutcomesCooccurrence,
@@ -117,6 +118,7 @@ const {
 	requireConfiguredBinanceTradingAccess,
 	requireConfiguredSseAccess,
 	validateAdminAccess,
+	validateOutcomeChangesAccess,
 } = require('../lib/adminAuth');
 const { maintenanceModeMiddleware, setBotGetter } = require('../lib/maintenanceMode');
 
@@ -157,6 +159,7 @@ function getRoutes(botOrGetter) {
 	router.post('/admin/test-alert', ...adminWrite, idempotencyMiddleware, postTestAlert(botOrGetter));
 	router.get('/admin/events', ...sseRead, handleSseStream);
 	router.get('/outcomes', ...adminRead, conditionalGet(listOutcomes));
+	router.get('/outcomes/changes', validateOutcomeChangesAccess, conditionalGet(listOutcomeChanges));
 	router.get('/outcomes/summary', ...adminRead, conditionalGet(summarizeOutcomes));
 	router.get('/outcomes/leaderboard', ...adminRead, conditionalGet(getOutcomesLeaderboard));
 	router.get('/outcomes/cooccurrence', ...adminRead, conditionalGet(getOutcomesCooccurrence));

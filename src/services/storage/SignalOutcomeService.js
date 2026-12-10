@@ -22,8 +22,19 @@ const { getDeploymentIdentity } = require('../../lib/deploymentEnvironment');
 const { validateTraderIntent, isCompleteTraderIntent } = require('../../lib/traderIntent');
 
 const { encodeAlertPaginationCursor, parseAlertPaginationCursor } = require('./alertPaginationCursor');
+const {
+	encodeOutcomeChangeCursor,
+	isOutcomeChangeCursorExpired,
+	parseOutcomeChangeCursor,
+} = require('./outcomeChangeCursor');
 
 const COLLECTION_NAME = 'tradingSignalOutcomes';
+const CHANGES_COLLECTION_NAME = 'signalOutcomeChanges';
+const TRACKED_CHANGE_WINDOWS = Object.freeze(['1h', '4h', '1D', '1W']);
+const DEFAULT_CHANGE_LIMIT = 50;
+const MAX_CHANGE_LIMIT = 100;
+const CHANGE_SCAN_PAGE_SIZE = 100;
+const MAX_CHANGE_SCAN_PAGES = 10;
 const HEARTBEAT_COLLECTION_NAME = 'workerHeartbeats';
 const HEARTBEAT_DOCUMENT_ID = 'signal-outcome';
 const HEARTBEAT_WRITE_TIMEOUT_MS = 5000;
@@ -1593,6 +1604,9 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 						: ((equityMarketDataService.isSupportedExchange(data.exchange) || isClassifiedBareStock) && !equityProviderName
 							? equityMarketDataService.REASONS.NOT_CONFIGURED
 							: 'unsupported_exchange');
+					const previousStatuses = Object.fromEntries(
+						Object.entries(data.outcomes || {}).map(([k, v]) => [k, v && v.status]),
+					);
 					const outcomes = { ...data.outcomes };
 					for (const winKey of Object.keys(outcomes)) {
 						if (outcomes[winKey].status === 'pending') {
@@ -1600,16 +1614,24 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 							outcomes[winKey].reason = state;
 						}
 					}
-					await doc.ref.update({
-						outcomeEvaluated: true,
-						eligibilityState: state,
-						eligibilityReason: state === 'unparseable_symbol'
-							? 'Symbol or exchange unparseable or unknown'
-							: state === equityMarketDataService.REASONS.NOT_CONFIGURED
-								? 'Twelve Data equity market-data provider is not configured'
-								: `Exchange ${data.exchange} not supported by Binance market-data evaluator`,
-						marketDataProvider: data.marketDataProvider || equityProviderName,
+					await commitOutcomeUpdateWithChanges({
+						firestore,
+						docRef: doc.ref,
+						docId: doc.id,
+						data,
+						previousStatuses,
 						outcomes,
+						updateFields: {
+							outcomeEvaluated: true,
+							eligibilityState: state,
+							eligibilityReason: state === 'unparseable_symbol'
+								? 'Symbol or exchange unparseable or unknown'
+								: state === equityMarketDataService.REASONS.NOT_CONFIGURED
+									? 'Twelve Data equity market-data provider is not configured'
+									: `Exchange ${data.exchange} not supported by Binance market-data evaluator`,
+							marketDataProvider: data.marketDataProvider || equityProviderName,
+							outcomes,
+						},
 					});
 					evaluatedCount++;
 					lastEvaluatedDoc = doc;
@@ -1763,6 +1785,9 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 					const isExpired = (now - receivedAtMs) > maxRetryAgeMs || entryAttempts >= maxRetryAttempts;
 
 					if (isStructural || isExpired) {
+						const previousStatuses = Object.fromEntries(
+							Object.entries(data.outcomes || {}).map(([k, v]) => [k, v && v.status]),
+						);
 						const outcomes = { ...data.outcomes };
 						for (const winKey of Object.keys(outcomes)) {
 							if (outcomes[winKey].status === 'pending') {
@@ -1773,13 +1798,21 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 								}
 							}
 						}
-						await doc.ref.update({
-							outcomeEvaluated: true,
-							eligibilityState: isStructural && entryPriceError ? (entryPriceError.reason || 'missing_entry_price') : 'missing_entry_price',
-							eligibilityReason: 'Entry price unavailable for symbol',
-							entryPriceAttempts: entryAttempts,
-							lastEntryPriceAttemptAt: lastAttemptAt,
+						await commitOutcomeUpdateWithChanges({
+							firestore,
+							docRef: doc.ref,
+							docId: doc.id,
+							data,
+							previousStatuses,
 							outcomes,
+							updateFields: {
+								outcomeEvaluated: true,
+								eligibilityState: isStructural && entryPriceError ? (entryPriceError.reason || 'missing_entry_price') : 'missing_entry_price',
+								eligibilityReason: 'Entry price unavailable for symbol',
+								entryPriceAttempts: entryAttempts,
+								lastEntryPriceAttemptAt: lastAttemptAt,
+								outcomes,
+							},
 						});
 						evaluatedCount++;
 						lastEvaluatedDoc = doc;
@@ -1796,6 +1829,9 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 				}
 			}
 
+			const previousStatuses = Object.fromEntries(
+				Object.entries(data.outcomes || {}).map(([k, v]) => [k, v && v.status]),
+			);
 			const outcomes = { ...data.outcomes };
 
 			for (const [winKey, outcome] of Object.entries(outcomes)) {
@@ -2126,7 +2162,15 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 				if (allResolved) {
 					updateFields.outcomeEvaluated = true;
 				}
-				await doc.ref.update(updateFields);
+				await commitOutcomeUpdateWithChanges({
+					firestore,
+					docRef: doc.ref,
+					docId: doc.id,
+					data,
+					previousStatuses,
+					outcomes,
+					updateFields,
+				});
 				evaluatedCount++;
 			}
 
@@ -4906,6 +4950,273 @@ async function getOutcomesCooccurrence(options = {}) {
 	});
 }
 
+function toIsoTimestamp(value) {
+	const ms = getTimestampMillis(value);
+	return ms !== null ? new Date(ms).toISOString() : null;
+}
+
+/**
+ * Build a sanitized, deterministic outcome change record for `signalOutcomeChanges`.
+ * @param {Object} params
+ * @returns {Object}
+ */
+function buildOutcomeChangeRecord({
+	outcomeId,
+	exchange,
+	symbol,
+	horizon,
+	outcome = {},
+	receivedAt = null,
+	recordedAt = new Date(),
+} = {}) {
+	const rawDate = recordedAt instanceof Date ? recordedAt : new Date(recordedAt || Date.now());
+	const recordedDate = Number.isNaN(rawDate.getTime()) ? new Date() : rawDate;
+	const safeExchange = typeof exchange === 'string' && exchange.trim() ? exchange.trim().toUpperCase() : null;
+	const safeSymbol = typeof symbol === 'string' && symbol.trim() ? symbol.trim().toUpperCase() : null;
+	const state = outcome && outcome.status ? String(outcome.status) : 'unavailable';
+	const eventId = `${outcomeId}:${horizon}`;
+	const record = {
+		eventId,
+		outcomeId,
+		exchange: safeExchange,
+		symbol: safeSymbol,
+		horizon,
+		state,
+		recordedAt: admin.firestore.Timestamp.fromDate(recordedDate),
+		expiresAt: buildRetentionExpiryTimestamp(recordedDate),
+	};
+	if (typeof receivedAt === 'string' && receivedAt.trim()) {
+		record.receivedAt = receivedAt.trim();
+	}
+	if (state === 'evaluated') {
+		if (typeof outcome.price === 'number' && Number.isFinite(outcome.price)) {
+			record.price = outcome.price;
+		}
+		if (typeof outcome.return === 'number' && Number.isFinite(outcome.return)) {
+			record.return = outcome.return;
+		}
+	} else if (outcome && typeof outcome.reason === 'string' && outcome.reason.trim()) {
+		record.reason = outcome.reason.trim();
+	}
+	return record;
+}
+
+async function commitOutcomeUpdateWithChanges({
+	firestore,
+	docRef,
+	docId,
+	data,
+	previousStatuses,
+	outcomes,
+	updateFields,
+	recordedAt = new Date(),
+}) {
+	const changeRecords = TRACKED_CHANGE_WINDOWS
+		.filter((winKey) => {
+			const prev = previousStatuses[winKey];
+			const next = outcomes[winKey] && outcomes[winKey].status;
+			return prev === 'pending' && (next === 'evaluated' || next === 'unavailable');
+		})
+		.map((winKey) => buildOutcomeChangeRecord({
+			outcomeId: docId,
+			exchange: data.exchange,
+			symbol: data.symbol,
+			horizon: winKey,
+			outcome: outcomes[winKey],
+			receivedAt: toIsoTimestamp(data.receivedAt),
+			recordedAt,
+		}));
+
+	if (changeRecords.length > 0 && typeof firestore.batch === 'function') {
+		const batch = firestore.batch();
+		batch.update(docRef, updateFields);
+		for (const record of changeRecords) {
+			batch.set(firestore.collection(CHANGES_COLLECTION_NAME).doc(record.eventId), record, { merge: false });
+		}
+		await batch.commit();
+		return;
+	}
+
+	await docRef.update(updateFields);
+	for (const record of changeRecords) {
+		await firestore.collection(CHANGES_COLLECTION_NAME).doc(record.eventId).set(record);
+	}
+}
+
+function formatOutcomeChangeDocument(doc) {
+	const data = (doc && typeof doc.data === 'function' ? doc.data() : doc) || {};
+	const eventId = data.eventId || (doc && doc.id) || null;
+	const formatted = {
+		eventId,
+		outcomeId: data.outcomeId || null,
+		exchange: data.exchange || null,
+		symbol: data.symbol || null,
+		horizon: data.horizon || null,
+		state: data.state || null,
+		recordedAt: toIsoTimestamp(data.recordedAt),
+	};
+	if (data.receivedAt) {
+		formatted.receivedAt = toIsoTimestamp(data.receivedAt) || data.receivedAt;
+	}
+	if (typeof data.price === 'number' && Number.isFinite(data.price)) {
+		formatted.price = data.price;
+	}
+	if (typeof data.return === 'number' && Number.isFinite(data.return)) {
+		formatted.return = data.return;
+	}
+	if (typeof data.reason === 'string' && data.reason.trim()) {
+		formatted.reason = data.reason;
+	}
+	return formatted;
+}
+
+function isChangeRecordExpired(data, retentionDays) {
+	if (!data) return false;
+	const now = Date.now();
+	const explicitExpiry = getTimestampMillis(data.expiresAt);
+	if (explicitExpiry !== null && explicitExpiry <= now) {
+		return true;
+	}
+	const recordedMs = getTimestampMillis(data.recordedAt);
+	if (recordedMs !== null && recordedMs + (retentionDays * DAY_MS) <= now) {
+		return true;
+	}
+	return false;
+}
+
+/**
+ * List persisted terminal outcome changes in ascending chronological order with
+ * opaque cursor resumption and bounded page/scan limits.
+ * @param {Object} [options]
+ * @returns {Promise<Object>}
+ */
+async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchange, symbol, signal } = {}) {
+	const normalizedLimit = Number.isInteger(limit) ? limit : Number.parseInt(limit, 10);
+	if (!Number.isInteger(normalizedLimit) || normalizedLimit < 1 || normalizedLimit > MAX_CHANGE_LIMIT) {
+		const error = new Error(`limit must be an integer between 1 and ${MAX_CHANGE_LIMIT}`);
+		error.code = 'INVALID_REQUEST';
+		throw error;
+	}
+
+	const retentionDays = getSignalOutcomeRetentionDays();
+	const parsedCursor = cursor ? parseOutcomeChangeCursor(cursor) : null;
+	if (cursor && !parsedCursor) {
+		const error = new Error(INVALID_CURSOR_MESSAGE);
+		error.code = 'INVALID_CURSOR';
+		throw error;
+	}
+	if (parsedCursor && isOutcomeChangeCursorExpired(parsedCursor, retentionDays)) {
+		const error = new Error('Cursor has expired beyond the outcome change retention window');
+		error.code = 'CURSOR_EXPIRED';
+		error.retentionDays = retentionDays;
+		throw error;
+	}
+
+	const firestore = AlertStorageService.getFirestore();
+	if (!firestore) {
+		const error = new Error('Signal outcome change persistence is unavailable');
+		error.code = 'PERSISTENCE_UNAVAILABLE';
+		throw error;
+	}
+
+	const exchangeFilter = typeof exchange === 'string' && exchange.trim()
+		? exchange.trim().toUpperCase()
+		: null;
+	const symbolFilter = typeof symbol === 'string' && symbol.trim()
+		? symbol.trim().toUpperCase()
+		: null;
+
+	const matches = [];
+	const targetCount = normalizedLimit + 1;
+	let pageCursor = parsedCursor
+		? { recordedAt: parsedCursor.recordedAt, id: parsedCursor.id }
+		: null;
+	let scanBudgetExhausted = false;
+
+	for (let page = 0; page < MAX_CHANGE_SCAN_PAGES && matches.length < targetCount; page++) {
+		if (signal && signal.aborted) {
+			const abortErr = new Error('Signal outcome changes query was aborted');
+			abortErr.name = 'AbortError';
+			abortErr.code = 'ABORTED';
+			throw abortErr;
+		}
+
+		let query = firestore
+			.collection(CHANGES_COLLECTION_NAME)
+			.orderBy('recordedAt', 'asc')
+			.orderBy(admin.firestore.FieldPath.documentId(), 'asc')
+			.limit(CHANGE_SCAN_PAGE_SIZE);
+
+		if (pageCursor) {
+			const cursorTs = admin.firestore.Timestamp.fromDate(new Date(pageCursor.recordedAt));
+			query = query.startAfter(cursorTs, pageCursor.id);
+		}
+
+		let snapshot;
+		try {
+			snapshot = await query.get();
+		} catch (cause) {
+			const error = new Error('Signal outcome change persistence is unavailable');
+			error.code = 'PERSISTENCE_UNAVAILABLE';
+			error.cause = cause;
+			throw error;
+		}
+
+		if (!snapshot || snapshot.empty || !Array.isArray(snapshot.docs) || snapshot.docs.length === 0) {
+			break;
+		}
+
+		for (const doc of snapshot.docs) {
+			const rawData = doc.data() || {};
+			if (isChangeRecordExpired(rawData, retentionDays)) {
+				continue;
+			}
+			const formatted = formatOutcomeChangeDocument(doc);
+			if (exchangeFilter && String(formatted.exchange || '').toUpperCase() !== exchangeFilter) {
+				continue;
+			}
+			if (symbolFilter && String(formatted.symbol || '').toUpperCase() !== symbolFilter) {
+				continue;
+			}
+			matches.push(formatted);
+			if (matches.length >= targetCount) {
+				break;
+			}
+		}
+
+		if (snapshot.docs.length < CHANGE_SCAN_PAGE_SIZE) {
+			break;
+		}
+
+		const lastDoc = snapshot.docs[snapshot.docs.length - 1];
+		const lastRecordedAt = toIsoTimestamp((lastDoc.data() || {}).recordedAt);
+		if (!lastRecordedAt) {
+			break;
+		}
+		pageCursor = { recordedAt: lastRecordedAt, id: lastDoc.id };
+		if (page === MAX_CHANGE_SCAN_PAGES - 1 && matches.length < targetCount) {
+			scanBudgetExhausted = true;
+		}
+	}
+
+	const hasMore = matches.length > normalizedLimit || scanBudgetExhausted;
+	const changes = matches.length > normalizedLimit ? matches.slice(0, normalizedLimit) : matches;
+	const lastChange = changes.length > 0 ? changes[changes.length - 1] : null;
+	const nextCursor = scanBudgetExhausted && pageCursor
+		? encodeOutcomeChangeCursor({ recordedAt: pageCursor.recordedAt, id: pageCursor.id })
+		: (lastChange
+			? encodeOutcomeChangeCursor({ recordedAt: lastChange.recordedAt, id: lastChange.eventId })
+			: (cursor ? String(cursor).trim() : null));
+
+	return {
+		changes,
+		count: changes.length,
+		hasMore,
+		nextCursor,
+		retentionDays,
+	};
+}
+
 module.exports = {
 	isEnabled,
 	isLeaderboardEnabled,
@@ -4925,6 +5236,8 @@ module.exports = {
 	getMetricsSummary,
 	summarizeOutcomes,
 	listOutcomes,
+	listOutcomeChanges,
+	buildOutcomeChangeRecord,
 	getOutcomeById,
 	exportOutcomes,
 	computeCalibration,
@@ -4952,6 +5265,7 @@ module.exports = {
 	getConfiguredOutcomeWindows,
 	getOutcomeWindowLabels,
 	COLLECTION_NAME,
+	CHANGES_COLLECTION_NAME,
 	HEARTBEAT_COLLECTION_NAME,
 	LOCK_COLLECTION_NAME,
 	STORAGE_UNAVAILABLE_CODE,

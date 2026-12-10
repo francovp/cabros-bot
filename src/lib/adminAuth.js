@@ -7,6 +7,7 @@ const {
 	isAdminApiKeyScoped,
 	isValidAdminApiKey,
 	isValidBinanceTradingApiKey,
+	isValidOutcomeChangesApiKey,
 	_isQueryApiKeyPresent,
 	_isQueryAuthSunsetReached,
 	rejectQueryApiKeyAfterSunset,
@@ -419,6 +420,15 @@ function requireAdminRole(requiredRole) {
 	};
 }
 
+function validateOutcomeChangesAccess(req, res, next) {
+	const outcomeChangesKey = String(process.env.OUTCOME_CHANGES_API_KEY || '').trim();
+	if (outcomeChangesKey && req.headers['x-api-key'] !== undefined && isValidOutcomeChangesApiKey(req)) {
+		req.outcomeChangesScope = 'read-only';
+		return requestDeadline.guard(req, res, next);
+	}
+	return validateAdminAccess(req, res, () => requireAdminRole(ADMIN_VIEWER)(req, res, next));
+}
+
 module.exports = {
 	ADMIN_OPERATOR,
 	ADMIN_VIEWER,
@@ -436,4 +446,5 @@ module.exports = {
 	resetAdminAuthReadinessForTesting,
 	validateAdminAccess,
 	validateBinanceTradingAccess,
+	validateOutcomeChangesAccess,
 };

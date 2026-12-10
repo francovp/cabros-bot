@@ -444,6 +444,14 @@ function isValidBinanceTradingApiKey(req) {
 	return isValidConfiguredApiKey(supplied, tradingKey);
 }
 
+function isValidOutcomeChangesApiKey(req) {
+	const changesKey = String(process.env.OUTCOME_CHANGES_API_KEY || '').trim();
+	if (!changesKey) return false;
+	// Dedicated read-only integration credentials are header-only.
+	const supplied = extractHeaderApiKey(req);
+	return isValidConfiguredApiKey(supplied, changesKey);
+}
+
 function _resetQueryDeprecationFlagForTests() {
 	delete process.env[QUERY_DEPRECATION_FLAG_KEY];
 }
@@ -461,6 +469,7 @@ module.exports = {
 	isValidAdminApiKey,
 	isValidApiKey,
 	isValidBinanceTradingApiKey,
+	isValidOutcomeChangesApiKey,
 	warnQueryApiKeyDeprecationOnce,
 	validateApiKey,
 	validateWebhookSignature,

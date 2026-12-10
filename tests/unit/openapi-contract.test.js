@@ -220,7 +220,7 @@ describe('OpenAPI contract', () => {
 			'POST /api/alert-subscribers/{id}/test',
 			'POST /api/jobs/tradingview-analysis', 'GET /api/jobs', 'GET /api/jobs/{jobId}',
 			'POST /api/jobs/{jobId}/cancel', 'POST /api/jobs/{jobId}/retry',
-			'POST /api/jobs/{jobId}/retry-failed', 'GET /api/outcomes', 'GET /api/outcomes/summary', 'GET /api/outcomes/leaderboard', 'GET /api/outcomes/cooccurrence',
+			'POST /api/jobs/{jobId}/retry-failed', 'GET /api/outcomes', 'GET /api/outcomes/changes', 'GET /api/outcomes/summary', 'GET /api/outcomes/leaderboard', 'GET /api/outcomes/cooccurrence',
 			'GET /api/outcomes/calibration', 'GET /api/outcomes/trend', 'GET /api/outcomes/export', 'GET /api/outcomes/{outcomeId}',
 			'GET /api/portfolio/snapshot', 'GET /api/pretrade-check', 'POST /api/premarket',
 			'GET /api/symbol-analyses', 'GET /api/symbol-analyses/summary',
@@ -263,6 +263,9 @@ describe('OpenAPI contract', () => {
 		const publicOperations = new Set([
 			'GET /api/banner',
 		]);
+		const outcomeChangesOperations = new Set([
+			'GET /api/outcomes/changes',
+		]);
 
 		for (const operation of operations) {
 			const operationKey = `${operation.method || 'UNKNOWN'} ${operation.path || ''}`;
@@ -273,6 +276,8 @@ describe('OpenAPI contract', () => {
 			const expected = publicOperations.has(operationKey) ? [] : [{ ApiKeyHeader: [] }, { ApiKeyQuery: [] }];
 			if (binanceTradingOperations.has(operationKey)) {
 				expected.unshift({ BinanceTradingApiKeyHeader: [] }, { AdminApiKeyHeader: [] });
+			} else if (outcomeChangesOperations.has(operationKey)) {
+				expected.unshift({ OutcomeChangesApiKeyHeader: [] }, { AdminApiKeyHeader: [] });
 			} else if (firebaseAdminOperations.has(operationKey)) {
 				expected.unshift({ AdminApiKeyHeader: [] });
 			}
@@ -304,6 +309,7 @@ describe('OpenAPI contract', () => {
 			'GET /api/status': 'admin.viewer',
 			'GET /api/metrics': 'admin.viewer',
 			'GET /api/outcomes': 'admin.viewer',
+			'GET /api/outcomes/changes': 'admin.viewer',
 			'GET /api/outcomes/summary': 'admin.viewer',
 			'GET /api/outcomes/leaderboard': 'admin.viewer',
 			'GET /api/outcomes/cooccurrence': 'admin.viewer',
