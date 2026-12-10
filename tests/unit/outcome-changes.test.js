@@ -138,7 +138,13 @@ function createInMemoryChangesFirestore(initialDocs = []) {
 			return {
 				doc: (id) => ({
 					id,
-					set: async (data) => { colStore.set(id, { ...data }); },
+					set: async (data) => {
+						const normalized = { ...data };
+						if (normalized.recordedAt && typeof normalized.recordedAt.toMillis !== 'function' && !(normalized.recordedAt instanceof Date)) {
+							normalized.recordedAt = createTimestamp(new Date().toISOString());
+						}
+						colStore.set(id, normalized);
+					},
 					get: async () => {
 						const d = colStore.get(id);
 						return d ? makeDocSnapshot(colStore, id, d) : { id, exists: false };
@@ -197,6 +203,34 @@ describe('GET /api/outcomes/changes & incremental outcome change persistence', (
 		test('returns null for malformed cursors', () => {
 			expect(parseOutcomeChangeCursor('')).toBeNull();
 			expect(parseOutcomeChangeCursor('not-valid-base64-json!')).toBeNull();
+		});
+
+		test('rejects cursor IDs that are invalid Firestore document IDs', () => {
+			for (const badId of ['a/b', '.', '..', '__reserved__']) {
+				const token = Buffer.from(JSON.stringify({
+					v: 1,
+					recordedAt: '2026-12-10T10:00:00.000Z',
+					id: badId,
+				}), 'utf8').toString('base64url');
+				expect(parseOutcomeChangeCursor(token)).toBeNull();
+				expect(encodeOutcomeChangeCursor({ recordedAt: '2026-12-10T10:00:00.000Z', id: badId })).toBeNull();
+			}
+		});
+
+		test('preserves sub-millisecond timestamp precision in cursor round-trip', () => {
+			const encoded = encodeOutcomeChangeCursor({
+				recordedAt: '2026-12-10T10:00:00.123Z',
+				recordedAtSeconds: 1796896800,
+				recordedAtNanoseconds: 123456789,
+				id: 'sig1:1h',
+			});
+			expect(parseOutcomeChangeCursor(encoded)).toEqual({
+				v: 1,
+				recordedAt: '2026-12-10T10:00:00.123Z',
+				recordedAtSeconds: 1796896800,
+				recordedAtNanoseconds: 123456789,
+				id: 'sig1:1h',
+			});
 		});
 	});
 

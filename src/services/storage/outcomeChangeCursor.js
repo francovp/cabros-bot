@@ -10,16 +10,55 @@ function normalizeIsoTimestamp(value) {
 	return new Date(value).toISOString();
 }
 
-function encodeOutcomeChangeCursor({ recordedAt, id } = {}) {
+function isValidFirestoreDocumentId(id) {
+	if (typeof id !== 'string' || !id) {
+		return false;
+	}
+	if (id === '.' || id === '..') {
+		return false;
+	}
+	if (id.includes('/')) {
+		return false;
+	}
+	if (/^__.*__$/.test(id)) {
+		return false;
+	}
+	if (Buffer.byteLength(id, 'utf8') > 1500) {
+		return false;
+	}
+	return true;
+}
+
+function hasValidSubsecondParts(seconds, nanoseconds) {
+	return (
+		Number.isInteger(seconds)
+		&& seconds >= 0
+		&& Number.isInteger(nanoseconds)
+		&& nanoseconds >= 0
+		&& nanoseconds < 1000000000
+	);
+}
+
+function encodeOutcomeChangeCursor({
+	recordedAt,
+	recordedAtSeconds,
+	recordedAtNanoseconds,
+	id,
+} = {}) {
 	const normalizedRecordedAt = normalizeIsoTimestamp(recordedAt);
-	if (!normalizedRecordedAt || typeof id !== 'string' || !id.trim()) {
+	const trimmedId = typeof id === 'string' ? id.trim() : '';
+	if (!normalizedRecordedAt || !isValidFirestoreDocumentId(trimmedId)) {
 		return null;
 	}
 	const payload = {
 		v: CURSOR_VERSION,
 		recordedAt: normalizedRecordedAt,
-		id: id.trim(),
+		id: trimmedId,
 	};
+	if (hasValidSubsecondParts(recordedAtSeconds, recordedAtNanoseconds)) {
+		payload.s = recordedAtSeconds;
+		payload.ns = recordedAtNanoseconds;
+	}
 	return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
 }
 
@@ -30,18 +69,27 @@ function parseOutcomeChangeCursor(rawCursor) {
 	try {
 		const payload = JSON.parse(Buffer.from(rawCursor.trim(), 'base64url').toString('utf8'));
 		const recordedAt = normalizeIsoTimestamp(payload && payload.recordedAt);
+		const trimmedId = payload && typeof payload.id === 'string' ? payload.id.trim() : '';
 		if (
 			payload
 			&& payload.v === CURSOR_VERSION
 			&& recordedAt
-			&& typeof payload.id === 'string'
-			&& payload.id.trim()
+			&& isValidFirestoreDocumentId(trimmedId)
 		) {
-			return {
+			const hasS = payload.s !== undefined || payload.ns !== undefined;
+			if (hasS && !hasValidSubsecondParts(payload.s, payload.ns)) {
+				return null;
+			}
+			const parsed = {
 				v: CURSOR_VERSION,
 				recordedAt,
-				id: payload.id.trim(),
+				id: trimmedId,
 			};
+			if (hasS) {
+				parsed.recordedAtSeconds = payload.s;
+				parsed.recordedAtNanoseconds = payload.ns;
+			}
+			return parsed;
 		}
 	} catch {
 		return null;

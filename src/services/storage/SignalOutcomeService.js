@@ -4969,14 +4969,23 @@ function buildOutcomeChangeRecord({
 	horizon,
 	outcome = {},
 	receivedAt = null,
-	recordedAt = new Date(),
+	recordedAt = undefined,
 } = {}) {
-	const rawDate = recordedAt instanceof Date ? recordedAt : new Date(recordedAt || Date.now());
+	const hasExplicitRecordedAt = recordedAt !== undefined && recordedAt !== null;
+	const rawDate = hasExplicitRecordedAt
+		? (recordedAt instanceof Date ? recordedAt : new Date(recordedAt))
+		: new Date();
 	const recordedDate = Number.isNaN(rawDate.getTime()) ? new Date() : rawDate;
 	const safeExchange = typeof exchange === 'string' && exchange.trim() ? exchange.trim().toUpperCase() : null;
 	const safeSymbol = typeof symbol === 'string' && symbol.trim() ? symbol.trim().toUpperCase() : null;
 	const state = outcome && outcome.status ? String(outcome.status) : 'unavailable';
 	const eventId = `${outcomeId}:${horizon}`;
+	const serverTimestamp = !hasExplicitRecordedAt
+		&& admin.firestore
+		&& admin.firestore.FieldValue
+		&& typeof admin.firestore.FieldValue.serverTimestamp === 'function'
+		? admin.firestore.FieldValue.serverTimestamp()
+		: null;
 	const record = {
 		eventId,
 		outcomeId,
@@ -4984,7 +4993,7 @@ function buildOutcomeChangeRecord({
 		symbol: safeSymbol,
 		horizon,
 		state,
-		recordedAt: admin.firestore.Timestamp.fromDate(recordedDate),
+		recordedAt: serverTimestamp || admin.firestore.Timestamp.fromDate(recordedDate),
 		expiresAt: buildRetentionExpiryTimestamp(recordedDate),
 	};
 	if (typeof receivedAt === 'string' && receivedAt.trim()) {
@@ -5011,7 +5020,7 @@ async function commitOutcomeUpdateWithChanges({
 	previousStatuses,
 	outcomes,
 	updateFields,
-	recordedAt = new Date(),
+	recordedAt = undefined,
 }) {
 	const changeRecords = TRACKED_CHANGE_WINDOWS
 		.filter((winKey) => {
@@ -5043,6 +5052,26 @@ async function commitOutcomeUpdateWithChanges({
 	for (const record of changeRecords) {
 		await firestore.collection(CHANGES_COLLECTION_NAME).doc(record.eventId).set(record);
 	}
+}
+
+function extractTimestampCursorFields(value) {
+	const recordedAt = toIsoTimestamp(value);
+	if (!recordedAt) {
+		return null;
+	}
+	const result = { recordedAt };
+	if (
+		value
+		&& Number.isInteger(value.seconds)
+		&& value.seconds >= 0
+		&& Number.isInteger(value.nanoseconds)
+		&& value.nanoseconds >= 0
+		&& value.nanoseconds < 1000000000
+	) {
+		result.recordedAtSeconds = value.seconds;
+		result.recordedAtNanoseconds = value.nanoseconds;
+	}
+	return result;
 }
 
 function formatOutcomeChangeDocument(doc) {
@@ -5135,8 +5164,18 @@ async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchan
 		new Date(Date.now() - (retentionDays * DAY_MS)),
 	);
 	let pageCursor = parsedCursor
-		? { recordedAt: parsedCursor.recordedAt, id: parsedCursor.id }
+		? {
+			recordedAt: parsedCursor.recordedAt,
+			...(Number.isInteger(parsedCursor.recordedAtSeconds) && Number.isInteger(parsedCursor.recordedAtNanoseconds)
+				? {
+					recordedAtSeconds: parsedCursor.recordedAtSeconds,
+					recordedAtNanoseconds: parsedCursor.recordedAtNanoseconds,
+				}
+				: {}),
+			id: parsedCursor.id,
+		}
 		: null;
+	let lastMatchedCursor = null;
 	let scanBudgetExhausted = false;
 
 	for (let page = 0; page < MAX_CHANGE_SCAN_PAGES && matches.length < targetCount; page++) {
@@ -5155,7 +5194,14 @@ async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchan
 			.limit(CHANGE_SCAN_PAGE_SIZE);
 
 		if (pageCursor) {
-			const cursorTs = admin.firestore.Timestamp.fromDate(new Date(pageCursor.recordedAt));
+			const cursorTs = (
+				Number.isInteger(pageCursor.recordedAtSeconds)
+				&& Number.isInteger(pageCursor.recordedAtNanoseconds)
+				&& admin.firestore
+				&& typeof admin.firestore.Timestamp === 'function'
+			)
+				? new admin.firestore.Timestamp(pageCursor.recordedAtSeconds, pageCursor.recordedAtNanoseconds)
+				: admin.firestore.Timestamp.fromDate(new Date(pageCursor.recordedAt));
 			query = query.startAfter(cursorTs, pageCursor.id);
 		}
 
@@ -5188,6 +5234,12 @@ async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchan
 				continue;
 			}
 			matches.push(formatted);
+			if (matches.length <= normalizedLimit) {
+				const tsFields = extractTimestampCursorFields(rawData.recordedAt);
+				lastMatchedCursor = tsFields
+					? { ...tsFields, id: formatted.eventId }
+					: { recordedAt: formatted.recordedAt, id: formatted.eventId };
+			}
 			if (matches.length >= targetCount) {
 				break;
 			}
@@ -5198,11 +5250,11 @@ async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchan
 		}
 
 		const lastDoc = snapshot.docs[snapshot.docs.length - 1];
-		const lastRecordedAt = toIsoTimestamp((lastDoc.data() || {}).recordedAt);
-		if (!lastRecordedAt) {
+		const lastTsFields = extractTimestampCursorFields((lastDoc.data() || {}).recordedAt);
+		if (!lastTsFields) {
 			break;
 		}
-		pageCursor = { recordedAt: lastRecordedAt, id: lastDoc.id };
+		pageCursor = { ...lastTsFields, id: lastDoc.id };
 		if (page === MAX_CHANGE_SCAN_PAGES - 1 && matches.length < targetCount) {
 			scanBudgetExhausted = true;
 		}
@@ -5210,11 +5262,10 @@ async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchan
 
 	const hasMore = matches.length > normalizedLimit || scanBudgetExhausted;
 	const changes = matches.length > normalizedLimit ? matches.slice(0, normalizedLimit) : matches;
-	const lastChange = changes.length > 0 ? changes[changes.length - 1] : null;
 	const nextCursor = scanBudgetExhausted && pageCursor
-		? encodeOutcomeChangeCursor({ recordedAt: pageCursor.recordedAt, id: pageCursor.id })
-		: (lastChange
-			? encodeOutcomeChangeCursor({ recordedAt: lastChange.recordedAt, id: lastChange.eventId })
+		? encodeOutcomeChangeCursor(pageCursor)
+		: (lastMatchedCursor
+			? encodeOutcomeChangeCursor(lastMatchedCursor)
 			: (cursor ? String(cursor).trim() : null));
 
 	return {
