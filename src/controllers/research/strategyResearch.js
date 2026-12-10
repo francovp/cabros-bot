@@ -8,6 +8,8 @@ const { tradingViewMcpService } = require('../../services/tradingview/TradingVie
 const { nativeMarketAnalysisService } = require('../../services/marketData/NativeMarketAnalysisService');
 const {
 	StrategyResearchRequestError,
+	SUPPORTED_STRATEGIES,
+	NATIVE_SUPPORTED_STRATEGIES,
 	parseCompareStrategiesRequest,
 	parseWalkForwardRequest,
 	parseBacktestRequest,
@@ -158,7 +160,6 @@ function getCompareStrategies() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
-			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 			const result = useNative
 				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
 					signal: controller.signal,
@@ -220,9 +221,12 @@ function postWalkForward() {
 			});
 		}
 
+		const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 		let parsed;
 		try {
-			parsed = parseWalkForwardRequest(req);
+			parsed = parseWalkForwardRequest(req, {
+				allowedStrategies: useNative ? NATIVE_SUPPORTED_STRATEGIES : SUPPORTED_STRATEGIES,
+			});
 		} catch (error) {
 			return handleResearchError(error, res, { requestId, startTime, toolName });
 		}
@@ -279,7 +283,6 @@ function postWalkForward() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
-			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 			const result = useNative
 				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
 					signal: controller.signal,
@@ -343,9 +346,12 @@ function postBacktest() {
 			});
 		}
 
+		const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 		let parsed;
 		try {
-			parsed = parseBacktestRequest(req);
+			parsed = parseBacktestRequest(req, {
+				allowedStrategies: useNative ? NATIVE_SUPPORTED_STRATEGIES : SUPPORTED_STRATEGIES,
+			});
 		} catch (error) {
 			return handleResearchError(error, res, { requestId, startTime, toolName });
 		}
@@ -398,7 +404,6 @@ function postBacktest() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
-			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 			const result = useNative
 				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
 					signal: controller.signal,

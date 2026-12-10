@@ -107,7 +107,13 @@ describe('NativeMarketAnalysisService', () => {
 		expect(res.supported).toBe(true);
 		expect(res.status).toBe('ok');
 		expect(Object.keys(res.timeframes)).toEqual(['1h', '4h', '1D']);
-		expect(['bullish', 'bearish', 'mixed', 'neutral']).toContain(res.alignment);
+		expect(res.alignment).toEqual(expect.objectContaining({
+			status: expect.stringMatching(/^(bullish|bearish|mixed|neutral)$/),
+			confidence: expect.stringMatching(/^(high|medium|low)$/),
+		}));
+		expect(['bullish', 'bearish', 'mixed', 'neutral']).toContain(res.htf_alignment);
+		expect(['BUY', 'SELL', 'HOLD', 'N/A']).toContain(res.recommendation.action);
+		expect(['bullish', 'bearish', 'neutral']).toContain(res.timeframes['1h'].bias);
 	});
 
 	test('analyzeVolumeConfirmation returns volume ratio, OBV trend, and confirmation status', async () => {
@@ -231,5 +237,63 @@ describe('NativeMarketAnalysisService', () => {
 		});
 		expect(unsupported.supported).toBe(false);
 		expect(unsupported.status).toBe('unsupported');
+	});
+
+	test('fetchCandles forwards AbortSignal to equity historical-data adapter', async () => {
+		const controller = new AbortController();
+		const getHistoricalBars = jest.fn().mockResolvedValue([
+			[1700000000000, '100', '101', '99', '100.5', '1000'],
+		]);
+		const service = new NativeMarketAnalysisService({
+			equityMarketDataService: {
+				getStatus: () => ({ configured: true, enabled: true }),
+				getHistoricalBars,
+			},
+		});
+
+		await service.fetchCandles({
+			symbol: 'AAPL',
+			exchange: 'NASDAQ',
+			timeframe: '1h',
+			limit: 50,
+			signal: controller.signal,
+		});
+
+		expect(getHistoricalBars).toHaveBeenCalledWith(expect.objectContaining({
+			symbol: 'AAPL',
+			exchange: 'NASDAQ',
+			signal: controller.signal,
+		}));
+	});
+
+	test('runScanner rejects unimplemented scan types before fetching market tickers', async () => {
+		const fetchMock = jest.fn();
+		const service = new NativeMarketAnalysisService({ fetchImpl: fetchMock });
+
+		const ratingRes = await service.runScanner('rating_filter', { exchange: 'BINANCE' });
+		expect(ratingRes.supported).toBe(false);
+		expect(ratingRes.status).toBe('unsupported');
+
+		const candlesRes = await service.runScanner('consecutive_candles_scan', { exchange: 'BINANCE' });
+		expect(candlesRes.supported).toBe(false);
+		expect(candlesRes.status).toBe('unsupported');
+
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	test('_simulateStrategy captures intra-trade drawdown while positions remain open', () => {
+		const candles = [];
+		for (let i = 0; i < 20; i += 1) {
+			candles.push({ open: 100, high: 101, low: 99, close: 100, volume: 1000 });
+		}
+		const path = [96, 95, 80, 65, 50, 60, 75, 90, 105, 120, 140, 160, 180];
+		for (const p of path) {
+			candles.push({ open: p, high: p, low: p, close: p, volume: 1000 });
+		}
+
+		const service = new NativeMarketAnalysisService({ fetchImpl: jest.fn() });
+		const sim = service._simulateStrategy(candles, 'rsi_reversion');
+		expect(sim.trades_count).toBeGreaterThanOrEqual(1);
+		expect(sim.max_drawdown_pct).toBeGreaterThan(20);
 	});
 });

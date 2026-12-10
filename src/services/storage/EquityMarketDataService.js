@@ -619,7 +619,7 @@ async function getEntryPrice({ symbol, exchange, timeoutMs } = {}) {
 	return quote.price;
 }
 
-async function getHistoricalBars({ symbol, exchange, interval, startTime, endTime, timeoutMs } = {}) {
+async function getHistoricalBars({ symbol, exchange, interval, startTime, endTime, timeoutMs, signal } = {}) {
 	const providerInterval = INTERVALS[interval];
 	if (!providerInterval || !Number.isFinite(startTime) || !Number.isFinite(endTime)) {
 		throw new EquityMarketDataError(REASONS.INVALID_RESPONSE);
@@ -637,7 +637,7 @@ async function getHistoricalBars({ symbol, exchange, interval, startTime, endTim
 		timezone: 'UTC',
 		adjust: 'none',
 		prepost: 'false',
-	}, timeoutMs);
+	}, timeoutMs, { signal });
 
 	if (!Array.isArray(body.values)) {
 		throw new EquityMarketDataError(REASONS.INVALID_RESPONSE);

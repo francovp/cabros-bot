@@ -317,6 +317,9 @@ async function runScans(parsed, options = {}) {
 			const result = useNative
 				? await nativeMarketAnalysisService.runScanner(scanType, args, scanOptions)
 				: await tradingViewMcpService.callScanTool(scanType, args, scanOptions);
+			if (result && result.supported === false) {
+				throw new Error(result.reason || `Unsupported scanner: ${scanType}`);
+			}
 			const items = Array.isArray(result) ? result : (result && Array.isArray(result.result) ? result.result : []);
 			let enrichedItems = items;
 			if (parsed.includeMultiTimeframe === true) {

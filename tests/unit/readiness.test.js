@@ -931,4 +931,43 @@ describe('createReadinessService', () => {
 			restore();
 		}
 	});
+
+	it('skips TradingView MCP probe when Remote Config overrides MARKET_ANALYSIS_PROVIDER to native', async () => {
+		const restore = setEnv({
+			MARKET_ANALYSIS_PROVIDER: 'auto',
+			ENABLE_TRADINGVIEW_MCP_ENRICHMENT: 'true',
+			TRADINGVIEW_MCP_URL: 'https://tradingview.example.com/mcp',
+			ENABLE_BINANCE_PRICE_CHECK: 'false',
+			ENABLE_FIRESTORE_ALERT_STORAGE: 'false',
+			ENABLE_FIRESTORE_IDEMPOTENCY: 'false',
+			ENABLE_FIRESTORE_SCANNER_PRESETS: 'false',
+			ENABLE_FIRESTORE_JOB_STORAGE: 'false',
+			ENABLE_GEMINI_GROUNDING: 'false',
+			ENABLE_NEWS_MONITOR: 'false',
+			ENABLE_TELEGRAM_BOT: 'false',
+		});
+		const remoteConfig = require('../../src/services/remoteConfig/RemoteConfigService');
+		const spy = jest.spyOn(remoteConfig, 'getRuntimeConfig').mockReturnValue({
+			MARKET_ANALYSIS_PROVIDER: 'native',
+		});
+		const getReadiness = jest.fn();
+
+		try {
+			const service = createReadinessService({
+				timeoutMs: 1500,
+				getTradingViewReadiness: getReadiness,
+			});
+			const report = await service.collectReadiness();
+			expect(report.dependencies.tradingViewMcp).toEqual({
+				ready: false,
+				enabled: false,
+				skipped: true,
+				reason: 'native_provider_active',
+			});
+			expect(getReadiness).not.toHaveBeenCalled();
+		} finally {
+			spy.mockRestore();
+			restore();
+		}
+	});
 });

@@ -313,6 +313,7 @@ class NativeMarketAnalysisService {
 			interval: normTf,
 			startTime: endTime - lookbackMs,
 			endTime,
+			signal,
 		});
 		const parsed = parseEquityCandles(rawCandles).slice(-safeLimit);
 		return {
@@ -472,29 +473,57 @@ class NativeMarketAnalysisService {
 			if (outcome.status === 'fulfilled' && outcome.value && outcome.value.status === 'ok') {
 				const val = outcome.value;
 				validCount += 1;
+				let bias = 'neutral';
+				if (val.recommendation === 'BUY' || val.recommendation === 'STRONG_BUY') {
+					bias = 'bullish';
+					bullishCount += 1;
+				} else if (val.recommendation === 'SELL' || val.recommendation === 'STRONG_SELL') {
+					bias = 'bearish';
+					bearishCount += 1;
+				}
 				timeframeResults[tf] = {
+					bias,
 					recommendation: val.recommendation,
 					current_price: val.current_price,
 					rsi: val.indicators ? val.indicators.rsi : null,
 					ema20: val.indicators ? val.indicators.ema20 : null,
 					ema50: val.indicators ? val.indicators.ema50 : null,
 				};
-				if (val.recommendation === 'BUY' || val.recommendation === 'STRONG_BUY') bullishCount += 1;
-				else if (val.recommendation === 'SELL' || val.recommendation === 'STRONG_SELL') bearishCount += 1;
 			} else {
 				timeframeResults[tf] = {
+					bias: 'unavailable',
 					recommendation: 'UNAVAILABLE',
 					error: outcome.status === 'rejected' ? outcome.reason.message : (outcome.value && outcome.value.reason) || 'unavailable',
 				};
 			}
 		});
 
-		let alignment = 'unavailable';
+		let alignmentStatus = 'unavailable';
+		let alignmentConfidence = 'N/A';
+		let overallAction = 'N/A';
 		if (validCount > 0) {
-			if (bullishCount > bearishCount && bullishCount >= Math.ceil(validCount / 2)) alignment = 'bullish';
-			else if (bearishCount > bullishCount && bearishCount >= Math.ceil(validCount / 2)) alignment = 'bearish';
-			else if (bullishCount > 0 && bearishCount > 0) alignment = 'mixed';
-			else alignment = 'neutral';
+			if (bullishCount > bearishCount && bullishCount >= Math.ceil(validCount / 2)) {
+				alignmentStatus = 'bullish';
+				overallAction = 'BUY';
+			} else if (bearishCount > bullishCount && bearishCount >= Math.ceil(validCount / 2)) {
+				alignmentStatus = 'bearish';
+				overallAction = 'SELL';
+			} else if (bullishCount > 0 && bearishCount > 0) {
+				alignmentStatus = 'mixed';
+				overallAction = 'HOLD';
+			} else {
+				alignmentStatus = 'neutral';
+				overallAction = 'HOLD';
+			}
+
+			const dominantCount = Math.max(bullishCount, bearishCount);
+			if (dominantCount === validCount && dominantCount > 0) {
+				alignmentConfidence = 'high';
+			} else if (dominantCount >= Math.ceil(validCount / 2) && dominantCount > 0) {
+				alignmentConfidence = 'medium';
+			} else {
+				alignmentConfidence = 'low';
+			}
 		}
 
 		return {
@@ -504,8 +533,14 @@ class NativeMarketAnalysisService {
 			symbol: normSymbol,
 			exchange: normExchange,
 			timeframes: timeframeResults,
-			alignment,
-			htf_alignment: alignment,
+			alignment: {
+				status: alignmentStatus,
+				confidence: alignmentConfidence,
+			},
+			htf_alignment: alignmentStatus,
+			recommendation: {
+				action: overallAction,
+			},
 			summary: {
 				evaluated: validCount,
 				total: tfList.length,
@@ -596,6 +631,23 @@ class NativeMarketAnalysisService {
 				exchange,
 				capability: scanType,
 				reason: `Native scanner supports BINANCE Spot only (requested: ${exchange || 'unknown'})`,
+			});
+		}
+
+		const SUPPORTED_SCAN_TYPES = new Set([
+			'top_gainers',
+			'top_losers',
+			'bollinger_scan',
+			'volume_breakout_scanner',
+			'smart_volume_scanner',
+		]);
+		if (!SUPPORTED_SCAN_TYPES.has(scanType)) {
+			this._metrics.unsupported += 1;
+			return unsupportedPayload({
+				symbol: null,
+				exchange,
+				capability: scanType,
+				reason: `Unsupported native scanner type: ${scanType}`,
 			});
 		}
 
@@ -804,10 +856,19 @@ class NativeMarketAnalysisService {
 				}
 				trades.push({ entryPrice: roundNumber(entryPrice), exitPrice: roundNumber(exitPrice), returnPct: roundNumber(ret * 100, 2) });
 				entryPrice = null;
-				if (equity > peak) peak = equity;
-				const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
-				if (dd > maxDrawdown) maxDrawdown = dd;
 			}
+
+			// Mark open positions to market on every bar so intra-trade drawdowns are captured.
+			let markEquity = equity;
+			if (entryPrice !== null) {
+				const entryCost = entryPrice * (1 + feeRate);
+				const markProceeds = price * (1 - slipRate) * (1 - feeRate);
+				const unrealizedRet = entryCost > 0 ? (markProceeds - entryCost) / entryCost : 0;
+				markEquity = equity * (1 + unrealizedRet);
+			}
+			if (markEquity > peak) peak = markEquity;
+			const dd = peak > 0 ? ((peak - markEquity) / peak) * 100 : 0;
+			if (dd > maxDrawdown) maxDrawdown = dd;
 		}
 
 		const totalTrades = wins + losses;
