@@ -668,7 +668,8 @@ class TradingViewMcpService {
 		const mode = resolveProviderMode();
 		if (mode === 'native') return true;
 		if (mode === 'mcp') return false;
-		return !this.isEnabled() || this.isBreakerOpen();
+		const explicitlyDisabled = String(process.env.ENABLE_TRADINGVIEW_MCP_ENRICHMENT || '').trim().toLowerCase() === 'false';
+		return explicitlyDisabled || this.isBreakerOpen();
 	}
 
 	startWarmupScheduler() {
@@ -984,9 +985,27 @@ class TradingViewMcpService {
 	}
 
 	async enrichFromSignal(parsedSignal, options = {}) {
+		const cfg = this.getConfig();
+		const budgetMs = options.budgetMs || cfg.enrichmentBudgetMs;
+		const budgetController = new AbortController();
+		let budgetTimer = null;
+		if (budgetMs > 0) {
+			budgetTimer = setTimeout(() => {
+				budgetController.abort(createBudgetExhaustedError(`TradingView MCP enrichment budget exceeded (${budgetMs}ms)`));
+			}, budgetMs);
+		}
+		const cleanBudget = () => {
+			if (budgetTimer) {
+				clearTimeout(budgetTimer);
+				budgetTimer = null;
+			}
+		};
+
 		if (resolveProviderMode() === 'native') {
+			const nativeSignal = options.signal
+				? AbortSignal.any([options.signal, budgetController.signal])
+				: budgetController.signal;
 			try {
-				const cfg = this.getConfig();
 				const symbol = parsedSignal.symbol.toUpperCase();
 				const requestedExchange = (parsedSignal.exchange || cfg.defaultExchange).toUpperCase();
 				const timeframe = normalizeTradingViewTimeframe(parsedSignal.timeframe || parsedSignal.rawTimeframe, cfg.defaultTimeframe);
@@ -994,7 +1013,7 @@ class TradingViewMcpService {
 					symbol,
 					exchange: requestedExchange,
 					timeframe,
-					signal: options.signal,
+					signal: nativeSignal,
 				});
 				if (nativeAnalysis && nativeAnalysis.supported !== false && nativeAnalysis.status === 'ok') {
 					this._recordEnrichmentStatus('success');
@@ -1020,18 +1039,19 @@ class TradingViewMcpService {
 				}
 			} catch (err) {
 				this.logger?.warn?.(`[TradingViewMcpService] Native enrichment fallback failed: ${err.message}`);
+			} finally {
+				cleanBudget();
 			}
 			this._recordEnrichmentStatus('failed');
 			return null;
 		}
 		if (this.isBreakerOpen()) {
+			cleanBudget();
 			this.logger?.info?.(`[TradingViewMcpService] Circuit breaker is OPEN (${this.consecutiveFailures} consecutive failures); skipping enrichment to fail open immediately.`);
 			this._recordEnrichmentStatus('failed');
 			return null;
 		}
 
-		const cfg = this.getConfig();
-		const budgetMs = options.budgetMs || cfg.enrichmentBudgetMs;
 		const budgetStartedAt = Date.now();
 		const budgetDeadlineAt = budgetMs > 0 ? budgetStartedAt + budgetMs : null;
 		const volumeConfirmationEnabled = getRuntimeConfig().ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION;
@@ -1058,13 +1078,6 @@ class TradingViewMcpService {
 
 		// Create an overall budget controller for the enrichment timeout.
 		// When the budget is exceeded, all in-flight MCP calls are aborted.
-		const budgetController = new AbortController();
-		let budgetTimer = null;
-		if (budgetMs > 0) {
-			budgetTimer = setTimeout(() => {
-				budgetController.abort(createBudgetExhaustedError(`TradingView MCP enrichment budget exceeded (${budgetMs}ms)`));
-			}, budgetMs);
-		}
 		const baseBudgetController = new AbortController();
 		const retryDelayCapMs = baseBudgetMs ? Math.max(1, Math.floor(baseBudgetMs / Math.max(1, cfg.maxRetries))) : null;
 		// #948: window below which a retry cannot complete the three-hop tool
@@ -1084,12 +1097,6 @@ class TradingViewMcpService {
 			: null;
 		const baseSignal = AbortSignal.any([budgetController.signal, baseBudgetController.signal]);
 
-		const cleanBudget = () => {
-			if (budgetTimer) {
-				clearTimeout(budgetTimer);
-				budgetTimer = null;
-			}
-		};
 		const cleanBaseBudget = () => {
 			if (baseBudgetTimer) {
 				clearTimeout(baseBudgetTimer);

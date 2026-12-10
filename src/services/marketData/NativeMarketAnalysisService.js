@@ -472,6 +472,10 @@ class NativeMarketAnalysisService {
 				technical_indicators: technicalIndicators,
 				bollinger_bands: ind.bollinger || null,
 				volume_profile: analysis.volumeProfile,
+				volume_analysis: analysis.volumeProfile ? {
+					...analysis.volumeProfile,
+					confirmed: analysis.volumeProfile.price_volume_confirmation === 'confirmed',
+				} : null,
 				support_levels: analysis.support_levels,
 				resistance_levels: analysis.resistance_levels,
 				support_resistance: {
