@@ -49,18 +49,18 @@ describe('NativeMarketAnalysisService', () => {
 		expect(res.target_level).toBeGreaterThan(0);
 	});
 
-	test('analyzeSymbol supports equity/FX exchanges via EquityMarketDataService', async () => {
-		const equityCandles = Array.from({ length: 40 }, (_, i) => ({
-			datetime: `2026-11-${String((i % 28) + 1).padStart(2, '0')}T10:00:00Z`,
-			open: 180 + i * 0.5,
-			high: 182 + i * 0.5,
-			low: 179 + i * 0.5,
-			close: 181 + i * 0.5,
-			volume: 100000 + i * 1000,
-		}));
+	test('analyzeSymbol supports equity/FX exchanges via EquityMarketDataService.getHistoricalBars', async () => {
+		const baseTs = 1700000000000;
+		const equityBars = Array.from({ length: 40 }, (_, i) => [
+			baseTs + i * 86400_000,
+			String(180 + i * 0.5),
+			String(182 + i * 0.5),
+			String(179 + i * 0.5),
+			String(181 + i * 0.5),
+		]);
 		const equityMock = {
 			getStatus: () => ({ configured: true, enabled: true }),
-			getCandlesticks: jest.fn().mockResolvedValue(equityCandles),
+			getHistoricalBars: jest.fn().mockResolvedValue(equityBars),
 		};
 
 		const service = new NativeMarketAnalysisService({
@@ -69,7 +69,8 @@ describe('NativeMarketAnalysisService', () => {
 		});
 		const res = await service.analyzeSymbol({ symbol: 'AAPL', exchange: 'NASDAQ', timeframe: '1D' });
 
-		expect(equityMock.getCandlesticks).toHaveBeenCalledTimes(1);
+		expect(equityMock.getHistoricalBars).toHaveBeenCalledTimes(1);
+		expect(equityMock.getHistoricalBars.mock.calls[0][0].interval).toBe('1D');
 		expect(res.supported).toBe(true);
 		expect(res.dataSource).toBe('twelve-data');
 		expect(res.price_data.current_price).toBeGreaterThan(180);
@@ -146,6 +147,7 @@ describe('NativeMarketAnalysisService', () => {
 		const gainers = await service.runScanner('top_gainers', { exchange: 'BINANCE', limit: 2 });
 		expect(gainers.supported).toBe(true);
 		expect(gainers.results.map((r) => r.symbol)).toEqual(['SOLUSDT', 'BTCUSDT']);
+		expect(gainers.result.map((r) => r.symbol)).toEqual(['SOLUSDT', 'BTCUSDT']);
 
 		const losers = await service.runScanner('top_losers', { exchange: 'BINANCE', limit: 1 });
 		expect(losers.results.map((r) => r.symbol)).toEqual(['ETHUSDT']);
@@ -183,9 +185,13 @@ describe('NativeMarketAnalysisService', () => {
 			symbol: 'BTCUSDT',
 			exchange: 'BINANCE',
 			strategies: ['ut_bot', 'ema_cross'],
+			interval: '1d',
+			period: '1y',
 		});
 		expect(cmp.supported).toBe(true);
+		expect(cmp.timeframe).toBe('1D');
 		expect(cmp.results).toHaveLength(2);
+		expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('interval=1d') && String(c[0]).includes('limit=365'))).toBe(true);
 
 		const unsupported = await service.runStrategyResearch('backtest_strategy', {
 			symbol: 'BTCUSDT',

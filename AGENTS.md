@@ -1734,6 +1734,8 @@ No endpoint, OpenAPI, Postman, environment variable, or Remote Config contract c
 
 `TradingViewMcpService` optionally caches successful TradingView MCP tool results in a process-local TTL map keyed by tool name and recursively sorted arguments. The cache is disabled by default, only successful structured or JSON tool results are stored, expired or failed entries miss, and caller cancellation still wins over a cached result. `ENABLE_TRADINGVIEW_MCP_CACHE` is a Remote Config-eligible runtime gate; `TRADINGVIEW_MCP_CACHE_TTL_MS` is a bounded 10-second to 10-minute Remote Config-eligible tuning value with a 90-second default. No endpoint, response, dependency, or deployment secret changed.
 
+`MARKET_ANALYSIS_PROVIDER` (default `'auto'`, allowed values `['auto', 'native', 'mcp']`; Remote Config eligible) controls routing between `TradingViewMcpService` and `NativeMarketAnalysisService` (Binance Spot / Twelve Data). In `native` mode, zero outbound TradingView MCP calls are made and MCP warmup/readiness probes are skipped; in `auto` mode, callers fall back to native analysis when TradingView MCP is disabled or its circuit breaker is open.
+
 **Coverage**:
 - `src/services/tradingview/TradingViewMcpService.js` — Canonical cache keying, TTL lookup, successful-result storage, and fail-open cache handling.
 - `src/services/remoteConfig/RemoteConfigService.js` and `firebase-remote-config-template.json` — Allow-listed gate and TTL validation/defaults.

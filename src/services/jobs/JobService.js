@@ -7,6 +7,7 @@ const dns = require('dns');
 const net = require('net');
 const { createManagedInterval } = require('../../lib/backgroundTimerRegistry');
 const { tradingViewMcpService } = require('../tradingview/TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../marketData/NativeMarketAnalysisService');
 const {
 	parseExpandedAnalysisAlertRequest,
 	buildExpandedAnalysisAlertReport,
@@ -1160,15 +1161,29 @@ class JobService {
 					const analysisRequest = { ...input, timeframe };
 					if (signal) analysisRequest.signal = signal;
 
-					const analysis = await tradingViewMcpService.analyzeSymbolIdentifier(analysisRequest);
+					const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+					const analysis = useNative
+						? {
+							...(await nativeMarketAnalysisService.analyzeSymbol(analysisRequest)),
+							requested_symbol: input.raw,
+							requested_exchange: input.exchange,
+							requested_timeframe: timeframe,
+						}
+						: await tradingViewMcpService.analyzeSymbolIdentifier(analysisRequest);
 					let multiTimeframe = null;
 					if (includeMultiTimeframe) {
 						try {
-							multiTimeframe = await tradingViewMcpService.callMultiTimeframeAnalysis({
-								symbol: input.symbol,
-								exchange: input.exchange,
-								signal,
-							});
+							multiTimeframe = useNative
+								? await nativeMarketAnalysisService.analyzeMultiTimeframe({
+									symbol: input.symbol,
+									exchange: input.exchange,
+									signal,
+								})
+								: await tradingViewMcpService.callMultiTimeframeAnalysis({
+									symbol: input.symbol,
+									exchange: input.exchange,
+									signal,
+								});
 						} catch (mErr) {
 							console.warn('[JobService] Multi-timeframe analysis failed for', input.raw, mErr.message);
 						}
@@ -1303,7 +1318,10 @@ class JobService {
 					scanOptions.signal = signal;
 				}
 
-				const result = await tradingViewMcpService.callScanTool(scanType, args, scanOptions);
+				const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+				const result = useNative
+					? await nativeMarketAnalysisService.runScanner(scanType, args, scanOptions)
+					: await tradingViewMcpService.callScanTool(scanType, args, scanOptions);
 				const items = Array.isArray(result) ? result : (result && Array.isArray(result.result) ? result.result : []);
 
 				let enrichedItems = items;

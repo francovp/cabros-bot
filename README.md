@@ -904,6 +904,8 @@ Signals without an exchange use `TRADINGVIEW_MCP_DEFAULT_EXCHANGE` (default `BIN
 
 Successful identical MCP calls can be cached per process by enabling `ENABLE_TRADINGVIEW_MCP_CACHE` (default `false`) and tuning `TRADINGVIEW_MCP_CACHE_TTL_MS` (default `90000`, valid range `10000`-`600000`). Both settings are non-secret runtime controls supported by Firebase Remote Config.
 
+Market analysis provider selection is controlled by `MARKET_ANALYSIS_PROVIDER` (default `auto`, allowed values: `auto`, `native`, `mcp`; Remote Config eligible). In `auto` mode, workflows fall back to the native Binance Spot / Twelve Data provider (`NativeMarketAnalysisService`) when TradingView MCP is disabled or its circuit breaker is open; `native` forces zero outbound TradingView MCP calls and disables MCP warmup and readiness probes; `mcp` forces legacy TradingView MCP routing.
+
 **The enrichment budget decides how much of this actually runs.** `TRADINGVIEW_MCP_ENRICHMENT_BUDGET_MS` (default `12000`) is the ceiling for the whole webhook enrichment path. Whenever volume confirmation, confluence, or multi-timeframe enrichment is enabled, the base `coin_analysis` call is reserved up to 75% of it and the optional calls share what remains — a single split, not a cumulative one. Unspent time from a fast base call rolls over into the remaining budget envelope (`budgetDeadlineAt`). `ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION` is **not** declared in `render.yaml`, so which slice production actually reserves is not verifiable from the repository.
 
 **Optional calls use a decoupled per-call deadline model rather than sharing a single timer.** Optional calls run sequentially:

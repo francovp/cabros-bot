@@ -5,6 +5,7 @@
 const { v4: uuidv4 } = require('uuid');
 const { getRuntimeConfig } = require('../../services/remoteConfig/RemoteConfigService');
 const { tradingViewMcpService } = require('../../services/tradingview/TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../../services/marketData/NativeMarketAnalysisService');
 const {
 	StrategyResearchRequestError,
 	parseCompareStrategiesRequest,
@@ -157,9 +158,14 @@ function getCompareStrategies() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
-			const result = await tradingViewMcpService.callStrategyResearch(toolName, upstreamArgs, {
-				signal: controller.signal,
-			});
+			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+			const result = useNative
+				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
+					signal: controller.signal,
+				})
+				: await tradingViewMcpService.callStrategyResearch(toolName, upstreamArgs, {
+					signal: controller.signal,
+				});
 
 			clearTimeout(timeoutId);
 			strategyResearchCache.set(cacheKey, result, getCacheTtlMs());
@@ -273,9 +279,14 @@ function postWalkForward() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
-			const result = await tradingViewMcpService.callStrategyResearch(toolName, upstreamArgs, {
-				signal: controller.signal,
-			});
+			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+			const result = useNative
+				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
+					signal: controller.signal,
+				})
+				: await tradingViewMcpService.callStrategyResearch(toolName, upstreamArgs, {
+					signal: controller.signal,
+				});
 
 			clearTimeout(timeoutId);
 			strategyResearchCache.set(cacheKey, result, getCacheTtlMs());
@@ -387,9 +398,14 @@ function postBacktest() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
-			const result = await tradingViewMcpService.callStrategyResearch(toolName, upstreamArgs, {
-				signal: controller.signal,
-			});
+			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+			const result = useNative
+				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
+					signal: controller.signal,
+				})
+				: await tradingViewMcpService.callStrategyResearch(toolName, upstreamArgs, {
+					signal: controller.signal,
+				});
 
 			clearTimeout(timeoutId);
 			strategyResearchCache.set(cacheKey, result, getCacheTtlMs());

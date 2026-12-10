@@ -2,6 +2,7 @@
 
 const { sendErrorFrom } = require('../../../../lib/errorEnvelope');
 const { tradingViewMcpService } = require('../../../../services/tradingview/TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../../../../services/marketData/NativeMarketAnalysisService');
 const { resolveRequestId } = require('../../../../lib/requestDeadline');
 const {
 	ExpandedAnalysisAlertRequestError,
@@ -265,15 +266,31 @@ async function analyzeSymbols({ symbols, timeframe, includeMultiTimeframe, analy
 				const analysisRequest = { ...input, timeframe, analysisMode };
 				if (signal) analysisRequest.signal = signal;
 
-				const analysis = await tradingViewMcpService.analyzeSymbolIdentifier(analysisRequest);
+				const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+				const analysis = useNative
+					? {
+						...(analysisMode === 'combined'
+							? await nativeMarketAnalysisService.analyzeCombined(analysisRequest)
+							: await nativeMarketAnalysisService.analyzeSymbol(analysisRequest)),
+						requested_symbol: input.raw,
+						requested_exchange: input.exchange,
+						requested_timeframe: timeframe,
+					}
+					: await tradingViewMcpService.analyzeSymbolIdentifier(analysisRequest);
 				let multiTimeframe = null;
 				if (includeMultiTimeframe) {
 					try {
-						multiTimeframe = await tradingViewMcpService.callMultiTimeframeAnalysis({
-							symbol: input.symbol,
-							exchange: input.exchange,
-							signal,
-						});
+						multiTimeframe = useNative
+							? await nativeMarketAnalysisService.analyzeMultiTimeframe({
+								symbol: input.symbol,
+								exchange: input.exchange,
+								signal,
+							})
+							: await tradingViewMcpService.callMultiTimeframeAnalysis({
+								symbol: input.symbol,
+								exchange: input.exchange,
+								signal,
+							});
 					} catch (mErr) {
 						console.warn('[ExpandedAnalysisAlert] Multi-timeframe analysis failed for', input.raw, mErr.message);
 					}

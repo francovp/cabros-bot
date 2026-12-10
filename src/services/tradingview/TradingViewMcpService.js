@@ -664,6 +664,13 @@ class TradingViewMcpService {
 		return resolveProviderMode() === 'native';
 	}
 
+	shouldFallbackToNative() {
+		const mode = resolveProviderMode();
+		if (mode === 'native') return true;
+		if (mode === 'mcp') return false;
+		return !this.isEnabled() || this.isBreakerOpen();
+	}
+
 	startWarmupScheduler() {
 		if (resolveProviderMode() === 'native') {
 			return false;

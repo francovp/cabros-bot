@@ -50,6 +50,32 @@ const BINANCE_INTERVAL_MAP = Object.freeze({
 	'1M': '1M',
 });
 
+const TIMEFRAME_MS = Object.freeze({
+	'1m': 60_000,
+	'5m': 5 * 60_000,
+	'15m': 15 * 60_000,
+	'30m': 30 * 60_000,
+	'1h': 60 * 60_000,
+	'4h': 4 * 60 * 60_000,
+	'1D': 24 * 60 * 60_000,
+	'1W': 7 * 24 * 60 * 60_000,
+	'1M': 30 * 24 * 60 * 60_000,
+});
+
+function parsePeriodDays(period) {
+	if (period === undefined || period === null || period === '') return null;
+	const match = String(period).trim().toLowerCase().match(/^(\d+)(d|w|m|y)$/);
+	if (!match) return false;
+	const amount = Number(match[1]);
+	const unit = match[2];
+	if (!Number.isFinite(amount) || amount <= 0) return false;
+	if (unit === 'd') return amount;
+	if (unit === 'w') return amount * 7;
+	if (unit === 'm') return amount * 30;
+	if (unit === 'y') return amount * 365;
+	return false;
+}
+
 const CRYPTO_EXCHANGE_SET = new Set(SUPPORTED_CRYPTO_EXCHANGES);
 const EQUITY_EXCHANGE_SET = new Set(SUPPORTED_EQUITY_EXCHANGES);
 const STRATEGY_SET = new Set(SUPPORTED_NATIVE_STRATEGIES);
@@ -149,6 +175,16 @@ function parseEquityCandles(rows) {
 	if (!Array.isArray(rows)) return [];
 	return rows
 		.map((row) => {
+			if (Array.isArray(row) && row.length >= 5) {
+				const openTime = Number(row[0]);
+				const open = Number(row[1]);
+				const high = Number(row[2]);
+				const low = Number(row[3]);
+				const close = Number(row[4]);
+				const volume = row.length >= 6 && Number.isFinite(Number(row[5])) ? Number(row[5]) : 0;
+				if (![openTime, open, high, low, close].every(Number.isFinite)) return null;
+				return { openTime, closeTime: openTime, open, high, low, close, volume };
+			}
 			if (!row || typeof row !== 'object') return null;
 			const open = Number(row.open);
 			const high = Number(row.high);
@@ -258,7 +294,7 @@ class NativeMarketAnalysisService {
 		const status = this._equityService && typeof this._equityService.getStatus === 'function'
 			? this._equityService.getStatus()
 			: { configured: false, enabled: false };
-		if (!status.configured || !status.enabled || typeof this._equityService.getCandlesticks !== 'function') {
+		if (!status.configured || !status.enabled || typeof this._equityService.getHistoricalBars !== 'function') {
 			return {
 				supported: false,
 				reason: 'twelve_data_not_configured',
@@ -266,19 +302,26 @@ class NativeMarketAnalysisService {
 				exchange: normExchange,
 			};
 		}
-		const rawCandles = await this._equityService.getCandlesticks({
+		const safeLimit = Math.max(20, Math.min(Number(limit) || 200, 500));
+		const tfMs = TIMEFRAME_MS[normTf] || TIMEFRAME_MS['1h'];
+		const endTime = this._now();
+		// Pad lookback window for market-closed hours/weekends on equities.
+		const lookbackMs = Math.max(safeLimit * tfMs * 3, 7 * 24 * 60 * 60 * 1000);
+		const rawCandles = await this._equityService.getHistoricalBars({
 			symbol: normSymbol,
 			exchange: normExchange,
-			timeframe: normTf,
-			limit: Math.max(20, Math.min(Number(limit) || 200, 500)),
+			interval: normTf,
+			startTime: endTime - lookbackMs,
+			endTime,
 		});
+		const parsed = parseEquityCandles(rawCandles).slice(-safeLimit);
 		return {
 			supported: true,
 			dataSource: 'twelve-data',
 			symbol: normSymbol,
 			exchange: normExchange,
 			timeframe: normTf,
-			candles: parseEquityCandles(rawCandles),
+			candles: parsed,
 		};
 	}
 
@@ -551,6 +594,7 @@ class NativeMarketAnalysisService {
 				scanType,
 				exchange: 'BINANCE',
 				timeframe,
+				result: items,
 				results: items,
 			};
 		}
@@ -567,6 +611,7 @@ class NativeMarketAnalysisService {
 				scanType,
 				exchange: 'BINANCE',
 				timeframe,
+				result: items,
 				results: items,
 			};
 		}
@@ -622,6 +667,7 @@ class NativeMarketAnalysisService {
 			}
 		});
 
+		const items = matched.slice(0, limit);
 		return {
 			supported: true,
 			status: 'ok',
@@ -630,7 +676,8 @@ class NativeMarketAnalysisService {
 			scanType,
 			exchange: 'BINANCE',
 			timeframe,
-			results: matched.slice(0, limit),
+			result: items,
+			results: items,
 		};
 	}
 
@@ -724,13 +771,26 @@ class NativeMarketAnalysisService {
 	async runStrategyResearch(toolName, args = {}, options = {}) {
 		const normSymbol = normalizeSymbol(args.symbol);
 		const normExchange = normalizeExchange(args.exchange || 'BINANCE', normSymbol);
-		const timeframe = normalizeTradingViewTimeframe(args.timeframe || '4h', '4h');
+		const timeframe = normalizeTradingViewTimeframe(args.timeframe || args.interval || '4h', '4h');
+		const periodDays = parsePeriodDays(args.period);
+		if (periodDays === false) {
+			return unsupportedPayload({
+				symbol: normSymbol,
+				exchange: normExchange,
+				capability: toolName,
+				reason: `Unsupported period format: ${args.period}`,
+			});
+		}
+		const tfMs = TIMEFRAME_MS[timeframe] || TIMEFRAME_MS['4h'];
+		const requestedBars = periodDays
+			? Math.max(30, Math.min(Math.ceil((periodDays * 24 * 60 * 60 * 1000) / tfMs), 1000))
+			: 300;
 
 		const feed = await this.fetchCandles({
 			symbol: normSymbol,
 			exchange: normExchange,
 			timeframe,
-			limit: 300,
+			limit: requestedBars,
 			signal: options.signal,
 		});
 
