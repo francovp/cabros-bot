@@ -337,7 +337,7 @@ class NativeMarketAnalysisService {
 				exchange: normExchange,
 			};
 		}
-		const safeLimit = Math.max(20, Math.min(Number(limit) || 200, 500));
+		const safeLimit = Math.max(20, Math.min(Number(limit) || 200, 5000));
 		const tfMs = TIMEFRAME_MS[normTf] || TIMEFRAME_MS['1h'];
 		const endTime = this._now();
 		// Pad lookback window for market-closed hours/weekends on equities.
@@ -1033,6 +1033,11 @@ class NativeMarketAnalysisService {
 			? feed.candles.filter((c) => !Number.isFinite(c.closeTime) || c.closeTime <= nowMs).slice(-requestedBars)
 			: [];
 		feed.candles = closedCandles;
+		const coverage = {
+			requested_bars: requestedBars,
+			actual_bars: closedCandles.length,
+			complete: closedCandles.length >= requestedBars,
+		};
 		if (closedCandles.length < 30) {
 			return {
 				supported: true,
@@ -1136,6 +1141,7 @@ class NativeMarketAnalysisService {
 				folds,
 				in_sample: latestFold.in_sample,
 				out_of_sample: latestFold.out_of_sample,
+				coverage,
 			};
 		}
 
@@ -1148,6 +1154,7 @@ class NativeMarketAnalysisService {
 			symbol: normSymbol,
 			exchange: normExchange,
 			timeframe,
+			coverage,
 			...backtest,
 		};
 	}

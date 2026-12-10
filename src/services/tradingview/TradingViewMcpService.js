@@ -1016,7 +1016,7 @@ class TradingViewMcpService {
 					signal: nativeSignal,
 				});
 				if (nativeAnalysis && nativeAnalysis.supported !== false && nativeAnalysis.status === 'ok') {
-					this._recordEnrichmentStatus('success');
+					this._recordEnrichmentStatus('full');
 					return this._toEnrichedAlert(
 						parsedSignal.rawText || '',
 						{
