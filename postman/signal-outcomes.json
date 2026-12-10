@@ -4,6 +4,343 @@
 		"description": "Signal outcome tracking read operations. Feature is gated by ENABLE_SIGNAL_OUTCOME_TRACKING=true and requires admin.viewer authorization (via API key or Firebase Bearer token).",
 		"item": [
 			{
+				"name": "GET List Signal Outcome Changes",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+								"pm.test('Outcome changes envelope', function () {",
+								"  const body = pm.response.json();",
+								"  if (!Array.isArray(body.changes) || !Number.isInteger(body.count) || typeof body.hasMore !== 'boolean') {",
+								"    throw new Error('Invalid outcome changes payload');",
+								"  }",
+								"});",
+								"pm.test('echoes or generates X-Request-Id header', function () {",
+								"  pm.response.to.have.header('X-Request-Id');",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Lists bounded, chronological terminal signal outcome window changes (1h, 4h, 1D, 1W) for evaluated and unavailable results. Accepts OUTCOME_CHANGES_API_KEY or admin.viewer credentials.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/changes?limit=50&exchange=BINANCE&symbol=BTCUSDT",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"changes"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "50"
+							},
+							{
+								"key": "exchange",
+								"value": "BINANCE"
+							},
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"changes\": [\n    {\n      \"eventId\": \"outcome-doc-1:1D\",\n      \"outcomeId\": \"outcome-doc-1\",\n      \"exchange\": \"BINANCE\",\n      \"symbol\": \"BTCUSDT\",\n      \"horizon\": \"1D\",\n      \"state\": \"evaluated\",\n      \"recordedAt\": \"2026-12-10T10:00:00.000Z\",\n      \"receivedAt\": \"2026-12-09T10:00:00.000Z\",\n      \"price\": 98500,\n      \"return\": 2.15\n    }\n  ],\n  \"count\": 1,\n  \"hasMore\": false,\n  \"nextCursor\": \"eyJ2IjoxLCJyZWNvcmRlZEF0IjoiMjAyNi0xMi0xMFQxMDowMDowMC4wMDBaIiwiaWQiOiJvdXRjb21lLWRvYy0xOjFEIn0\",\n  \"retentionDays\": 365,\n  \"filters\": {\n    \"exchange\": \"BINANCE\",\n    \"symbol\": \"BTCUSDT\"\n  }\n}"
+					},
+					{
+						"name": "400 Invalid Cursor",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"error\": \"Invalid pagination cursor\",\n  \"code\": \"INVALID_CURSOR\"\n}"
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"error\": \"Unauthorized: Missing API key\",\n  \"code\": \"UNAUTHORIZED\"\n}"
+					},
+					{
+						"name": "410 Cursor Expired",
+						"status": "Gone",
+						"code": 410,
+						"body": "{\n  \"error\": \"Cursor has expired beyond the outcome change retention window\",\n  \"code\": \"CURSOR_EXPIRED\",\n  \"retentionDays\": 365\n}"
+					},
+					{
+						"name": "503 Persistence Unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"error\": \"Signal outcome change persistence is unavailable\",\n  \"code\": \"PERSISTENCE_UNAVAILABLE\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET List Signal Outcome Changes (request ID echo)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('echoes supplied X-Request-Id header', function () {",
+								"  pm.response.to.have.header('X-Request-Id', 'gh1591-test-001');",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1591-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"description": "Lists bounded, chronological terminal signal outcome window changes with X-Request-Id correlation header.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/changes",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"changes"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"changes\": [],\n  \"count\": 0,\n  \"hasMore\": false,\n  \"nextCursor\": null,\n  \"retentionDays\": 365,\n  \"filters\": {}\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1591-test-001"
+							}
+						]
+					}
+				]
+			},
+			{
+				"name": "GET List Signal Outcome Changes (400 Invalid Limit)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 400', function () { pm.response.to.have.status(400); });",
+								"pm.test('Standard error envelope', function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== 'INVALID_REQUEST' || typeof body.error !== 'string' || !body.requestId || body.retryable !== false) {",
+								"    throw new Error('Invalid error envelope');",
+								"  }",
+								"});",
+								"pm.test('X-Request-Id is present', function () { pm.response.to.have.header('X-Request-Id'); });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative variant verifying limit range validation returns 400 INVALID_REQUEST with the standard error envelope.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/changes?limit=9999",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"changes"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "9999"
+							}
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "GET List Signal Outcome Changes (400 Invalid Cursor)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 400', function () { pm.response.to.have.status(400); });",
+								"pm.test('Standard error envelope', function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== 'INVALID_CURSOR' || typeof body.error !== 'string' || !body.requestId || body.retryable !== false) {",
+								"    throw new Error('Invalid error envelope');",
+								"  }",
+								"});",
+								"pm.test('X-Request-Id is present', function () { pm.response.to.have.header('X-Request-Id'); });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative variant verifying malformed pagination cursor returns 400 INVALID_CURSOR with the standard error envelope.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/changes?cursor=not-a-valid-cursor",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"changes"
+						],
+						"query": [
+							{
+								"key": "cursor",
+								"value": "not-a-valid-cursor"
+							}
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "GET List Signal Outcome Changes (410 Expired Cursor)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 410', function () { pm.response.to.have.status(410); });",
+								"pm.test('Standard error envelope', function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== 'CURSOR_EXPIRED' || typeof body.error !== 'string' || !body.requestId || body.retryable !== false) {",
+								"    throw new Error('Invalid error envelope');",
+								"  }",
+								"});",
+								"pm.test('X-Request-Id is present', function () { pm.response.to.have.header('X-Request-Id'); });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative variant verifying a cursor older than the retention window returns 410 CURSOR_EXPIRED with the standard error envelope.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/changes?cursor=eyJ2IjoxLCJyZWNvcmRlZEF0IjoiMjAyMC0wMS0wMVQwMDowMDowMC4wMDBaIiwiaWQiOiJleHBpcmVkLTEifQ",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"changes"
+						],
+						"query": [
+							{
+								"key": "cursor",
+								"value": "eyJ2IjoxLCJyZWNvcmRlZEF0IjoiMjAyMC0wMS0wMVQwMDowMDowMC4wMDBaIiwiaWQiOiJleHBpcmVkLTEifQ"
+							}
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "GET List Signal Outcome Changes (401 Unauthorized)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 401', function () { pm.response.to.have.status(401); });",
+								"pm.test('Standard error envelope', function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== 'UNAUTHORIZED' || typeof body.error !== 'string' || !body.requestId || body.retryable !== false) {",
+								"    throw new Error('Invalid error envelope');",
+								"  }",
+								"});",
+								"pm.test('X-Request-Id is present', function () { pm.response.to.have.header('X-Request-Id'); });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [],
+					"description": "Negative variant verifying unauthenticated requests return 401 UNAUTHORIZED with the standard error envelope.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/changes",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"changes"
+						]
+					}
+				},
+				"response": []
+			},
+			{
 				"name": "GET List Signal Outcomes",
 				"request": {
 					"method": "GET",

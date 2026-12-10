@@ -208,6 +208,7 @@ Webhook ingest uses `WEBHOOK_API_KEY`. Admin/operator routes accept Firebase ID 
 | `GET` | `/api/alerts/:alertId/acknowledgements/breakdown` | Zero-safe per-action acknowledgement counts for a stored alert | [Stored Alerts](docs/alerts.md#get-apialertsalertidacknowledgementsbreakdown) |
 | `POST` | `/api/alerts/:alertId/replay` | Dry-run or live replay of stored alert | [Stored Alerts](docs/alerts.md#post-apialertsalertidreplay) |
 | `GET` | `/api/outcomes` | Query signal outcomes with multi-window returns | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomes) |
+| `GET` | `/api/outcomes/changes` | Bounded incremental feed of terminal signal outcome transitions (`1h`, `4h`, `1D`, `1W`) | [OpenAPI Spec](/openapi.json) |
 | `GET` | `/api/outcomes/summary` | Expectancy, win rate, filters, and optional bounded symbol/setup breakdowns | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomessummary) |
 | `GET` | `/api/outcomes/leaderboard` | Ranked, statistically-guarded cohort leaderboard (Wilson 95% hit-rate CI & normal R CI) | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomesleaderboard) |
 | `GET` | `/api/outcomes/cooccurrence` | Source-pair co-occurrence, agreement rate, and outcome lift analytics | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomescooccurrence) |
@@ -581,6 +582,12 @@ Traders can self-serve recurring TradingView scanner or expanded analysis report
 The production topology names **two** candidate evaluators: the web service (`SIGNAL_OUTCOME_WORKER_ROLE=web`) and the paid dedicated worker `cabros-crypto-bot-signal-outcome-worker` (`SIGNAL_OUTCOME_WORKER_ROLE=worker`). `startWorker()` only compares a process's own role, so role gating alone does not stop both from sweeping. `SignalOutcomeService` therefore claims the sweep with a Firestore lease in `signalOutcomeLocks`:
 
 - **One evaluator wins.** The replica that loses the claim skips with `reason: "lease-held"` and issues **no** market-data calls, so a pending signal is never priced and written twice — which would double Binance / Gemini / Twelve Data quota spend. Ownership is re-checked while the sweep runs, and a renewal that proves the lease was taken over mid-sweep **halts** the sweep before the next document. An expired lease is taken over rather than skipped forever.
+
+#### Incremental Outcome Change Feed (`GET /api/outcomes/changes`)
+
+- **Feature gate & auth**: Gated by `ENABLE_SIGNAL_OUTCOME_TRACKING=true` (`403 FEATURE_DISABLED` when disabled). Accepts either `admin.viewer` credentials or the optional dedicated read-only `OUTCOME_CHANGES_API_KEY` in `x-api-key` (strictly scoped to `GET /api/outcomes/changes` and rejected on trading, replay, webhook, and general admin routes).
+- **Cursor resumption & retention**: Returns chronological terminal transitions (`evaluated` / `unavailable` for `1h`, `4h`, `1D`, `1W`) with an opaque `nextCursor` and `hasMore` flag. Cursors older than `SIGNAL_OUTCOME_RETENTION_DAYS` return `410 CURSOR_EXPIRED`, signaling callers to reset their cursor and resume from the current retention window.
+- **Polling example**: See [`docs/examples/outcome-changes-poller.mjs`](docs/examples/outcome-changes-poller.mjs) for a reference consumer loop using `OUTCOME_CHANGES_API_KEY` and `nextCursor`.
 - **The lease fails open.** If Firestore is unavailable or the lease write cannot be attempted, the sweep proceeds exactly as before. A lock-service blip must never be able to silently stop outcome evaluation. Only *proven* ownership loss stops a sweep.
 - **It is observable.** `dependencies.signalOutcomeWorker` reports `leaseMs`, `lastRunLeaseHeld` and `leaseHeldSkipCount`, so `leaseHeldSkipCount` climbing on one replica while the other reports `lastRunEvaluatedCount` growth identifies the active evaluator without guessing from the dashboard. Both counters are also rendered on the `/admin` Status explorer card.
 

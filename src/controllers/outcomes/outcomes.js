@@ -898,6 +898,28 @@ function handleAsync(req, res, endpoint, handler) {
 }
 
 function handleError(error, req, res, route) {
+	if (error.code === 'PERSISTENCE_UNAVAILABLE') {
+		return sendErrorFrom(res, 503, {
+			error: error.message,
+			code: 'PERSISTENCE_UNAVAILABLE',
+		});
+	}
+
+	if (error.code === 'CURSOR_EXPIRED') {
+		return sendErrorFrom(res, 410, {
+			error: error.message,
+			code: 'CURSOR_EXPIRED',
+			...(error.retentionDays !== undefined ? { retentionDays: error.retentionDays } : {}),
+		});
+	}
+
+	if (error.code === 'INVALID_CURSOR') {
+		return sendErrorFrom(res, 400, {
+			error: error.message,
+			code: 'INVALID_CURSOR',
+		});
+	}
+
 	if (error.code === signalOutcomeService.STORAGE_UNAVAILABLE_CODE) {
 		return sendErrorFrom(res, 503, {
 			error: error.message,
@@ -933,8 +955,64 @@ function handleError(error, req, res, route) {
 	});
 }
 
+/**
+ * GET /api/outcomes/changes - Bounded incremental feed of terminal outcome changes.
+ * @param {import('express').Request} req
+ * @param {import('express').Response} res
+ * @returns {Promise<void>}
+ */
+function listOutcomeChanges(req, res) {
+	return handleAsync(req, res, '/api/outcomes/changes', async () => {
+		if (!signalOutcomeService.isEnabled()) {
+			return sendErrorFrom(res, 403, {
+				error: 'Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.',
+				code: 'FEATURE_DISABLED',
+			});
+		}
+
+		const limit = parseLimit(req.query.limit);
+		if (limit === null) {
+			return sendErrorFrom(res, 400, {
+				error: `Invalid limit parameter. Must be an integer between 1 and ${MAX_LIMIT}.`,
+				code: 'INVALID_REQUEST',
+			});
+		}
+
+		const cursor = typeof req.query.cursor === 'string' && req.query.cursor.trim()
+			? req.query.cursor.trim()
+			: undefined;
+		const exchange = typeof req.query.exchange === 'string' && req.query.exchange.trim()
+			? req.query.exchange.trim().toUpperCase()
+			: undefined;
+		const symbol = typeof req.query.symbol === 'string' && req.query.symbol.trim()
+			? req.query.symbol.trim().toUpperCase()
+			: undefined;
+
+		const result = await signalOutcomeService.listOutcomeChanges({
+			cursor,
+			limit,
+			exchange,
+			symbol,
+			signal: req.requestDeadlineSignal,
+		});
+
+		res.status(200).json({
+			changes: result.changes,
+			count: result.count,
+			hasMore: result.hasMore,
+			nextCursor: result.nextCursor,
+			retentionDays: result.retentionDays,
+			filters: {
+				...(exchange ? { exchange } : {}),
+				...(symbol ? { symbol } : {}),
+			},
+		});
+	});
+}
+
 module.exports = {
 	listOutcomes,
+	listOutcomeChanges,
 	summarizeOutcomes,
 	getOutcomesCalibration,
 	getOutcomesTrend,

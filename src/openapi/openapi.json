@@ -4373,6 +4373,190 @@
         "x-admin-role": "admin.viewer"
       }
     },
+    "/api/outcomes/changes": {
+      "get": {
+        "tags": [
+          "Signal outcomes"
+        ],
+        "summary": "List incremental terminal signal outcome changes",
+        "description": "Bounded, read-only chronological feed of terminal signal outcome window transitions (1h, 4h, 1D, 1W) for evaluated and unavailable results. Supports opaque cursor resumption across equal timestamps and optional exchange/symbol filters. Accepts the dedicated read-only OUTCOME_CHANGES_API_KEY in x-api-key or admin.viewer credentials.",
+        "operationId": "listOutcomeChanges",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Opaque base64url cursor returned by a previous page.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/OutcomeLimit"
+          },
+          {
+            "$ref": "#/components/parameters/OutcomeExchange"
+          },
+          {
+            "$ref": "#/components/parameters/OutcomeSymbol"
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded page of terminal outcome change events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "changes",
+                    "count",
+                    "hasMore",
+                    "nextCursor",
+                    "retentionDays"
+                  ],
+                  "properties": {
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "eventId",
+                          "outcomeId",
+                          "exchange",
+                          "symbol",
+                          "horizon",
+                          "state",
+                          "recordedAt"
+                        ],
+                        "properties": {
+                          "eventId": {
+                            "type": "string"
+                          },
+                          "outcomeId": {
+                            "type": "string"
+                          },
+                          "exchange": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "symbol": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "horizon": {
+                            "type": "string",
+                            "enum": [
+                              "1h",
+                              "4h",
+                              "1D",
+                              "1W"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "evaluated",
+                              "unavailable"
+                            ]
+                          },
+                          "recordedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "receivedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "price": {
+                            "type": "number"
+                          },
+                          "return": {
+                            "type": "number"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "count": {
+                      "type": "integer"
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "retentionDays": {
+                      "type": "integer"
+                    },
+                    "filters": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "OutcomeChangesApiKeyHeader": []
+          },
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
+      }
+    },
     "/api/outcomes/calibration": {
       "get": {
         "tags": [
@@ -6479,6 +6663,11 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
             }
           },
           "304": {
@@ -6886,6 +7075,11 @@
                   "$ref": "#/components/schemas/BinanceReconciliationListResponse"
                 }
               }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
             }
           },
           "304": {
@@ -6965,6 +7159,11 @@
                 "schema": {
                   "$ref": "#/components/schemas/BinanceReconciliationDetailResponse"
                 }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
           },
@@ -9862,6 +10061,11 @@
                   "$ref": "#/components/schemas/ReleaseNotesSummary"
                 }
               }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
             }
           },
           "304": {
@@ -9951,6 +10155,11 @@
                 "schema": {
                   "$ref": "#/components/schemas/ReleaseNotesSnapshot"
                 }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
           },
@@ -10504,6 +10713,12 @@
         "in": "header",
         "name": "x-api-key",
         "description": "Binance trading-scope API key (env: BINANCE_TRADING_API_KEY). Authenticates protected /api/trading/binance/* operations, including order reads, audit, preview, balances, submission, and cancellation. When configured, only this header is accepted; query credentials, admin/webhook keys, and Firebase bearer auth are rejected. When unset, Binance routes use admin authentication: Firebase bearer tokens are accepted when enabled, and API-key credentials follow ADMIN_API_KEY/WEBHOOK_API_KEY fallback rules. Legacy query authentication requires ADMIN_API_KEY to be unset."
+      },
+      "OutcomeChangesApiKeyHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-key",
+        "description": "Read-only outcome changes integration API key (env: OUTCOME_CHANGES_API_KEY). Scoped strictly to GET /api/outcomes/changes; rejected by trading, replay, webhook, and general admin routes."
       },
       "FirebaseBearerAuth": {
         "type": "http",
