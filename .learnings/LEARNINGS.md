@@ -4705,3 +4705,164 @@ Review the feedback and implement necessary changes.
 - Pattern-Key: harden.feedback_response
 
 ---
+## [LRN-20261210-134941-001] correction
+
+**Logged**: 2026-12-10T13:49:41.859391Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1592: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1592 - Persist delivery health incidents so operators can follow degradation through recovery
+
+### Details
+On PR #1592, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1592 - Persist delivery health incidents so operators can follow degradation through recovery
+
+### Assessment
+- **Priority:** priority/medium
+-...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1592
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-10
+- Last-Seen: 2026-12-10
+
+---
+## [LRN-20261210-134943-001] correction
+
+**Logged**: 2026-12-10T13:49:43.763667Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1590: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1590 - Remove TradingView dependency from signals and market workflows
+
+### Assessment
+- **Pr
+
+### Details
+On PR #1590, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1590 - Remove TradingView dependency from signals and market workflows
+
+### Assessment
+- **Priority:** priority/critical
+- **Type:** type/bug
+-...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1590
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-10
+- Last-Seen: 2026-12-10
+
+---
+## [LRN-20261210-134945-001] correction
+
+**Logged**: 2026-12-10T13:49:45.539850Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1591: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1591 - Expose incremental signal outcome changes for proactive follow-up
+
+### Assessment
+- **
+
+### Details
+On PR #1591, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1591 - Expose incremental signal outcome changes for proactive follow-up
+
+### Assessment
+- **Priority:** priority/medium
+- **Type:** type/enhan...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1591
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-10
+- Last-Seen: 2026-12-10
+
+---
+## [LRN-20261210-134957-001] correction
+
+**Logged**: 2026-12-10T13:49:57.546281Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1289: Post-merge verification 2026-12-10: PR #1569 merged as 0fa58f0e and is an ancestor of current master. OpenClaw authenticated `/api/status` reports dep
+
+### Details
+On PR #1289, @francovp provided feedback: Post-merge verification 2026-12-10: PR #1569 merged as 0fa58f0e and is an ancestor of current master. OpenClaw authenticated `/api/status` reports deployed commit 0a239aa0074059422d40b06a79b8bc166c105...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1289
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-10
+- Last-Seen: 2026-12-10
+
+---
+## [LRN-20261210-134957-001] correction
+
+**Logged**: 2026-12-10T13:49:57.546495Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1289: Follow-up to the previous verification: authenticated browser read-only E2E is now verified. Via a temporary localhost-only, GET-only SSH proxy that s
+
+### Details
+On PR #1289, @francovp provided feedback: Follow-up to the previous verification: authenticated browser read-only E2E is now verified. Via a temporary localhost-only, GET-only SSH proxy that supplied the API key exclusively to `/api/alerts/su...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1289
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-10
+- Last-Seen: 2026-12-10
+
+---
