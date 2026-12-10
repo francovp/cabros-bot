@@ -4574,5 +4574,172 @@
 				}
 			}
 		]
+	},
+	{
+		"name": "Get Delivery Health Incidents",
+		"request": {
+			"method": "GET",
+			"header": [
+				{
+					"key": "x-api-key",
+					"value": "{{adminApiKey}}",
+					"type": "text"
+				}
+			],
+			"url": {
+				"raw": "{{baseUrl}}/api/delivery-incidents?limit=50",
+				"host": [
+					"{{baseUrl}}"
+				],
+				"path": [
+					"api",
+					"delivery-incidents"
+				],
+				"query": [
+					{
+						"key": "limit",
+						"value": "50"
+					},
+					{
+						"key": "cursor",
+						"value": "",
+						"disabled": true
+					},
+					{
+						"key": "component",
+						"value": "delivery:telegram",
+						"disabled": true
+					},
+					{
+						"key": "incidentId",
+						"value": "",
+						"disabled": true
+					},
+					{
+						"key": "state",
+						"value": "failing",
+						"disabled": true
+					}
+				]
+			},
+			"description": "Returns the retained, read-only timeline of observed degradation and recovery transitions for admin paging and notification delivery channels. Supports forward pagination via opaque cursor and omits destination IDs, credentials, and provider error bodies."
+		},
+		"response": [
+			{
+				"name": "Success (degraded then recovered)",
+				"status": "OK",
+				"code": 200,
+				"body": "{\n  \"historyAvailable\": true,\n  \"retentionDays\": 30,\n  \"staleAfterMs\": 900000,\n  \"samplingGapThresholdMs\": 900000,\n  \"count\": 2,\n  \"hasMore\": false,\n  \"nextCursor\": null,\n  \"transitions\": [\n    {\n      \"id\": \"trn_delivery_telegram_1796896800000_a1b2c3d4\",\n      \"incidentId\": \"inc_delivery_telegram_1796896800000_a1b2c3d4\",\n      \"component\": \"delivery:telegram\",\n      \"transition\": \"opened\",\n      \"observedState\": \"failing\",\n      \"previousState\": \"healthy\",\n      \"incidentOnsetAt\": \"2026-12-10T10:00:00.000Z\",\n      \"observedAt\": \"2026-12-10T10:00:00.000Z\",\n      \"firstObservedAt\": \"2026-12-10T10:00:00.000Z\",\n      \"lastObservedAt\": \"2026-12-10T10:00:00.000Z\",\n      \"reasonCategory\": \"RATE_LIMITED\",\n      \"runbookRef\": \"RUNBOOK.md#2-telegram-429-exhaustion\"\n    },\n    {\n      \"id\": \"trn_delivery_telegram_1796896920000_e5f60708\",\n      \"incidentId\": \"inc_delivery_telegram_1796896800000_a1b2c3d4\",\n      \"component\": \"delivery:telegram\",\n      \"transition\": \"recovered\",\n      \"observedState\": \"healthy\",\n      \"previousState\": \"failing\",\n      \"incidentOnsetAt\": \"2026-12-10T10:00:00.000Z\",\n      \"observedAt\": \"2026-12-10T10:02:00.000Z\",\n      \"firstObservedAt\": \"2026-12-10T10:00:00.000Z\",\n      \"lastObservedAt\": \"2026-12-10T10:02:00.000Z\",\n      \"reasonCategory\": \"RECOVERED\",\n      \"runbookRef\": \"RUNBOOK.md#2-telegram-429-exhaustion\"\n    }\n  ],\n  \"activeIncidents\": [],\n  \"samplingGaps\": {\n    \"detected\": false,\n    \"count\": 0,\n    \"thresholdMs\": 900000,\n    \"gaps\": []\n  },\n  \"filters\": {}\n}",
+				"_postman_previewlanguage": "json"
+			},
+			{
+				"name": "400 Invalid Cursor",
+				"status": "Bad Request",
+				"code": 400,
+				"body": "{\n  \"error\": \"Invalid pagination cursor\",\n  \"code\": \"INVALID_CURSOR\"\n}",
+				"_postman_previewlanguage": "json"
+			},
+			{
+				"name": "503 Persistence Unavailable",
+				"status": "Service Unavailable",
+				"code": 503,
+				"body": "{\n  \"success\": false,\n  \"error\": \"Delivery health incident history is unavailable\",\n  \"code\": \"PERSISTENCE_UNAVAILABLE\",\n  \"retryable\": true,\n  \"historyAvailable\": false\n}",
+				"_postman_previewlanguage": "json"
+			},
+			{
+				"name": "429 Rate limit exceeded",
+				"status": "Too Many Requests",
+				"code": 429,
+				"header": [
+					{
+						"key": "X-RateLimit-Limit",
+						"value": "100"
+					},
+					{
+						"key": "X-RateLimit-Remaining",
+						"value": "0"
+					},
+					{
+						"key": "X-RateLimit-Reset",
+						"value": "1796897000"
+					},
+					{
+						"key": "Retry-After",
+						"value": "60"
+					},
+					{
+						"key": "X-Request-Id",
+						"value": "req-rate-limit-1592"
+					}
+				],
+				"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"retryAfterSeconds\": 60,\n  \"retryable\": true\n}",
+				"_postman_previewlanguage": "json"
+			}
+		],
+		"event": [
+			{
+				"listen": "test",
+				"script": {
+					"type": "text/javascript",
+					"exec": [
+						"pm.test('Generated X-Request-Id when omitted', function () { pm.response.to.have.status(200); pm.expect(pm.response.headers.get('X-Request-Id')).to.be.a('string').and.not.empty; });"
+					]
+				}
+			}
+		]
+	},
+	{
+		"name": "Get Delivery Health Incidents - request ID echo",
+		"request": {
+			"method": "GET",
+			"header": [
+				{
+					"key": "x-api-key",
+					"value": "{{adminApiKey}}",
+					"type": "text"
+				},
+				{
+					"key": "x-request-id",
+					"value": "delivery-incidents-probe-1592"
+				}
+			],
+			"url": {
+				"raw": "{{baseUrl}}/api/delivery-incidents?limit=10",
+				"host": [
+					"{{baseUrl}}"
+				],
+				"path": [
+					"api",
+					"delivery-incidents"
+				],
+				"query": [
+					{
+						"key": "limit",
+						"value": "10"
+					}
+				]
+			},
+			"description": "Echoes X-Request-Id when provided on GET /api/delivery-incidents."
+		},
+		"response": [
+			{
+				"name": "Success",
+				"status": "OK",
+				"code": 200,
+				"body": "{\n  \"historyAvailable\": true,\n  \"retentionDays\": 30,\n  \"staleAfterMs\": 900000,\n  \"samplingGapThresholdMs\": 900000,\n  \"count\": 0,\n  \"hasMore\": false,\n  \"nextCursor\": null,\n  \"transitions\": [],\n  \"activeIncidents\": [],\n  \"samplingGaps\": {\n    \"detected\": false,\n    \"count\": 0,\n    \"thresholdMs\": 900000,\n    \"gaps\": []\n  },\n  \"filters\": {}\n}",
+				"_postman_previewlanguage": "json"
+			}
+		],
+		"event": [
+			{
+				"listen": "test",
+				"script": {
+					"type": "text/javascript",
+					"exec": [
+						"pm.test('Echoed X-Request-Id', function () { pm.response.to.have.status(200); pm.expect(pm.response.headers.get('X-Request-Id')).to.eql('delivery-incidents-probe-1592'); });"
+					]
+				}
+			}
+		]
 	}
 ]

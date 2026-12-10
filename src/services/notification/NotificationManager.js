@@ -13,6 +13,10 @@ const { adminPagingDeduplicator } = require('./adminPagingDeduplicator');
 const { chatPreferenceService } = require('../preferences/ChatPreferenceService');
 const NotificationChannel = require('./NotificationChannel');
 const { registerAdminPagingManager } = require('./adminPagingStatus');
+const {
+	deliveryHealthIncidentService,
+	classifyDeliveryHealthState,
+} = require('../storage/DeliveryHealthIncidentService');
 const { evaluateDeliveryGate } = require('../marketCalendar/notificationGate');
 const {
 	globalAlertBudget,
@@ -200,11 +204,13 @@ class NotificationManager {
 	}
 
 	/**
-	 * Record one channel's settled delivery result for process-local status reporting.
+	 * Record one channel's settled delivery result for process-local status reporting
+	 * and durable incident timeline tracking.
 	 * @param {string} channelName
 	 * @param {boolean} success
+	 * @param {string} [reasonCategory]
 	 */
-	recordDeliveryOutcome(channelName, success) {
+	recordDeliveryOutcome(channelName, success, reasonCategory) {
 		if (typeof channelName !== 'string' || channelName.length === 0) {
 			return;
 		}
@@ -227,6 +233,14 @@ class NotificationManager {
 			updated.lastFailureAt = now;
 		}
 		this.deliveryHealth.set(channelName, updated);
+
+		const observedState = classifyDeliveryHealthState(updated);
+		Promise.resolve(deliveryHealthIncidentService.recordObservation({
+			component: `delivery:${channelName}`,
+			state: observedState,
+			reasonCategory: success === true ? 'RECOVERED' : (reasonCategory || 'PROVIDER_ERROR'),
+			observedAt: new Date(now).toISOString(),
+		})).catch(() => {});
 	}
 
 	/**
@@ -282,6 +296,17 @@ class NotificationManager {
 			bucket.failure += 1;
 		}
 		state.byChannel.set(key, bucket);
+
+		const pagingObservedState = state.consecutiveFailures > 0
+			? 'degraded'
+			: (state.successes > 0 ? 'healthy' : 'unknown');
+		Promise.resolve(deliveryHealthIncidentService.recordObservation({
+			component: 'admin-paging',
+			state: pagingObservedState,
+			reasonCategory: outcome.success ? 'RECOVERED' : (outcome.category || 'PROVIDER_ERROR'),
+			channelHint: channelName,
+			observedAt: now,
+		})).catch(() => {});
 	}
 
 	/**
@@ -1066,7 +1091,7 @@ class NotificationManager {
 					})
 					.then((value) => {
 						if (!value?.skipped) {
-							this.recordDeliveryOutcome(ch.name, value?.success === true);
+							this.recordDeliveryOutcome(ch.name, value?.success === true, value?.category);
 						}
 						return {
 							value,
@@ -1074,7 +1099,7 @@ class NotificationManager {
 						};
 					})
 					.catch((error) => {
-						this.recordDeliveryOutcome(ch.name, false);
+						this.recordDeliveryOutcome(ch.name, false, error?.category || 'PROVIDER_ERROR');
 						return Promise.reject({
 							error,
 							durationMs: Date.now() - channelStartTime,

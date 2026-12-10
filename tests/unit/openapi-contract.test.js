@@ -227,7 +227,7 @@ describe('OpenAPI contract', () => {
 			'GET /api/trading/binance/orders', 'GET /api/trading/binance/orders/audit', 'POST /api/trading/binance/orders', 'DELETE /api/trading/binance/orders',
 			'GET /api/trading/binance/pause', 'POST /api/trading/binance/pause', 'POST /api/trading/binance/resume',
 			'GET /api/trading/binance/reconciliation', 'GET /api/trading/binance/reconciliation/{reservationId}', 'POST /api/trading/binance/reconciliation/{reservationId}',
-			'GET /api/status', 'GET /api/capabilities', 'GET /api/enrollments', 'GET /api/metrics',
+			'GET /api/status', 'GET /api/capabilities', 'GET /api/enrollments', 'GET /api/metrics', 'GET /api/delivery-incidents',
 			'POST /api/symbols/resolve', 'GET /api/symbols/aliases',
 			'POST /api/trading/binance/orders/preview', 'GET /api/trading/binance/account/balances',
 			'GET /api/trading/positions', 'GET /api/trading/pnl/summary', 'GET /api/trading/trades',
@@ -308,6 +308,7 @@ describe('OpenAPI contract', () => {
 		const expectedRoles = {
 			'GET /api/status': 'admin.viewer',
 			'GET /api/metrics': 'admin.viewer',
+			'GET /api/delivery-incidents': 'admin.viewer',
 			'GET /api/outcomes': 'admin.viewer',
 			'GET /api/outcomes/changes': 'admin.viewer',
 			'GET /api/outcomes/summary': 'admin.viewer',

@@ -8350,6 +8350,197 @@
         ]
       }
     },
+    "/api/delivery-incidents": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "List persisted delivery health and admin-paging incidents",
+        "description": "Returns a retained, read-only timeline of observed degradation and recovery transitions for admin paging and notification delivery channels, plus currently active incidents and sampling-gap diagnostics. Supports forward pagination via opaque cursor and omits destination IDs, credentials, and provider error bodies. Requires admin.viewer or admin API key.",
+        "operationId": "listDeliveryIncidents",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Opaque forward pagination cursor returned by a previous response.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum number of transitions per page (1-100, default 50).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "component",
+            "in": "query",
+            "required": false,
+            "description": "Filter by affected component (e.g. admin-paging, delivery:telegram).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "incidentId",
+            "in": "query",
+            "required": false,
+            "description": "Filter transitions by stable incident ID.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "Filter by observed state.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "healthy",
+                "degraded",
+                "failing",
+                "unknown"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Delivery health incident timeline and active incidents.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryIncidentsResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "description": "Invalid query parameter or invalid cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Authenticated but lacks the admin.viewer role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "410": {
+            "description": "Pagination cursor has expired beyond the retention window.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitExceeded"
+          },
+          "503": {
+            "description": "Incident history persistence is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
+      }
+    },
     "/api/banner": {
       "get": {
         "tags": [
@@ -30225,6 +30416,101 @@
           }
         },
         "additionalProperties": false
+      },
+      "DeliveryIncidentsResponse": {
+        "type": "object",
+        "required": [
+          "historyAvailable",
+          "retentionDays",
+          "staleAfterMs",
+          "samplingGapThresholdMs",
+          "count",
+          "hasMore",
+          "nextCursor",
+          "transitions",
+          "activeIncidents",
+          "samplingGaps",
+          "filters"
+        ],
+        "properties": {
+          "historyAvailable": {
+            "type": "boolean"
+          },
+          "retentionDays": {
+            "type": "integer"
+          },
+          "staleAfterMs": {
+            "type": "integer"
+          },
+          "samplingGapThresholdMs": {
+            "type": "integer"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transitions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "incidentId",
+                "component",
+                "transition",
+                "observedState",
+                "previousState",
+                "incidentOnsetAt",
+                "observedAt",
+                "firstObservedAt",
+                "lastObservedAt",
+                "reasonCategory",
+                "runbookRef"
+              ],
+              "properties": {
+                "id": { "type": "string" },
+                "incidentId": { "type": "string" },
+                "component": { "type": "string" },
+                "transition": { "type": "string", "enum": ["opened", "escalated", "updated", "recovered"] },
+                "observedState": { "type": "string", "enum": ["healthy", "degraded", "failing", "unknown"] },
+                "previousState": { "type": "string", "enum": ["healthy", "degraded", "failing", "unknown"] },
+                "incidentOnsetAt": { "type": ["string", "null"], "format": "date-time" },
+                "observedAt": { "type": ["string", "null"], "format": "date-time" },
+                "firstObservedAt": { "type": ["string", "null"], "format": "date-time" },
+                "lastObservedAt": { "type": ["string", "null"], "format": "date-time" },
+                "reasonCategory": { "type": "string" },
+                "runbookRef": { "type": "string" }
+              }
+            }
+          },
+          "activeIncidents": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "samplingGaps": {
+            "type": "object",
+            "required": ["detected", "count", "thresholdMs", "gaps"],
+            "properties": {
+              "detected": { "type": "boolean" },
+              "count": { "type": "integer" },
+              "thresholdMs": { "type": "integer" },
+              "gaps": { "type": "array", "items": { "type": "object" } }
+            }
+          },
+          "filters": {
+            "type": "object"
+          }
+        }
       },
       "ProcessMetrics": {
         "type": "object",
