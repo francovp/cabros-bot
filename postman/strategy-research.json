@@ -438,6 +438,53 @@
 						}
 					}
 				]
+			},
+			{
+				"name": "POST Backtest Strategy (Native Provider - ut_bot)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "postman-bt-native-1",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BINANCE:BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"ut_bot\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\"\n}"
+					},
+					"description": "Execute single strategy backtest using the native market analysis provider (accepts ut_bot, ema_cross, rsi_reversion, bollinger_breakout).",
+					"url": {
+						"raw": "{{baseUrl}}/api/research/backtest",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"research",
+							"backtest"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"tool\": \"backtest_strategy\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"ut_bot\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"provider\": \"native-strategy-research\",\n    \"strategy\": \"ut_bot\",\n    \"trades_count\": 12,\n    \"win_rate\": 58.33,\n    \"total_return_pct\": 14.2,\n    \"max_drawdown_pct\": 6.5\n  },\n  \"requestId\": \"req-postman-bt-native-1\",\n  \"processingTimeMs\": 180\n}"
+					}
+				]
 			}
 		]
 	}

@@ -619,7 +619,7 @@ async function getEntryPrice({ symbol, exchange, timeoutMs } = {}) {
 	return quote.price;
 }
 
-async function getHistoricalBars({ symbol, exchange, interval, startTime, endTime, timeoutMs } = {}) {
+async function getHistoricalBars({ symbol, exchange, interval, startTime, endTime, timeoutMs, signal } = {}) {
 	const providerInterval = INTERVALS[interval];
 	if (!providerInterval || !Number.isFinite(startTime) || !Number.isFinite(endTime)) {
 		throw new EquityMarketDataError(REASONS.INVALID_RESPONSE);
@@ -637,7 +637,7 @@ async function getHistoricalBars({ symbol, exchange, interval, startTime, endTim
 		timezone: 'UTC',
 		adjust: 'none',
 		prepost: 'false',
-	}, timeoutMs);
+	}, timeoutMs, { signal });
 
 	if (!Array.isArray(body.values)) {
 		throw new EquityMarketDataError(REASONS.INVALID_RESPONSE);
@@ -651,6 +651,10 @@ async function getHistoricalBars({ symbol, exchange, interval, startTime, endTim
 		const close = parsePrice(value && value.close);
 		if (timestamp === null || open === null || high === null || low === null || close === null) {
 			return null;
+		}
+		const rawVolume = value && value.volume !== undefined && value.volume !== null ? Number(value.volume) : null;
+		if (Number.isFinite(rawVolume) && rawVolume >= 0) {
+			return [timestamp, String(open), String(high), String(low), String(close), String(rawVolume)];
 		}
 		return [timestamp, String(open), String(high), String(low), String(close)];
 	}).filter((bar) => bar && bar[0] >= startTime && bar[0] <= endTime);

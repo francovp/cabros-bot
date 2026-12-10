@@ -1,6 +1,7 @@
 'use strict';
 
 const { tradingViewMcpService } = require('./TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../marketData/NativeMarketAnalysisService');
 
 const DEFAULT_CONFLUENCE_CONCURRENCY = 4;
 
@@ -103,11 +104,18 @@ async function fetchTrendConfluence(parsedSymbol, signal) {
 	}
 
 	try {
-		const trendConfluence = await tradingViewMcpService.callMultiTimeframeAnalysis({
-			symbol: parsedSymbol.symbol,
-			exchange: parsedSymbol.exchange,
-			signal,
-		});
+		const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+		const trendConfluence = useNative
+			? await nativeMarketAnalysisService.analyzeMultiTimeframe({
+				symbol: parsedSymbol.symbol,
+				exchange: parsedSymbol.exchange,
+				signal,
+			})
+			: await tradingViewMcpService.callMultiTimeframeAnalysis({
+				symbol: parsedSymbol.symbol,
+				exchange: parsedSymbol.exchange,
+				signal,
+			});
 		return (trendConfluence && typeof trendConfluence === 'object') ? trendConfluence : null;
 	} catch (error) {
 		if (isAbortTriggered(signal, error)) {

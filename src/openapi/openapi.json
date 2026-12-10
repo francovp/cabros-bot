@@ -9061,13 +9061,17 @@
                   },
                   "strategy": {
                     "type": "string",
+                    "description": "Strategy identifier. Legacy MCP mode accepts rsi, bollinger, macd, ema_cross, supertrend, donchian; native mode accepts ut_bot, ema_cross, rsi_reversion, bollinger_breakout.",
                     "enum": [
                       "rsi",
                       "bollinger",
                       "macd",
                       "ema_cross",
                       "supertrend",
-                      "donchian"
+                      "donchian",
+                      "ut_bot",
+                      "rsi_reversion",
+                      "bollinger_breakout"
                     ],
                     "example": "rsi"
                   },
@@ -9269,13 +9273,17 @@
                   },
                   "strategy": {
                     "type": "string",
+                    "description": "Strategy identifier. Legacy MCP mode accepts rsi, bollinger, macd, ema_cross, supertrend, donchian; native mode accepts ut_bot, ema_cross, rsi_reversion, bollinger_breakout.",
                     "enum": [
                       "rsi",
                       "bollinger",
                       "macd",
                       "ema_cross",
                       "supertrend",
-                      "donchian"
+                      "donchian",
+                      "ut_bot",
+                      "rsi_reversion",
+                      "bollinger_breakout"
                     ],
                     "example": "ema_cross"
                   },

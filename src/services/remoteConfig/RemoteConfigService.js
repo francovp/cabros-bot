@@ -161,6 +161,7 @@ const PARAMETER_SCHEMA = Object.freeze({
 	ENABLE_GEMINI_GROUNDING: { type: 'boolean', defaultValue: false },
 	ENABLE_TRADINGVIEW_MCP_ENRICHMENT: { type: 'boolean', defaultValue: false },
 	ENABLE_TRADINGVIEW_MCP_CACHE: { type: 'boolean', defaultValue: false },
+	MARKET_ANALYSIS_PROVIDER: { type: 'string', defaultValue: 'auto', allowedValues: ['auto', 'native', 'mcp'] },
 	ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION: { type: 'boolean', defaultValue: false },
 	ENABLE_MARKET_SCANNER: { type: 'boolean', defaultValue: false },
 	ENABLE_NEWS_MONITOR_PERSISTENT_DEDUP: { type: 'boolean', defaultValue: false },

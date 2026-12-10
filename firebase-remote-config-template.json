@@ -602,6 +602,13 @@
       "description": "Enable process-local caching of successful TradingView MCP tool results",
       "valueType": "BOOLEAN"
     },
+    "MARKET_ANALYSIS_PROVIDER": {
+      "defaultValue": {
+        "value": "auto"
+      },
+      "description": "Market analysis provider mode: auto (native fallback when MCP disabled/unavailable), native (zero outbound TradingView MCP calls), or mcp (legacy MCP only)",
+      "valueType": "STRING"
+    },
     "ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION": {
       "defaultValue": {
         "value": "false"

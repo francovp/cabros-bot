@@ -9,6 +9,8 @@ const {
 	fetchEquityPrice,
 } = require('../../controllers/commands/handlers/core/fetchPriceCryptoSymbol');
 const tradingViewMcpService = require('../tradingview/TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../marketData/NativeMarketAnalysisService');
+const { resolveProviderMode } = require('../marketData/capabilityMatrix');
 const newsAnalysisStorageService = require('../storage/NewsAnalysisStorageService');
 const { isFirestoreConfigured } = require('../storage/firestoreConfig');
 const { initializeFirebaseAdminApp } = require('../storage/firebaseAdminCredentials');
@@ -314,20 +316,30 @@ function extractExpectedOpeningRange(analysis1D, analysis4h) {
 }
 
 async function fetchSymbolTradingView(resolved, signal) {
-	if (!resolved.exchange || !tradingViewMcpService.isEnabled() || tradingViewMcpService.isBreakerOpen()) {
+	if (!resolved.exchange) {
 		return { available: false };
 	}
 
-	const baseParams = { symbol: resolved.symbol, exchange: resolved.exchange, signal };
-	const [res1D, res4h, resMtf] = await Promise.allSettled([
-		tradingViewMcpService.callCoinAnalysis({ ...baseParams, timeframe: '1D' }),
-		tradingViewMcpService.callCoinAnalysis({ ...baseParams, timeframe: '4h' }),
-		tradingViewMcpService.callMultiTimeframeAnalysis(baseParams),
-	]);
+	const mode = resolveProviderMode();
+	const useNative = mode === 'native'
+		|| (mode === 'auto' && (!tradingViewMcpService.isEnabled() || tradingViewMcpService.isBreakerOpen()));
 
-	const analysis1D = res1D.status === 'fulfilled' ? res1D.value : null;
-	const analysis4h = res4h.status === 'fulfilled' ? res4h.value : null;
-	const mtf = resMtf.status === 'fulfilled' ? resMtf.value : null;
+	const baseParams = { symbol: resolved.symbol, exchange: resolved.exchange, signal };
+	const [res1D, res4h, resMtf] = useNative
+		? await Promise.allSettled([
+			nativeMarketAnalysisService.analyzeSymbol({ ...baseParams, timeframe: '1D' }),
+			nativeMarketAnalysisService.analyzeSymbol({ ...baseParams, timeframe: '4h' }),
+			nativeMarketAnalysisService.analyzeMultiTimeframe(baseParams),
+		])
+		: await Promise.allSettled([
+			tradingViewMcpService.callCoinAnalysis({ ...baseParams, timeframe: '1D' }),
+			tradingViewMcpService.callCoinAnalysis({ ...baseParams, timeframe: '4h' }),
+			tradingViewMcpService.callMultiTimeframeAnalysis(baseParams),
+		]);
+
+	const analysis1D = res1D.status === 'fulfilled' && res1D.value?.supported !== false ? res1D.value : null;
+	const analysis4h = res4h.status === 'fulfilled' && res4h.value?.supported !== false ? res4h.value : null;
+	const mtf = resMtf.status === 'fulfilled' && resMtf.value?.supported !== false ? resMtf.value : null;
 
 	if (!analysis1D && !analysis4h && !mtf) {
 		return { available: false };
@@ -335,6 +347,7 @@ async function fetchSymbolTradingView(resolved, signal) {
 
 	return {
 		available: true,
+		provider: useNative ? 'native-market-analysis' : 'tradingview-mcp',
 		keyLevels: extractKeyLevels(analysis1D, analysis4h),
 		HTFAlignment: extractHtfAlignment(mtf, analysis1D, analysis4h),
 		expectedOpeningRange: extractExpectedOpeningRange(analysis1D, analysis4h),

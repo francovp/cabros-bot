@@ -205,5 +205,46 @@ describe('strategyResearchRequest', () => {
 			};
 			expect(() => parseBacktestRequest(req)).toThrow(StrategyResearchRequestError);
 		});
+
+		it('supports native strategy allowlist through controllers without breaking legacy MCP allowlist', async () => {
+			const { NATIVE_SUPPORTED_STRATEGIES } = require('../../src/services/tradingview/strategyResearchRequest');
+			const parsed = parseBacktestRequest(
+				{ body: { symbol: 'BTCUSDT', strategy: 'ut_bot' } },
+				{ allowedStrategies: NATIVE_SUPPORTED_STRATEGIES },
+			);
+			expect(parsed.strategy).toBe('ut_bot');
+
+			expect(() => parseBacktestRequest({
+				body: { symbol: 'BTCUSDT', strategy: 'ut_bot' },
+			})).toThrow(StrategyResearchRequestError);
+
+			const { tradingViewMcpService } = require('../../src/services/tradingview/TradingViewMcpService');
+			const { nativeMarketAnalysisService } = require('../../src/services/marketData/NativeMarketAnalysisService');
+			const { postBacktest, postWalkForward } = require('../../src/controllers/research/strategyResearch');
+			const prevFlag = process.env.ENABLE_STRATEGY_RESEARCH;
+			process.env.ENABLE_STRATEGY_RESEARCH = 'true';
+			const fallbackSpy = jest.spyOn(tradingViewMcpService, 'shouldFallbackToNative').mockReturnValue(true);
+			const researchSpy = jest.spyOn(nativeMarketAnalysisService, 'runStrategyResearch').mockResolvedValue({
+				supported: true,
+				status: 'ok',
+			});
+
+			try {
+				for (const strategy of ['ut_bot', 'rsi_reversion', 'bollinger_breakout']) {
+					const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+					await postBacktest()({ body: { symbol: 'BINANCE:BTCUSDT', strategy } }, res);
+					expect(res.status).toHaveBeenCalledWith(200);
+				}
+
+				const wfRes = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+				await postWalkForward()({ body: { symbol: 'BINANCE:BTCUSDT', strategy: 'rsi_reversion' } }, wfRes);
+				expect(wfRes.status).toHaveBeenCalledWith(200);
+			} finally {
+				fallbackSpy.mockRestore();
+				researchSpy.mockRestore();
+				if (prevFlag === undefined) delete process.env.ENABLE_STRATEGY_RESEARCH;
+				else process.env.ENABLE_STRATEGY_RESEARCH = prevFlag;
+			}
+		});
 	});
 });

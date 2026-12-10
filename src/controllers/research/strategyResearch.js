@@ -5,8 +5,11 @@
 const { v4: uuidv4 } = require('uuid');
 const { getRuntimeConfig } = require('../../services/remoteConfig/RemoteConfigService');
 const { tradingViewMcpService } = require('../../services/tradingview/TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../../services/marketData/NativeMarketAnalysisService');
 const {
 	StrategyResearchRequestError,
+	SUPPORTED_STRATEGIES,
+	NATIVE_SUPPORTED_STRATEGIES,
 	parseCompareStrategiesRequest,
 	parseWalkForwardRequest,
 	parseBacktestRequest,
@@ -114,7 +117,9 @@ function getCompareStrategies() {
 			return handleResearchError(error, res, { requestId, startTime, toolName });
 		}
 
+		const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 		const cacheParams = {
+			provider: useNative ? 'native' : 'mcp',
 			symbol: parsed.symbol,
 			exchange: parsed.exchange,
 			interval: parsed.interval,
@@ -157,9 +162,13 @@ function getCompareStrategies() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
-			const result = await tradingViewMcpService.callStrategyResearch(toolName, upstreamArgs, {
-				signal: controller.signal,
-			});
+			const result = useNative
+				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
+					signal: controller.signal,
+				})
+				: await tradingViewMcpService.callStrategyResearch(toolName, upstreamArgs, {
+					signal: controller.signal,
+				});
 
 			clearTimeout(timeoutId);
 			strategyResearchCache.set(cacheKey, result, getCacheTtlMs());
@@ -214,14 +223,18 @@ function postWalkForward() {
 			});
 		}
 
+		const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 		let parsed;
 		try {
-			parsed = parseWalkForwardRequest(req);
+			parsed = parseWalkForwardRequest(req, {
+				allowedStrategies: useNative ? NATIVE_SUPPORTED_STRATEGIES : SUPPORTED_STRATEGIES,
+			});
 		} catch (error) {
 			return handleResearchError(error, res, { requestId, startTime, toolName });
 		}
 
 		const cacheParams = {
+			provider: useNative ? 'native' : 'mcp',
 			symbol: parsed.symbol,
 			exchange: parsed.exchange,
 			strategy: parsed.strategy,
@@ -273,9 +286,13 @@ function postWalkForward() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
-			const result = await tradingViewMcpService.callStrategyResearch(toolName, upstreamArgs, {
-				signal: controller.signal,
-			});
+			const result = useNative
+				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
+					signal: controller.signal,
+				})
+				: await tradingViewMcpService.callStrategyResearch(toolName, upstreamArgs, {
+					signal: controller.signal,
+				});
 
 			clearTimeout(timeoutId);
 			strategyResearchCache.set(cacheKey, result, getCacheTtlMs());
@@ -332,14 +349,18 @@ function postBacktest() {
 			});
 		}
 
+		const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 		let parsed;
 		try {
-			parsed = parseBacktestRequest(req);
+			parsed = parseBacktestRequest(req, {
+				allowedStrategies: useNative ? NATIVE_SUPPORTED_STRATEGIES : SUPPORTED_STRATEGIES,
+			});
 		} catch (error) {
 			return handleResearchError(error, res, { requestId, startTime, toolName });
 		}
 
 		const cacheParams = {
+			provider: useNative ? 'native' : 'mcp',
 			symbol: parsed.symbol,
 			exchange: parsed.exchange,
 			strategy: parsed.strategy,
@@ -387,9 +408,13 @@ function postBacktest() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
-			const result = await tradingViewMcpService.callStrategyResearch(toolName, upstreamArgs, {
-				signal: controller.signal,
-			});
+			const result = useNative
+				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
+					signal: controller.signal,
+				})
+				: await tradingViewMcpService.callStrategyResearch(toolName, upstreamArgs, {
+					signal: controller.signal,
+				});
 
 			clearTimeout(timeoutId);
 			strategyResearchCache.set(cacheKey, result, getCacheTtlMs());

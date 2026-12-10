@@ -595,7 +595,12 @@ function resolveBinanceBaseUrl() {
 	return DEFAULT_BINANCE_DATA_BASE_URL;
 }
 
+const { resolveProviderMode } = require('../marketData/capabilityMatrix');
+
 function isMcpOutcomePriceEnabled() {
+	if (resolveProviderMode() === 'native') {
+		return false;
+	}
 	return process.env.ENABLE_MCP_OUTCOME_PRICES === 'true';
 }
 

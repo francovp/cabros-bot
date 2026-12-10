@@ -17,6 +17,13 @@ const SUPPORTED_STRATEGIES = new Set([
 	'donchian',
 ]);
 
+const NATIVE_SUPPORTED_STRATEGIES = new Set([
+	'ut_bot',
+	'ema_cross',
+	'rsi_reversion',
+	'bollinger_breakout',
+]);
+
 const SUPPORTED_INTERVALS = new Set(['1h', '1d']);
 
 const INTERVAL_MAP = {
@@ -133,18 +140,19 @@ function parseOptionalNumber(value, name, { min = 0, max = Infinity, isInteger =
 	return num;
 }
 
-function validateStrategyEnum(rawStrategy) {
+function validateStrategyEnum(rawStrategy, allowedStrategies = SUPPORTED_STRATEGIES) {
+	const allowed = allowedStrategies instanceof Set ? allowedStrategies : SUPPORTED_STRATEGIES;
 	if (!rawStrategy || typeof rawStrategy !== 'string') {
 		throw new StrategyResearchRequestError(
-			`strategy is required and must be one of: ${Array.from(SUPPORTED_STRATEGIES).join(', ')}`,
+			`strategy is required and must be one of: ${Array.from(allowed).join(', ')}`,
 			'MISSING_STRATEGY',
 		);
 	}
 
 	const lower = rawStrategy.trim().toLowerCase();
-	if (!SUPPORTED_STRATEGIES.has(lower)) {
+	if (!allowed.has(lower)) {
 		throw new StrategyResearchRequestError(
-			`Unsupported strategy: "${rawStrategy}". Supported strategies: ${Array.from(SUPPORTED_STRATEGIES).join(', ')}`,
+			`Unsupported strategy: "${rawStrategy}". Supported strategies: ${Array.from(allowed).join(', ')}`,
 			'UNSUPPORTED_STRATEGY',
 		);
 	}
@@ -175,12 +183,12 @@ function parseCompareStrategiesRequest(req = {}) {
 	};
 }
 
-function parseWalkForwardRequest(req = {}) {
+function parseWalkForwardRequest(req = {}, options = {}) {
 	const source = req.method === 'GET' ? (req.query || {}) : (req.body || {});
 	const defaultExchange = (typeof source.exchange === 'string' && source.exchange.trim().toUpperCase()) || 'BINANCE';
 	const symbolInfo = parseResearchSymbolIdentifier(source.symbol, defaultExchange);
 
-	const strategy = validateStrategyEnum(source.strategy);
+	const strategy = validateStrategyEnum(source.strategy, options.allowedStrategies);
 	const interval = normalizeResearchInterval(source.interval);
 	const period = parsePeriod(source.period);
 	const n_splits = parseOptionalNumber(source.n_splits ?? 5, 'n_splits', { min: 2, max: 10, isInteger: true });
@@ -210,12 +218,12 @@ function parseWalkForwardRequest(req = {}) {
 	};
 }
 
-function parseBacktestRequest(req = {}) {
+function parseBacktestRequest(req = {}, options = {}) {
 	const source = req.method === 'GET' ? (req.query || {}) : (req.body || {});
 	const defaultExchange = (typeof source.exchange === 'string' && source.exchange.trim().toUpperCase()) || 'BINANCE';
 	const symbolInfo = parseResearchSymbolIdentifier(source.symbol, defaultExchange);
 
-	const strategy = validateStrategyEnum(source.strategy);
+	const strategy = validateStrategyEnum(source.strategy, options.allowedStrategies);
 	const interval = normalizeResearchInterval(source.interval);
 	const period = parsePeriod(source.period);
 	const initial_capital = parseOptionalNumber(source.initial_capital, 'initial_capital', { min: 1 });
@@ -244,6 +252,7 @@ function parseBacktestRequest(req = {}) {
 module.exports = {
 	StrategyResearchRequestError,
 	SUPPORTED_STRATEGIES,
+	NATIVE_SUPPORTED_STRATEGIES,
 	SUPPORTED_INTERVALS,
 	parseResearchSymbolIdentifier,
 	normalizeResearchInterval,

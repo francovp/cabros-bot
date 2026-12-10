@@ -3,6 +3,7 @@
 const { resolveRemoteOverride } = require('../../../../services/remoteConfig/resolveRemoteOverride');
 const { sendErrorFrom } = require('../../../../lib/errorEnvelope');
 const { tradingViewMcpService } = require('../../../../services/tradingview/TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../../../../services/marketData/NativeMarketAnalysisService');
 const { resolveRequestId } = require('../../../../lib/requestDeadline');
 const {
 	MarketScannerRequestError,
@@ -105,7 +106,8 @@ function postMarketScannerAlert(botOrGetter) {
 				});
 			}
 			const timeoutMs = getMarketScannerTimeoutMs();
-			const mcpUnavailable = getMcpUnavailableReason();
+			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+			const mcpUnavailable = useNative ? null : getMcpUnavailableReason();
 			if (mcpUnavailable) {
 				const scanResults = buildSkippedScanResults(parsed.scans, mcpUnavailable);
 				console.debug(`[MarketScanner] ${mcpUnavailable}`);
@@ -311,7 +313,13 @@ async function runScans(parsed, options = {}) {
 				scanOptions.signal = signal;
 			}
 
-			const result = await tradingViewMcpService.callScanTool(scanType, args, scanOptions);
+			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+			const result = useNative
+				? await nativeMarketAnalysisService.runScanner(scanType, args, scanOptions)
+				: await tradingViewMcpService.callScanTool(scanType, args, scanOptions);
+			if (result && result.supported === false) {
+				throw new Error(result.reason || `Unsupported scanner: ${scanType}`);
+			}
 			const items = Array.isArray(result) ? result : (result && Array.isArray(result.result) ? result.result : []);
 			let enrichedItems = items;
 			if (parsed.includeMultiTimeframe === true) {
