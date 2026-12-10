@@ -986,7 +986,7 @@ function listOutcomeChanges(req, res) {
 			limit,
 			exchange,
 			symbol,
-			signal: req.abortSignal,
+			signal: req.requestDeadlineSignal,
 		});
 
 		res.status(200).json({

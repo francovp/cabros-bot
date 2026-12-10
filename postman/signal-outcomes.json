@@ -11,6 +11,13 @@
 						"script": {
 							"type": "text/javascript",
 							"exec": [
+								"pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+								"pm.test('Outcome changes envelope', function () {",
+								"  const body = pm.response.json();",
+								"  if (!Array.isArray(body.changes) || !Number.isInteger(body.count) || typeof body.hasMore !== 'boolean') {",
+								"    throw new Error('Invalid outcome changes payload');",
+								"  }",
+								"});",
 								"pm.test('echoes or generates X-Request-Id header', function () {",
 								"  pm.response.to.have.header('X-Request-Id');",
 								"});"
@@ -144,6 +151,194 @@
 						]
 					}
 				]
+			},
+			{
+				"name": "GET List Signal Outcome Changes (400 Invalid Limit)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 400', function () { pm.response.to.have.status(400); });",
+								"pm.test('Standard error envelope', function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== 'INVALID_REQUEST' || typeof body.error !== 'string' || !body.requestId || body.retryable !== false) {",
+								"    throw new Error('Invalid error envelope');",
+								"  }",
+								"});",
+								"pm.test('X-Request-Id is present', function () { pm.response.to.have.header('X-Request-Id'); });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative variant verifying limit range validation returns 400 INVALID_REQUEST with the standard error envelope.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/changes?limit=9999",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"changes"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "9999"
+							}
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "GET List Signal Outcome Changes (400 Invalid Cursor)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 400', function () { pm.response.to.have.status(400); });",
+								"pm.test('Standard error envelope', function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== 'INVALID_CURSOR' || typeof body.error !== 'string' || !body.requestId || body.retryable !== false) {",
+								"    throw new Error('Invalid error envelope');",
+								"  }",
+								"});",
+								"pm.test('X-Request-Id is present', function () { pm.response.to.have.header('X-Request-Id'); });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative variant verifying malformed pagination cursor returns 400 INVALID_CURSOR with the standard error envelope.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/changes?cursor=not-a-valid-cursor",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"changes"
+						],
+						"query": [
+							{
+								"key": "cursor",
+								"value": "not-a-valid-cursor"
+							}
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "GET List Signal Outcome Changes (410 Expired Cursor)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 410', function () { pm.response.to.have.status(410); });",
+								"pm.test('Standard error envelope', function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== 'CURSOR_EXPIRED' || typeof body.error !== 'string' || !body.requestId || body.retryable !== false) {",
+								"    throw new Error('Invalid error envelope');",
+								"  }",
+								"});",
+								"pm.test('X-Request-Id is present', function () { pm.response.to.have.header('X-Request-Id'); });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative variant verifying a cursor older than the retention window returns 410 CURSOR_EXPIRED with the standard error envelope.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/changes?cursor=eyJ2IjoxLCJyZWNvcmRlZEF0IjoiMjAyMC0wMS0wMVQwMDowMDowMC4wMDBaIiwiaWQiOiJleHBpcmVkLTEifQ",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"changes"
+						],
+						"query": [
+							{
+								"key": "cursor",
+								"value": "eyJ2IjoxLCJyZWNvcmRlZEF0IjoiMjAyMC0wMS0wMVQwMDowMDowMC4wMDBaIiwiaWQiOiJleHBpcmVkLTEifQ"
+							}
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "GET List Signal Outcome Changes (401 Unauthorized)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 401', function () { pm.response.to.have.status(401); });",
+								"pm.test('Standard error envelope', function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== 'UNAUTHORIZED' || typeof body.error !== 'string' || !body.requestId || body.retryable !== false) {",
+								"    throw new Error('Invalid error envelope');",
+								"  }",
+								"});",
+								"pm.test('X-Request-Id is present', function () { pm.response.to.have.header('X-Request-Id'); });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [],
+					"description": "Negative variant verifying unauthenticated requests return 401 UNAUTHORIZED with the standard error envelope.",
+					"url": {
+						"raw": "{{baseUrl}}/api/outcomes/changes",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"outcomes",
+							"changes"
+						]
+					}
+				},
+				"response": []
 			},
 			{
 				"name": "GET List Signal Outcomes",

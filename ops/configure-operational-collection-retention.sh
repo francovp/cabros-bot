@@ -8,6 +8,7 @@
 #   - news-monitor-dedup (ENABLE_NEWS_MONITOR_PERSISTENT_DEDUP)
 #   - notificationDeadLetters (ENABLE_NOTIFICATION_REDRIVE)
 #   - tradingSignalOutcomes (ENABLE_SIGNAL_OUTCOME_TRACKING)
+#   - signalOutcomeChanges (ENABLE_SIGNAL_OUTCOME_TRACKING)
 #   - symbolAnalyses (ENABLE_SYMBOL_ANALYSIS_STORAGE)
 #   - chatPreferences (ENABLE_FIRESTORE_CHAT_PREFERENCES)
 #   - binanceOrderAudit (ENABLE_BINANCE_ORDER_AUDIT)
@@ -44,7 +45,7 @@ if [[ "$BACKFILL" == "true" ]]; then
 	FIREBASE_PROJECT_ID="$project" node ops/backfill-operational-collection-retention.js
 fi
 
-for collection_group in idempotency_keys news-monitor-dedup notificationDeadLetters tradingSignalOutcomes symbolAnalyses chatPreferences chatEnrollments binanceOrderAudit news_analysis utBotSignalReservations; do
+for collection_group in idempotency_keys news-monitor-dedup notificationDeadLetters tradingSignalOutcomes signalOutcomeChanges symbolAnalyses chatPreferences chatEnrollments binanceOrderAudit news_analysis utBotSignalReservations; do
 	echo "Enabling TTL on expiresAt for collection group: $collection_group"
 	gcloud firestore fields ttls update expiresAt \
 		--collection-group="$collection_group" \
@@ -52,4 +53,4 @@ for collection_group in idempotency_keys news-monitor-dedup notificationDeadLett
 		--project="$project"
 done
 
-echo "Done. Firestore will now auto-delete expired documents in idempotency_keys, news-monitor-dedup, notificationDeadLetters, tradingSignalOutcomes, symbolAnalyses, chatPreferences, chatEnrollments, binanceOrderAudit, and news_analysis."
+echo "Done. Firestore will now auto-delete expired documents in idempotency_keys, news-monitor-dedup, notificationDeadLetters, tradingSignalOutcomes, signalOutcomeChanges, symbolAnalyses, chatPreferences, chatEnrollments, binanceOrderAudit, and news_analysis."

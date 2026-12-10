@@ -102,6 +102,22 @@ function createInMemoryChangesFirestore(initialDocs = []) {
 					for (const clause of state.whereClauses) {
 						if (clause.op === '==') {
 							entries = entries.filter((e) => e.data[clause.field] === clause.val);
+						} else if (clause.op === '>' || clause.op === '>=' || clause.op === '<' || clause.op === '<=') {
+							const toComparable = (v) => {
+								if (typeof v?.toMillis === 'function') return v.toMillis();
+								if (typeof v?.toDate === 'function') return v.toDate().getTime();
+								if (v instanceof Date) return v.getTime();
+								if (typeof v === 'string') return Date.parse(v);
+								return v;
+							};
+							const target = toComparable(clause.val);
+							entries = entries.filter((e) => {
+								const actual = toComparable(e.data[clause.field]);
+								if (clause.op === '>') return actual > target;
+								if (clause.op === '>=') return actual >= target;
+								if (clause.op === '<') return actual < target;
+								return actual <= target;
+							});
 						}
 					}
 					entries.sort((a, b) => (a.ms !== b.ms ? a.ms - b.ms : a.id.localeCompare(b.id)));
@@ -445,6 +461,54 @@ describe('GET /api/outcomes/changes & incremental outcome change persistence', (
 				horizon: '1D',
 				state: 'unavailable',
 			});
+		});
+
+		test('excludes expired records before applying scan budget when >1000 expired records precede retained events', async () => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+			process.env.SIGNAL_OUTCOME_RETENTION_DAYS = '30';
+			const nowMs = Date.now();
+			const expiredMs = nowMs - (35 * 24 * 60 * 60 * 1000);
+			const retainedIso = new Date(nowMs - (60 * 1000)).toISOString();
+
+			const docs = [];
+			for (let i = 0; i < 1001; i++) {
+				const tsIso = new Date(expiredMs + i).toISOString();
+				docs.push({
+					id: `expired-${String(i).padStart(4, '0')}:1h`,
+					data: {
+						eventId: `expired-${String(i).padStart(4, '0')}:1h`,
+						outcomeId: `expired-${i}`,
+						exchange: 'BINANCE',
+						symbol: 'BTCUSDT',
+						horizon: '1h',
+						state: 'evaluated',
+						recordedAt: createTimestamp(tsIso),
+						expiresAt: createTimestamp(new Date(nowMs - 1000).toISOString()),
+					},
+				});
+			}
+			docs.push({
+				id: 'retained-1:1h',
+				data: {
+					eventId: 'retained-1:1h',
+					outcomeId: 'retained-1',
+					exchange: 'BINANCE',
+					symbol: 'BTCUSDT',
+					horizon: '1h',
+					state: 'evaluated',
+					recordedAt: createTimestamp(retainedIso),
+					expiresAt: createTimestamp(new Date(nowMs + 86400000).toISOString()),
+					price: 99000,
+					return: 1.5,
+				},
+			});
+
+			const { db } = createInMemoryChangesFirestore(docs);
+			getFirestore.mockReturnValue(db);
+
+			const res = await signalOutcomeService.listOutcomeChanges({ limit: 50 });
+			expect(res.changes.map((c) => c.eventId)).toEqual(['retained-1:1h']);
+			expect(res.hasMore).toBe(false);
 		});
 	});
 });

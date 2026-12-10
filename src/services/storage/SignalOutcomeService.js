@@ -5128,6 +5128,9 @@ async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchan
 
 	const matches = [];
 	const targetCount = normalizedLimit + 1;
+	const retentionCutoffTs = admin.firestore.Timestamp.fromDate(
+		new Date(Date.now() - (retentionDays * DAY_MS)),
+	);
 	let pageCursor = parsedCursor
 		? { recordedAt: parsedCursor.recordedAt, id: parsedCursor.id }
 		: null;
@@ -5143,6 +5146,7 @@ async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchan
 
 		let query = firestore
 			.collection(CHANGES_COLLECTION_NAME)
+			.where('recordedAt', '>', retentionCutoffTs)
 			.orderBy('recordedAt', 'asc')
 			.orderBy(admin.firestore.FieldPath.documentId(), 'asc')
 			.limit(CHANGE_SCAN_PAGE_SIZE);
