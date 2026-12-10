@@ -436,6 +436,12 @@ class NativeMarketAnalysisService {
 				volume_ratio: ind.volume_ratio ?? null,
 			};
 
+			const overallSentiment = riskSide === 'SELL'
+				? 'BEARISH'
+				: (analysis.recommendation === 'BUY' || analysis.recommendation === 'STRONG_BUY')
+					? 'BULLISH'
+					: 'NEUTRAL';
+
 			return {
 				supported: true,
 				status: 'ok',
@@ -448,6 +454,10 @@ class NativeMarketAnalysisService {
 				symbol: normSymbol,
 				exchange: normExchange,
 				timeframe: normTf,
+				sentiment: overallSentiment,
+				market_sentiment: {
+					overall_sentiment: overallSentiment,
+				},
 				current_price: analysis.currentPrice,
 				price_data: {
 					current_price: analysis.currentPrice,
@@ -819,12 +829,16 @@ class NativeMarketAnalysisService {
 				}
 			} else if ((scanType === 'volume_breakout_scanner' || scanType === 'smart_volume_scanner') && vp) {
 				if ((vp.volume_ratio || 0) >= 1.2) {
+					const volumeDir = vp.obv_trend === 'bearish' ? 'bearish' : vp.obv_trend === 'bullish' ? 'bullish' : 'neutral';
+					const volumeRec = vp.obv_trend === 'bearish' ? 'SELL' : vp.obv_trend === 'bullish' ? 'BUY' : 'HOLD';
 					matched.push({
 						...base,
 						indicators,
 						volume_ratio: vp.volume_ratio,
 						obv_trend: vp.obv_trend,
 						price_volume_confirmation: vp.price_volume_confirmation,
+						breakout_type: volumeDir,
+						trading_recommendation: volumeRec,
 						rsi,
 					});
 				}

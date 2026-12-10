@@ -390,6 +390,30 @@ describe('NativeMarketAnalysisService', () => {
 			trading_recommendation: 'SELL',
 		}));
 
+		// Uptrend then sharp reversal in last 6 bars (RSI ~38, EMA bearish, MACD negative -> SELL -> BEARISH)
+		const fallingKlines = makeBinanceKlines(60, 200, 1).map((row, idx) => {
+			const p = idx < 35 ? 200 + idx : 235 - (idx - 34) * 1.2;
+			const vol = idx === 59 ? '50000' : row[5];
+			return [row[0], String(p), String(p + 1), String(p - 1), String(p), vol, row[6]];
+		});
+		const volService = new NativeMarketAnalysisService({
+			fetchImpl: jest.fn(async (url) => ({
+				ok: true,
+				status: 200,
+				json: async () => (String(url).includes('/ticker/24hr') ? lowerBreakoutTickers : fallingKlines),
+			})),
+		});
+		const volScan = await volService.runScanner('volume_breakout_scanner', { exchange: 'BINANCE' });
+		expect(volScan.results[0]).toEqual(expect.objectContaining({
+			obv_trend: 'bearish',
+			breakout_type: 'bearish',
+			trading_recommendation: 'SELL',
+		}));
+
+		const bearishAnalysis = await volService.analyzeSymbol({ symbol: 'BTCUSDT', exchange: 'BINANCE', timeframe: '1h' });
+		expect(bearishAnalysis.sentiment).toBe('BEARISH');
+		expect(bearishAnalysis.market_sentiment.overall_sentiment).toBe('BEARISH');
+
 		const page1 = makeBinanceKlines(1000, 100, 0.1);
 		const page2 = makeBinanceKlines(500, 50, 0.1).map((row, idx) => [row[0] - 1000 * 3600000 + idx * 3600000, ...row.slice(1)]);
 		const pagedFetch = jest.fn()
