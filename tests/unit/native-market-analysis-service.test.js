@@ -504,5 +504,24 @@ describe('NativeMarketAnalysisService', () => {
 		expect(spySim).toHaveBeenCalledWith(expect.arrayContaining([]), 'ut_bot', expect.anything());
 		expect(spySim.mock.calls[0][0]).toHaveLength(39);
 		spySim.mockRestore();
+
+		const minFetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => klinesWithUnfinished.slice(0, 35) }));
+		const minService = new NativeMarketAnalysisService({ now: () => nowMs, fetchImpl: minFetch });
+		await minService.fetchCandles({ symbol: 'BTCUSDT', exchange: 'BINANCE', timeframe: '1m', limit: 35 });
+		await minService.fetchCandles({ symbol: 'BTCUSDT', exchange: 'BINANCE', timeframe: '30m', limit: 35 });
+		expect(String(minFetch.mock.calls[0][0])).toContain('interval=1m');
+		expect(String(minFetch.mock.calls[1][0])).toContain('interval=30m');
+
+		const cmpCoverage = await minService.runStrategyResearch('compare_strategies', {
+			symbol: 'BTCUSDT',
+			exchange: 'BINANCE',
+			interval: '1h',
+			period: '1y',
+		});
+		expect(cmpCoverage.coverage).toEqual(expect.objectContaining({
+			complete: false,
+			actual_bars: 35,
+			requested_bars: 8760,
+		}));
 	});
 });

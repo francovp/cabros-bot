@@ -62,6 +62,22 @@ const TIMEFRAME_MS = Object.freeze({
 	'1M': 30 * 24 * 60 * 60_000,
 });
 
+function normalizeNativeTimeframe(raw, fallback = '1h') {
+	if (raw === undefined || raw === null || raw === '') return fallback;
+	const trimmed = String(raw).trim();
+	if (trimmed === '1M') return '1M';
+	if (trimmed === '1m' || trimmed === '1') return '1m';
+	if (trimmed === '5m' || trimmed === '5') return '5m';
+	if (trimmed === '15m' || trimmed === '15') return '15m';
+	if (trimmed === '30m' || trimmed === '30') return '30m';
+	if (trimmed.toLowerCase() === '1h' || trimmed === '60') return '1h';
+	if (trimmed.toLowerCase() === '4h' || trimmed === '240') return '4h';
+	const upper = trimmed.toUpperCase();
+	if (upper === '1D' || upper === 'D') return '1D';
+	if (upper === '1W' || upper === 'W') return '1W';
+	return normalizeTradingViewTimeframe(trimmed, fallback);
+}
+
 function parsePeriodDays(period) {
 	if (period === undefined || period === null || period === '') return null;
 	const match = String(period).trim().toLowerCase().match(/^(\d+)(d|w|m|y)$/);
@@ -261,7 +277,7 @@ class NativeMarketAnalysisService {
 	async fetchCandles({ symbol, exchange, timeframe = '1h', limit = 200, signal }) {
 		const normSymbol = normalizeSymbol(symbol);
 		const normExchange = normalizeExchange(exchange, normSymbol);
-		const normTf = normalizeTradingViewTimeframe(timeframe, '1h');
+		const normTf = normalizeNativeTimeframe(timeframe, '1h');
 
 		if (!normSymbol) {
 			return { supported: false, reason: 'missing_symbol', symbol: normSymbol, exchange: normExchange };
@@ -365,7 +381,7 @@ class NativeMarketAnalysisService {
 		this._metrics.requests += 1;
 		const normSymbol = normalizeSymbol(symbol);
 		const normExchange = normalizeExchange(exchange, normSymbol);
-		const normTf = normalizeTradingViewTimeframe(timeframe, '1h');
+		const normTf = normalizeNativeTimeframe(timeframe, '1h');
 
 		try {
 			const feed = await this.fetchCandles({
@@ -710,7 +726,7 @@ class NativeMarketAnalysisService {
 
 		const limit = Math.max(1, Math.min(Number(args.limit) || 10, 25));
 		const minQuoteVolume = Number(args.min_volume) > 0 ? Number(args.min_volume) : 5_000_000;
-		const timeframe = normalizeTradingViewTimeframe(args.timeframe || '1h', '1h');
+		const timeframe = normalizeNativeTimeframe(args.timeframe || '1h', '1h');
 		const tickers = await this._fetchBinanceJson('/api/v3/ticker/24hr', options.signal);
 		if (!Array.isArray(tickers)) {
 			throw new Error('Unexpected Binance 24hr ticker payload');
@@ -997,7 +1013,7 @@ class NativeMarketAnalysisService {
 	async runStrategyResearch(toolName, args = {}, options = {}) {
 		const normSymbol = normalizeSymbol(args.symbol);
 		const normExchange = normalizeExchange(args.exchange || 'BINANCE', normSymbol);
-		const timeframe = normalizeTradingViewTimeframe(args.timeframe || args.interval || '4h', '4h');
+		const timeframe = normalizeNativeTimeframe(args.timeframe || args.interval || '4h', '4h');
 		const periodDays = parsePeriodDays(args.period);
 		if (periodDays === false) {
 			return unsupportedPayload({
@@ -1078,6 +1094,7 @@ class NativeMarketAnalysisService {
 				symbol: normSymbol,
 				exchange: normExchange,
 				timeframe,
+				coverage,
 				results: ranked,
 				best_strategy: ranked[0] ? ranked[0].strategy : null,
 			};
