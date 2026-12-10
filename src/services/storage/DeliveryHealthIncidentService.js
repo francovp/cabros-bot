@@ -284,6 +284,13 @@ class DeliveryHealthIncidentService {
 						? prev.activeIncidentId
 						: null;
 
+					// Keep observation timestamps monotonic so out-of-order replicas never miss forward cursor polls.
+					const prevLastObsMs = toMillis(prev.lastObservedAt);
+					const effectiveDate = (prevLastObsMs !== null && observedDate.getTime() < prevLastObsMs)
+						? new Date(prevLastObsMs)
+						: observedDate;
+					const effectiveObservedAtIso = effectiveDate.toISOString();
+
 					// Unknown evidence must never open an incident or close an active incident as recovered.
 					if (observedState === 'unknown') {
 						tx.set(stateDocRef, {
@@ -291,35 +298,35 @@ class DeliveryHealthIncidentService {
 							state: activeIncidentId ? prevState : 'unknown',
 							activeIncidentId,
 							incidentOnsetAt: prev.incidentOnsetAt || null,
-							firstObservedAt: prev.firstObservedAt || observedAtIso,
-							lastObservedAt: observedAtIso,
+							firstObservedAt: prev.firstObservedAt || effectiveObservedAtIso,
+							lastObservedAt: effectiveObservedAtIso,
 							lastEvidenceState: 'unknown',
 							reasonCategory: prev.reasonCategory || reasonCategory,
 							runbookRef: prev.runbookRef || runbookRef,
-							updatedAt: makeTimestamp(observedDate),
+							updatedAt: makeTimestamp(effectiveDate),
 						}, { merge: true });
 						return { recorded: false, incidentId: activeIncidentId };
 					}
 
 					const isUnhealthy = observedState === 'degraded' || observedState === 'failing';
-					const recordedTs = makeTimestamp(observedDate);
-					const expiresTs = makeTimestamp(new Date(observedDate.getTime() + (this.retentionDays * DAY_MS)));
+					const recordedTs = makeTimestamp(effectiveDate);
+					const expiresTs = makeTimestamp(new Date(effectiveDate.getTime() + (this.retentionDays * DAY_MS)));
 
 					if (isUnhealthy) {
 						if (!activeIncidentId) {
 							const suffix = crypto.randomBytes(4).toString('hex');
-							const newIncidentId = `inc_${toComponentDocId(component)}_${observedDate.getTime()}_${suffix}`;
-							const transitionId = `trn_${toComponentDocId(component)}_${observedDate.getTime()}_${suffix}`;
+							const newIncidentId = `inc_${toComponentDocId(component)}_${effectiveDate.getTime()}_${suffix}`;
+							const transitionId = `trn_${toComponentDocId(component)}_${effectiveDate.getTime()}_${suffix}`;
 							const transitionDoc = {
 								incidentId: newIncidentId,
 								component,
 								transition: 'opened',
 								observedState,
 								previousState: prevState,
-								incidentOnsetAt: observedAtIso,
-								observedAt: observedAtIso,
-								firstObservedAt: observedAtIso,
-								lastObservedAt: observedAtIso,
+								incidentOnsetAt: effectiveObservedAtIso,
+								observedAt: effectiveObservedAtIso,
+								firstObservedAt: effectiveObservedAtIso,
+								lastObservedAt: effectiveObservedAtIso,
 								reasonCategory,
 								runbookRef,
 								recordedAt: recordedTs,
@@ -330,10 +337,10 @@ class DeliveryHealthIncidentService {
 								component,
 								state: observedState,
 								activeIncidentId: newIncidentId,
-								incidentOnsetAt: observedAtIso,
-								firstObservedAt: observedAtIso,
-								lastObservedAt: observedAtIso,
-								lastTransitionAt: observedAtIso,
+								incidentOnsetAt: effectiveObservedAtIso,
+								firstObservedAt: effectiveObservedAtIso,
+								lastObservedAt: effectiveObservedAtIso,
+								lastTransitionAt: effectiveObservedAtIso,
 								lastEvidenceState: 'fresh',
 								reasonCategory,
 								runbookRef,
@@ -351,7 +358,7 @@ class DeliveryHealthIncidentService {
 								component,
 								state: observedState,
 								activeIncidentId,
-								lastObservedAt: observedAtIso,
+								lastObservedAt: effectiveObservedAtIso,
 								lastEvidenceState: 'fresh',
 								reasonCategory,
 								runbookRef,
@@ -362,8 +369,8 @@ class DeliveryHealthIncidentService {
 
 						// Escalation or shift between degraded <-> failing on the same incident.
 						const suffix = crypto.randomBytes(4).toString('hex');
-						const transitionId = `trn_${toComponentDocId(component)}_${observedDate.getTime()}_${suffix}`;
-						const onsetIso = toIsoString(prev.incidentOnsetAt) || toIsoString(prev.firstObservedAt) || observedAtIso;
+						const transitionId = `trn_${toComponentDocId(component)}_${effectiveDate.getTime()}_${suffix}`;
+						const onsetIso = toIsoString(prev.incidentOnsetAt) || toIsoString(prev.firstObservedAt) || effectiveObservedAtIso;
 						const transitionDoc = {
 							incidentId: activeIncidentId,
 							component,
@@ -371,9 +378,9 @@ class DeliveryHealthIncidentService {
 							observedState,
 							previousState: prevState,
 							incidentOnsetAt: onsetIso,
-							observedAt: observedAtIso,
+							observedAt: effectiveObservedAtIso,
 							firstObservedAt: onsetIso,
-							lastObservedAt: observedAtIso,
+							lastObservedAt: effectiveObservedAtIso,
 							reasonCategory,
 							runbookRef,
 							recordedAt: recordedTs,
@@ -384,8 +391,8 @@ class DeliveryHealthIncidentService {
 							component,
 							state: observedState,
 							activeIncidentId,
-							lastObservedAt: observedAtIso,
-							lastTransitionAt: observedAtIso,
+							lastObservedAt: effectiveObservedAtIso,
+							lastTransitionAt: effectiveObservedAtIso,
 							lastEvidenceState: 'fresh',
 							reasonCategory,
 							runbookRef,
@@ -400,8 +407,8 @@ class DeliveryHealthIncidentService {
 					// observedState === 'healthy'
 					if (activeIncidentId) {
 						const suffix = crypto.randomBytes(4).toString('hex');
-						const transitionId = `trn_${toComponentDocId(component)}_${observedDate.getTime()}_${suffix}`;
-						const onsetIso = toIsoString(prev.incidentOnsetAt) || toIsoString(prev.firstObservedAt) || observedAtIso;
+						const transitionId = `trn_${toComponentDocId(component)}_${effectiveDate.getTime()}_${suffix}`;
+						const onsetIso = toIsoString(prev.incidentOnsetAt) || toIsoString(prev.firstObservedAt) || effectiveObservedAtIso;
 						const resolvedRunbookRef = prev.runbookRef || runbookRef;
 						const transitionDoc = {
 							incidentId: activeIncidentId,
@@ -410,9 +417,9 @@ class DeliveryHealthIncidentService {
 							observedState: 'healthy',
 							previousState: prevState,
 							incidentOnsetAt: onsetIso,
-							observedAt: observedAtIso,
+							observedAt: effectiveObservedAtIso,
 							firstObservedAt: onsetIso,
-							lastObservedAt: observedAtIso,
+							lastObservedAt: effectiveObservedAtIso,
 							reasonCategory: reasonCategory === 'UNKNOWN' ? 'RECOVERED' : reasonCategory,
 							runbookRef: resolvedRunbookRef,
 							recordedAt: recordedTs,
@@ -425,8 +432,8 @@ class DeliveryHealthIncidentService {
 							activeIncidentId: null,
 							incidentOnsetAt: null,
 							firstObservedAt: prev.firstObservedAt || onsetIso,
-							lastObservedAt: observedAtIso,
-							lastTransitionAt: observedAtIso,
+							lastObservedAt: effectiveObservedAtIso,
+							lastTransitionAt: effectiveObservedAtIso,
 							lastEvidenceState: 'fresh',
 							reasonCategory: 'RECOVERED',
 							runbookRef: resolvedRunbookRef,
@@ -443,8 +450,8 @@ class DeliveryHealthIncidentService {
 						state: 'healthy',
 						activeIncidentId: null,
 						incidentOnsetAt: null,
-						firstObservedAt: prev.firstObservedAt || observedAtIso,
-						lastObservedAt: observedAtIso,
+						firstObservedAt: prev.firstObservedAt || effectiveObservedAtIso,
+						lastObservedAt: effectiveObservedAtIso,
 						lastEvidenceState: 'fresh',
 						reasonCategory: 'RECOVERED',
 						runbookRef,
@@ -531,6 +538,7 @@ class DeliveryHealthIncidentService {
 		const targetCount = normalizedLimit + 1;
 		let pageCursor = parsedCursor;
 		let lastRawDoc = null;
+		let scanBudgetExhausted = false;
 
 		for (let page = 0; page < MAX_SCAN_PAGES && matches.length < targetCount; page++) {
 			if (signal && signal.aborted) {
@@ -595,24 +603,37 @@ class DeliveryHealthIncidentService {
 				recordedAtNanoseconds: Number.isInteger(tailData.recordedAt?.nanoseconds) ? tailData.recordedAt.nanoseconds : null,
 				id: lastRawDoc.id,
 			};
+			if (page === MAX_SCAN_PAGES - 1 && matches.length < targetCount) {
+				scanBudgetExhausted = true;
+			}
 		}
 
-		const hasMore = matches.length > normalizedLimit;
-		const pageItems = hasMore ? matches.slice(0, normalizedLimit) : matches;
+		const hasMore = matches.length > normalizedLimit || scanBudgetExhausted;
+		const pageItems = matches.length > normalizedLimit ? matches.slice(0, normalizedLimit) : matches;
 		const transitions = pageItems.map((entry) => entry.item);
 
 		let nextCursor = null;
-		if (hasMore && pageItems.length > 0) {
-			const tail = pageItems[pageItems.length - 1];
-			const rec = tail.rawData.recordedAt;
-			const recIso = toIsoString(rec) || tail.item.observedAt;
-			nextCursor = encodeCursor({
-				recordedAt: recIso,
-				...(Number.isInteger(rec?.seconds) && Number.isInteger(rec?.nanoseconds)
-					? { recordedAtSeconds: rec.seconds, recordedAtNanoseconds: rec.nanoseconds }
-					: {}),
-				id: tail.rawDoc.id,
-			});
+		if (hasMore) {
+			if (matches.length > normalizedLimit && pageItems.length > 0) {
+				const tail = pageItems[pageItems.length - 1];
+				const rec = tail.rawData.recordedAt;
+				const recIso = toIsoString(rec) || tail.item.observedAt;
+				nextCursor = encodeCursor({
+					recordedAt: recIso,
+					...(Number.isInteger(rec?.seconds) && Number.isInteger(rec?.nanoseconds)
+						? { recordedAtSeconds: rec.seconds, recordedAtNanoseconds: rec.nanoseconds }
+						: {}),
+					id: tail.rawDoc.id,
+				});
+			} else if (scanBudgetExhausted && pageCursor) {
+				nextCursor = encodeCursor({
+					recordedAt: pageCursor.recordedAt,
+					...(Number.isInteger(pageCursor.recordedAtSeconds) && Number.isInteger(pageCursor.recordedAtNanoseconds)
+						? { recordedAtSeconds: pageCursor.recordedAtSeconds, recordedAtNanoseconds: pageCursor.recordedAtNanoseconds }
+						: {}),
+					id: pageCursor.id,
+				});
+			}
 		}
 
 		const statesSnap = await firestore.collection(COMPONENT_STATES_COLLECTION).get();
@@ -622,18 +643,30 @@ class DeliveryHealthIncidentService {
 		if (statesSnap && !statesSnap.empty) {
 			for (const doc of statesSnap.docs) {
 				const data = doc.data() || {};
-				if (!data.activeIncidentId) {
-					continue;
-				}
 				if (componentFilter && data.component !== componentFilter) {
-					continue;
-				}
-				if (incidentIdFilter && data.activeIncidentId !== incidentIdFilter) {
 					continue;
 				}
 				const lastObsMs = toMillis(data.lastObservedAt);
 				const gapMs = lastObsMs !== null ? Math.max(0, nowMs - lastObsMs) : null;
 				const stale = gapMs !== null ? gapMs > this.staleAfterMs : true;
+				const isSamplingGap = gapMs !== null && gapMs > this.samplingGapThresholdMs;
+
+				if (isSamplingGap && (!incidentIdFilter || data.activeIncidentId === incidentIdFilter)) {
+					gaps.push({
+						component: data.component,
+						fromObservedAt: toIsoString(data.lastObservedAt),
+						toObservedAt: new Date(nowMs).toISOString(),
+						gapMs,
+						reason: data.activeIncidentId ? 'stale_active_incident' : 'sampling_gap',
+					});
+				}
+
+				if (!data.activeIncidentId) {
+					continue;
+				}
+				if (incidentIdFilter && data.activeIncidentId !== incidentIdFilter) {
+					continue;
+				}
 				const evidenceStatus = stale
 					? 'stale'
 					: (data.lastEvidenceState === 'unknown' ? 'unknown' : 'fresh');
@@ -650,16 +683,6 @@ class DeliveryHealthIncidentService {
 					stale,
 					evidenceStatus,
 				});
-
-				if (stale && gapMs !== null) {
-					gaps.push({
-						component: data.component,
-						fromObservedAt: toIsoString(data.lastObservedAt),
-						toObservedAt: new Date(nowMs).toISOString(),
-						gapMs,
-						reason: 'stale_active_incident',
-					});
-				}
 			}
 		}
 
