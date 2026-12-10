@@ -160,6 +160,7 @@ function getCompareStrategies() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
+			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 			const result = useNative
 				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
 					signal: controller.signal,
@@ -283,6 +284,7 @@ function postWalkForward() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
+			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 			const result = useNative
 				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
 					signal: controller.signal,
@@ -404,6 +406,7 @@ function postBacktest() {
 				...(parsed.slippage_pct !== undefined ? { slippage_pct: parsed.slippage_pct } : {}),
 			};
 
+			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
 			const result = useNative
 				? await nativeMarketAnalysisService.runStrategyResearch(toolName, upstreamArgs, {
 					signal: controller.signal,
