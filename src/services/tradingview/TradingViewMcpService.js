@@ -998,13 +998,25 @@ class TradingViewMcpService {
 				});
 				if (nativeAnalysis && nativeAnalysis.supported !== false && nativeAnalysis.status === 'ok') {
 					this._recordEnrichmentStatus('success');
-					return {
-						symbol,
-						exchange: requestedExchange,
-						timeframe,
-						analysis: nativeAnalysis,
-						provider: 'native',
-					};
+					return this._toEnrichedAlert(
+						parsedSignal.rawText || '',
+						{
+							symbol,
+							exchange: requestedExchange,
+							timeframe,
+							side: parsedSignal.side,
+						},
+						nativeAnalysis,
+						null,
+						null,
+						null,
+						'full',
+						{
+							requestedExchange,
+							mappedExchange: requestedExchange,
+							mapped: false,
+						},
+					);
 				}
 			} catch (err) {
 				this.logger?.warn?.(`[TradingViewMcpService] Native enrichment fallback failed: ${err.message}`);

@@ -317,7 +317,9 @@ class NativeMarketAnalysisService {
 				symbol: normSymbol,
 				exchange: normExchange,
 				timeframe: normTf,
-				candles: parseBinanceKlines(allRows).slice(-safeLimit),
+				candles: parseBinanceKlines(allRows)
+					.sort((a, b) => a.openTime - b.openTime)
+					.slice(-safeLimit),
 			};
 		}
 

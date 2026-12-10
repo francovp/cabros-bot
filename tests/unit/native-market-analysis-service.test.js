@@ -377,5 +377,9 @@ describe('NativeMarketAnalysisService', () => {
 		const feed = await pagedService.fetchCandles({ symbol: 'BTCUSDT', exchange: 'BINANCE', timeframe: '1h', limit: 1500 });
 		expect(pagedFetch).toHaveBeenCalledTimes(2);
 		expect(feed.candles.length).toBe(1500);
+		expect(feed.candles[0].openTime).toBeLessThan(feed.candles[feed.candles.length - 1].openTime);
+		for (let i = 1; i < feed.candles.length; i += 1) {
+			expect(feed.candles[i].openTime).toBeGreaterThanOrEqual(feed.candles[i - 1].openTime);
+		}
 	});
 });
