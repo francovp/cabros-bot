@@ -229,6 +229,40 @@ Stored-alert read endpoints answer `503` with a machine-readable `category` so a
 
 `adminPaging` reports whether operator pages are actually landing, which channel readiness cannot: a readiness block says `ready` from configuration alone, so it reports `ready` for a channel that is failing 100% of live sends. Operator pages (delivery-failure and zero-channel) are sent over the non-recursive admin path — the Telegram admin chat first, then the other operator-configured channels — and when the primary destination fails the fallback prefers whichever candidate's observed delivery health is best (`healthy` → `unknown` → `degraded` → `failing`, with a deterministic `discord`-then-`whatsapp` tie-break). A channel the operator never configured is never used, so no phantom page is produced. The block is omitted until a `NotificationManager` exists and exposes `status` (`unknown` before the first attempt, `ready` once a page landed, `degraded` when every page failed on every operator channel), `attempts`/`successes`/`failures`, `consecutiveFailures`, `lastSuccessAt`/`lastFailureAt`, `lastSuccessChannel`, `lastErrorCategory`, a truncated sanitized `lastError`, `fallbackEnabled`, and `fallbackChannels`. `consecutiveFailures` is the signal external uptime monitoring can page on. Admin paging never re-enters the broadcast dispatch path, so it cannot inflate `deliveryMetrics` or the dead-letter queue, and no destination value is ever exposed.
 
+### GET /api/delivery-incidents
+
+Retained, read-only timeline of observed degradation and recovery transitions for `admin-paging` and `delivery:<channel>` (`delivery:telegram`, `delivery:whatsapp`, `delivery:discord`). Gated by `admin.viewer` (or admin API key). Destination IDs, credentials, and raw provider error bodies are never persisted or returned.
+
+- **Thresholds & Evidence**: Uses the same health classification as `DeliveryMetricsService` (`failing`, `degraded`, `healthy`, `unknown`) and `adminPaging`. `unknown` and stale evidence (`stale: true` when `lastObservedAt` exceeds `staleAfterMs`) are never treated as recovery.
+- **Cursor Pagination**: Pass `nextCursor` as `cursor` on subsequent polls to page forward over retained history (`limit` 1–100, default 50). Returns `503 PERSISTENCE_UNAVAILABLE` (`historyAvailable: false`) if Firestore is uninitialized, and reports `samplingGaps` explicitly when gaps exceed `samplingGapThresholdMs`.
+- **Operator follow-up example (grouping notifications by `incidentId`)**:
+
+```js
+// Poll forward from the last saved cursor and group transitions by incidentId
+let cursor = loadSavedCursor();
+const groupedByIncident = new Map();
+
+do {
+  const url = new URL('/api/delivery-incidents', baseUrl);
+  if (cursor) url.searchParams.set('cursor', cursor);
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${viewerToken}` } });
+  const page = await res.json();
+
+  for (const tr of page.transitions) {
+    const group = groupedByIncident.get(tr.incidentId) || {
+      incidentId: tr.incidentId,
+      component: tr.component,
+      onsetAt: tr.incidentOnsetAt,
+      runbookRef: tr.runbookRef,
+      transitions: [],
+    };
+    group.transitions.push(tr);
+    groupedByIncident.set(tr.incidentId, group);
+  }
+  cursor = page.nextCursor;
+} while (cursor);
+```
+
 When `ENABLE_EQUITY_MARKET_DATA=true`, `dependencies.equityMarketData` reports Twelve Data readiness and the supported `BATS`/`NASDAQ`/`NYSE`/`AMEX`/`NYSE ARCA`/`FX_IDC`/`SPCFD` exchanges without exposing the API key. Signal outcome tracking uses `/quote` for missing entry prices and `/time_series` for bounded historical bars; provider, timeout, malformed-data, and quota failures mark equity outcomes unavailable without blocking alert delivery. Extended-hours data is excluded by default. Confirm current Twelve Data plan limits and licensing before production use: [pricing](https://twelvedata.com/pricing), [US equities coverage](https://support.twelvedata.com/en/articles/9935903-us-equities-market-data), and [commercial usage](https://support.twelvedata.com/en/articles/5332349-commercial-and-personal-usage).
 `dependencies.signalOutcomeWorker` reports the scheduler role, shutdown state, cadence/budgets, active entry-price chains, and the last-sweep heartbeat counters (`lastRunAt`, scanned, pending, evaluated, and error counts). The `worker` role is intended for the dedicated Render service; set the web service role to `disabled` during cutover so only one scheduler is active. A disabled local scheduler reports `ready: false` and `status: "disabled"` because it is not the process evaluating outcomes.
 

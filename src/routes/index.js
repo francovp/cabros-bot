@@ -83,6 +83,7 @@ const { validateRequest } = require('../lib/requestValidator');
 const { getPretradeCheckHandler } = require('../controllers/pretradeCheck/pretradeCheck');
 const { getApiStatus } = require('../controllers/status');
 const { getMetrics } = require('../controllers/observability/metrics');
+const { listDeliveryIncidents } = require('../controllers/observability/deliveryIncidents');
 const {
 	postBinanceOrder,
 	getBinanceOrders,
@@ -261,6 +262,7 @@ function getRoutes(botOrGetter) {
 	router.get('/status', ...adminRead, conditionalGet(getApiStatus, { trackStats: false }));
 	router.get('/capabilities', ...adminRead, conditionalGet(getApiStatus, { trackStats: false }));
 	router.get('/metrics', ...adminRead, conditionalGet(getMetrics));
+	router.get('/delivery-incidents', ...adminRead, conditionalGet(listDeliveryIncidents));
 
 	const { getSelfTest, postSelfTestRun } = require('../controllers/diagnostics/selftest');
 	router.get('/selftest', ...adminRead, conditionalGet(getSelfTest(botOrGetter)));
