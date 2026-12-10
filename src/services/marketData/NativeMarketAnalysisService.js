@@ -171,8 +171,9 @@ function parseBinanceKlines(rows) {
 		.filter(Boolean);
 }
 
-function parseEquityCandles(rows) {
+function parseEquityCandles(rows, tfMs = 0) {
 	if (!Array.isArray(rows)) return [];
+	const closeOffset = tfMs > 0 ? tfMs - 1 : 0;
 	return rows
 		.map((row) => {
 			if (Array.isArray(row) && row.length >= 5) {
@@ -183,7 +184,7 @@ function parseEquityCandles(rows) {
 				const close = Number(row[4]);
 				const volume = row.length >= 6 && Number.isFinite(Number(row[5])) ? Number(row[5]) : 0;
 				if (![openTime, open, high, low, close].every(Number.isFinite)) return null;
-				return { openTime, closeTime: openTime, open, high, low, close, volume };
+				return { openTime, closeTime: openTime + closeOffset, open, high, low, close, volume };
 			}
 			if (!row || typeof row !== 'object') return null;
 			const open = Number(row.open);
@@ -193,9 +194,10 @@ function parseEquityCandles(rows) {
 			const volume = Number.isFinite(Number(row.volume)) ? Number(row.volume) : 0;
 			const timeMs = row.datetime ? Date.parse(row.datetime) : Number(row.openTime || row.timestamp || 0);
 			if (![open, high, low, close].every(Number.isFinite)) return null;
+			const safeOpen = Number.isFinite(timeMs) ? timeMs : 0;
 			return {
-				openTime: Number.isFinite(timeMs) ? timeMs : 0,
-				closeTime: Number.isFinite(timeMs) ? timeMs : 0,
+				openTime: safeOpen,
+				closeTime: safeOpen + closeOffset,
 				open,
 				high,
 				low,
@@ -348,7 +350,7 @@ class NativeMarketAnalysisService {
 			endTime,
 			signal,
 		});
-		const parsed = parseEquityCandles(rawCandles).slice(-safeLimit);
+		const parsed = parseEquityCandles(rawCandles, tfMs).slice(-safeLimit);
 		return {
 			supported: true,
 			dataSource: 'twelve-data',
@@ -825,6 +827,7 @@ class NativeMarketAnalysisService {
 						...base,
 						indicators,
 						bandwidth: bb.bandwidth,
+						bbw: bb.bandwidth,
 						signal: upperBreakout ? 'upper_breakout' : lowerBreakout ? 'lower_breakout' : 'squeeze',
 						breakout_type: upperBreakout ? 'bullish' : lowerBreakout ? 'bearish' : 'neutral',
 						trading_recommendation: upperBreakout ? 'BUY' : lowerBreakout ? 'SELL' : 'HOLD',

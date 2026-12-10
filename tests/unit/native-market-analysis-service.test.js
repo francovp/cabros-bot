@@ -337,6 +337,7 @@ describe('NativeMarketAnalysisService', () => {
 		const loose = await service.runScanner('bollinger_scan', { exchange: 'BINANCE', bbw_threshold: 0.1 });
 		expect(loose.results).toHaveLength(1);
 		expect(loose.results[0].indicators.close).toBe(100);
+		expect(loose.results[0].bbw).toBe(loose.results[0].bandwidth);
 
 		const fetchFailKlines = jest.fn(async (url) => {
 			if (String(url).includes('/ticker/24hr')) {
