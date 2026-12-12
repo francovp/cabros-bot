@@ -440,7 +440,7 @@
 				]
 			},
 			{
-				"name": "POST Backtest Strategy (Native Provider - ut_bot)",
+				"name": "POST Backtest Strategy (Native Provider - ut_bot, 4h)",
 				"request": {
 					"method": "POST",
 					"header": [
@@ -456,15 +456,15 @@
 						},
 						{
 							"key": "Idempotency-Key",
-							"value": "postman-bt-native-1",
+							"value": "ut-4h-backtest",
 							"type": "text"
 						}
 					],
 					"body": {
 						"mode": "raw",
-						"raw": "{\n  \"symbol\": \"BINANCE:BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"ut_bot\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\"\n}"
+						"raw": "{\n  \"symbol\": \"BINANCE:BTCUSDT\",\n  \"strategy\": \"ut_bot\",\n  \"interval\": \"4h\",\n  \"period\": \"1y\"\n}"
 					},
-					"description": "Execute single strategy backtest using the native market analysis provider (accepts ut_bot, ema_cross, rsi_reversion, bollinger_breakout).",
+					"description": "Requires the native provider. Uses closed 4h candles and next-open fills for UT Bot.",
 					"url": {
 						"raw": "{{baseUrl}}/api/research/backtest",
 						"host": [
@@ -482,7 +482,168 @@
 						"name": "200 Success",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"tool\": \"backtest_strategy\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"ut_bot\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"provider\": \"native-strategy-research\",\n    \"strategy\": \"ut_bot\",\n    \"trades_count\": 12,\n    \"win_rate\": 58.33,\n    \"total_return_pct\": 14.2,\n    \"max_drawdown_pct\": 6.5\n  },\n  \"requestId\": \"req-postman-bt-native-1\",\n  \"processingTimeMs\": 180\n}"
+						"body": "{\n  \"success\": true,\n  \"tool\": \"backtest_strategy\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"ut_bot\",\n  \"interval\": \"4h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"supported\": true,\n    \"status\": \"ok\",\n    \"provider\": \"native-strategy-research\",\n    \"dataSource\": \"binance-spot\",\n    \"symbol\": \"BTCUSDT\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"4h\",\n    \"strategy\": \"ut_bot\",\n    \"trades_count\": 1,\n    \"win_rate\": 0,\n    \"total_return_pct\": -4.55,\n    \"max_drawdown_pct\": 8,\n    \"profit_factor\": 0,\n    \"trades\": [\n      {\n        \"entryPrice\": 110,\n        \"exitPrice\": 105,\n        \"returnPct\": -4.55\n      }\n    ]\n  },\n  \"requestId\": \"req-ut-backtest\",\n  \"processingTimeMs\": 200\n}"
+					},
+					{
+						"name": "400 Unsupported interval",
+						"status": "Bad Request",
+						"code": 400,
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								},
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "Idempotency-Key",
+									"value": "ut-4h-backtest-invalid",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"symbol\": \"BINANCE:BTCUSDT\",\n  \"strategy\": \"ut_bot\",\n  \"interval\": \"15m\",\n  \"period\": \"1y\"\n}"
+							},
+							"description": "Requires the native provider. Uses closed 4h candles and next-open fills for UT Bot.",
+							"url": {
+								"raw": "{{baseUrl}}/api/research/backtest",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"research",
+									"backtest"
+								]
+							}
+						},
+						"body": "{\n  \"success\": false,\n  \"error\": \"Unsupported interval: \\\"15m\\\". Native UT Bot accepts 1h, 4h, and 1d.\",\n  \"code\": \"UNSUPPORTED_INTERVAL\",\n  \"requestId\": \"req-invalid-interval\",\n  \"processingTimeMs\": 0\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('UT Bot returns effective interval 4h', () => {",
+								"    pm.response.to.have.status(200);",
+								"    pm.expect(pm.response.json().interval).to.eql('4h');",
+								"    pm.expect(pm.response.json().result.timeframe).to.eql('4h');",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Walk Forward (Native Provider - ut_bot, 240)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "ut-4h-walk-forward",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BINANCE:BTCUSDT\",\n  \"strategy\": \"ut_bot\",\n  \"interval\": \"240\",\n  \"period\": \"1y\",\n  \"n_splits\": 2,\n  \"train_ratio\": 0.7\n}"
+					},
+					"description": "Requires the native provider. Uses closed 4h candles and next-open fills for UT Bot.",
+					"url": {
+						"raw": "{{baseUrl}}/api/research/walk-forward",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"research",
+							"walk-forward"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"tool\": \"walk_forward_backtest_strategy\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"ut_bot\",\n  \"interval\": \"4h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"supported\": true,\n    \"status\": \"ok\",\n    \"provider\": \"native-strategy-research\",\n    \"dataSource\": \"binance-spot\",\n    \"symbol\": \"BTCUSDT\",\n    \"exchange\": \"BINANCE\",\n    \"timeframe\": \"4h\",\n    \"strategy\": \"ut_bot\",\n    \"n_splits\": 2,\n    \"train_ratio\": 0.7,\n    \"folds\": [\n      {\n        \"fold\": 1,\n        \"in_sample\": {\n          \"strategy\": \"ut_bot\",\n          \"trades_count\": 1,\n          \"win_rate\": 0,\n          \"total_return_pct\": -4.55,\n          \"max_drawdown_pct\": 8,\n          \"profit_factor\": 0,\n          \"trades\": [\n            {\n              \"entryPrice\": 110,\n              \"exitPrice\": 105,\n              \"returnPct\": -4.55\n            }\n          ]\n        },\n        \"out_of_sample\": {\n          \"strategy\": \"ut_bot\",\n          \"trades_count\": 1,\n          \"win_rate\": 0,\n          \"total_return_pct\": -4.55,\n          \"max_drawdown_pct\": 8,\n          \"profit_factor\": 0,\n          \"trades\": [\n            {\n              \"entryPrice\": 110,\n              \"exitPrice\": 105,\n              \"returnPct\": -4.55\n            }\n          ]\n        }\n      },\n      {\n        \"fold\": 2,\n        \"in_sample\": {\n          \"strategy\": \"ut_bot\",\n          \"trades_count\": 1,\n          \"win_rate\": 0,\n          \"total_return_pct\": -4.55,\n          \"max_drawdown_pct\": 8,\n          \"profit_factor\": 0,\n          \"trades\": [\n            {\n              \"entryPrice\": 110,\n              \"exitPrice\": 105,\n              \"returnPct\": -4.55\n            }\n          ]\n        },\n        \"out_of_sample\": {\n          \"strategy\": \"ut_bot\",\n          \"trades_count\": 1,\n          \"win_rate\": 0,\n          \"total_return_pct\": -4.55,\n          \"max_drawdown_pct\": 8,\n          \"profit_factor\": 0,\n          \"trades\": [\n            {\n              \"entryPrice\": 110,\n              \"exitPrice\": 105,\n              \"returnPct\": -4.55\n            }\n          ]\n        }\n      }\n    ],\n    \"in_sample\": {\n      \"strategy\": \"ut_bot\",\n      \"trades_count\": 1,\n      \"win_rate\": 0,\n      \"total_return_pct\": -4.55,\n      \"max_drawdown_pct\": 8,\n      \"profit_factor\": 0,\n      \"trades\": [\n        {\n          \"entryPrice\": 110,\n          \"exitPrice\": 105,\n          \"returnPct\": -4.55\n        }\n      ]\n    },\n    \"out_of_sample\": {\n      \"strategy\": \"ut_bot\",\n      \"trades_count\": 1,\n      \"win_rate\": 0,\n      \"total_return_pct\": -4.55,\n      \"max_drawdown_pct\": 8,\n      \"profit_factor\": 0,\n      \"trades\": [\n        {\n          \"entryPrice\": 110,\n          \"exitPrice\": 105,\n          \"returnPct\": -4.55\n        }\n      ]\n    }\n  },\n  \"requestId\": \"req-ut-walk-forward\",\n  \"processingTimeMs\": 200\n}"
+					},
+					{
+						"name": "400 Unsupported interval",
+						"status": "Bad Request",
+						"code": 400,
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "x-api-key",
+									"value": "{{adminApiKey}}",
+									"type": "text"
+								},
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "Idempotency-Key",
+									"value": "ut-4h-walk-forward-invalid",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"symbol\": \"BINANCE:BTCUSDT\",\n  \"strategy\": \"ut_bot\",\n  \"interval\": \"15m\",\n  \"period\": \"1y\",\n  \"n_splits\": 2,\n  \"train_ratio\": 0.7\n}"
+							},
+							"description": "Requires the native provider. Uses closed 4h candles and next-open fills for UT Bot.",
+							"url": {
+								"raw": "{{baseUrl}}/api/research/walk-forward",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"research",
+									"walk-forward"
+								]
+							}
+						},
+						"body": "{\n  \"success\": false,\n  \"error\": \"Unsupported interval: \\\"15m\\\". Native UT Bot accepts 1h, 4h, and 1d.\",\n  \"code\": \"UNSUPPORTED_INTERVAL\",\n  \"requestId\": \"req-invalid-interval\",\n  \"processingTimeMs\": 0\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('UT Bot returns effective interval 4h', () => {",
+								"    pm.response.to.have.status(200);",
+								"    pm.expect(pm.response.json().interval).to.eql('4h');",
+								"    pm.expect(pm.response.json().result.timeframe).to.eql('4h');",
+								"});"
+							]
+						}
 					}
 				]
 			}

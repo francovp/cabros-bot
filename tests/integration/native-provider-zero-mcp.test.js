@@ -4,11 +4,11 @@ const { TradingViewMcpService } = require('../../src/services/tradingview/Tradin
 const { nativeMarketAnalysisService } = require('../../src/services/marketData/NativeMarketAnalysisService');
 const { createReadinessService } = require('../../src/lib/readiness');
 
-function makeKlines(count = 60, base = 30000) {
+function makeKlines(count = 60, base = 30000, intervalMs = 3600_000) {
 	const t0 = 1700000000000;
 	return Array.from({ length: count }, (_, i) => {
 		const c = base + i * 50;
-		return [t0 + i * 3600_000, String(c - 10), String(c + 40), String(c - 40), String(c), '250', t0 + (i + 1) * 3600_000 - 1];
+		return [t0 + i * intervalMs, String(c - 10), String(c + 40), String(c - 40), String(c), '250', t0 + (i + 1) * intervalMs - 1];
 	});
 }
 
@@ -33,10 +33,12 @@ describe('Zero TradingView MCP outbound calls in native provider mode (#1590)', 
 				};
 			}
 			if (String(url).includes('/api/v3/klines')) {
+				const interval = new URL(url).searchParams.get('interval');
+				const hours = { '15m': 0.25, '1h': 1, '4h': 4, '1d': 24 };
 				return {
 					ok: true,
 					status: 200,
-					json: async () => makeKlines(60, 30000),
+					json: async () => makeKlines(60, 30000, hours[interval] * 3600_000),
 				};
 			}
 			throw new Error(`Unexpected fetch URL: ${url}`);

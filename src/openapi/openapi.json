@@ -9268,8 +9268,11 @@
                   },
                   "interval": {
                     "type": "string",
+                    "description": "Native UT Bot takes 4h or 240 on Binance Spot, reports 4h, and fills signals at the next closed contiguous candle open. Other strategies map these aliases to 1h.",
                     "enum": [
                       "1h",
+                      "4h",
+                      "240",
                       "1d"
                     ],
                     "default": "1h"
@@ -9480,8 +9483,11 @@
                   },
                   "interval": {
                     "type": "string",
+                    "description": "Native UT Bot takes 4h or 240 on Binance Spot, reports 4h, and fills signals at the next closed contiguous candle open. Other strategies map these aliases to 1h.",
                     "enum": [
                       "1h",
+                      "4h",
+                      "240",
                       "1d"
                     ],
                     "default": "1h"

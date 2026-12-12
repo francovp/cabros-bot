@@ -71,7 +71,7 @@ function parseResearchSymbolIdentifier(rawSymbol, defaultExchange = 'BINANCE') {
 	};
 }
 
-function normalizeResearchInterval(rawInterval) {
+function normalizeResearchInterval(rawInterval, supportsFourHours = false) {
 	if (rawInterval === undefined || rawInterval === null || rawInterval === '') {
 		return '1h';
 	}
@@ -81,6 +81,7 @@ function normalizeResearchInterval(rawInterval) {
 	}
 
 	const upper = rawInterval.trim().toUpperCase();
+	if (supportsFourHours && (upper === '4H' || upper === '240')) return '4h';
 	const mapped = INTERVAL_MAP[upper];
 	if (mapped && SUPPORTED_INTERVALS.has(mapped)) {
 		return mapped;
@@ -92,7 +93,9 @@ function normalizeResearchInterval(rawInterval) {
 	}
 
 	throw new StrategyResearchRequestError(
-		`Unsupported interval: "${rawInterval}". Upstream backtest engine accepts only 1h and 1d (4h is mapped to 1h).`,
+		supportsFourHours
+			? `Unsupported interval: "${rawInterval}". Native UT Bot accepts 1h, 4h, and 1d.`
+			: `Unsupported interval: "${rawInterval}". Upstream backtest engine accepts only 1h and 1d (4h is mapped to 1h).`,
 		'UNSUPPORTED_INTERVAL',
 	);
 }
@@ -189,7 +192,7 @@ function parseWalkForwardRequest(req = {}, options = {}) {
 	const symbolInfo = parseResearchSymbolIdentifier(source.symbol, defaultExchange);
 
 	const strategy = validateStrategyEnum(source.strategy, options.allowedStrategies);
-	const interval = normalizeResearchInterval(source.interval);
+	const interval = normalizeResearchInterval(source.interval, strategy === 'ut_bot');
 	const period = parsePeriod(source.period);
 	const n_splits = parseOptionalNumber(source.n_splits ?? 5, 'n_splits', { min: 2, max: 10, isInteger: true });
 	const train_ratio = parseOptionalNumber(source.train_ratio ?? 0.7, 'train_ratio', { min: 0.5, max: 0.9 });
@@ -224,7 +227,7 @@ function parseBacktestRequest(req = {}, options = {}) {
 	const symbolInfo = parseResearchSymbolIdentifier(source.symbol, defaultExchange);
 
 	const strategy = validateStrategyEnum(source.strategy, options.allowedStrategies);
-	const interval = normalizeResearchInterval(source.interval);
+	const interval = normalizeResearchInterval(source.interval, strategy === 'ut_bot');
 	const period = parsePeriod(source.period);
 	const initial_capital = parseOptionalNumber(source.initial_capital, 'initial_capital', { min: 1 });
 	const commission_pct = parseOptionalNumber(source.commission_pct, 'commission_pct', { min: 0, max: 100 });

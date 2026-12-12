@@ -2,7 +2,7 @@
 
 const { NativeMarketAnalysisService } = require('../../src/services/marketData/NativeMarketAnalysisService');
 
-function makeBinanceKlines(count = 60, startPrice = 50000, step = 120) {
+function makeBinanceKlines(count = 60, startPrice = 50000, step = 120, intervalMs = 3600_000) {
 	const baseTime = 1700000000000;
 	return Array.from({ length: count }, (_, i) => {
 		const open = startPrice + i * step;
@@ -11,18 +11,45 @@ function makeBinanceKlines(count = 60, startPrice = 50000, step = 120) {
 		const low = Math.min(open, close) * 0.992;
 		const vol = 100 + (i === count - 1 ? 250 : i % 10);
 		return [
-			baseTime + i * 3600_000,
+			baseTime + i * intervalMs,
 			String(open),
 			String(high),
 			String(low),
 			String(close),
 			String(vol),
-			baseTime + (i + 1) * 3600_000 - 1,
+			baseTime + (i + 1) * intervalMs - 1,
 		];
 	});
 }
 
 describe('NativeMarketAnalysisService', () => {
+	test('UT Bot rejects a feed that substitutes a different interval', async () => {
+		const service = new NativeMarketAnalysisService({
+			fetchImpl: async () => ({ ok: true, json: async () => makeBinanceKlines(40) }),
+		});
+		const result = await service.runStrategyResearch('backtest_strategy', {
+			symbol: 'BTCUSDT',
+			strategy: 'ut_bot',
+			interval: '240',
+		});
+		expect(result).toMatchObject({ supported: false, status: 'unsupported', reason: 'unsupported_interval:4h' });
+	});
+
+	test('4h UT Bot rejects an equity feed without verifiable closing timestamps', async () => {
+		const getHistoricalBars = jest.fn();
+		const service = new NativeMarketAnalysisService({
+			equityMarketDataService: {
+				getStatus: () => ({ configured: true, enabled: true }),
+				getHistoricalBars,
+			},
+		});
+		const result = await service.runStrategyResearch('backtest_strategy', {
+			symbol: 'AAPL', exchange: 'NASDAQ', strategy: 'ut_bot', interval: '4h',
+		});
+		expect(result).toMatchObject({ status: 'unsupported', reason: 'unsupported_interval:4h' });
+		expect(getHistoricalBars).not.toHaveBeenCalled();
+	});
+
 	test('analyzeSymbol computes indicators and risk plan from Binance Spot klines with zero MCP calls', async () => {
 		const klines = makeBinanceKlines(60, 40000, 100);
 		const fetchMock = jest.fn().mockResolvedValue({
@@ -172,7 +199,7 @@ describe('NativeMarketAnalysisService', () => {
 	});
 
 	test('runStrategyResearch backtests supported strategies and rejects unsupported ones', async () => {
-		const oscillatingKlines = makeBinanceKlines(120, 100, 0).map((row, i) => {
+		const oscillatingKlines = makeBinanceKlines(120, 100, 0, 4 * 3600_000).map((row, i) => {
 			const price = 100 + Math.sin(i / 4) * 10;
 			return [row[0], String(price), String(price * 1.02), String(price * 0.98), String(price), row[5], row[6]];
 		});
@@ -237,6 +264,68 @@ describe('NativeMarketAnalysisService', () => {
 		});
 		expect(unsupported.supported).toBe(false);
 		expect(unsupported.status).toBe('unsupported');
+	});
+
+	test.each([
+		['next open', 0, 0, 0, 1, -4.55],
+		['next open with costs', 1, 2, 0, 1, -10.1],
+		['missing next bar', 0, 0, 1, 0, -9.09],
+		['exit signal on the last bar', 0, 0, 2, 0, 9.09],
+		['still-open next bar', 0, 0, 3, 0, 9.09],
+		['walk-forward training boundary', 0, 0, 4, 0, 0],
+		['compare retains close fills', 0, 0, 5, 1, 20],
+	])('UT Bot fill uses closed, contiguous candles: %s', async (_case, commission, slippage, variant, trades, returnPct) => {
+		const isWalkForward = variant === 4;
+		const isCompare = variant === 5;
+		const history = makeBinanceKlines(isWalkForward ? 68 : 34, 100, 0, 4 * 3600_000);
+		// The dip warms the stop into a short state. The last four bars then
+		// signal long at 100 and short at 120, with next opens at 110 and 105.
+		const prices = [[100, 80], [80, 100], [110, 145], [145, 120], [105, 100]];
+		const klines = history.map((row, index) => {
+			const [open, close] = prices[index - (isWalkForward ? 22 : 29)] || [100, 100];
+			return [row[0], String(open), String(Math.max(open, close) + 1), String(Math.min(open, close) - 1), String(close), row[5], row[6]];
+		});
+		const lastClose = klines.at(-1)[6];
+		let now = variant === 3 ? lastClose - 1 : lastClose + 1;
+		const rows = klines.filter((_row, index) => index !== 33 || (variant !== 1 && variant !== 2));
+		if (variant === 1) {
+			const later = rows.length * 4 * 3600_000 + 4 * 3600_000;
+			rows.push([history[0][0] + later, '105', '106', '99', '100', '100', history[0][0] + later + 4 * 3600_000 - 1]);
+			now = rows[33][6] + 1;
+		}
+		const service = new NativeMarketAnalysisService({
+			now: () => now,
+			fetchImpl: async (url) => {
+				expect(new URL(url).searchParams.get('interval')).toBe('4h');
+				// The response can arrive after its still-open snapshot crosses the closing boundary.
+				if (variant === 3) now += 2;
+				return { ok: true, json: async () => rows };
+			},
+		});
+		const tool = isWalkForward ? 'walk_forward_backtest_strategy' : isCompare ? 'compare_strategies' : 'backtest_strategy';
+		const result = await service.runStrategyResearch(tool, {
+			symbol: 'BTCUSDT',
+			strategy: 'ut_bot',
+			strategies: ['ut_bot'],
+			interval: '4h',
+			commission_pct: commission,
+			slippage_pct: slippage,
+			n_splits: 2,
+			train_ratio: 0.75,
+		});
+		expect(result.timeframe).toBe('4h');
+		const metrics = isWalkForward ? result.folds[0].out_of_sample : isCompare ? result.results[0] : result;
+		expect(metrics).toMatchObject({ trades_count: trades, total_return_pct: returnPct });
+		if (isWalkForward) {
+			expect(result.folds[0].in_sample).toMatchObject({ trades_count: 0, total_return_pct: 0 });
+		}
+		if (trades && !isCompare) {
+			expect(result.trades).toEqual([{
+				entryPrice: commission ? 112.2 : 110,
+				exitPrice: commission ? 102.9 : 105,
+				returnPct,
+			}]);
+		}
 	});
 
 	test('fetchCandles forwards AbortSignal to equity historical-data adapter', async () => {
@@ -500,6 +589,7 @@ describe('NativeMarketAnalysisService', () => {
 			symbol: 'BTCUSDT',
 			exchange: 'BINANCE',
 			strategy: 'ut_bot',
+			interval: '1h',
 		});
 		expect(spySim).toHaveBeenCalledWith(expect.arrayContaining([]), 'ut_bot', expect.anything());
 		expect(spySim.mock.calls[0][0]).toHaveLength(39);
