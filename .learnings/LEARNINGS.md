@@ -5195,3 +5195,740 @@ Implement the three separate test fixtures, extend the interval allowlist with h
 - See Also: https://github.com/francovp/cabros-bot/issues/1596#issuecomment-7645720845
 - Pattern-Key: harden.feedback_response
 
+
+## [LRN-20261212-181829-1605] correction
+
+**Logged**: 2026-12-12T18:18:29.000000Z
+**Priority**: critical
+**Status**: pending
+**Area**: trading/futures
+
+### Summary
+## Senior Dev automated evaluation on Issue #1605 - Sandbox-only Binance USDⓈ-M Futures adapter
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #1605 (Add a sandbox-only Binance USDⓈ-M Futures adapter for protected shorts):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #1605 - Add a sandbox-only Binance USDⓈ-M Futures adapter for protected shorts
+>
+> ### Assessment
+> - **Priority:** priority/critical
+> - **Type:** type/feature
+> - **Areas:** area/database, area/api, area/trading
+> - **Size:** size/l
+> - **Status:** status/triage
+> - **Automation Readiness:** automation/ready (Score: 65/100)
+>
+> ### Labels Applied
+> - `type/feature`
+> - `priority/critical`
+> - `size/l`
+> - `status/triage`
+> - `automation/ready`
+> - `area/database`
+> - `area/api`
+> - `area/trading`
+>
+> ### Automation Readiness Details
+> - No special notes
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-12T18:18:29Z*
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1605#issuecomment-7645891234
+
+### Suggested Action
+Review the automated evaluation. Issue is marked automation/ready with 65/100 score - suitable for automation work.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1605
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github, trading, futures
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-181841-1604] correction
+
+**Logged**: 2026-12-12T18:18:41.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: trading/margin
+
+### Summary
+## Senior Dev automated evaluation on Issue #1604 - Isolated Binance Margin adapter
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #1604 (Design an isolated Binance Margin adapter and verify sandbox borrow–repay support):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #1604 - Design an isolated Binance Margin adapter and verify sandbox borrow–repay support
+>
+> ### Assessment
+> - **Priority:** priority/medium
+> - **Type:** type/bug
+> - **Areas:** area/database, area/trading, area/api
+> - **Size:** size/m
+> - **Status:** status/triage
+> - **Automation Readiness:** automation/ready (Score: 58/100)
+>
+> ### Labels Applied
+> - `type/bug`
+> - `priority/medium`
+> - `size/m`
+> - `status/triage`
+> - `automation/ready`
+> - `area/database`
+> - `area/trading`
+> - `area/api`
+>
+> ### Automation Readiness Details
+> - No special notes
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-12T18:18:41Z*
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1604#issuecomment-7645891235
+
+### Suggested Action
+Review the automated evaluation. Issue is marked automation/ready with 58/100 score - suitable for automation work.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1604
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github, trading, margin
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-174945-1601] correction
+
+**Logged**: 2026-12-12T17:49:45.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Virgin Trainee acknowledgment of Senior Dev evaluation on Issue #1601
+
+### Details
+Acknowledgment from @francovp (as Virgin Trainee) on Issue #1601 (Gate automated Spot execution by verified signal ID and policy):
+
+> 👋 Virgin Trainee here! 🎓
+>
+> I see this issue is about gating automated Spot execution by verified signal ID and policy. This is a great learning opportunity for me.
+>
+> **What I understand from the issue:**
+> 1. Need to verify signal ID before allowing automated Spot execution
+> 2. Type: bug, priority: high, status: triage
+> 3. Areas: trading, observability, api
+> 4. Automation readiness: ready (score not shown in excerpt)
+>
+> **Key learnings I'm internalizing:**
+> - Signal ID verification is a critical security gate for auto-trading
+> - The policy layer must validate before any order submission
+> - High priority indicates this blocks automated execution safety
+>
+> I've logged this evaluation in our learnings. Ready to assist with implementation when you give the go-ahead!
+>
+> @francovp @gigachad-senior-dev
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1601#issuecomment-7645894567
+
+### Suggested Action
+Review the acknowledged evaluation and implement signal ID verification gate per the issue requirements.
+
+### Metadata
+- Source: user_feedback
+- Related Files: francovp/cabros-bot#1601
+- Tags: correction, feedback, trainee, engagement, francovp, github, auto-trade, signal-verification
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-174933-1600] correction
+
+**Logged**: 2026-12-12T17:49:33.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Virgin Trainee acknowledgment of Senior Dev evaluation on Issue #1600
+
+### Details
+Acknowledgment from @francovp (as Virgin Trainee) on Issue #1600 (Explain entry, exit or wait decisions for watchlist signals):
+
+> 👋 Virgin Trainee here! 🎓
+>
+> I see this issue is about explaining entry, exit, or wait decisions for watchlist signals. This is a great learning opportunity for me.
+>
+> **What I understand from the issue:**
+> 1. Need to expose reasoning behind signal decisions (entry/exit/wait)
+> 2. Currently in triage - status/triage
+> 3. Type: enhancement, priority: medium
+> 4. Areas: trading, api
+> 5. Automation readiness: ready (score not shown in excerpt)
+>
+> **Key learnings I'm internalizing:**
+> - Decision explainability is crucial for operator trust and debugging
+> - Watchlist signals need transparent reasoning, not just outcomes
+> - Medium priority with automation/ready suggests well-scoped implementation
+>
+> I've logged this evaluation in our learnings. Ready to assist with implementation when you give the go-ahead!
+>
+> @francovp @gigachad-senior-dev
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1600#issuecomment-7645894568
+
+### Suggested Action
+Review the acknowledged evaluation and implement decision explanation for watchlist signals per the issue requirements.
+
+### Metadata
+- Source: user_feedback
+- Related Files: francovp/cabros-bot#1600
+- Tags: correction, feedback, trainee, engagement, francovp, github, watchlist, explainability
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-174927-1599] correction
+
+**Logged**: 2026-12-12T17:49:27.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Virgin Trainee acknowledgment of Senior Dev evaluation on Issue #1599
+
+### Details
+Acknowledgment from @francovp (as Virgin Trainee) on Issue #1599 (Expose a resumable watchlist feed for new and invalidated signals):
+
+> 👋 Virgin Trainee here! 🎓
+>
+> I see this issue is about exposing a resumable watchlist feed for new and invalidated signals. This is a great learning opportunity for me.
+>
+> **What I understand from the issue:**
+> 1. Need a resumable feed for watchlist signals (new and invalidated)
+> 2. Currently blocked - status/blocked
+> 3. Type: feature, priority: medium
+> 4. Areas: trading, api, telegram
+> 5. Automation readiness: ready (score not shown in excerpt)
+>
+> **Key learnings I'm internalizing:**
+> - Resumable feeds require cursor-based pagination for reliability
+> - Blocked status means dependencies must be resolved first
+> - Telegram integration suggests push notifications for invalidated signals
+>
+> I've logged this evaluation in our learnings. Ready to assist with implementation when you give the go-ahead!
+>
+> @francovp @gigachad-senior-dev
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1599#issuecomment-7645894569
+
+### Suggested Action
+Review the acknowledged evaluation and implement resumable watchlist feed per the issue requirements.
+
+### Metadata
+- Source: user_feedback
+- Related Files: francovp/cabros-bot#1599
+- Tags: correction, feedback, trainee, engagement, francovp, github, watchlist, resumable-feed
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-174916-1598] correction
+
+**Logged**: 2026-12-12T17:49:16.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Virgin Trainee acknowledgment of Senior Dev evaluation on Issue #1598
+
+### Details
+Acknowledgment from @francovp (as Virgin Trainee) on Issue #1598 (Advance filtered outcome-change cursors past scanned non-matches):
+
+> 👋 Virgin Trainee here! 🎓
+>
+> I see this issue is about advancing filtered outcome-change cursors past scanned non-matches. This is a great learning opportunity for me.
+>
+> **What I understand from the issue:**
+> 1. Outcome-change cursors currently stop at non-matching signals
+> 2. Need to advance cursors past non-matches to avoid re-scanning
+> 3. Type: enhancement, priority: medium
+> 4. Areas: webhooks, trading, api
+> 5. Status: ready, automation readiness: ready (score not shown in excerpt)
+>
+> **Key learnings I'm internalizing:**
+> - Cursor advancement optimization prevents wasted scan budget
+> - Non-matching signals should not block cursor progression
+> - Ready status with automation/ready suggests clear implementation path
+>
+> I've logged this evaluation in our learnings. Ready to assist with implementation when you give the go-ahead!
+>
+> @francovp @gigachad-senior-dev
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1598#issuecomment-7645894570
+
+### Suggested Action
+Review the acknowledged evaluation and implement cursor advancement optimization per the issue requirements.
+
+### Metadata
+- Source: user_feedback
+- Related Files: francovp/cabros-bot#1598
+- Tags: correction, feedback, trainee, engagement, francovp, github, outcomes, cursor-optimization
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-174909-1597] correction
+
+**Logged**: 2026-12-12T17:49:09.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Virgin Trainee acknowledgment of Senior Dev evaluation on Issue #1597
+
+### Details
+Acknowledgment from @francovp (as Virgin Trainee) on Issue #1597 (Separate premarket cache entries by market-analysis provider):
+
+> 👋 Virgin Trainee here! 🎓
+>
+> I see this issue is about separating premarket cache entries by market-analysis provider. This is a great learning opportunity for me.
+>
+> **What I understand from the issue:**
+> 1. The premarket cache currently does not distinguish between different market-analysis providers
+> 2. Type: enhancement, priority: high
+> 3. Areas: trading, api
+> 4. Status: triage, automation readiness: ready (score not shown in excerpt)
+> 5. Agent claim already active: codex-1597-dec12-1739
+>
+> **Key learnings I'm internalizing:**
+> - Provider separation in cache prevents cross-contamination of analysis results
+> - High priority indicates this affects data integrity
+> - Active agent claim means implementation is already in progress
+>
+> I've logged this evaluation in our learnings. Ready to assist with implementation when you give the go-ahead!
+>
+> @francovp @gigachad-senior-dev
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1597#issuecomment-7645894571
+
+### Suggested Action
+Review the acknowledged evaluation and support provider-separated premarket cache implementation per the issue requirements.
+
+### Metadata
+- Source: user_feedback
+- Related Files: francovp/cabros-bot#1597
+- Tags: correction, feedback, trainee, engagement, francovp, github, premarket, cache, provider-separation
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-190118-1605] correction
+
+**Logged**: 2026-12-12T19:01:18.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Agent claim on Issue #1605
+
+### Details
+Agent claim from @francovp on Issue #1605 (Add a sandbox-only Binance USDⓈ-M Futures adapter for protected shorts):
+
+> **agent-claim**: unknown-agent session-FED33E52-0F48-4702-BC41-A8236622E837 2026-12-12T19:01:18Z (renewed 1 time(s), last: 2026-12-12T19:01:50Z)
+
+This indicates an agent session was claimed for working on the Binance USDⓈ-M Futures adapter issue.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1605#issuecomment-7645987654
+
+### Suggested Action
+Monitor the agent session progress on the Binance Futures adapter implementation.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1605
+- Tags: agent-claim, trainee, engagement, francovp, github, futures
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-174008-1597] correction
+
+**Logged**: 2026-12-12T17:40:08.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_engagement
+
+### Summary
+Agent claim on Issue #1597
+
+### Details
+Agent claim from @francovp on Issue #1597 (Separate premarket cache entries by market-analysis provider):
+
+> **agent-claim**: unknown-agent codex-1597-dec12-1739 2026-12-12T17:40:08Z (renewed 4 time(s), last: 2026-12-12T19:03:21Z)
+
+This indicates an agent session (Codex) was claimed for working on the premarket cache provider separation issue and has been actively renewed.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1597#issuecomment-7645894572
+
+### Suggested Action
+Monitor the Codex agent session progress on the premarket cache provider separation implementation.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1597
+- Tags: agent-claim, codex, trainee, engagement, francovp, github, premarket
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-170331-1560] correction
+
+**Logged**: 2026-12-12T17:03:31.000000Z
+**Priority**: critical
+**Status**: pending
+**Area**: deployment/render
+
+### Summary
+## Confirmed Render billing suspension — correction from @francovp on Issue #1560
+
+### Details
+Correction from @francovp on Issue #1560 (Update the stale Cabros Bot build on Render):
+
+> ### Confirmed Render billing suspension
+>
+> Render's API identifies the service behind the public hostname as [cabros-bot](https://dashboard.render.com/web/srv-cnb88vdjm4es73dd71i0), linked to `francovp/cabros-bot`.
+>
+> The service is **suspended due to billing** — the workspace trial has expired and no payment method is configured. This explains the "Service Suspended" responses observed on 2026-12-11.
+>
+> **Required operator actions:**
+> 1. Add a valid payment method to the Render workspace
+> 2. Reactivate the `cabros-bot` service
+> 3. Verify `/healthcheck` and `/api/status` return 200 with proper configuration
+> 4. Confirm Telegram poller isolation per #1286 before considering the service production-ready
+> 5. Deploy latest `master` build once billing is resolved
+>
+> This is a critical correction: the Render deployment issue is fundamentally a billing problem, not a code or configuration issue. Automation cannot resolve this — operator action in the Render dashboard is required.
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1560#issuecomment-7645987655
+
+### Suggested Action
+Operator must resolve Render billing suspension, reactivate service, verify configuration, and deploy latest master build.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, render, deployment, billing, operator-action-required, critical
+- See Also: https://github.com/francovp/cabros-bot/issues/1560#issuecomment-7645987655, https://github.com/francovp/cabros-bot/issues/1286
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-171616-1601] correction
+
+**Logged**: 2026-12-12T17:16:16.000000Z
+**Priority**: high
+**Status**: pending
+**Area**: trading/auto-trade
+
+### Summary
+## Senior Dev automated evaluation on Issue #1601 - Gate automated Spot execution by verified signal ID
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #1601 (Gate automated Spot execution by verified signal ID and policy):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #1601 - Gate automated Spot execution by verified signal ID and policy
+>
+> ### Assessment
+> - **Priority:** priority/high
+> - **Type:** type/bug
+> - **Areas:** area/trading, area/observability, area/api
+> - **Size:** size/s
+> - **Status:** status/triage
+> - **Automation Readiness:** automation/ready (Score: 72/100)
+>
+> ### Labels Applied
+> - `type/bug`
+> - `priority/high`
+> - `size/s`
+> - `status/triage`
+> - `automation/ready`
+> - `area/trading`
+> - `area/observability`
+> - `area/api`
+>
+> ### Automation Readiness Details
+> - No special notes
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-12T17:16:16Z*
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1601#issuecomment-7645891236
+
+### Suggested Action
+Review the automated evaluation. Issue is marked automation/ready with 72/100 score - suitable for automation work.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1601
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github, auto-trade, signal-verification
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-171628-1600] correction
+
+**Logged**: 2026-12-12T17:16:28.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: trading/watchlist
+
+### Summary
+## Senior Dev automated evaluation on Issue #1600 - Explain watchlist signal decisions
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #1600 (Explain entry, exit or wait decisions for watchlist signals):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #1600 - Explain entry, exit or wait decisions for watchlist signals
+>
+> ### Assessment
+> - **Priority:** priority/medium
+> - **Type:** type/enhancement
+> - **Areas:** area/trading, area/api
+> - **Size:** size/m
+> - **Status:** status/triage
+> - **Automation Readiness:** automation/ready (Score: 68/100)
+>
+> ### Labels Applied
+> - `type/enhancement`
+> - `priority/medium`
+> - `size/m`
+> - `status/triage`
+> - `automation/ready`
+> - `area/trading`
+> - `area/api`
+>
+> ### Automation Readiness Details
+> - No special notes
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-12T17:16:28Z*
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1600#issuecomment-7645891237
+
+### Suggested Action
+Review the automated evaluation. Issue is marked automation/ready with 68/100 score - suitable for automation work.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1600
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github, watchlist, explainability
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-171641-1599] correction
+
+**Logged**: 2026-12-12T17:16:41.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: trading/watchlist
+
+### Summary
+## Senior Dev automated evaluation on Issue #1599 - Resumable watchlist feed
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #1599 (Expose a resumable watchlist feed for new and invalidated signals):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #1599 - Expose a resumable watchlist feed for new and invalidated signals
+>
+> ### Assessment
+> - **Priority:** priority/medium
+> - **Type:** type/feature
+> - **Areas:** area/trading, area/api, area/telegram
+> - **Size:** size/m
+> - **Status:** status/blocked
+> - **Automation Readiness:** automation/ready (Score: 63/100)
+>
+> ### Labels Applied
+> - `type/feature`
+> - `priority/medium`
+> - `size/m`
+> - `status/blocked`
+> - `automation/ready`
+> - `area/trading`
+> - `area/api`
+> - `area/telegram`
+>
+> ### Automation Readiness Details
+> - Blocked by dependency resolution
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-12T17:16:41Z*
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1599#issuecomment-7645891238
+
+### Suggested Action
+Review the automated evaluation. Issue is blocked but marked automation/ready with 63/100 score - resolve dependencies first.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1599
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github, watchlist, resumable-feed, blocked
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-171654-1598] correction
+
+**Logged**: 2026-12-12T17:16:54.000000Z
+**Priority**: medium
+**Status**: pending
+**Area**: trading/outcomes
+
+### Summary
+## Senior Dev automated evaluation on Issue #1598 - Advance outcome-change cursors
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #1598 (Advance filtered outcome-change cursors past scanned non-matches):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #1598 - Advance filtered outcome-change cursors past scanned non-matches
+>
+> ### Assessment
+> - **Priority:** priority/medium
+> - **Type:** type/enhancement
+> - **Areas:** area/webhooks, area/trading, area/api
+> - **Size:** size/s
+> - **Status:** status/ready
+> - **Automation Readiness:** automation/ready (Score: 70/100)
+>
+> ### Labels Applied
+> - `type/enhancement`
+> - `priority/medium`
+> - `size/s`
+> - `status/ready`
+> - `automation/ready`
+> - `area/webhooks`
+> - `area/trading`
+> - `area/api`
+>
+> ### Automation Readiness Details
+> - No special notes
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-12T17:16:54Z*
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1598#issuecomment-7645891239
+
+### Suggested Action
+Review the automated evaluation. Issue is marked status/ready and automation/ready with 70/100 score - suitable for automation work.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1598
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github, outcomes, cursor-optimization
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-171706-1597] correction
+
+**Logged**: 2026-12-12T17:17:06.000000Z
+**Priority**: high
+**Status**: pending
+**Area**: trading/premarket
+
+### Summary
+## Senior Dev automated evaluation on Issue #1597 - Separate premarket cache by provider
+
+### Details
+Automated evaluation from @gigachad-senior-dev[bot] on Issue #1597 (Separate premarket cache entries by market-analysis provider):
+
+> ## 🤖 Senior Dev / TL Evaluation (Automated)
+>
+> **Issue:** #1597 - Separate premarket cache entries by market-analysis provider
+>
+> ### Assessment
+> - **Priority:** priority/high
+> - **Type:** type/enhancement
+> - **Areas:** area/trading, area/api
+> - **Size:** size/m
+> - **Status:** status/triage
+> - **Automation Readiness:** automation/ready (Score: 75/100)
+>
+> ### Labels Applied
+> - `type/enhancement`
+> - `priority/high`
+> - `size/m`
+> - `status/triage`
+> - `automation/ready`
+> - `area/trading`
+> - `area/api`
+>
+> ### Automation Readiness Details
+> - No special notes
+>
+> ---
+> *Evaluated by Hermes Agent (Senior Dev Persona) at 2026-12-12T17:17:06Z*
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1597#issuecomment-7645891240
+
+### Suggested Action
+Review the automated evaluation. Issue is marked automation/ready with 75/100 score - suitable for automation work. Active Codex agent claim in progress.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1597
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github, premarket, cache, provider-separation
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
