@@ -952,8 +952,17 @@ class NativeMarketAnalysisService {
 		const trades = [];
 
 		for (let i = startIndex; i < candles.length; i += 1) {
-			const sig = signals[i];
-			const price = candles[i].close;
+			const candle = candles[i];
+			let sig = signals[i];
+			let price = candle.close;
+			if (simOptions.useNextOpen) {
+				// Warmup bars inform the indicator but cannot generate trades for this window.
+				const previous = candles[i - 1];
+				sig = i > startIndex && candle.openTime === previous.openTime + simOptions.intervalMs
+					? signals[i - 1]
+					: null;
+				price = candle.open;
+			}
 			if (sig === 'BUY' && entryPrice === null) {
 				entryPrice = price * (1 + slipRate);
 			} else if (sig === 'SELL' && entryPrice !== null) {
@@ -977,7 +986,7 @@ class NativeMarketAnalysisService {
 			let markEquity = equity;
 			if (entryPrice !== null) {
 				const entryCost = entryPrice * (1 + feeRate);
-				const markProceeds = price * (1 - slipRate) * (1 - feeRate);
+				const markProceeds = candle.close * (1 - slipRate) * (1 - feeRate);
 				const unrealizedRet = entryCost > 0 ? (markProceeds - entryCost) / entryCost : 0;
 				markEquity = equity * (1 + unrealizedRet);
 			}
@@ -1027,6 +1036,18 @@ class NativeMarketAnalysisService {
 		const requestedBars = periodDays
 			? Math.max(30, Math.min(Math.ceil((periodDays * 24 * 60 * 60 * 1000) / tfMs), 10000))
 			: 300;
+		const isUtBot = toolName !== 'compare_strategies'
+			&& String(args.strategy || 'ut_bot').trim().toLowerCase() === 'ut_bot';
+		if (isUtBot && timeframe === '4h' && !CRYPTO_EXCHANGE_SET.has(normExchange)) {
+			return unsupportedPayload({
+				symbol: normSymbol,
+				exchange: normExchange,
+				capability: toolName,
+				reason: 'unsupported_interval:4h',
+			});
+		}
+		// A candle still open when the request starts can arrive after its close with partial OHLC.
+		const requestedAt = this._now();
 
 		const feed = await this.fetchCandles({
 			symbol: normSymbol,
@@ -1044,10 +1065,22 @@ class NativeMarketAnalysisService {
 				reason: feed.reason,
 			});
 		}
-		const nowMs = this._now();
-		const closedCandles = Array.isArray(feed.candles)
-			? feed.candles.filter((c) => !Number.isFinite(c.closeTime) || c.closeTime <= nowMs).slice(-requestedBars)
-			: [];
+		const nowMs = isUtBot ? requestedAt : this._now();
+		const isClosed = isUtBot
+			? (c) => c.closeTime < nowMs
+			: (c) => !Number.isFinite(c.closeTime) || c.closeTime <= nowMs;
+		const closedCandles = (Array.isArray(feed.candles) ? feed.candles : [])
+			.filter(isClosed)
+			.slice(-requestedBars);
+		if (isUtBot && (feed.timeframe !== timeframe
+			|| closedCandles.some((c) => c.closeTime !== c.openTime + tfMs - 1))) {
+			return unsupportedPayload({
+				symbol: normSymbol,
+				exchange: normExchange,
+				capability: toolName,
+				reason: `unsupported_interval:${timeframe}`,
+			});
+		}
 		feed.candles = closedCandles;
 		const coverage = {
 			requested_bars: requestedBars,
@@ -1069,6 +1102,8 @@ class NativeMarketAnalysisService {
 		const simOptions = {
 			commission_pct: args.commission_pct,
 			slippage_pct: args.slippage_pct,
+			intervalMs: tfMs,
+			useNextOpen: isUtBot,
 		};
 
 		if (toolName === 'compare_strategies') {

@@ -225,6 +225,8 @@ Webhook ingest uses `WEBHOOK_API_KEY`. Admin/operator routes accept Firebase ID 
 | `GET` | `/api/release-notes` | Machine-readable changelog summary derived from `changelog.json` | [OpenAPI Spec](/openapi.json) |
 | `GET` | `/api/release-notes/:version` | Release-notes snapshot for a specific version or ISO-8601 date | [OpenAPI Spec](/openapi.json) |
 
+With `MARKET_ANALYSIS_PROVIDER=native`, the backtest and walk-forward endpoints accept `strategy: "ut_bot"` with `interval: "4h"` or `"240"` for Binance Spot and report the effective interval as `4h`. The simulator uses closed candles and applies commission and slippage to next-open fills. A missing next candle cancels that fill, and a short signal only exits an open long.
+
 Enriched webhook alerts can include one standalone `Entry trigger: 101.5` line in their text; reference quotes and the separate trader plan are not triggers. See [Webhook Alerts](docs/webhooks.md#post-apiwebhookalert).
 
 `POST /api/webhook/alert` and `POST /api/webhook/symbol-analysis` accept an optional request-level `traderIntent` object. `entry` and `horizon` (`1h`, `4h`, `1D`, or `1W`) are required; `side` (`BUY`/`SELL`) is required when `target` or `invalidation` is present. Complete plans are persisted and evaluated independently from the bot setup, and `/api/outcomes/summary` reports the additive `byTraderPlan` block.

@@ -236,9 +236,16 @@ describe('strategyResearchRequest', () => {
 					expect(res.status).toHaveBeenCalledWith(200);
 				}
 
-				const wfRes = { status: jest.fn().mockReturnThis(), json: jest.fn() };
-				await postWalkForward()({ body: { symbol: 'BINANCE:BTCUSDT', strategy: 'rsi_reversion' } }, wfRes);
-				expect(wfRes.status).toHaveBeenCalledWith(200);
+				for (const [handler, interval, tool] of [
+					[postBacktest, '4h', 'backtest_strategy'],
+					[postWalkForward, '240', 'walk_forward_backtest_strategy'],
+				]) {
+					const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+					await handler()({ body: { symbol: 'BINANCE:BTCUSDT', strategy: 'ut_bot', interval } }, res);
+					expect(res.status).toHaveBeenCalledWith(200);
+					expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ interval: '4h' }));
+					expect(researchSpy).toHaveBeenCalledWith(tool, expect.objectContaining({ interval: '4h' }), expect.any(Object));
+				}
 			} finally {
 				fallbackSpy.mockRestore();
 				researchSpy.mockRestore();
