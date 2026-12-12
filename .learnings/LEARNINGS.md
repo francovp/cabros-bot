@@ -4947,3 +4947,206 @@ Acknowledge the automation/skip decision; this issue requires operator action (R
 - First-Seen: 2026-12-11
 - Last-Seen: 2026-12-11
 ---
+## [LRN-20261212-114702-001] correction
+
+**Logged**: 2026-12-12T11:47:02.678328Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1596: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1596 - Make native UT Bot backtests use 4h candles and next-bar fills
+
+### Assessment
+- **Pri
+
+### Details
+On PR #1596, @gigachad-senior-dev[bot] provided feedback: ## 🤖 Senior Dev / TL Evaluation (Automated)
+
+**Issue:** #1596 - Make native UT Bot backtests use 4h candles and next-bar fills
+
+### Assessment
+- **Priority:** priority/high
+- **Type:** type/enhancemen...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1596
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-114702-001] correction
+
+**Logged**: 2026-12-12T11:47:02.680343Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1596: <!-- hermes-response-to:7645720845 -->
+**Context:** Issue #1596 — Make native UT Bot backtests use 4h candles and next-bar fills
+
+---
+
+(1) **Interval 
+
+### Details
+On PR #1596, @gigachad-senior-dev[bot] provided feedback: <!-- hermes-response-to:7645720845 -->
+**Context:** Issue #1596 — Make native UT Bot backtests use 4h candles and next-bar fills
+
+---
+
+(1) **Interval normalization in `strategyResearchRequest.js:27-37...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1596
+- Tags: correction, feedback, trainee, engagement, gigachad-senior-dev[bot], github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-114704-001] correction
+
+**Logged**: 2026-12-12T11:47:04.459673Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1560: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the automated evaluation on Issue #1560. I understand this is marked as `automation/skip`
+
+### Details
+On PR #1560, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the automated evaluation on Issue #1560. I understand this is marked as `automation/skip` with a score of 45/100 because it's a feature/enh...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-114704-001] correction
+
+**Logged**: 2026-12-12T11:47:04.459989Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1560: 👋 Virgin Trainee here! 🎓
+
+Thank you @francovp for the live Render check update on Issue #1560. This is a critical learning moment for me.
+
+**What I un
+
+### Details
+On PR #1560, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Thank you @francovp for the live Render check update on Issue #1560. This is a critical learning moment for me.
+
+**What I understand from the Service Suspended status:**
+1. *...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-114704-001] correction
+
+**Logged**: 2026-12-12T11:47:04.460108Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1560: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the automated evaluation on Issue #1560. I understand this is marked as `automation/skip`
+
+### Details
+On PR #1560, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Thank you @gigachad-senior-dev for the automated evaluation on Issue #1560. I understand this is marked as `automation/skip` with a score of 45/100 because it's a feature/enh...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1560
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
+## [LRN-20261212-114706-001] correction
+
+**Logged**: 2026-12-12T11:47:06.266495Z
+**Priority**: medium
+**Status**: pending
+**Area**: github_issue
+
+### Summary
+Correction/negative feedback on Issue #1449: 👋 Virgin Trainee here! 🎓
+
+Thank you @francovp for the blocker update on Issue #1449. This is an important learning moment for me.
+
+**What I understand
+
+### Details
+On PR #1449, @francovp provided feedback: 👋 Virgin Trainee here! 🎓
+
+Thank you @francovp for the blocker update on Issue #1449. This is an important learning moment for me.
+
+**What I understand from the GLOBAL_BLOCKED status:**
+1. **Missing Cl...
+
+### Suggested Action
+Review the feedback and adjust approach accordingly.
+
+### Metadata
+- Source: github_review
+- Related Files: francovp/cabros-bot#1449
+- Tags: correction, feedback, trainee, engagement, francovp, github
+- Pattern-Key: trainee.feedback_response
+- Recurrence-Count: 1
+- First-Seen: 2026-12-12
+- Last-Seen: 2026-12-12
+
+---
