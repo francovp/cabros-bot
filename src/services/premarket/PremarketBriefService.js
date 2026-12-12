@@ -615,7 +615,7 @@ function formatSymbolSectionMarkdownV2(item) {
 	const lines = [`*${title}*`];
 
 	if (item.data === 'unavailable') {
-		lines.push(`• Datos TV: \`unavailable\``);
+		lines.push('• Datos TV: `unavailable`');
 	}
 
 	if (item.price && item.price.available) {
@@ -625,7 +625,7 @@ function formatSymbolSectionMarkdownV2(item) {
 			: '';
 		lines.push(`• Precio: $${priceStr}${change}`);
 	} else {
-		lines.push(`• Precio: \`unavailable\``);
+		lines.push('• Precio: `unavailable`');
 	}
 
 	if (item.keyLevels && item.keyLevels.status === 'available') {
@@ -633,7 +633,7 @@ function formatSymbolSectionMarkdownV2(item) {
 		const res = item.keyLevels.resistance.length ? item.keyLevels.resistance.map((v) => escapeMarkdownV2(String(v))).join(', ') : 'n/d';
 		lines.push(`• Niveles: S \\[${sup}\\] \\| R \\[${res}\\]`);
 	} else {
-		lines.push(`• Niveles: \`unavailable\``);
+		lines.push('• Niveles: `unavailable`');
 	}
 
 	lines.push(`• HTF: \`${escapeMarkdownV2(item.HTFAlignment || 'unavailable')}\``);
@@ -641,7 +641,7 @@ function formatSymbolSectionMarkdownV2(item) {
 	if (item.expectedOpeningRange && item.expectedOpeningRange.status === 'available' && item.expectedOpeningRange.atr !== undefined) {
 		lines.push(`• Rango esperado \\(ATR\\): ${escapeMarkdownV2(String(item.expectedOpeningRange.atr))}`);
 	} else {
-		lines.push(`• Rango esperado: \`unavailable\``);
+		lines.push('• Rango esperado: `unavailable`');
 	}
 
 	if (Array.isArray(item.overnightNews) && item.overnightNews.length > 0) {
@@ -650,10 +650,10 @@ function formatSymbolSectionMarkdownV2(item) {
 		const topHeadline = escapeMarkdownV2(clipped);
 		lines.push(`• Noticia: ${topHeadline}`);
 	} else {
-		lines.push(`• Noticia: sin novedades 24h`);
+		lines.push('• Noticia: sin novedades 24h');
 	}
 
-	lines.push(`• Macro: \`unavailable\``);
+	lines.push('• Macro: `unavailable`');
 	return lines.join('\n');
 }
 
@@ -675,7 +675,7 @@ function formatPremarketMessages(brief, {
 	const asOfStr = escapeMarkdownV2(brief.asOf || brief.generatedAt || '');
 	const cacheTag = brief.cached ? ' \\(cache\\)' : '';
 	const header = `*Pre\\-market Brief*${cacheTag}\n_As of: ${asOfStr}_\n`;
-	const contHeader = `*Pre\\-market Brief \\(cont\\.\\)*\n`;
+	const contHeader = '*Pre\\-market Brief \\(cont\\.\\)*\n';
 
 	const rawSections = (Array.isArray(brief.symbols) ? brief.symbols : []).map(formatSymbolSectionMarkdownV2);
 	if (rawSections.length === 0) {
