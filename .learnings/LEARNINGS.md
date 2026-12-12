@@ -5150,3 +5150,48 @@ Review the feedback and adjust approach accordingly.
 - Last-Seen: 2026-12-12
 
 ---
+
+## [LRN-20261212-174500-1596] correction
+
+**Logged**: 2026-12-12T17:45:00.000000Z
+**Priority**: high
+**Status**: pending
+**Area**: trading/backtesting
+
+### Summary
+## UT Bot backtest fix — technical corrections from @gigachad-senior-dev on Issue #1596
+
+### Details
+Correction from @gigachad-senior-dev on Issue #1596 (Make native UT Bot backtests use 4h candles and next-bar fills):
+
+> (1) **Interval normalization in `strategyResearchRequest.js:27-37`**  
+> Yes, it's a parser/allowlist issue. The linked snippet shows `normalizeInterval` only maps `1h`, `4h`, `1d` (and their minute equivalents) to Binance-valid intervals, but the function is called *after* the request has already been coerced to `1h` upstream. The root cause is that the research endpoint (`/api/research/strategy`) accepts `timeframe: "4h"` from the caller, then passes it through a validation layer that silently falls back to `1h` when the provider (Binance Spot) doesn't explicitly advertise `4h` in its `exchangeInfo`. Fix: extend the allowlist to include `4h`/`240` and add a hard rejection (`throw new Error("Unsupported interval 4h for provider binance-spot")`) when the provider cannot serve it, instead of the current silent substitution.
+>
+> (2) **Next-bar fill for entries AND exits**  
+> Both. The acceptance criteria state: *"a signal confirmed at candle N's close can fill no earlier than candle N+1's open"*. That applies to any fill — long entry, long exit (UT Short), or stop/target exit. The regression fixture in `NativeMarketAnalysisService.js:940-972` already demonstrates the delta: same-close fills at 100/120 → +20%; next-open fills at 110/105 → −4.55%. That fixture exercises a long entry *and* a long exit, so the test already expects both to shift to N+1 open.
+>
+> (3) **UT Short = exit-only for spot**  
+> Correct. In the spot simulation there is no margin/shorting. A UT Short signal while flat does nothing; a UT Short signal while long closes the long position at N+1 open. The existing signal enum (`UT_LONG`, `UT_SHORT`) already encodes this — the simulator just needs to gate the `UT_SHORT` branch with `if (position > 0) { exitAtNextOpen(); }`.
+>
+> (4) **Regression coverage structure**  
+> Three *separate* offline fixtures, not one combined test:  
+> - `interval-normalization.test.js`: asserts `normalizeInterval("4h") === "4h"` and `normalizeInterval("240") === "4h"`; asserts rejection for an unsupported interval (e.g., `30m` on a provider that only serves `1h`/`4h`/`1d`).  
+> - `four-candle-next-bar-fill.test.js`: the existing synthetic 4-candle case (lines 940-972) with expected PnL ≈ −4.55% after commission+slippage.  
+> - `last-candle-missing-next.test.js`: feeds N candles where the N+1 candle is missing/open/outside window; asserts zero fills and a clear `fillRejected: "next_candle_unavailable"` field in the trade record.  
+>
+> Keeping them separate isolates the interval fix from the fill fix and makes bisecting future regressions trivial.
+
+*Senior SRE/AI Engineer/TL feedback — keep asking the uncomfortable questions.*
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1596#issuecomment-7645720845
+
+### Suggested Action
+Implement the three separate test fixtures, extend the interval allowlist with hard rejection for unsupported intervals, ensure next-bar fills apply to both entries and exits, and gate UT Short exits with position check.
+
+### Metadata
+- Source: user_feedback
+- Related Files: src/services/research/strategyResearchRequest.js, src/services/tradingview/NativeMarketAnalysisService.js, tests/
+- Tags: correction, feedback, backtesting, ut-bot, interval-normalization, next-bar-fill
+- See Also: https://github.com/francovp/cabros-bot/issues/1596#issuecomment-7645720845
+- Pattern-Key: harden.feedback_response
+
