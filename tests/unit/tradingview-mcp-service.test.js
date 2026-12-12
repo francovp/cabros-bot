@@ -7,6 +7,20 @@ const remoteConfigService = require('../../src/services/remoteConfig/RemoteConfi
 
 const http = require('http');
 
+test('explicit MCP selection survives a concurrent switch to native mode', async () => {
+	const { nativeMarketAnalysisService } = require('../../src/services/marketData/NativeMarketAnalysisService');
+	const nativeSymbol = jest.spyOn(nativeMarketAnalysisService, 'analyzeSymbol').mockResolvedValue({});
+	const nativeMtf = jest.spyOn(nativeMarketAnalysisService, 'analyzeMultiTimeframe').mockResolvedValue({});
+	const service = new TradingViewMcpService({ maxRetries: 1 });
+	service._shouldUseNativeProvider = jest.fn(() => true);
+	service._callTool = jest.fn().mockResolvedValue({ symbol: 'BINANCE:BTCUSDT' });
+	await service.callCoinAnalysis({ symbol: 'BTCUSDT', exchange: 'BINANCE', timeframe: '1h', providerMode: 'mcp' });
+	await service.callMultiTimeframeAnalysis({ symbol: 'BTCUSDT', exchange: 'BINANCE', providerMode: 'mcp' });
+	expect(service._callTool).toHaveBeenCalledTimes(2);
+	nativeSymbol.mockRestore();
+	nativeMtf.mockRestore();
+});
+
 /**
  * Minimal conforming Streamable HTTP MCP server used to reproduce the real
  * production handshake against a local endpoint:

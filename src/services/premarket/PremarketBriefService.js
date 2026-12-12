@@ -114,12 +114,12 @@ function resolveSingleSymbol(raw) {
 	};
 }
 
-function buildCacheKey(resolvedSymbols) {
+function buildCacheKey(resolvedSymbols, provider) {
 	const normalized = resolvedSymbols
 		.map((s) => s.canonical.toUpperCase())
 		.sort()
 		.join(',');
-	return crypto.createHash('sha256').update(normalized).digest('hex');
+	return crypto.createHash('sha256').update(JSON.stringify(['v2', provider, normalized])).digest('hex');
 }
 
 function withSignalTimeout(promiseFn, timeoutMs, parentSignal) {
@@ -315,14 +315,19 @@ function extractExpectedOpeningRange(analysis1D, analysis4h) {
 	};
 }
 
-async function fetchSymbolTradingView(resolved, signal) {
+function resolveAnalysisProvider() {
+	const mode = resolveProviderMode();
+	return mode === 'native'
+		|| (mode === 'auto' && (!tradingViewMcpService.isEnabled() || tradingViewMcpService.isBreakerOpen()))
+		? 'native' : 'tradingview';
+}
+
+async function fetchSymbolTradingView(resolved, signal, provider) {
 	if (!resolved.exchange) {
 		return { available: false };
 	}
 
-	const mode = resolveProviderMode();
-	const useNative = mode === 'native'
-		|| (mode === 'auto' && (!tradingViewMcpService.isEnabled() || tradingViewMcpService.isBreakerOpen()));
+	const useNative = provider === 'native';
 
 	const baseParams = { symbol: resolved.symbol, exchange: resolved.exchange, signal };
 	const [res1D, res4h, resMtf] = useNative
@@ -332,9 +337,9 @@ async function fetchSymbolTradingView(resolved, signal) {
 			nativeMarketAnalysisService.analyzeMultiTimeframe(baseParams),
 		])
 		: await Promise.allSettled([
-			tradingViewMcpService.callCoinAnalysis({ ...baseParams, timeframe: '1D' }),
-			tradingViewMcpService.callCoinAnalysis({ ...baseParams, timeframe: '4h' }),
-			tradingViewMcpService.callMultiTimeframeAnalysis(baseParams),
+			tradingViewMcpService.callCoinAnalysis({ ...baseParams, timeframe: '1D', providerMode: 'mcp' }),
+			tradingViewMcpService.callCoinAnalysis({ ...baseParams, timeframe: '4h', providerMode: 'mcp' }),
+			tradingViewMcpService.callMultiTimeframeAnalysis({ ...baseParams, providerMode: 'mcp' }),
 		]);
 
 	const analysis1D = res1D.status === 'fulfilled' && res1D.value?.supported !== false ? res1D.value : null;
@@ -382,10 +387,10 @@ async function fetchSymbolOvernightNews(resolved, signal) {
 	}
 }
 
-async function buildSymbolBrief(resolved, signal) {
+async function buildSymbolBrief(resolved, signal, provider) {
 	const [price, tv, overnightNews] = await Promise.all([
 		fetchSymbolPrice(resolved, signal),
-		fetchSymbolTradingView(resolved, signal),
+		fetchSymbolTradingView(resolved, signal, provider),
 		fetchSymbolOvernightNews(resolved, signal),
 	]);
 
@@ -398,6 +403,7 @@ async function buildSymbolBrief(resolved, signal) {
 		assetClass: resolved.assetClass,
 		aliasMatched: resolved.aliasMatched,
 		data: hasTv ? 'available' : 'unavailable',
+		analysisProvider: hasTv ? tv.provider : null,
 		lastPrice: price.available ? price.price : null,
 		price,
 		expectedOpeningRange: hasTv
@@ -532,7 +538,8 @@ class PremarketBriefService {
 			throw err;
 		}
 
-		const cacheKey = buildCacheKey(resolvedSymbols);
+		const provider = resolveAnalysisProvider();
+		const cacheKey = buildCacheKey(resolvedSymbols, provider);
 		const now = Date.now();
 		const startedAt = Date.now();
 		const controller = new AbortController();
@@ -552,6 +559,7 @@ class PremarketBriefService {
 			assetClass: resolved.assetClass,
 			aliasMatched: resolved.aliasMatched,
 			data: 'unavailable',
+			analysisProvider: null,
 			lastPrice: null,
 			price: { available: false, reason },
 			expectedOpeningRange: { status: 'unavailable', reason },
@@ -575,7 +583,7 @@ class PremarketBriefService {
 			}
 
 			const tasks = resolvedSymbols.map((resolved, idx) =>
-				buildSymbolBrief(resolved, controller.signal)
+				buildSymbolBrief(resolved, controller.signal, provider)
 					.then((val) => { results[idx] = val; })
 					.catch(() => { /* keep unavailable fallback */ }),
 			);
