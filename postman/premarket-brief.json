@@ -59,7 +59,7 @@
 						"name": "200 Success",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"ok\": true,\n  \"cached\": false,\n  \"generatedAt\": \"2026-12-09T12:00:00.000Z\",\n  \"asOf\": \"2026-12-09T12:00:00.000Z\",\n  \"expiresAt\": \"2026-12-10T12:00:00.000Z\",\n  \"durationMs\": 245,\n  \"symbols\": [\n    {\n      \"requested\": \"NVDA\",\n      \"canonical\": \"NASDAQ:NVDA\",\n      \"data\": \"available\",\n      \"lastPrice\": 142.5,\n      \"HTFAlignment\": \"bullish\"\n    }\n  ]\n}"
+						"body": "{\n  \"ok\": true,\n  \"cached\": false,\n  \"generatedAt\": \"2026-12-09T12:00:00.000Z\",\n  \"asOf\": \"2026-12-09T12:00:00.000Z\",\n  \"expiresAt\": \"2026-12-10T12:00:00.000Z\",\n  \"durationMs\": 245,\n  \"symbols\": [\n    {\n      \"requested\": \"NVDA\",\n      \"canonical\": \"NASDAQ:NVDA\",\n      \"data\": \"available\",\n      \"analysisProvider\": \"tradingview-mcp\",\n      \"lastPrice\": 142.5,\n      \"HTFAlignment\": \"bullish\"\n    }\n  ]\n}"
 					},
 					{
 						"name": "400 Invalid Symbols",

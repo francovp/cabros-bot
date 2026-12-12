@@ -9,11 +9,15 @@ jest.mock('../../src/controllers/commands/handlers/core/fetchPriceCryptoSymbol',
 	};
 });
 
-jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({
+jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({ tradingViewMcpService: {
 	isEnabled: jest.fn(),
 	isBreakerOpen: jest.fn(),
 	callCoinAnalysis: jest.fn(),
 	callMultiTimeframeAnalysis: jest.fn(),
+} }));
+
+jest.mock('../../src/services/marketData/NativeMarketAnalysisService', () => ({
+	nativeMarketAnalysisService: { analyzeSymbol: jest.fn(), analyzeMultiTimeframe: jest.fn() },
 }));
 
 jest.mock('../../src/services/storage/NewsAnalysisStorageService', () => ({
@@ -30,7 +34,8 @@ const {
 	fetchCryptoPrice,
 	fetchEquityPrice,
 } = require('../../src/controllers/commands/handlers/core/fetchPriceCryptoSymbol');
-const tradingViewMcpService = require('../../src/services/tradingview/TradingViewMcpService');
+const { tradingViewMcpService } = require('../../src/services/tradingview/TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../../src/services/marketData/NativeMarketAnalysisService');
 const newsAnalysisStorageService = require('../../src/services/storage/NewsAnalysisStorageService');
 const {
 	premarketBriefService,
@@ -159,6 +164,28 @@ describe('PremarketBriefService and /premarket command (#849)', () => {
 		const refreshed = await premarketBriefService.generateBrief({ symbols: 'BINANCE:BTCUSDT', fresh: true });
 		expect(refreshed.cached).toBe(false);
 		expect(tradingViewMcpService.callCoinAnalysis.mock.calls.length).toBeGreaterThan(firstCallCount);
+	});
+
+	test('isolates cached briefs when auto mode switches providers and switches back', async () => {
+		tradingViewMcpService.callCoinAnalysis.mockResolvedValue({ recommendation: 'bullish' });
+		tradingViewMcpService.callMultiTimeframeAnalysis.mockResolvedValue({ alignment: 'bullish' });
+		nativeMarketAnalysisService.analyzeSymbol.mockResolvedValue({ recommendation: 'bearish' });
+		nativeMarketAnalysisService.analyzeMultiTimeframe.mockResolvedValue({ alignment: 'bearish' });
+		const first = await premarketBriefService.generateBrief({ symbols: 'BINANCE:BTCUSDT' });
+		expect(first.cached).toBe(false);
+		expect(first.symbols[0].analysisProvider).toBe('tradingview-mcp');
+		const calls = tradingViewMcpService.callCoinAnalysis.mock.calls.length;
+		tradingViewMcpService.isBreakerOpen.mockReturnValue(true);
+		const native = await premarketBriefService.generateBrief({ symbols: 'BINANCE:BTCUSDT' });
+		expect(native.cached).toBe(false);
+		expect(native.symbols[0].analysisProvider).toBe('native-market-analysis');
+		expect(native.symbols[0].HTFAlignment).toBe('bearish');
+		expect(tradingViewMcpService.callCoinAnalysis).toHaveBeenCalledTimes(calls);
+		tradingViewMcpService.isBreakerOpen.mockReturnValue(false);
+		const again = await premarketBriefService.generateBrief({ symbols: 'BINANCE:BTCUSDT' });
+		expect(again.cached).toBe(true);
+		expect(again.asOf).toBe(first.asOf);
+		expect(again.symbols[0].HTFAlignment).toBe('bullish');
 	});
 
 	test('chunks MarkdownV2 messages when >20 symbols are provided', () => {

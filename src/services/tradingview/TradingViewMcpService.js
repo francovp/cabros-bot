@@ -1431,8 +1431,8 @@ class TradingViewMcpService {
 		});
 	}
 
-	async callCoinAnalysis({ symbol, exchange, timeframe, signal }) {
-		if (this._shouldUseNativeProvider()) {
+	async callCoinAnalysis({ symbol, exchange, timeframe, signal, providerMode }) {
+		if (providerMode !== 'mcp' && this._shouldUseNativeProvider()) {
 			return nativeMarketAnalysisService.analyzeSymbol({ symbol, exchange, timeframe, signal });
 		}
 		const cacheOutcome = { hit: false };
@@ -1539,8 +1539,8 @@ class TradingViewMcpService {
 		}, { signal, shouldRecordSuccess: () => !cacheOutcome.hit, toolName: 'combined_analysis' });
 	}
 
-	async callMultiTimeframeAnalysis({ symbol, exchange, signal }) {
-		if (this._shouldUseNativeProvider()) {
+	async callMultiTimeframeAnalysis({ symbol, exchange, signal, providerMode }) {
+		if (providerMode !== 'mcp' && this._shouldUseNativeProvider()) {
 			return nativeMarketAnalysisService.analyzeMultiTimeframe({ symbol, exchange, signal });
 		}
 		const cacheOutcome = { hit: false };

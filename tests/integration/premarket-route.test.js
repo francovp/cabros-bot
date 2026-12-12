@@ -11,7 +11,7 @@ jest.mock('../../src/controllers/commands/handlers/core/fetchPriceCryptoSymbol',
 	};
 });
 
-jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({
+jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({ tradingViewMcpService: {
 	isEnabled: jest.fn(() => true),
 	isBreakerOpen: jest.fn(() => false),
 	callCoinAnalysis: jest.fn(async () => ({
@@ -19,7 +19,7 @@ jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({
 		recommendation: 'bullish',
 	})),
 	callMultiTimeframeAnalysis: jest.fn(async () => ({ alignment: 'bullish' })),
-}));
+} }));
 
 jest.mock('../../src/services/storage/NewsAnalysisStorageService', () => ({
 	isEnabled: jest.fn(() => false),

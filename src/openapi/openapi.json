@@ -4863,7 +4863,7 @@
           "Operations"
         ],
         "summary": "Generate a combined pre-market brief for one or more symbols",
-        "description": "Resolves symbol aliases, fetches live prices, TradingView 1D/4h levels and HTF alignment, and last-24h news analyses in parallel within a 30s budget. Caches results for 24h unless `fresh: true` is passed.",
+        "description": "Resolves symbol aliases, fetches live prices, market analysis and last-24h news in parallel within a 30s budget. Caches results by effective analysis provider and symbols for 24h unless `fresh: true` is passed. Each symbol's analysisProvider identifies the source of available analysis, or is null when unavailable; asOf is the time of the brief served.",
         "operationId": "postPremarket",
         "parameters": [
           {
@@ -4918,7 +4918,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "symbols": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "analysisProvider": {
+                            "type": ["string", "null"],
+                            "enum": ["tradingview-mcp", "native-market-analysis", null]
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             },
