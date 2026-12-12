@@ -8,7 +8,7 @@ const {
 	fetchCryptoPrice,
 	fetchEquityPrice,
 } = require('../../controllers/commands/handlers/core/fetchPriceCryptoSymbol');
-const tradingViewMcpService = require('../tradingview/TradingViewMcpService');
+const { tradingViewMcpService } = require('../tradingview/TradingViewMcpService');
 const { nativeMarketAnalysisService } = require('../marketData/NativeMarketAnalysisService');
 const { resolveProviderMode } = require('../marketData/capabilityMatrix');
 const newsAnalysisStorageService = require('../storage/NewsAnalysisStorageService');

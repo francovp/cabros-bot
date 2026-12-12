@@ -9,12 +9,12 @@ jest.mock('../../src/controllers/commands/handlers/core/fetchPriceCryptoSymbol',
 	};
 });
 
-jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({
+jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({ tradingViewMcpService: {
 	isEnabled: jest.fn(),
 	isBreakerOpen: jest.fn(),
 	callCoinAnalysis: jest.fn(),
 	callMultiTimeframeAnalysis: jest.fn(),
-}));
+} }));
 
 jest.mock('../../src/services/marketData/NativeMarketAnalysisService', () => ({
 	nativeMarketAnalysisService: { analyzeSymbol: jest.fn(), analyzeMultiTimeframe: jest.fn() },
@@ -34,7 +34,7 @@ const {
 	fetchCryptoPrice,
 	fetchEquityPrice,
 } = require('../../src/controllers/commands/handlers/core/fetchPriceCryptoSymbol');
-const tradingViewMcpService = require('../../src/services/tradingview/TradingViewMcpService');
+const { tradingViewMcpService } = require('../../src/services/tradingview/TradingViewMcpService');
 const { nativeMarketAnalysisService } = require('../../src/services/marketData/NativeMarketAnalysisService');
 const newsAnalysisStorageService = require('../../src/services/storage/NewsAnalysisStorageService');
 const {

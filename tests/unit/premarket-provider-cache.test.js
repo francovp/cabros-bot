@@ -6,11 +6,11 @@ jest.mock('firebase-admin', () => ({ firestore: jest.fn() }));
 jest.mock('../../src/services/storage/firestoreConfig', () => ({ isFirestoreConfigured: () => true }));
 jest.mock('../../src/services/storage/firebaseAdminCredentials', () => ({ initializeFirebaseAdminApp: jest.fn() }));
 jest.mock('../../src/lib/fireAndForget', () => ({ fireAndForget: (_name, fn) => fn() }));
-jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({
+jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({ tradingViewMcpService: {
 	isEnabled: jest.fn(() => true), isBreakerOpen: jest.fn(() => false),
 	callCoinAnalysis: jest.fn(async () => ({ recommendation: 'bullish' })),
 	callMultiTimeframeAnalysis: jest.fn(async () => ({ alignment: 'bullish' })),
-}));
+} }));
 jest.mock('../../src/services/marketData/NativeMarketAnalysisService', () => ({ nativeMarketAnalysisService: {
 	analyzeSymbol: jest.fn(async () => ({ recommendation: 'bearish' })),
 	analyzeMultiTimeframe: jest.fn(async () => ({ alignment: 'bearish' })),
@@ -24,7 +24,7 @@ jest.mock('../../src/services/storage/NewsAnalysisStorageService', () => ({
 }));
 
 const admin = require('firebase-admin');
-const tv = require('../../src/services/tradingview/TradingViewMcpService');
+const { tradingViewMcpService: tv } = require('../../src/services/tradingview/TradingViewMcpService');
 const { PremarketBriefService } = require('../../src/services/premarket/PremarketBriefService');
 
 test('Firestore entries survive a restart without crossing providers or using the legacy key', async () => {
