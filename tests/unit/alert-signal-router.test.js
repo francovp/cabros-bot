@@ -1622,6 +1622,18 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		expect(mockPlaceOrder).not.toHaveBeenCalled();
 	});
 
+	it('fails closed when the fresh dispatch quote is unavailable', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		mockGetAveragePrice.mockRejectedValue(new Error('quote unavailable'));
+		const result = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-no-quote', requestId: 'r1', ...GATE_PARAMS,
+		});
+		expect(result.reason).toBe('MISSING_REQUIRED_EVIDENCE');
+		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
 	it('measures freshness from the original observation time, not dispatch time', async () => {
 		enableGate();
 		enableLiveAutoTrade();
@@ -1709,6 +1721,26 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			expect.any(Object), 'failed', expect.objectContaining({ errorCode: expect.any(String) }),
 		);
 		expect(gate.getStatus('gate-sell-fail')).toMatchObject({ state: 'rejected' });
+	});
+
+	it('records a rejected lifecycle when SELL pre-submit balance refresh fails', async () => {
+		enableGate();
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			...JSON.parse(process.env.AUTO_TRADE_POLICY_JSON), sides: ['SELL'], maxNotional: 1000,
+		});
+		enableLiveAutoTrade();
+		mockGetSellableQuantity.mockResolvedValueOnce({
+			symbol: 'BTCUSDT', sellable: true, quantity: '0.015', freeBalance: '0.02',
+			effectivePrice: '50000', estimatedNotional: '750', reason: null,
+		}).mockRejectedValueOnce(new Error('balance unavailable'));
+		const result = await routeAlertToOrder({
+			alert: buyAlert({ enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 } }),
+			parsed: buyParsed({ side: 'SELL' }), signalId: 'gate-sell-failure', requestId: 'r1', ...GATE_PARAMS,
+		});
+		expect(result.reason).toBe('ORDER_PENDING');
+		await waitForBackgroundTasks();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+		expect(gate.getStatus('gate-sell-failure')).toMatchObject({ state: 'rejected' });
 	});
 
 	it('blocks live execution when the kill-switch is engaged between evaluation and dispatch', async () => {
