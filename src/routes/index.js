@@ -80,6 +80,7 @@ const {
 	getBinanceReconciliationById,
 	postResolveAmbiguousReservation,
 } = require('../controllers/trading/binanceReconciliation');
+const { postWatchlistDecisions } = require('../controllers/watchlist/watchlistDecisions');
 const { postTestAlert } = require('../controllers/admin/testAlert');
 const { handleSseStream } = require('../controllers/admin/sseEvents');
 const { idempotencyMiddleware } = require('../lib/idempotency');
@@ -93,6 +94,16 @@ const {
 	validateAdminAccess,
 } = require('../lib/adminAuth');
 const { maintenanceModeMiddleware, setBotGetter } = require('../lib/maintenanceMode');
+
+// Watchlist decisions (issue #1600): market-only reads use the standard
+// admin-viewer gate. Explicit account mode additionally requires the
+// Binance trading access gate, mirroring the balances endpoint, so
+// market-only credentials can never infer Spot account state.
+function watchlistReadAccess(req, res, next) {
+	const accountModeRequested = req.query?.accountMode === 'true' || req.body?.accountMode === true;
+	const access = accountModeRequested ? requireConfiguredBinanceTradingAccess : validateAdminAccess;
+	return access(req, res, () => requireAdminRole(ADMIN_VIEWER)(req, res, next));
+}
 
 function getRoutes(botOrGetter) {
 	setBotGetter(botOrGetter);
@@ -126,6 +137,8 @@ function getRoutes(botOrGetter) {
 	router.get('/alerts/feedback/summary', ...adminRead, getFeedbackSummary);
 	router.post('/admin/test-alert', ...adminWrite, idempotencyMiddleware, postTestAlert(botOrGetter));
 	router.get('/admin/events', ...sseRead, handleSseStream);
+	/* codeql[js/missing-rate-limiting] */
+	router.post('/watchlist/decisions', watchlistReadAccess, postWatchlistDecisions);
 	router.get('/outcomes', ...adminRead, listOutcomes);
 	router.get('/outcomes/summary', ...adminRead, summarizeOutcomes);
 	router.get('/outcomes/calibration', ...adminRead, getOutcomesCalibration);

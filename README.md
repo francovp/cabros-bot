@@ -165,6 +165,7 @@ Webhook ingest uses `WEBHOOK_API_KEY`. Admin/operator routes accept Firebase ID 
 | `GET` | `/api/outcomes/summary` | Expectancy, win rate, filters, and optional bounded symbol/setup breakdowns | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomessummary) |
 | `GET` | `/api/outcomes/{outcomeId}` | Retrieve one sanitized signal outcome | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomesoutcomeid) |
 | `GET` | `/api/outcomes/export` | Export bounded signal outcomes as JSONL or CSV | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomesexport) |
+| `POST` | `/api/watchlist/decisions` | Read-only entry-review / exit-review / wait explanations for a bounded watchlist signal list | [OpenAPI Spec](/openapi.json) |
 | `GET`/`POST` | `/api/alert-subscribers` | Manage outbound alert subscriber webhooks with HMAC and SSRF guards | [OpenAPI Spec](/openapi.json) |
 
 Interactive Swagger documentation is available at `/docs`, and OpenAPI 3.1 schema is published at `/openapi.json`. CI coverage guards (`tests/unit/postman-collection.test.js` and `tests/unit/openapi-contract.test.js`) enforce that every mounted `/api` route appears in both OpenAPI and `CabrosBot.postman_collection.json`, and that every unique endpoint path referenced in README API documentation exists in `src/openapi/openapi.json`.
@@ -445,6 +446,23 @@ curl -s -H "x-api-key: $WEBHOOK_API_KEY" \
 | `ENABLE_TELEGRAM_REACTION_AGGREGATION` | `false` | — | Aggregate Telegram message reactions into signal quality scores. |
 | `SIGNAL_OUTCOME_WORKER_ROLE` | `web` | `web`/`worker`/`disabled` | Which entrypoint may start the sweep. Environment-only. |
 | `SIGNAL_OUTCOME_EVALUATION_LEASE_MS` | `120000` | `10000`–`600000` | Distributed sweep lease duration. Environment-only. |
+
+### Watchlist Decision Explanations (#1600)
+
+`POST /api/watchlist/decisions` explains, per supplied normalized signal (for example from the #1599 watchlist feed), whether the setup warrants **entry review**, **exit review**, or **waiting**. It is read-only and advisory: no order, reservation, cooldown, persistence, or message side effects, and the endpoint only ever explains signals the caller supplies — it never invents levels or holdings.
+
+- **Evidence per signal.** Each decision carries the signal identity, evidence timestamps (`detectedAt`, `expiresAt`, quote `observedAt`, `evaluatedAt`), price movement since detection, trigger/invalidation/target with their sources, and matching historical sample size, horizon, and net expectancy when supported (at least 10 matching evaluated samples; sparse or missing history stays explicit with `expectancyR: null`). `levelsProvenance` distinguishes `observed` levels (`tradingview-mcp`, `gemini-grounding`) from `provisional` ones (`derived-quote`, `fallback-trade-plan`); anything else is `unknown`. Historical expectancy is descriptive only and is not presented as a forecast.
+- **Freshness and blocking reasons.** Expired signals, signals detected more than 24 hours ago, quotes older than 5 minutes or unavailable, missing/invalid levels, opposite-side conflicts on the same exchange/symbol/timeframe, prices that already crossed invalidation or reached the target, and supported negative expectancy all force `wait` with machine-readable `reasons[].code` values. Provider failures degrade per symbol (`partial: true`) instead of failing the whole shortlist; provider calls are deduped and bounded to at most 20 signals with one quote per venue/symbol, one history lookup per matching key, and one account read per request.
+- **Account scope.** Market-only mode (the default, admin-viewer scope) never consults or infers Spot holdings, so a bearish signal there is always `wait` (`ACCOUNT_STATE_UNKNOWN`). `accountMode: true` additionally requires Binance trading access — `BINANCE_TRADING_API_KEY` when configured, mirroring the balances endpoint — and distinguishes available (`free`) inventory from locked inventory and ledger discrepancies. A `SELL` only becomes `exit-review` when available base-asset inventory is proven with no ledger discrepancy; zero holdings wait as `NO_HOLDINGS`, locked-only as `INSUFFICIENT_AVAILABLE_INVENTORY`, and missing account access stays `unknown`. Paper holdings are never substituted and a short order is never inferred.
+- **Ordering and stable revision.** The shortlist is ordered exit-review first, then entry-review, then wait; within a group by supported expectancy, sample size, recency, then `signalId`. Only evidence for the requested `horizon` (default `1D`) is compared. Each decision carries a `decisionRevision` hash over material facts with price movement quantized into 0.5% bands, so identical reads — and reads differing only by insignificant quote noise — produce the same revision for scheduled readers to suppress repeats.
+
+```bash
+curl -s -X POST -H "x-api-key: $WEBHOOK_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"signals":[{"signalId":"sig-1","exchange":"BINANCE","symbol":"BTCUSDT","timeframe":"4h","side":"BUY","detectedAt":"2026-09-01T11:00:00.000Z","referencePrice":100,"triggerPrice":100,"invalidationLevel":95,"targetLevel":110,"levelsSource":"tradingview-mcp"}]}' \
+  https://cabros-crypto-bot-telegram.onrender.com/api/watchlist/decisions
+```
+
+No new environment variable was added: the freshness/sample thresholds are fixed safety constants in `src/services/watchlist/WatchlistDecisionService.js`, and account access reuses the existing Binance trading gate.
 
 ### Langfuse Dynamic Prompt Readiness
 

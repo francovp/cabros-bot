@@ -173,6 +173,7 @@ describe('OpenAPI contract', () => {
 			'POST /api/admin/test-alert', 'GET /api/admin/events',
 			'GET /api/preferences/{channel}/{chatId}', 'PUT /api/preferences/{channel}/{chatId}', 'DELETE /api/preferences/{channel}/{chatId}',
 			'GET /api/selftest', 'POST /api/selftest/run',
+			'POST /api/watchlist/decisions',
 		]);
 
 		const unauthenticatedOperations = new Set([
@@ -191,6 +192,7 @@ describe('OpenAPI contract', () => {
 			'GET /api/trading/binance/reconciliation',
 			'GET /api/trading/binance/reconciliation/{reservationId}',
 			'POST /api/trading/binance/reconciliation/{reservationId}',
+			'POST /api/watchlist/decisions',
 		]);
 
 		for (const operation of operations) {
@@ -277,6 +279,7 @@ describe('OpenAPI contract', () => {
 			'DELETE /api/preferences/{channel}/{chatId}': 'admin.operator',
 			'GET /api/selftest': 'admin.viewer',
 			'POST /api/selftest/run': 'admin.operator',
+			'POST /api/watchlist/decisions': 'admin.viewer',
 		};
 
 		for (const [key, role] of Object.entries(expectedRoles)) {
@@ -1241,6 +1244,7 @@ describe('status dependency contract drift', () => {
 			['/api/trading/binance/orders/preview', 'post'],
 			['/api/status', 'get'],
 			['/api/capabilities', 'get'],
+			['/api/watchlist/decisions', 'post'],
 		];
 
 		for (const [routePath, method] of tieredOperations) {

@@ -26184,6 +26184,378 @@
       ]
     },
     {
+      "name": "Watchlist Decisions",
+      "description": "Read-only entry/exit/wait explanations for bounded watchlist signals (issue #1600). No order, reservation, cooldown, persistence, or message side effects.",
+      "item": [
+        {
+          "name": "POST Watchlist Decisions (entry review, market-only)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Market-only mode: a supported BUY is explained as entry-review and account state stays unknown.",
+                  "pm.test(\"status is 2xx\", function () {",
+                  "  pm.expect(pm.response.code).to.be.within(200, 299);",
+                  "});",
+                  "",
+                  "pm.test(\"X-Request-Id response header is populated\", function () {",
+                  "  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+                  "  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+                  "});",
+                  "",
+                  "pm.test(\"first decision is an entry review\", function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.decisions[0].decision).to.eql(\"entry-review\");",
+                  "  pm.expect(body.decisions[0].decisionRevision).to.include(\"rev_\");",
+                  "  pm.expect(body.decisions[0].account.mode).to.eql(\"market-only\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"signals\": [\n    {\n      \"signalId\": \"sig-buy-1\",\n      \"source\": \"webhook-alert\",\n      \"exchange\": \"BINANCE\",\n      \"symbol\": \"BTCUSDT\",\n      \"timeframe\": \"4h\",\n      \"side\": \"BUY\",\n      \"setupType\": \"breakout\",\n      \"detectedAt\": \"2026-09-01T11:00:00.000Z\",\n      \"expiresAt\": \"2026-09-01T18:00:00.000Z\",\n      \"referencePrice\": 100,\n      \"referencePriceSource\": \"binance\",\n      \"triggerPrice\": 100,\n      \"invalidationLevel\": 95,\n      \"targetLevel\": 110,\n      \"levelsSource\": \"tradingview-mcp\"\n    }\n  ]\n}"
+            },
+            "description": "Explains a bounded watchlist shortlist in market-only mode (default). Account state is never inferred; a BUY with supported history and observed levels is entry-review.",
+            "url": {
+              "raw": "{{baseUrl}}/api/watchlist/decisions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "watchlist",
+                "decisions"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Entry review (market-only)",
+              "status": "OK",
+              "code": 200,
+              "body": "{\n  \"success\": true,\n  \"evaluatedAt\": \"2026-09-01T12:00:00.000Z\",\n  \"horizon\": \"1D\",\n  \"accountMode\": false,\n  \"partial\": false,\n  \"orderingExplanation\": \"Exit-review decisions first, then entry-review, then wait. Within each group, higher supported historical expectancy first (unsupported expectancy last), then larger matching sample, then more recently detected signals, then signalId ascending. Historical expectancy is descriptive only and is not a forecast.\",\n  \"summary\": {\n    \"total\": 1,\n    \"entryReview\": 1,\n    \"exitReview\": 0,\n    \"wait\": 0\n  },\n  \"decisions\": [\n    {\n      \"signalId\": \"sig-buy-1\",\n      \"source\": \"webhook-alert\",\n      \"exchange\": \"BINANCE\",\n      \"symbol\": \"BTCUSDT\",\n      \"timeframe\": \"4h\",\n      \"side\": \"BUY\",\n      \"setupType\": \"breakout\",\n      \"decision\": \"entry-review\",\n      \"decisionRevision\": \"rev_0123456789abcdef0123\",\n      \"rank\": 1,\n      \"reasons\": [\n        {\n          \"code\": \"ACCOUNT_STATE_UNKNOWN\",\n          \"blocking\": false,\n          \"detail\": \"Account mode is off; Spot holdings are unknown and were not inferred.\"\n        }\n      ],\n      \"evidence\": {\n        \"detectedAt\": \"2026-09-01T11:00:00.000Z\",\n        \"expiresAt\": \"2026-09-01T18:00:00.000Z\",\n        \"quoteObservedAt\": \"2026-09-01T12:00:00.000Z\",\n        \"evaluatedAt\": \"2026-09-01T12:00:00.000Z\"\n      },\n      \"quote\": {\n        \"price\": 102,\n        \"source\": \"binance\",\n        \"observedAt\": \"2026-09-01T12:00:00.000Z\"\n      },\n      \"priceMovement\": {\n        \"referencePrice\": 100,\n        \"currentPrice\": 102,\n        \"absoluteChange\": 2,\n        \"percentChange\": 2,\n        \"direction\": \"up\"\n      },\n      \"levels\": {\n        \"trigger\": {\n          \"price\": 100,\n          \"source\": \"binance\"\n        },\n        \"invalidation\": {\n          \"price\": 95,\n          \"source\": \"tradingview-mcp\"\n        },\n        \"target\": {\n          \"price\": 110,\n          \"source\": \"tradingview-mcp\"\n        },\n        \"levelsSource\": \"tradingview-mcp\",\n        \"levelsProvenance\": \"observed\",\n        \"riskRewardRatio\": 2\n      },\n      \"history\": {\n        \"horizon\": \"1D\",\n        \"sampleSize\": 40,\n        \"expectancyR\": 0.35,\n        \"supported\": true,\n        \"status\": \"supported\"\n      },\n      \"account\": {\n        \"mode\": \"market-only\",\n        \"status\": \"unknown\",\n        \"asset\": \"BTC\",\n        \"available\": null,\n        \"locked\": null,\n        \"ledgerQuantity\": null,\n        \"ledgerDiscrepancy\": null\n      }\n    }\n  ],\n  \"requestId\": \"6f1c9a2e-3f2b-4a51-9c8b-1d2e3f4a5b6c\",\n  \"processingTimeMs\": 42\n}"
+            },
+            {
+              "name": "429 Rate limit exceeded",
+              "status": "Too Many Requests",
+              "code": 429,
+              "body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"requestId\": \"req-rate-limit-429\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json",
+                  "description": "Response media type."
+                },
+                {
+                  "key": "Retry-After",
+                  "value": "60",
+                  "description": "Seconds until the current rate-limit window resets."
+                },
+                {
+                  "key": "X-Request-Id",
+                  "value": "req-rate-limit-429",
+                  "description": "Request correlation identifier."
+                },
+                {
+                  "key": "X-RateLimit-Limit",
+                  "value": "5",
+                  "description": "Maximum requests permitted in the current rate-limit window."
+                },
+                {
+                  "key": "X-RateLimit-Remaining",
+                  "value": "0",
+                  "description": "Requests remaining in the current window; zero on a throttled response."
+                },
+                {
+                  "key": "X-RateLimit-Reset",
+                  "value": "1756819200",
+                  "description": "Unix timestamp in seconds when the current window resets."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "POST Watchlist Decisions (entry review, request ID echo)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A valid X-Request-Id must be echoed back verbatim.",
+                  "pm.test(\"status is 2xx\", function () {",
+                  "  pm.expect(pm.response.code).to.be.within(200, 299);",
+                  "});",
+                  "",
+                  "pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+                  "  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+                  "});",
+                  "",
+                  "pm.test(\"first decision is an entry review\", function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.decisions[0].decision).to.eql(\"entry-review\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              },
+              {
+                "key": "X-Request-Id",
+                "value": "gh1272-test-001",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"signals\": [\n    {\n      \"signalId\": \"sig-buy-1\",\n      \"source\": \"webhook-alert\",\n      \"exchange\": \"BINANCE\",\n      \"symbol\": \"BTCUSDT\",\n      \"timeframe\": \"4h\",\n      \"side\": \"BUY\",\n      \"setupType\": \"breakout\",\n      \"detectedAt\": \"2026-09-01T11:00:00.000Z\",\n      \"expiresAt\": \"2026-09-01T18:00:00.000Z\",\n      \"referencePrice\": 100,\n      \"referencePriceSource\": \"binance\",\n      \"triggerPrice\": 100,\n      \"invalidationLevel\": 95,\n      \"targetLevel\": 110,\n      \"levelsSource\": \"tradingview-mcp\"\n    }\n  ]\n}"
+            },
+            "description": "Same market-only entry-review request with a client-supplied X-Request-Id that must be echoed verbatim.",
+            "url": {
+              "raw": "{{baseUrl}}/api/watchlist/decisions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "watchlist",
+                "decisions"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Entry review (request ID echo)",
+              "status": "OK",
+              "code": 200,
+              "body": "{\n  \"success\": true,\n  \"evaluatedAt\": \"2026-09-01T12:00:00.000Z\",\n  \"horizon\": \"1D\",\n  \"accountMode\": false,\n  \"partial\": false,\n  \"orderingExplanation\": \"Exit-review decisions first, then entry-review, then wait. Within each group, higher supported historical expectancy first (unsupported expectancy last), then larger matching sample, then more recently detected signals, then signalId ascending. Historical expectancy is descriptive only and is not a forecast.\",\n  \"summary\": {\n    \"total\": 1,\n    \"entryReview\": 1,\n    \"exitReview\": 0,\n    \"wait\": 0\n  },\n  \"decisions\": [\n    {\n      \"signalId\": \"sig-buy-1\",\n      \"source\": \"webhook-alert\",\n      \"exchange\": \"BINANCE\",\n      \"symbol\": \"BTCUSDT\",\n      \"timeframe\": \"4h\",\n      \"side\": \"BUY\",\n      \"setupType\": \"breakout\",\n      \"decision\": \"entry-review\",\n      \"decisionRevision\": \"rev_0123456789abcdef0123\",\n      \"rank\": 1,\n      \"reasons\": [\n        {\n          \"code\": \"ACCOUNT_STATE_UNKNOWN\",\n          \"blocking\": false,\n          \"detail\": \"Account mode is off; Spot holdings are unknown and were not inferred.\"\n        }\n      ],\n      \"evidence\": {\n        \"detectedAt\": \"2026-09-01T11:00:00.000Z\",\n        \"expiresAt\": \"2026-09-01T18:00:00.000Z\",\n        \"quoteObservedAt\": \"2026-09-01T12:00:00.000Z\",\n        \"evaluatedAt\": \"2026-09-01T12:00:00.000Z\"\n      },\n      \"quote\": {\n        \"price\": 102,\n        \"source\": \"binance\",\n        \"observedAt\": \"2026-09-01T12:00:00.000Z\"\n      },\n      \"priceMovement\": {\n        \"referencePrice\": 100,\n        \"currentPrice\": 102,\n        \"absoluteChange\": 2,\n        \"percentChange\": 2,\n        \"direction\": \"up\"\n      },\n      \"levels\": {\n        \"trigger\": {\n          \"price\": 100,\n          \"source\": \"binance\"\n        },\n        \"invalidation\": {\n          \"price\": 95,\n          \"source\": \"tradingview-mcp\"\n        },\n        \"target\": {\n          \"price\": 110,\n          \"source\": \"tradingview-mcp\"\n        },\n        \"levelsSource\": \"tradingview-mcp\",\n        \"levelsProvenance\": \"observed\",\n        \"riskRewardRatio\": 2\n      },\n      \"history\": {\n        \"horizon\": \"1D\",\n        \"sampleSize\": 40,\n        \"expectancyR\": 0.35,\n        \"supported\": true,\n        \"status\": \"supported\"\n      },\n      \"account\": {\n        \"mode\": \"market-only\",\n        \"status\": \"unknown\",\n        \"asset\": \"BTC\",\n        \"available\": null,\n        \"locked\": null,\n        \"ledgerQuantity\": null,\n        \"ledgerDiscrepancy\": null\n      }\n    }\n  ],\n  \"requestId\": \"6f1c9a2e-3f2b-4a51-9c8b-1d2e3f4a5b6c\",\n  \"processingTimeMs\": 42\n}"
+            }
+          ]
+        },
+        {
+          "name": "POST Watchlist Decisions (exit review, account mode)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Account mode: a SELL reversal with available Spot holdings is exit-review, never an implied short.",
+                  "pm.test(\"status is 2xx\", function () {",
+                  "  pm.expect(pm.response.code).to.be.within(200, 299);",
+                  "});",
+                  "",
+                  "pm.test(\"first decision is an exit review with available inventory\", function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.decisions[0].decision).to.eql(\"exit-review\");",
+                  "  pm.expect(body.decisions[0].account.available).to.eql(\"1.5\");",
+                  "  pm.expect(body.decisions[0].account.ledgerDiscrepancy).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"accountMode\": true,\n  \"horizon\": \"1D\",\n  \"signals\": [\n    {\n      \"signalId\": \"sig-sell-1\",\n      \"source\": \"webhook-alert\",\n      \"exchange\": \"BINANCE\",\n      \"symbol\": \"ETHUSDT\",\n      \"timeframe\": \"4h\",\n      \"side\": \"SELL\",\n      \"setupType\": \"reversal\",\n      \"detectedAt\": \"2026-09-01T11:00:00.000Z\",\n      \"expiresAt\": \"2026-09-01T18:00:00.000Z\",\n      \"referencePrice\": 100,\n      \"referencePriceSource\": \"binance\",\n      \"triggerPrice\": 100,\n      \"invalidationLevel\": 105,\n      \"targetLevel\": 90,\n      \"levelsSource\": \"tradingview-mcp\"\n    }\n  ]\n}"
+            },
+            "description": "Account mode requires Binance trading access when BINANCE_TRADING_API_KEY is configured. A bearish signal only becomes exit-review when available (free) Spot inventory of the base asset is proven; locked-only or zero holdings wait.",
+            "url": {
+              "raw": "{{baseUrl}}/api/watchlist/decisions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "watchlist",
+                "decisions"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Exit review (account mode)",
+              "status": "OK",
+              "code": 200,
+              "body": "{\n  \"success\": true,\n  \"evaluatedAt\": \"2026-09-01T12:00:00.000Z\",\n  \"horizon\": \"1D\",\n  \"accountMode\": true,\n  \"partial\": false,\n  \"orderingExplanation\": \"Exit-review decisions first, then entry-review, then wait. Within each group, higher supported historical expectancy first (unsupported expectancy last), then larger matching sample, then more recently detected signals, then signalId ascending. Historical expectancy is descriptive only and is not a forecast.\",\n  \"summary\": {\n    \"total\": 1,\n    \"entryReview\": 0,\n    \"exitReview\": 1,\n    \"wait\": 0\n  },\n  \"decisions\": [\n    {\n      \"signalId\": \"sig-sell-1\",\n      \"source\": \"webhook-alert\",\n      \"exchange\": \"BINANCE\",\n      \"symbol\": \"ETHUSDT\",\n      \"timeframe\": \"4h\",\n      \"side\": \"SELL\",\n      \"setupType\": \"reversal\",\n      \"decision\": \"exit-review\",\n      \"decisionRevision\": \"rev_0123456789abcdef0123\",\n      \"rank\": 1,\n      \"reasons\": [],\n      \"evidence\": {\n        \"detectedAt\": \"2026-09-01T11:00:00.000Z\",\n        \"expiresAt\": \"2026-09-01T18:00:00.000Z\",\n        \"quoteObservedAt\": \"2026-09-01T12:00:00.000Z\",\n        \"evaluatedAt\": \"2026-09-01T12:00:00.000Z\"\n      },\n      \"quote\": {\n        \"price\": 98,\n        \"source\": \"binance\",\n        \"observedAt\": \"2026-09-01T12:00:00.000Z\"\n      },\n      \"priceMovement\": {\n        \"referencePrice\": 100,\n        \"currentPrice\": 98,\n        \"absoluteChange\": -2,\n        \"percentChange\": -2,\n        \"direction\": \"down\"\n      },\n      \"levels\": {\n        \"trigger\": {\n          \"price\": 100,\n          \"source\": \"binance\"\n        },\n        \"invalidation\": {\n          \"price\": 105,\n          \"source\": \"tradingview-mcp\"\n        },\n        \"target\": {\n          \"price\": 90,\n          \"source\": \"tradingview-mcp\"\n        },\n        \"levelsSource\": \"tradingview-mcp\",\n        \"levelsProvenance\": \"observed\",\n        \"riskRewardRatio\": 2\n      },\n      \"history\": {\n        \"horizon\": \"1D\",\n        \"sampleSize\": 30,\n        \"expectancyR\": 0.8,\n        \"supported\": true,\n        \"status\": \"supported\"\n      },\n      \"account\": {\n        \"mode\": \"account\",\n        \"status\": \"available\",\n        \"asset\": \"ETH\",\n        \"available\": \"1.5\",\n        \"locked\": \"0\",\n        \"ledgerQuantity\": \"1.5\",\n        \"ledgerDiscrepancy\": false\n      }\n    }\n  ],\n  \"requestId\": \"6f1c9a2e-3f2b-4a51-9c8b-1d2e3f4a5b6c\",\n  \"processingTimeMs\": 42\n}"
+            }
+          ]
+        },
+        {
+          "name": "POST Watchlist Decisions (wait, quote unavailable)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Unavailable quote: the symbol returns a partial wait with a machine-readable reason.",
+                  "pm.test(\"status is 2xx\", function () {",
+                  "  pm.expect(pm.response.code).to.be.within(200, 299);",
+                  "});",
+                  "",
+                  "pm.test(\"first decision waits on the unavailable quote\", function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.partial).to.eql(true);",
+                  "  pm.expect(body.decisions[0].decision).to.eql(\"wait\");",
+                  "  pm.expect(body.decisions[0].reasons[0].code).to.eql(\"QUOTE_UNAVAILABLE\");",
+                  "  pm.expect(body.decisions[0].quote.price).to.eql(null);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"signals\": [\n    {\n      \"signalId\": \"sig-buy-1\",\n      \"source\": \"webhook-alert\",\n      \"exchange\": \"BINANCE\",\n      \"symbol\": \"BTCUSDT\",\n      \"timeframe\": \"4h\",\n      \"side\": \"BUY\",\n      \"setupType\": \"breakout\",\n      \"detectedAt\": \"2026-09-01T11:00:00.000Z\",\n      \"expiresAt\": \"2026-09-01T18:00:00.000Z\",\n      \"referencePrice\": 100,\n      \"referencePriceSource\": \"binance\",\n      \"triggerPrice\": 100,\n      \"invalidationLevel\": 95,\n      \"targetLevel\": 110,\n      \"levelsSource\": \"tradingview-mcp\"\n    }\n  ]\n}"
+            },
+            "description": "Same BUY signal when no current quote is available: partial result with QUOTE_UNAVAILABLE blocking reason; other symbols in the same request are unaffected.",
+            "url": {
+              "raw": "{{baseUrl}}/api/watchlist/decisions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "watchlist",
+                "decisions"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Wait (quote unavailable, partial)",
+              "status": "OK",
+              "code": 200,
+              "body": "{\n  \"success\": true,\n  \"evaluatedAt\": \"2026-09-01T12:00:00.000Z\",\n  \"horizon\": \"1D\",\n  \"accountMode\": false,\n  \"partial\": true,\n  \"orderingExplanation\": \"Exit-review decisions first, then entry-review, then wait. Within each group, higher supported historical expectancy first (unsupported expectancy last), then larger matching sample, then more recently detected signals, then signalId ascending. Historical expectancy is descriptive only and is not a forecast.\",\n  \"summary\": {\n    \"total\": 1,\n    \"entryReview\": 0,\n    \"exitReview\": 0,\n    \"wait\": 1\n  },\n  \"decisions\": [\n    {\n      \"signalId\": \"sig-buy-1\",\n      \"source\": \"webhook-alert\",\n      \"exchange\": \"BINANCE\",\n      \"symbol\": \"BTCUSDT\",\n      \"timeframe\": \"4h\",\n      \"side\": \"BUY\",\n      \"setupType\": \"breakout\",\n      \"decision\": \"wait\",\n      \"decisionRevision\": \"rev_0123456789abcdef0123\",\n      \"rank\": 1,\n      \"reasons\": [\n        {\n          \"code\": \"QUOTE_UNAVAILABLE\",\n          \"blocking\": true,\n          \"detail\": \"No current quote is available for this symbol.\"\n        },\n        {\n          \"code\": \"ACCOUNT_STATE_UNKNOWN\",\n          \"blocking\": false,\n          \"detail\": \"Account mode is off; Spot holdings are unknown and were not inferred.\"\n        }\n      ],\n      \"evidence\": {\n        \"detectedAt\": \"2026-09-01T11:00:00.000Z\",\n        \"expiresAt\": \"2026-09-01T18:00:00.000Z\",\n        \"quoteObservedAt\": null,\n        \"evaluatedAt\": \"2026-09-01T12:00:00.000Z\"\n      },\n      \"quote\": {\n        \"price\": null,\n        \"source\": null,\n        \"observedAt\": null\n      },\n      \"priceMovement\": {\n        \"referencePrice\": 100,\n        \"currentPrice\": null,\n        \"absoluteChange\": null,\n        \"percentChange\": null,\n        \"direction\": \"unknown\"\n      },\n      \"levels\": {\n        \"trigger\": {\n          \"price\": 100,\n          \"source\": \"binance\"\n        },\n        \"invalidation\": {\n          \"price\": 95,\n          \"source\": \"tradingview-mcp\"\n        },\n        \"target\": {\n          \"price\": 110,\n          \"source\": \"tradingview-mcp\"\n        },\n        \"levelsSource\": \"tradingview-mcp\",\n        \"levelsProvenance\": \"observed\",\n        \"riskRewardRatio\": 2\n      },\n      \"history\": {\n        \"horizon\": \"1D\",\n        \"sampleSize\": 40,\n        \"expectancyR\": 0.35,\n        \"supported\": true,\n        \"status\": \"supported\"\n      },\n      \"account\": {\n        \"mode\": \"market-only\",\n        \"status\": \"unknown\",\n        \"asset\": \"BTC\",\n        \"available\": null,\n        \"locked\": null,\n        \"ledgerQuantity\": null,\n        \"ledgerDiscrepancy\": null\n      }\n    }\n  ],\n  \"requestId\": \"6f1c9a2e-3f2b-4a51-9c8b-1d2e3f4a5b6c\",\n  \"processingTimeMs\": 42\n}"
+            }
+          ]
+        },
+        {
+          "name": "POST Watchlist Decisions (invalid side - 400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Invalid side values are rejected with the standard error envelope, never silently downgraded.",
+                  "pm.test(\"status is 400\", function () {",
+                  "  pm.expect(pm.response.code).to.eql(400);",
+                  "});",
+                  "",
+                  "pm.test(\"error envelope is INVALID_REQUEST\", function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.success).to.eql(false);",
+                  "  pm.expect(body.code).to.eql(\"INVALID_REQUEST\");",
+                  "  pm.expect(body.retryable).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"signals\": [\n    {\n      \"signalId\": \"sig-buy-1\",\n      \"source\": \"webhook-alert\",\n      \"exchange\": \"BINANCE\",\n      \"symbol\": \"BTCUSDT\",\n      \"timeframe\": \"4h\",\n      \"side\": \"HOLD\",\n      \"setupType\": \"breakout\",\n      \"detectedAt\": \"2026-09-01T11:00:00.000Z\",\n      \"expiresAt\": \"2026-09-01T18:00:00.000Z\",\n      \"referencePrice\": 100,\n      \"referencePriceSource\": \"binance\",\n      \"triggerPrice\": 100,\n      \"invalidationLevel\": 95,\n      \"targetLevel\": 110,\n      \"levelsSource\": \"tradingview-mcp\"\n    }\n  ]\n}"
+            },
+            "description": "Invalid side value: rejected 400 INVALID_REQUEST.",
+            "url": {
+              "raw": "{{baseUrl}}/api/watchlist/decisions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "watchlist",
+                "decisions"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Invalid side",
+              "status": "Bad Request",
+              "code": 400,
+              "body": "{\n  \"success\": false,\n  \"error\": \"signals[0].side must be BUY or SELL\",\n  \"code\": \"INVALID_REQUEST\",\n  \"requestId\": \"6f1c9a2e-3f2b-4a51-9c8b-1d2e3f4a5b6c\",\n  \"retryable\": false\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Symbol Analyses",
       "description": "Symbol analysis persistence query and summary operations. Feature is gated by ENABLE_SYMBOL_ANALYSIS_STORAGE=true and requires admin.viewer authorization (via API key or Firebase Bearer token).",
       "item": [
