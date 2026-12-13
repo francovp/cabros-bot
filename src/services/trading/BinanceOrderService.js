@@ -2898,6 +2898,7 @@ module.exports = {
 	compareDecimals,
 	multiplyDecimals,
 	formatDecimalParts,
+	isDecimalMultiple,
 	SUPPORTED_SPOT_ORDER_TYPES,
 	sellableQuantity,
 	roundDownToStep,

@@ -5869,6 +5869,12 @@
 						"body": "{\n  \"success\": false,\n  \"error\": \"A short protective stop must sit above the entry/mark price\",\n  \"code\": \"FUTURES_STOP_SIDE_INVALID\"\n}"
 					},
 					{
+						"name": "400 protective price or quantity violates exchange filters",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Protective order violates sandbox futures price or quantity filters\",\n  \"code\": \"FUTURES_FILTER_INVALID\"\n}"
+					},
+					{
 						"name": "409 position not flat",
 						"status": "Conflict",
 						"code": 409,

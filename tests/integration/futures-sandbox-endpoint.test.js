@@ -31,7 +31,10 @@ const ENV_KEYS = [
 function createFakeUsdmClient() {
 	return {
 		getExchangeInfo: jest.fn(async () => ({
-			symbols: [{ symbol: 'BTCUSDT', status: 'TRADING', contractType: 'PERPETUAL', quoteAsset: 'USDT' }],
+			symbols: [{ symbol: 'BTCUSDT', status: 'TRADING', contractType: 'PERPETUAL', quoteAsset: 'USDT', filters: [
+				{ filterType: 'PRICE_FILTER', minPrice: '0.1', maxPrice: '1000000', tickSize: '0.1' },
+				{ filterType: 'LOT_SIZE', minQty: '0.001', maxQty: '100', stepSize: '0.001' },
+			] }],
 		})),
 		getCurrentPositionMode: jest.fn(async () => ({ dualSidePosition: false })),
 		getPositions: jest.fn(async () => [{
