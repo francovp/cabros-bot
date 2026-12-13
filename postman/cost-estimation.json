@@ -1,0 +1,691 @@
+[
+	{
+		"name": "POST operations estimate (dryRun=cost)",
+		"request": {
+			"method": "POST",
+			"header": [
+				{
+					"key": "x-api-key",
+					"value": "{{adminApiKey}}",
+					"type": "text"
+				},
+				{
+					"key": "Content-Type",
+					"value": "application/json",
+					"type": "text"
+				}
+			],
+			"url": {
+				"raw": "{{baseUrl}}/api/operations/estimate",
+				"host": [
+					"{{baseUrl}}"
+				],
+				"path": [
+					"api",
+					"operations",
+					"estimate"
+				]
+			},
+			"body": {
+				"mode": "raw",
+				"raw": "{\n  \"operation\": \"news-monitor\",\n  \"crypto\": [\n    \"BTCUSDT\",\n    \"ETHUSD\"\n  ]\n}",
+				"options": {
+					"raw": {
+						"language": "json"
+					}
+				}
+			},
+			"description": "Issue #745: pre-flight cost estimate with zero billable calls. Accepts { operation, ...operationBody } for news-monitor, expanded-analysis-alert, market-scanner-alert, or tradingview-analysis."
+		},
+		"event": [
+			{
+				"listen": "test",
+				"script": {
+					"exec": [
+						"pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+						"pm.test('costEstimate has noBillableCalls', function () { const b = pm.response.json(); pm.expect(b.costEstimate.noBillableCalls).to.eql(true); });"
+					],
+					"type": "text/javascript"
+				}
+			}
+		],
+		"response": [
+			{
+				"name": "Success",
+				"status": "OK",
+				"code": 200,
+				"body": "{\n  \"success\": true,\n  \"operation\": \"news-monitor\",\n  \"costEstimate\": {\n    \"operation\": \"news-monitor\",\n    \"dryRun\": \"cost\",\n    \"estimate\": true,\n    \"noBillableCalls\": true,\n    \"model\": \"gemini-2.5-flash\",\n    \"tokensIn\": 2064,\n    \"tokensOut\": 800,\n    \"estimatedTotalTokens\": 2864,\n    \"estimatedCostUsd\": 0.00262,\n    \"providerBreakdown\": [\n      {\n        \"provider\": \"gemini\",\n        \"model\": \"gemini-2.5-flash\",\n        \"calls\": 4,\n        \"tokensIn\": 2064,\n        \"tokensOut\": 800,\n        \"estimatedTotalTokens\": 2864,\n        \"costUsd\": 0.00262,\n        \"ratePer1m\": {\n          \"input\": 0.3,\n          \"output\": 2.5\n        }\n      }\n    ],\n    \"externalCosts\": [\n      {\n        \"kind\": \"brave-search\",\n        \"calls\": 2,\n        \"status\": \"unknown\",\n        \"estimatedCostUsd\": null,\n        \"reason\": \"no public price table\"\n      }\n    ],\n    \"quotaImpact\": {\n      \"dailyQuotaTokens\": 1000000,\n      \"percent\": 0.2864,\n      \"summary\": \"~0.2864% of configured daily quota (1000000 tokens)\"\n    },\n    \"perSymbol\": [\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"tokensIn\": 1032,\n        \"tokensOut\": 400,\n        \"estimatedTotalTokens\": 1432,\n        \"costUsd\": 0.00131\n      },\n      {\n        \"symbol\": \"ETHUSD\",\n        \"tokensIn\": 1032,\n        \"tokensOut\": 400,\n        \"estimatedTotalTokens\": 1432,\n        \"costUsd\": 0.00131\n      }\n    ],\n    \"callCount\": 4,\n    \"warnings\": [],\n    \"assumptions\": {\n      \"tokenApprox\": \"rough upper bound: ceil(chars / 4) for input; output uses a configured budget ceiling\",\n      \"outputBudgetKind\": \"COST_ESTIMATION_OUTPUT_TOKENS_NEWS\",\n      \"outputTokensPerCall\": 200,\n      \"ratesSource\": \"default\",\n      \"estimateOnly\": \"Estimate only \\u2014 actual rate may differ; MCP/search costs are unknown, not $0.\"\n    }\n  }\n}",
+				"header": []
+			},
+			{
+				"name": "Invalid operation (400)",
+				"status": "Bad Request",
+				"code": 400,
+				"body": "{\n  \"success\": false,\n  \"error\": \"Invalid operation. Supported: news-monitor, expanded-analysis-alert, market-scanner-alert, tradingview-analysis\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+				"header": []
+			},
+			{
+				"name": "Rate limited (429)",
+				"status": "Too Many Requests",
+				"code": 429,
+				"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+				"header": [
+					{
+						"key": "x-ratelimit-limit",
+						"value": "30"
+					},
+					{
+						"key": "x-ratelimit-remaining",
+						"value": "0"
+					},
+					{
+						"key": "x-ratelimit-reset",
+						"value": "174174174"
+					},
+					{
+						"key": "retry-after",
+						"value": "60"
+					},
+					{
+						"key": "x-request-id",
+						"value": "00000000-0000-4000-8000-000000000000"
+					}
+				]
+			}
+		]
+	},
+	{
+		"name": "POST operations estimate (invalid operation, negative)",
+		"request": {
+			"method": "POST",
+			"header": [
+				{
+					"key": "x-api-key",
+					"value": "{{adminApiKey}}",
+					"type": "text"
+				},
+				{
+					"key": "Content-Type",
+					"value": "application/json",
+					"type": "text"
+				}
+			],
+			"url": {
+				"raw": "{{baseUrl}}/api/operations/estimate",
+				"host": [
+					"{{baseUrl}}"
+				],
+				"path": [
+					"api",
+					"operations",
+					"estimate"
+				]
+			},
+			"body": {
+				"mode": "raw",
+				"raw": "{\n  \"operation\": \"not-a-real-op\"\n}",
+				"options": {
+					"raw": {
+						"language": "json"
+					}
+				}
+			},
+			"description": "Negative: invalid operation returns standardized 400 INVALID_REQUEST envelope."
+		},
+		"event": [
+			{
+				"listen": "test",
+				"script": {
+					"exec": [
+						"pm.test('status is 400', function () { pm.response.to.have.status(400); });",
+						"pm.test('error envelope is standardized', function () { const b = pm.response.json(); pm.expect(b.success).to.eql(false); pm.expect(b.code).to.eql('INVALID_REQUEST'); pm.expect(b).to.have.property('requestId'); pm.expect(b).to.have.property('retryable'); });"
+					],
+					"type": "text/javascript"
+				}
+			}
+		],
+		"response": [
+			{
+				"name": "Invalid operation (400)",
+				"status": "Bad Request",
+				"code": 400,
+				"body": "{\n  \"success\": false,\n  \"error\": \"Invalid operation. Supported: news-monitor, expanded-analysis-alert, market-scanner-alert, tradingview-analysis\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+				"header": []
+			}
+		]
+	},
+	{
+		"name": "POST News Monitor (estimate=true alias)",
+		"request": {
+			"method": "POST",
+			"header": [
+				{
+					"key": "x-api-key",
+					"value": "{{apiKey}}",
+					"type": "text"
+				},
+				{
+					"key": "Content-Type",
+					"value": "application/json",
+					"type": "text"
+				}
+			],
+			"url": {
+				"raw": "{{baseUrl}}/api/news-monitor?estimate=true",
+				"host": [
+					"{{baseUrl}}"
+				],
+				"path": [
+					"api",
+					"news-monitor"
+				],
+				"query": [
+					{
+						"key": "estimate",
+						"value": "true"
+					}
+				]
+			},
+			"body": {
+				"mode": "raw",
+				"raw": "{\n  \"crypto\": [\n    \"BTCUSDT\"\n  ]\n}",
+				"options": {
+					"raw": {
+						"language": "json"
+					}
+				}
+			},
+			"description": "Alias: ?estimate=true is equivalent to dryRun=cost (zero billable calls)."
+		},
+		"event": [
+			{
+				"listen": "test",
+				"script": {
+					"exec": [
+						"pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+						"pm.test('costEstimate has noBillableCalls', function () { const b = pm.response.json(); pm.expect(b.costEstimate.noBillableCalls).to.eql(true); pm.expect(b.costEstimate.estimatedCostUsd).to.be.a(\"number\"); });",
+						"pm.test('no billable calls marker present', function () { const b = pm.response.json(); pm.expect(b.costEstimate.dryRun).to.eql(\"cost\"); });"
+					],
+					"type": "text/javascript"
+				}
+			}
+		],
+		"response": [
+			{
+				"name": "Cost estimate",
+				"status": "OK",
+				"code": 200,
+				"body": "{\n  \"success\": true,\n  \"dryRun\": \"cost\",\n  \"costEstimate\": {\n    \"operation\": \"news-monitor\",\n    \"tokensIn\": 1032,\n    \"estimatedCostUsd\": 0.00131,\n    \"noBillableCalls\": true\n  }\n}",
+				"header": []
+			}
+		]
+	},
+	{
+		"name": "POST News Monitor (dryRun typo rejected, negative)",
+		"request": {
+			"method": "POST",
+			"header": [
+				{
+					"key": "x-api-key",
+					"value": "{{apiKey}}",
+					"type": "text"
+				},
+				{
+					"key": "Content-Type",
+					"value": "application/json",
+					"type": "text"
+				}
+			],
+			"url": {
+				"raw": "{{baseUrl}}/api/news-monitor?dryRun=costt",
+				"host": [
+					"{{baseUrl}}"
+				],
+				"path": [
+					"api",
+					"news-monitor"
+				],
+				"query": [
+					{
+						"key": "dryRun",
+						"value": "costt"
+					}
+				]
+			},
+			"body": {
+				"mode": "raw",
+				"raw": "{\n  \"crypto\": [\n    \"BTCUSDT\"\n  ]\n}",
+				"options": {
+					"raw": {
+						"language": "json"
+					}
+				}
+			},
+			"description": "Negative: unrecognised dryRun spelling returns 400 instead of executing live."
+		},
+		"event": [
+			{
+				"listen": "test",
+				"script": {
+					"exec": [
+						"pm.test('status is 400', function () { pm.response.to.have.status(400); });",
+						"pm.test('error envelope is standardized', function () { const b = pm.response.json(); pm.expect(b.success).to.eql(false); pm.expect(b.code).to.eql('INVALID_REQUEST'); });"
+					],
+					"type": "text/javascript"
+				}
+			}
+		],
+		"response": [
+			{
+				"name": "Invalid dryRun (400)",
+				"status": "Bad Request",
+				"code": 400,
+				"body": "{\n  \"success\": false,\n  \"error\": \"Unrecognised dryRun/estimate value. Supported: true, false, cost, or estimate.\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+				"header": []
+			}
+		]
+	},
+	{
+		"name": "POST Jobs (dryRun=cost)",
+		"request": {
+			"method": "POST",
+			"header": [
+				{
+					"key": "x-api-key",
+					"value": "{{adminApiKey}}",
+					"type": "text"
+				},
+				{
+					"key": "Content-Type",
+					"value": "application/json",
+					"type": "text"
+				}
+			],
+			"url": {
+				"raw": "{{baseUrl}}/api/jobs/tradingview-analysis?dryRun=cost",
+				"host": [
+					"{{baseUrl}}"
+				],
+				"path": [
+					"api",
+					"jobs",
+					"tradingview-analysis"
+				],
+				"query": [
+					{
+						"key": "dryRun",
+						"value": "cost"
+					}
+				]
+			},
+			"body": {
+				"mode": "raw",
+				"raw": "{\n  \"type\": \"expanded-analysis\",\n  \"symbols\": [\n    \"BINANCE:BTCUSDT\"\n  ]\n}",
+				"options": {
+					"raw": {
+						"language": "json"
+					}
+				}
+			},
+			"description": "Cost probe for async jobs: returns costEstimate without creating a job."
+		},
+		"event": [
+			{
+				"listen": "test",
+				"script": {
+					"exec": [
+						"pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+						"pm.test('costEstimate has noBillableCalls', function () { const b = pm.response.json(); pm.expect(b.costEstimate.noBillableCalls).to.eql(true); pm.expect(b.costEstimate.estimatedCostUsd).to.be.a(\"number\"); });",
+						"pm.test('no billable calls marker present', function () { const b = pm.response.json(); pm.expect(b.costEstimate.dryRun).to.eql(\"cost\"); });"
+					],
+					"type": "text/javascript"
+				}
+			}
+		],
+		"response": [
+			{
+				"name": "Cost estimate",
+				"status": "OK",
+				"code": 200,
+				"body": "{\n  \"success\": true,\n  \"dryRun\": \"cost\",\n  \"costEstimate\": {\n    \"operation\": \"expanded-analysis-alert\",\n    \"tokensIn\": 0,\n    \"estimatedCostUsd\": 0,\n    \"noBillableCalls\": true\n  }\n}",
+				"header": []
+			}
+		]
+	},
+	{
+		"name": "POST News Monitor (dryRun=cost)",
+		"request": {
+			"method": "POST",
+			"header": [
+				{
+					"key": "x-api-key",
+					"value": "{{apiKey}}",
+					"type": "text"
+				},
+				{
+					"key": "Content-Type",
+					"value": "application/json",
+					"type": "text"
+				}
+			],
+			"url": {
+				"raw": "{{baseUrl}}/api/news-monitor?dryRun=cost",
+				"host": [
+					"{{baseUrl}}"
+				],
+				"path": [
+					"api",
+					"news-monitor"
+				],
+				"query": [
+					{
+						"key": "dryRun",
+						"value": "cost"
+					}
+				]
+			},
+			"body": {
+				"mode": "raw",
+				"raw": "{\n  \"crypto\": [\n    \"BTCUSDT\"\n  ]\n}",
+				"options": {
+					"raw": {
+						"language": "json"
+					}
+				}
+			},
+			"description": "Issue #745: same body as POST News Monitor but dryRun=cost returns only a costEstimate."
+		},
+		"response": [
+			{
+				"name": "Cost estimate",
+				"status": "OK",
+				"code": 200,
+				"body": "{\n  \"success\": true,\n  \"dryRun\": \"cost\",\n  \"costEstimate\": {\n    \"operation\": \"news-monitor\",\n    \"tokensIn\": 1032,\n    \"tokensOut\": 400,\n    \"estimatedCostUsd\": 0.00131,\n    \"noBillableCalls\": true\n  }\n}",
+				"header": []
+			}
+		],
+		"event": [
+			{
+				"listen": "test",
+				"script": {
+					"exec": [
+						"pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+						"pm.test('costEstimate has noBillableCalls', function () { const b = pm.response.json(); pm.expect(b.costEstimate.noBillableCalls).to.eql(true); pm.expect(b.costEstimate.estimatedCostUsd).to.be.a(\"number\"); });",
+						"pm.test('no billable calls marker present', function () { const b = pm.response.json(); pm.expect(b.costEstimate.dryRun).to.eql(\"cost\"); });"
+					],
+					"type": "text/javascript"
+				}
+			}
+		]
+	},
+	{
+		"name": "POST Expanded Analysis (dryRun=cost)",
+		"request": {
+			"method": "POST",
+			"header": [
+				{
+					"key": "x-api-key",
+					"value": "{{apiKey}}",
+					"type": "text"
+				},
+				{
+					"key": "Content-Type",
+					"value": "application/json",
+					"type": "text"
+				}
+			],
+			"url": {
+				"raw": "{{baseUrl}}/api/webhook/expanded-analysis-alert",
+				"host": [
+					"{{baseUrl}}"
+				],
+				"path": [
+					"api",
+					"webhook",
+					"expanded-analysis-alert"
+				]
+			},
+			"body": {
+				"mode": "raw",
+				"raw": "{\n  \"symbols\": [\n    \"BINANCE:BTCUSDT\"\n  ],\n  \"dryRun\": \"cost\"\n}",
+				"options": {
+					"raw": {
+						"language": "json"
+					}
+				}
+			},
+			"description": "Issue #745: dryRun=cost returns MCP cost as unknown (never $0). ..."
+		},
+		"response": [
+			{
+				"name": "Cost estimate",
+				"status": "OK",
+				"code": 200,
+				"body": "{\n  \"success\": true,\n  \"dryRun\": \"cost\",\n  \"costEstimate\": {\n    \"operation\": \"expanded-analysis-alert\",\n    \"tokensIn\": 0,\n    \"externalCosts\": [\n      {\n        \"kind\": \"tradingview-mcp\",\n        \"status\": \"unknown\",\n        \"estimatedCostUsd\": null\n      }\n    ]\n  }\n}",
+				"header": []
+			}
+		],
+		"event": [
+			{
+				"listen": "test",
+				"script": {
+					"exec": [
+						"pm.test('status is 200', function () { pm.response.to.have.status(200); });",
+						"pm.test('costEstimate has noBillableCalls', function () { const b = pm.response.json(); pm.expect(b.costEstimate.noBillableCalls).to.eql(true); pm.expect(b.costEstimate.estimatedCostUsd).to.be.a(\"number\"); });",
+						"pm.test('no billable calls marker present', function () { const b = pm.response.json(); pm.expect(b.costEstimate.dryRun).to.eql(\"cost\"); });"
+					],
+					"type": "text/javascript"
+				}
+			}
+		]
+	},
+	{
+		"name": "POST operations estimate (request ID echo)",
+		"request": {
+			"method": "POST",
+			"header": [
+				{
+					"key": "x-api-key",
+					"value": "{{adminApiKey}}",
+					"type": "text"
+				},
+				{
+					"key": "Content-Type",
+					"value": "application/json",
+					"type": "text"
+				},
+				{
+					"key": "X-Request-Id",
+					"value": "gh1272-test-001",
+					"type": "text",
+					"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+				}
+			],
+			"url": {
+				"raw": "{{baseUrl}}/api/operations/estimate",
+				"host": [
+					"{{baseUrl}}"
+				],
+				"path": [
+					"api",
+					"operations",
+					"estimate"
+				]
+			},
+			"body": {
+				"mode": "raw",
+				"raw": "{\n  \"operation\": \"news-monitor\",\n  \"crypto\": [\n    \"BTCUSDT\",\n    \"ETHUSD\"\n  ]\n}",
+				"options": {
+					"raw": {
+						"language": "json"
+					}
+				}
+			},
+			"description": "Issue #745: pre-flight cost estimate with zero billable calls. Accepts { operation, ...operationBody } for news-monitor, expanded-analysis-alert, market-scanner-alert, or tradingview-analysis."
+		},
+		"event": [
+			{
+				"listen": "test",
+				"script": {
+					"exec": [
+						"// A valid X-Request-Id must be echoed back verbatim.",
+						"pm.test(\"status is 2xx\", function () {",
+						"  pm.expect(pm.response.code).to.be.within(200, 299);",
+						"});",
+						"",
+						"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+						"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+						"});"
+					],
+					"type": "text/javascript"
+				}
+			}
+		],
+		"response": [
+			{
+				"name": "Success",
+				"status": "OK",
+				"code": 200,
+				"body": "{\n  \"success\": true,\n  \"operation\": \"news-monitor\",\n  \"costEstimate\": {\n    \"operation\": \"news-monitor\",\n    \"dryRun\": \"cost\",\n    \"estimate\": true,\n    \"noBillableCalls\": true,\n    \"model\": \"gemini-2.5-flash\",\n    \"tokensIn\": 2064,\n    \"tokensOut\": 800,\n    \"estimatedTotalTokens\": 2864,\n    \"estimatedCostUsd\": 0.00262,\n    \"providerBreakdown\": [\n      {\n        \"provider\": \"gemini\",\n        \"model\": \"gemini-2.5-flash\",\n        \"calls\": 4,\n        \"tokensIn\": 2064,\n        \"tokensOut\": 800,\n        \"estimatedTotalTokens\": 2864,\n        \"costUsd\": 0.00262,\n        \"ratePer1m\": {\n          \"input\": 0.3,\n          \"output\": 2.5\n        }\n      }\n    ],\n    \"externalCosts\": [\n      {\n        \"kind\": \"brave-search\",\n        \"calls\": 2,\n        \"status\": \"unknown\",\n        \"estimatedCostUsd\": null,\n        \"reason\": \"no public price table\"\n      }\n    ],\n    \"quotaImpact\": {\n      \"dailyQuotaTokens\": 1000000,\n      \"percent\": 0.2864,\n      \"summary\": \"~0.2864% of configured daily quota (1000000 tokens)\"\n    },\n    \"perSymbol\": [\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"tokensIn\": 1032,\n        \"tokensOut\": 400,\n        \"estimatedTotalTokens\": 1432,\n        \"costUsd\": 0.00131\n      },\n      {\n        \"symbol\": \"ETHUSD\",\n        \"tokensIn\": 1032,\n        \"tokensOut\": 400,\n        \"estimatedTotalTokens\": 1432,\n        \"costUsd\": 0.00131\n      }\n    ],\n    \"callCount\": 4,\n    \"warnings\": [],\n    \"assumptions\": {\n      \"tokenApprox\": \"rough upper bound: ceil(chars / 4) for input; output uses a configured budget ceiling\",\n      \"outputBudgetKind\": \"COST_ESTIMATION_OUTPUT_TOKENS_NEWS\",\n      \"outputTokensPerCall\": 200,\n      \"ratesSource\": \"default\",\n      \"estimateOnly\": \"Estimate only \\u2014 actual rate may differ; MCP/search costs are unknown, not $0.\"\n    }\n  }\n}",
+				"header": []
+			},
+			{
+				"name": "Invalid operation (400)",
+				"status": "Bad Request",
+				"code": 400,
+				"body": "{\n  \"success\": false,\n  \"error\": \"Invalid operation. Supported: news-monitor, expanded-analysis-alert, market-scanner-alert, tradingview-analysis\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+				"header": []
+			},
+			{
+				"name": "Rate limited (429)",
+				"status": "Too Many Requests",
+				"code": 429,
+				"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+				"header": [
+					{
+						"key": "x-ratelimit-limit",
+						"value": "30"
+					},
+					{
+						"key": "x-ratelimit-remaining",
+						"value": "0"
+					},
+					{
+						"key": "x-ratelimit-reset",
+						"value": "174174174"
+					},
+					{
+						"key": "retry-after",
+						"value": "60"
+					},
+					{
+						"key": "x-request-id",
+						"value": "00000000-0000-4000-8000-000000000000"
+					}
+				]
+			}
+		]
+	},
+	{
+		"name": "POST operations estimate (request ID omitted)",
+		"request": {
+			"method": "POST",
+			"header": [
+				{
+					"key": "x-api-key",
+					"value": "{{adminApiKey}}",
+					"type": "text"
+				},
+				{
+					"key": "Content-Type",
+					"value": "application/json",
+					"type": "text"
+				}
+			],
+			"url": {
+				"raw": "{{baseUrl}}/api/operations/estimate",
+				"host": [
+					"{{baseUrl}}"
+				],
+				"path": [
+					"api",
+					"operations",
+					"estimate"
+				]
+			},
+			"body": {
+				"mode": "raw",
+				"raw": "{\n  \"operation\": \"news-monitor\",\n  \"crypto\": [\n    \"BTCUSDT\",\n    \"ETHUSD\"\n  ]\n}",
+				"options": {
+					"raw": {
+						"language": "json"
+					}
+				}
+			},
+			"description": "Issue #745: pre-flight cost estimate with zero billable calls. Accepts { operation, ...operationBody } for news-monitor, expanded-analysis-alert, market-scanner-alert, or tradingview-analysis."
+		},
+		"event": [
+			{
+				"listen": "test",
+				"script": {
+					"exec": [
+						"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+						"pm.test(\"status is 2xx\", function () {",
+						"  pm.expect(pm.response.code).to.be.within(200, 299);",
+						"});",
+						"",
+						"pm.test(\"X-Request-Id response header is populated\", function () {",
+						"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+						"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+						"});"
+					],
+					"type": "text/javascript"
+				}
+			}
+		],
+		"response": [
+			{
+				"name": "Success",
+				"status": "OK",
+				"code": 200,
+				"body": "{\n  \"success\": true,\n  \"operation\": \"news-monitor\",\n  \"costEstimate\": {\n    \"operation\": \"news-monitor\",\n    \"dryRun\": \"cost\",\n    \"estimate\": true,\n    \"noBillableCalls\": true,\n    \"model\": \"gemini-2.5-flash\",\n    \"tokensIn\": 2064,\n    \"tokensOut\": 800,\n    \"estimatedTotalTokens\": 2864,\n    \"estimatedCostUsd\": 0.00262,\n    \"providerBreakdown\": [\n      {\n        \"provider\": \"gemini\",\n        \"model\": \"gemini-2.5-flash\",\n        \"calls\": 4,\n        \"tokensIn\": 2064,\n        \"tokensOut\": 800,\n        \"estimatedTotalTokens\": 2864,\n        \"costUsd\": 0.00262,\n        \"ratePer1m\": {\n          \"input\": 0.3,\n          \"output\": 2.5\n        }\n      }\n    ],\n    \"externalCosts\": [\n      {\n        \"kind\": \"brave-search\",\n        \"calls\": 2,\n        \"status\": \"unknown\",\n        \"estimatedCostUsd\": null,\n        \"reason\": \"no public price table\"\n      }\n    ],\n    \"quotaImpact\": {\n      \"dailyQuotaTokens\": 1000000,\n      \"percent\": 0.2864,\n      \"summary\": \"~0.2864% of configured daily quota (1000000 tokens)\"\n    },\n    \"perSymbol\": [\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"tokensIn\": 1032,\n        \"tokensOut\": 400,\n        \"estimatedTotalTokens\": 1432,\n        \"costUsd\": 0.00131\n      },\n      {\n        \"symbol\": \"ETHUSD\",\n        \"tokensIn\": 1032,\n        \"tokensOut\": 400,\n        \"estimatedTotalTokens\": 1432,\n        \"costUsd\": 0.00131\n      }\n    ],\n    \"callCount\": 4,\n    \"warnings\": [],\n    \"assumptions\": {\n      \"tokenApprox\": \"rough upper bound: ceil(chars / 4) for input; output uses a configured budget ceiling\",\n      \"outputBudgetKind\": \"COST_ESTIMATION_OUTPUT_TOKENS_NEWS\",\n      \"outputTokensPerCall\": 200,\n      \"ratesSource\": \"default\",\n      \"estimateOnly\": \"Estimate only \\u2014 actual rate may differ; MCP/search costs are unknown, not $0.\"\n    }\n  }\n}",
+				"header": []
+			},
+			{
+				"name": "Invalid operation (400)",
+				"status": "Bad Request",
+				"code": 400,
+				"body": "{\n  \"success\": false,\n  \"error\": \"Invalid operation. Supported: news-monitor, expanded-analysis-alert, market-scanner-alert, tradingview-analysis\",\n  \"code\": \"INVALID_REQUEST\"\n}",
+				"header": []
+			},
+			{
+				"name": "Rate limited (429)",
+				"status": "Too Many Requests",
+				"code": 429,
+				"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+				"header": [
+					{
+						"key": "x-ratelimit-limit",
+						"value": "30"
+					},
+					{
+						"key": "x-ratelimit-remaining",
+						"value": "0"
+					},
+					{
+						"key": "x-ratelimit-reset",
+						"value": "174174174"
+					},
+					{
+						"key": "retry-after",
+						"value": "60"
+					},
+					{
+						"key": "x-request-id",
+						"value": "00000000-0000-4000-8000-000000000000"
+					}
+				]
+			}
+		]
+	}
+]

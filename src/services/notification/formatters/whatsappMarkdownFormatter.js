@@ -6,6 +6,7 @@
 
 const { formatHtfAlignment } = require('./htfAlignmentFormatter');
 const { formatSignalClassMarker } = require('./signalClassMarker');
+const { tradePlanPresentation, buildCompactTradePlanAlert } = require('./tradePlanPresentation');
 
 /**
  * WhatsAppMarkdownFormatter - Formats text for WhatsApp markdown
@@ -193,19 +194,82 @@ class WhatsAppMarkdownFormatter {
 			original_text = '',
 			sentiment = 'NEUTRAL',
 			sentiment_score = 0,
-			insights = [],
 			technical_levels = { supports: [], resistances: [] },
-			invalidation_level,
-			target_level,
-			setup_type,
-			risk_reward_ratio,
-			current_price,
-			price_data,
 			sources = [],
 			truncated = false,
 			extraText = '',
 			tokenUsage,
 		} = enriched;
+
+		const compact = buildCompactTradePlanAlert(enriched, options);
+		if (compact.isStructured) {
+			const cleanWa = text => String(text).replace(/\\([_*[\]()~`>#+\-=|{}.!])/g, '$1');
+			const coreLines = [
+				`*${cleanWa(compact.header)}*`,
+				...compact.planLines.map(cleanWa),
+			];
+			const sessionVal = options.session || enriched.session;
+			if (sessionVal) {
+				const { formatSessionLine } = require('../../storage/EquitySessionService');
+				const sessionLine = formatSessionLine(sessionVal, { markdownV2: false });
+				if (sessionLine) coreLines.push(sessionLine);
+			}
+			coreLines.push(...compact.evidenceLines.map(cleanWa));
+			coreLines.push(cleanWa(compact.sentimentLine));
+
+			let message = coreLines.join('\n');
+			if (compact.outcomeLine) {
+				message += `\n${cleanWa(compact.outcomeLine)}`;
+			}
+			if (compact.flipLine) {
+				message += `\n${cleanWa(compact.flipLine)}`;
+			}
+			if (truncated) {
+				message += '\n_(Mensaje truncado por longitud)_';
+			}
+
+			const sourceList = (sources && sources.length > 0)
+				? sources
+				: (Array.isArray(enriched.citations) ? enriched.citations : []);
+			if (sourceList && sourceList.length > 0) {
+				const urls = sourceList.map(c => c.url).filter(url => url && (url.startsWith('http://') || url.startsWith('https://')));
+				let shortenedMap = {};
+				if (this.urlShortener && urls.length > 0 && !options.signal?.aborted) {
+					try {
+						shortenedMap = options.signal
+							? await this.urlShortener.shortenUrlsParallel(urls, { signal: options.signal })
+							: await this.urlShortener.shortenUrlsParallel(urls);
+					} catch (error) {
+						if (this.logger) {
+							this.logger.warn?.(`WhatsApp formatter: URL shortening failed, falling back to title-only: ${error.message}`);
+						}
+					}
+				}
+				message += '\n\n*Sources*';
+				sourceList.forEach(({ title = '', url = '' }) => {
+					const cleanTitle = cleanWa(title);
+					if (shortenedMap[url]) {
+						message += `\n- ${cleanTitle}: ${shortenedMap[url]}`;
+					} else if (url) {
+						message += `\n- ${cleanTitle}: ${url}`;
+					} else {
+						message += `\n- ${cleanTitle}`;
+					}
+				});
+			}
+
+			if (options.includeDiagnostics === true) {
+				if (extraText) {
+					message += `\n\n${cleanWa(extraText)}`;
+				}
+				const tokenLine = this._formatTokenUsage(tokenUsage);
+				if (tokenLine) {
+					message += `\n\n_${tokenLine}_`;
+				}
+			}
+
+			return message;
+		}
 
 		// Unescape MarkdownV2 sequences to get plain text/WhatsApp markdown
 		const unescapedText = original_text.replace(
@@ -226,10 +290,12 @@ class WhatsAppMarkdownFormatter {
 			message += '\n\n_(Message was truncated due to length)_';
 		}
 
+		const plan = tradePlanPresentation(enriched);
+
 		// Insights
-		if (insights.length > 0) {
+		if (plan.insights.length > 0) {
 			message += '\n\n*Key Insights*';
-			insights.forEach(insight => {
+			plan.insights.forEach(insight => {
 				const cleanInsight = insight.replace(/\\([_*[\]()~`>#+\-=|{}.!])/g, '$1');
 				message += `\n• ${cleanInsight}`;
 			});
@@ -243,6 +309,9 @@ class WhatsAppMarkdownFormatter {
 		const htfLine = formatHtfAlignment(enriched);
 		if (htfLine) {
 			message += `\n${htfLine}`;
+		}
+		if (typeof enriched.flipWarning === 'string' && enriched.flipWarning.trim()) {
+			message += `\n${enriched.flipWarning.trim()}`;
 		}
 
 		const sessionVal = options.session || enriched.session;
@@ -270,26 +339,9 @@ class WhatsAppMarkdownFormatter {
 			}
 		}
 
-		const entryPrice = current_price ?? (price_data && price_data.current_price);
-
-		const riskParameters = [
-			['Setup', setup_type],
-			['Entry', entryPrice],
-			['Invalidation', invalidation_level],
-			['Target', target_level],
-			['Risk/Reward', risk_reward_ratio],
-		]
-			.map(([label, value]) => [
-				label,
-				typeof value === 'number' && Number.isFinite(value)
-					? String(value)
-					: typeof value === 'string' ? value.trim() : '',
-			])
-			.filter(([, value]) => value);
-
-		if (riskParameters.length > 0) {
+		if (plan.fields.length > 0) {
 			message += '\n\n*Risk Parameters*';
-			riskParameters.forEach(([label, value]) => {
+			plan.fields.forEach(([label, value]) => {
 				const cleanValue = value.replace(/\\([_*[\]()~`>#+\-=|{}.!])/g, '$1');
 				message += `\n${label}: ${cleanValue}`;
 			});
@@ -332,15 +384,17 @@ class WhatsAppMarkdownFormatter {
 			});
 		}
 
-		// Model metadata footer
-		if (extraText) {
-			const unescapedExtra = extraText.replace(/\\([_*[\]()~`>#+\-=|{}.!])/g, '$1');
-			message += `\n\n${unescapedExtra}`;
-		}
+		// Model metadata footer (opt-in diagnostics only)
+		if (options.includeDiagnostics === true) {
+			if (extraText) {
+				const unescapedExtra = extraText.replace(/\\([_*[\]()~`>#+\-=|{}.!])/g, '$1');
+				message += `\n\n${unescapedExtra}`;
+			}
 
-		const tokenLine = this._formatTokenUsage(tokenUsage);
-		if (tokenLine) {
-			message += `\n\n_${tokenLine}_`;
+			const tokenLine = this._formatTokenUsage(tokenUsage);
+			if (tokenLine) {
+				message += `\n\n_${tokenLine}_`;
+			}
 		}
 
 		return message;

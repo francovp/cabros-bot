@@ -351,3 +351,16 @@ describe('Grounding risk metadata setup_type and setup_evidence pairing (Issue #
 		});
 	});
 });
+
+describe('trade plan trigger provenance', () => {
+	it('does not promote an unverified Gemini entry to an explicit trigger', () => {
+		const result = mergeEnrichmentData('BINANCE:BTCUSDT (1h) BUY',
+			{ current_price: 100, entry_price: 101, invalidation_level: 96, target_level: 111, risk_reward_ratio: 2 },
+			{ current_price: 100 });
+		expect(result.entry_price).toBeUndefined();
+	});
+	it('does not promote a standalone Gemini entry to a trigger', () => {
+		const result = mergeEnrichmentData('BINANCE:BTCUSDT (1h) BUY', { entry_price: 101 }, {});
+		expect(result.entry_price).toBeUndefined();
+	});
+});

@@ -77,6 +77,7 @@ jest.mock('../../src/services/trading/TradingControlService', () => {
 
 const express = require('express');
 const request = require('supertest');
+const { assertWithinBudget } = require('../helpers/perfBudget');
 const { MainClient } = require('binance');
 const { getRoutes } = require('../../src/routes');
 const { idempotencyService } = require('../../src/services/storage/IdempotencyService');
@@ -190,11 +191,14 @@ describe('Binance orders API', () => {
 	it('fails closed when the feature is disabled', async () => {
 		process.env.ENABLE_BINANCE_TRADING = 'false';
 
+		const start = process.hrtime.bigint();
 		const response = await request(app)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', quantity: 0.1, dryRun: true })
 			.expect(403);
+		const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
+		assertWithinBudget('/api/trading/binance/orders', durationMs);
 
 		expect(response.body.code).toBe('FEATURE_DISABLED');
 		expect(MainClient).not.toHaveBeenCalled();
@@ -1678,6 +1682,30 @@ describe('Binance orders API', () => {
 			expect(response.body.feeEstimate.appliedFeeBps).toBe(10);
 			expect(response.body.depthSnapshot.available).toBe(true);
 			expect(client.submitNewOrder).not.toHaveBeenCalled();
+		});
+
+		it('rejects contingent previews before querying Binance', async () => {
+			const response = await request(app)
+				.post('/api/trading/binance/orders/preview')
+				.set('x-api-key', 'test-key')
+				.send({
+					symbol: 'BTCUSDT',
+					side: 'SELL',
+					type: 'STOP_LOSS_LIMIT',
+					quantity: '0.01',
+					price: '57900',
+					stopPrice: '58000',
+					timeInForce: 'GTC',
+				})
+				.expect(400);
+
+			expect(response.body).toMatchObject({
+				success: false,
+				preview: true,
+				code: 'INVALID_ORDER_REQUEST',
+				error: 'Preview supports only MARKET and LIMIT orders',
+			});
+			expect(MainClient).not.toHaveBeenCalled();
 		});
 
 		it('rejects preview with 400 when the order does not match the LOT_SIZE filter', async () => {

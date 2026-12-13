@@ -195,10 +195,12 @@ function resolveHtfAlignment(enriched = {}) {
 			if (netScore < 0) classification = 'aligned';
 			else if (netScore > 0) classification = 'counter-trend';
 			else classification = 'mixed';
+		} else if (netScore > 0) {
+			classification = 'aligned';
+		} else if (netScore < 0) {
+			classification = 'counter-trend';
 		} else {
-			if (netScore > 0) classification = 'aligned';
-			else if (netScore < 0) classification = 'counter-trend';
-			else classification = 'mixed';
+			classification = 'mixed';
 		}
 	} else {
 		const normalizedStatus = normalizeConfluenceStatus(rawStatus);

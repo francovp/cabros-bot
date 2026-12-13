@@ -1,0 +1,26 @@
+{
+  "original_text": "BINANCE:SOLUSDT (15m) BUY",
+  "sentiment": "NEUTRAL",
+  "sentiment_score": 0.05,
+  "current_price": 180,
+  "priceSource": "derived-quote",
+  "invalidation_level": 175.5,
+  "target_level": 189,
+  "levelsSource": "derived-quote",
+  "technical_levels": {
+    "supports": [],
+    "resistances": []
+  },
+  "insights": [
+    "Señal detectada: COMPRA para SOLUSDT en 15m (BINANCE)",
+    "Invalidation and target are unavailable."
+  ],
+  "multiTimeframeData": {
+    "alignment": {
+      "direction": "bearish",
+      "status": "counter-trend",
+      "net_score": -2,
+      "divergent_timeframes": ["4h", "1D"]
+    }
+  }
+}

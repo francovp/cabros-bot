@@ -407,7 +407,7 @@ describe('NewsAnalysisStorageService', () => {
 			const fs = require('fs');
 			const yaml = fs.readFileSync(require.resolve('../../render.yaml'), 'utf8');
 			expect(yaml).toMatch(
-				/- key: ENABLE_FIRESTORE_NEWS_ANALYSIS\s+value: true\s+previewValue: false/,
+				/- key: ENABLE_FIRESTORE_NEWS_ANALYSIS\s+value: 'true'\s+previewValue: 'false'/,
 			);
 		});
 	});

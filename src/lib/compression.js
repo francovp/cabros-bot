@@ -31,9 +31,40 @@ function isEventStream(res) {
 }
 
 /**
+ * Checks whether the request/response is an auth route or carries sensitive
+ * headers (Set-Cookie, Cache-Control: no-store) that should not be compressed
+ * to mitigate CRIME/BREACH side-channel risks.
+ *
+ * @param {import('express').Request} req
+ * @param {import('http').ServerResponse} res
+ * @returns {boolean}
+ */
+function isSensitiveResponse(req, res) {
+	const rawPath = (req && (req.path || req.originalUrl || req.url)) || '';
+	const pathOnly = String(rawPath).split('?')[0];
+	if (/(?:^|\/)auth(?:\/|$)/i.test(pathOnly)) {
+		return true;
+	}
+	if (res && typeof res.getHeader === 'function') {
+		if (res.getHeader('set-cookie') ?? res.getHeader('Set-Cookie')) {
+			return true;
+		}
+		const cacheControl = res.getHeader('cache-control') ?? res.getHeader('Cache-Control');
+		if (cacheControl) {
+			const ccValue = Array.isArray(cacheControl) ? cacheControl.join(',') : String(cacheControl);
+			if (ccValue.toLowerCase().includes('no-store')) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/**
  * Custom compression filter function:
  * - Skips when client requests no compression via x-no-compression header
  * - Skips streaming responses (text/event-stream)
+ * - Skips auth routes and responses with Set-Cookie or Cache-Control: no-store
  * - Delegates to compression.filter for standard checks (compressible content-types)
  *
  * @param {import('express').Request} req
@@ -45,6 +76,9 @@ function shouldCompress(req, res) {
 		return false;
 	}
 	if (isEventStream(res)) {
+		return false;
+	}
+	if (isSensitiveResponse(req, res)) {
 		return false;
 	}
 	return compression.filter(req, res);
@@ -68,6 +102,7 @@ function createCompressionMiddleware(options = {}) {
 module.exports = {
 	DEFAULT_COMPRESSION_OPTIONS,
 	isEventStream,
+	isSensitiveResponse,
 	shouldCompress,
 	createCompressionMiddleware,
 };

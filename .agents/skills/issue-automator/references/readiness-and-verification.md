@@ -4,7 +4,7 @@ This reference defines the verification rules, readiness criteria, and quiet win
 
 ## Documentation-only PRs
 
-Use the docs-only classification in SKILL.md Hard Rule 23. Mark code tests, lint, code checks, and preview deployment verification as `N/A (documentation-only)`; do not manually trigger them or wait for automatic runs. A PR integration may start a preview automatically; do not wait for or verify it. Use `[skip ci]` in the commit message to suppress supported GitHub Actions workflows. Continue the pre-PR review sessions and Codex review workflow. Never bypass required branch protection; if a skipped required check blocks merge, hand the PR off for human handling.
+Use the docs-only classification in SKILL.md Hard Rule 23. Mark code tests, lint, code checks, and preview deployment verification as `N/A (documentation-only)`; do not manually trigger them or wait for automatic runs. A PR integration may start a preview automatically; do not wait for or verify it. Avoid `[skip ci]` in commit messages so `.github/workflows/secret-scan.yml` still runs; rely on workflow path filtering instead. Continue the pre-PR review sessions and Codex review workflow. Never bypass required branch protection; if a skipped required check blocks merge, hand the PR off for human handling.
 
 ## Merge Gate
 

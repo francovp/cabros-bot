@@ -6,6 +6,7 @@ const AlertStorageService = require('../../src/services/storage/AlertStorageServ
 const remoteConfigService = require('../../src/services/remoteConfig/RemoteConfigService');
 
 const mockGetKlines = jest.fn();
+const buildRecentKline = () => [Math.floor((Date.now() - 1800000) / 300000) * 300000, '50000', '51000', '49500', '50500', '100'];
 jest.mock('binance', () => {
 	return {
 		MainClient: jest.fn().mockImplementation(() => {
@@ -111,17 +112,17 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 
 			global.__firebaseAdminMockState.collections.set(
 				SignalOutcomeService.COLLECTION_NAME,
-				new Map([['sig_doc_1', docData1], ['sig_doc_2', docData2]])
+				new Map([['sig_doc_1', docData1], ['sig_doc_2', docData2]]),
 			);
 
 			mockGetKlines.mockResolvedValue([
-				[1600000000000, '50000', '51000', '49500', '50500', '100'],
+				buildRecentKline(),
 			]);
 
 			const started = SignalOutcomeService.startWorker();
 			expect(started).toBe(true);
 
-			let status = SignalOutcomeService.getWorkerStatus();
+			const status = SignalOutcomeService.getWorkerStatus();
 			expect(status.running).toBe(true);
 			expect(status.intervalMs).toBe(300000);
 
@@ -174,7 +175,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 							'1h': { status: 'pending', targetTime: new Date(Date.now() - 1000).toISOString() },
 						},
 					}],
-				])
+				]),
 			);
 
 			SignalOutcomeService.startWorker({ intervalMs: 300000 });
@@ -189,7 +190,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 			expect(secondSweepResult).toEqual({ scannedCount: 0, evaluatedCount: 0, skipped: true, reason: 'already_evaluating' });
 
 			// Complete the first sweep
-			resolveKlines([[1600000000000, '50000', '51000', '49500', '50500', '100']]);
+			resolveKlines([buildRecentKline()]);
 			await jest.runOnlyPendingTimersAsync();
 
 			const statusAfter = SignalOutcomeService.getWorkerStatus();
@@ -215,11 +216,11 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 			}
 			global.__firebaseAdminMockState.collections.set(
 				SignalOutcomeService.COLLECTION_NAME,
-				docsMap
+				docsMap,
 			);
 
 			mockGetKlines.mockResolvedValue([
-				[1600000000000, '50000', '51000', '49500', '50500', '100'],
+				buildRecentKline(),
 			]);
 
 			// Evaluate with limit: 3
@@ -257,11 +258,11 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 
 			global.__firebaseAdminMockState.collections.set(
 				SignalOutcomeService.COLLECTION_NAME,
-				docsMap
+				docsMap,
 			);
 
 			mockGetKlines.mockResolvedValue([
-				[1600000000000, '50000', '51000', '49500', '50500', '100'],
+				buildRecentKline(),
 			]);
 
 			// Sweep 1 with limit 2: scans doc_1 and doc_2 (immature, 0 klines calls)
@@ -303,27 +304,27 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 
 			global.__firebaseAdminMockState.collections.set(
 				SignalOutcomeService.COLLECTION_NAME,
-				docsMap
+				docsMap,
 			);
 
 			let callCount = 0;
 			mockGetKlines.mockImplementation(() => {
 				callCount++;
 				if (callCount === 1) {
-					return Promise.resolve([[1600000000000, '50000', '51000', '49500', '50500', '100']]);
+					return Promise.resolve([buildRecentKline()]);
 				} else if (callCount === 2) {
 					const err = new Error('Signal outcome sweep deadline exceeded (50ms)');
 					err.name = 'AbortError';
 					return Promise.reject(err);
 				}
-				return Promise.resolve([[1600000000000, '50000', '51000', '49500', '50500', '100']]);
+				return Promise.resolve([buildRecentKline()]);
 			});
 
 			const sweep1 = await SignalOutcomeService.evaluatePendingOutcomes({ limit: 4, maxDurationMs: 50 });
 			expect(sweep1.scannedCount).toBe(2);
 
 			mockGetKlines.mockResolvedValue([
-				[1600000000000, '50000', '51000', '49500', '50500', '100'],
+				buildRecentKline(),
 			]);
 			const sweep2 = await SignalOutcomeService.evaluatePendingOutcomes({ limit: 4 });
 			expect(sweep2.scannedCount).toBe(4);
@@ -347,7 +348,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 							'1h': { status: 'pending', targetTime: new Date(Date.now() - 1000).toISOString() },
 						},
 					}],
-				])
+				]),
 			);
 
 			mockGetKlines.mockRejectedValue(new Error('Binance API Network Error'));
@@ -357,7 +358,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 
 			expect(consoleSpy).toHaveBeenCalledWith(
 				expect.stringContaining('[SignalOutcomeService] Error evaluating window'),
-				expect.any(String)
+				expect.any(String),
 			);
 
 			const status = SignalOutcomeService.getWorkerStatus();
@@ -406,12 +407,67 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 				running: false,
 			});
 
-			resolveKlines([[1600000000000, '50000', '51000', '49500', '50500', '100']]);
+			resolveKlines([buildRecentKline()]);
 			await stopPromise;
 			expect(SignalOutcomeService.getWorkerStatus().isEvaluating).toBe(false);
 			const callsAfterDrain = mockGetKlines.mock.calls.length;
 			await jest.advanceTimersByTimeAsync(300000);
 			expect(mockGetKlines).toHaveBeenCalledTimes(callsAfterDrain);
+		});
+
+		it('drains active daily rollup sweep on stopWorker({ drain: true }) before resolving', async () => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+			process.env.SIGNAL_OUTCOME_WORKER_ROLE = 'worker';
+
+			const dailyRollupService = require('../../src/services/storage/SignalOutcomeDailyRollupService');
+			let resolveRollup;
+			const rollupPromise = new Promise((resolve) => {
+				resolveRollup = resolve;
+			});
+			const rollupSpy = jest.spyOn(dailyRollupService, 'rollupOutcomesDaily').mockReturnValue(rollupPromise);
+
+			SignalOutcomeService.startWorker({ source: 'worker', intervalMs: 300000, unref: false });
+			await jest.advanceTimersByTimeAsync(0);
+
+			expect(rollupSpy).toHaveBeenCalled();
+
+			let drainFinished = false;
+			const stopPromise = SignalOutcomeService.stopWorker({ drain: true }).then(() => {
+				drainFinished = true;
+			});
+
+			await jest.advanceTimersByTimeAsync(50);
+			expect(drainFinished).toBe(false);
+
+			resolveRollup({ success: true });
+			await stopPromise;
+			expect(drainFinished).toBe(true);
+			rollupSpy.mockRestore();
+		});
+
+		it('keeps runScheduledSweep single-flight and reuses activeSweepPromise on concurrent ticks', async () => {
+			process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+			process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
+			process.env.SIGNAL_OUTCOME_WORKER_ROLE = 'worker';
+
+			let resolveSweep;
+			const sweepBlocker = new Promise((resolve) => {
+				resolveSweep = resolve;
+			});
+
+			const dailyRollupService = require('../../src/services/storage/SignalOutcomeDailyRollupService');
+			const rollupSpy = jest.spyOn(dailyRollupService, 'rollupOutcomesDaily').mockReturnValue(sweepBlocker);
+
+			const p1 = SignalOutcomeService._runScheduledSweepForTesting();
+			const p2 = SignalOutcomeService._runScheduledSweepForTesting();
+
+			expect(p1).toBe(p2);
+
+			resolveSweep({ success: true });
+			await p1;
+			rollupSpy.mockRestore();
+			SignalOutcomeService._resetForTesting();
 		});
 
 		it('persists safe worker heartbeat counters for cross-process inspection', async () => {
@@ -482,7 +538,7 @@ describe('SignalOutcomeService Worker & Bounded Evaluation', () => {
 				]]),
 			);
 			admin.__mockDocUpdate.mockImplementationOnce(() => new Promise(() => {}));
-			mockGetKlines.mockResolvedValue([[1600000000000, '50000', '51000', '49500', '50500', '100']]);
+			mockGetKlines.mockResolvedValue([buildRecentKline()]);
 
 			SignalOutcomeService.startWorker({ source: 'worker', intervalMs: 300000, unref: false });
 			await jest.advanceTimersByTimeAsync(0);

@@ -34,9 +34,9 @@ describe('Request Deadline Middleware (unit)', () => {
 		expect(res.getHeader('X-Request-Id')).toBeUndefined();
 	});
 
-	test('exempts /ready, /openapi.json, /docs by default', () => {
+	test('exempts readiness, liveness and documentation paths by default', () => {
 		process.env.REQUEST_TIMEOUT_MS = '5000';
-		for (const path of ['/ready', '/openapi.json', '/docs']) {
+		for (const path of ['/ready', '/livez', '/readyz', '/openapi.json', '/docs']) {
 			const req = httpMocks.createRequest({ method: 'GET', url: path });
 			const res = httpMocks.createResponse();
 			const next = jest.fn();
@@ -283,10 +283,10 @@ describe('Request Deadline Middleware (unit)', () => {
 			try {
 				expect(req.requestDeadlineSignal).toBeDefined();
 				expect(req.requestDeadlineSignal.aborted).toBe(true);
-			done();
-		} catch (error) {
-			done(error);
-		}
+				done();
+			} catch (error) {
+				done(error);
+			}
 		}, 35);
 	});
 
@@ -449,10 +449,10 @@ describe('Request Deadline Middleware (supertest)', () => {
 								deadlineMs: 1500,
 							});
 							expect(typeof parsed.requestId).toBe('string');
-				expect(res.headers['x-request-id']).toBe(parsed.requestId);
-				expect(typeof parsed.durationMs).toBe('number');
-				expect(parsed.durationMs).toBeGreaterThan(0);
-				expect(parsed.durationMs).toBeLessThan(5000);
+							expect(res.headers['x-request-id']).toBe(parsed.requestId);
+							expect(typeof parsed.durationMs).toBe('number');
+							expect(parsed.durationMs).toBeGreaterThan(0);
+							expect(parsed.durationMs).toBeLessThan(5000);
 							server.close(() => done());
 						} catch (err) {
 							server.close(() => done(err));

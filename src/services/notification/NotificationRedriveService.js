@@ -9,6 +9,8 @@ const { fireAndForget } = require('../../lib/fireAndForget');
 const { createManagedInterval } = require('../../lib/backgroundTimerRegistry');
 const { applyStartupJitter, resolveStartupJitterMs } = require('../../lib/startupJitter');
 const { signalRepeatCooldown, nextMonotonicGeneration } = require('../alerts/signalRepeatCooldown');
+const { signalFlipGuard } = require('../alerts/signalFlipGuard');
+const { snoozeService } = require('./SnoozeService');
 
 const COLLECTION_NAME = 'notificationDeadLetters';
 const DEFAULT_REDRIVE_INTERVAL_MS = 60000;
@@ -231,6 +233,38 @@ function getRedriveRouting(channel, routing, repeatCooldown) {
 	return { ...(routing || {}), [field]: destination };
 }
 
+/**
+ * Build a deterministic idempotency key for a redrive dispatch.
+ *
+ * Shape: `redrive:<deadLetterId>:<channel>:<attemptNumber>`. The key is
+ * deterministic across replicas and processes so a redrive sweep that
+ * re-runs after a partial crash always reuses the same dedupe key for the
+ * same `(deadLetterId, channel, attemptNumber)` tuple. Downstream consumers
+ * can use the prefix `redrive:` to dedupe accidental replays even when
+ * `deadLetterId` format evolves.
+ *
+ * @param {string|number|null|undefined} deadLetterId - Stable redrive record id
+ * @param {string|undefined|null} channel - Channel name being dispatched to
+ * @param {number|string|null|undefined} attemptNumber - 0-based attempt counter
+ * @returns {string}
+ */
+function buildRedriveIdempotencyKey(deadLetterId, channel, attemptNumber) {
+	const safeId = deadLetterId === null || deadLetterId === undefined || deadLetterId === ''
+		? 'unknown'
+		: String(deadLetterId);
+	const safeChannel = typeof channel === 'string' && channel.length > 0 ? channel : 'unknown';
+	let attempt = 0;
+	if (typeof attemptNumber === 'number' && Number.isFinite(attemptNumber)) {
+		attempt = Math.max(0, Math.floor(attemptNumber));
+	} else if (typeof attemptNumber === 'string') {
+		const parsed = Number.parseInt(attemptNumber, 10);
+		if (Number.isFinite(parsed)) {
+			attempt = Math.max(0, parsed);
+		}
+	}
+	return `redrive:${safeId}:${safeChannel}:${attempt}`;
+}
+
 function isPendingRedriveStatus(status) {
 	return status === 'pending' || status === 'in_flight';
 }
@@ -408,8 +442,7 @@ class NotificationRedriveService {
 		let persisted = false;
 		let retryable = false;
 		let followUpWriteStarted = false;
-		let trackedWrite;
-		const writePromise = Promise.resolve()
+		const trackedWrite = Promise.resolve()
 			.then(() => this._persistZeroChannelIncrement(delta))
 			.then((result) => {
 				persisted = result?.persisted === true;
@@ -437,7 +470,6 @@ class NotificationRedriveService {
 					this._scheduleZeroChannelRetry();
 				}
 			});
-		trackedWrite = writePromise;
 		this._activeZeroChannelWritePromise = trackedWrite;
 
 		const boundedResult = resolveBeforeDeadline(
@@ -581,11 +613,15 @@ class NotificationRedriveService {
 					enriched: Boolean(alert?.enriched),
 					enrichmentData: alert?.enriched && typeof alert.enriched === 'object' ? alert.enriched : null,
 					requestId: String(alertId),
+					...(alert?.exchange || alert?._marketCalendarGate?.exchange ? { exchange: alert?.exchange || alert?._marketCalendarGate?.exchange } : {}),
+					...(alert?._marketCalendarGate ? { _marketCalendarGate: alert._marketCalendarGate } : {}),
+					...(alert?.signal ? { signal: alert.signal } : {}),
 				},
 				destinationOverride: getRedriveRouting(channel, options.routing, options.repeatCooldown),
 				attemptCount: 0,
 				lastError: failure.error ? String(failure.error) : 'Unknown delivery failure',
 				lastStatusCode: typeof failure.statusCode === 'number' ? failure.statusCode : null,
+				lastIdempotencyKey: buildRedriveIdempotencyKey(recordId, channel, 0),
 				chunkResume,
 				repeatCooldown: options.repeatCooldown && options.repeatCooldown.key
 					? {
@@ -593,6 +629,17 @@ class NotificationRedriveService {
 						channel: options.repeatCooldown.channelsByName?.[channel] || null,
 						reservedAt: options.repeatCooldown.reservedAt,
 						generation: options.repeatCooldown.generation ?? null,
+					}
+					: null,
+				flipGuard: options.flipGuard && options.flipGuard.signal && options.flipGuard.signal.symbol && options.flipGuard.signal.side
+					? {
+						signal: {
+							exchange: options.flipGuard.signal.exchange || null,
+							symbol: String(options.flipGuard.signal.symbol),
+							timeframe: options.flipGuard.signal.timeframe ? String(options.flipGuard.signal.timeframe) : null,
+							side: String(options.flipGuard.signal.side).toUpperCase(),
+						},
+						annotated: Boolean(options.flipGuard.annotated),
 					}
 					: null,
 				createdAt: toTimestamp(nowDate),
@@ -918,11 +965,11 @@ class NotificationRedriveService {
 		return true;
 	}
 
-	async markRetry(recordId, attemptCount, lastError, lastStatusCode, chunkResume) {
+	async markRetry(recordId, attemptCount, lastError, lastStatusCode, chunkResume, options = {}) {
 		const nowMs = Date.now();
 		const nowDate = new Date(nowMs);
 		const backoffMs = calculateBackoffMs(attemptCount);
-		const nextAttemptAtDate = new Date(nowMs + backoffMs);
+		const nextAttemptAtDate = options.nextAttemptAtDate || new Date(nowMs + backoffMs);
 
 		const updateData = {
 			status: 'pending',
@@ -959,18 +1006,17 @@ class NotificationRedriveService {
 	async reconcileRepeatCooldown(key, channels = []) {
 		const identity = `${key}|${[...channels].sort().join(',')}`;
 		if (!this.reconciliationPromises.has(identity)) {
-			let reconciliationPromise;
-			reconciliationPromise = Promise.resolve()
-					.then(() => this._reconcileRepeatCooldown(key, channels, Date.now() + RECONCILIATION_TIMEOUT_MS))
+			const reconciliationPromise = Promise.resolve()
+				.then(() => this._reconcileRepeatCooldown(key, channels, Date.now() + RECONCILIATION_TIMEOUT_MS))
 				.catch((error) => {
 					console.warn('[NotificationRedriveService] Cooldown reconciliation failed:', error.message);
 					return 0;
 				})
-					.finally(() => {
-						if (this.reconciliationPromises.get(identity) === reconciliationPromise) {
-							this.reconciliationPromises.delete(identity);
-						}
-					});
+				.finally(() => {
+					if (this.reconciliationPromises.get(identity) === reconciliationPromise) {
+						this.reconciliationPromises.delete(identity);
+					}
+				});
 			this.reconciliationPromises.set(identity, reconciliationPromise);
 		}
 		let timer = null;
@@ -1017,7 +1063,7 @@ class NotificationRedriveService {
 				let query = firestore.collection(COLLECTION_NAME)
 					.where('repeatCooldown.key', '==', key)
 					.limit(200);
-				do {
+				for (;;) {
 					if (Date.now() >= deadline) {
 						break;
 					}
@@ -1043,7 +1089,7 @@ class NotificationRedriveService {
 						break;
 					}
 					query = nextQuery;
-				} while (true);
+				}
 			} catch (error) {
 				console.warn('[NotificationRedriveService] Failed to reconcile cooldown state:', error.message);
 			}
@@ -1299,6 +1345,19 @@ class NotificationRedriveService {
 			return;
 		}
 
+		const { adminPagingDeduplicator } = require('./adminPagingDeduplicator');
+		const fingerprint = adminPagingDeduplicator.computeFingerprint({
+			category: 'redrive_exhausted',
+			channel: record.channel || 'unknown',
+			requestId: record.alertId || record.id || 'none',
+			errorCode: record.lastErrorCode || record.statusCode || reason || 'exhausted',
+		});
+
+		if (adminPagingDeduplicator.shouldSuppress(fingerprint)) {
+			console.info(`[NotificationRedriveService] Admin notification suppressed by deduplicator: ${fingerprint}`);
+			return;
+		}
+
 		const message = [
 			'🚨 Notification Redrive Exhausted',
 			`Alert ID: ${record.alertId}`,
@@ -1312,6 +1371,8 @@ class NotificationRedriveService {
 			await telegramService.send({
 				text: message,
 				telegramChatId: adminChatId,
+				pagingFingerprint: fingerprint,
+				dedupChecked: true,
 			});
 			console.info(`[NotificationRedriveService] Sent admin alert for exhausted dead-letter ${record.id}`);
 		} catch (error) {
@@ -1337,7 +1398,9 @@ class NotificationRedriveService {
 			if (this._initialSeedPromise) {
 				try {
 					await this._initialSeedPromise;
-				} catch (_) {}
+				} catch {
+					// Continue sweeping if the initial seed failed.
+				}
 				this._initialSeedPromise = null;
 			}
 			return this._executeSweep(options);
@@ -1383,6 +1446,12 @@ class NotificationRedriveService {
 					break;
 				}
 
+				// Defer redrive attempts while their channel is snoozed without consuming retries
+				if (snoozeService && typeof snoozeService.isSnoozed === 'function' && snoozeService.isSnoozed(candidate.channel)) {
+					console.debug('[NotificationRedriveService] Deferring redrive sweep for snoozed channel %s (record %s)', candidate.channel, candidate.id);
+					continue;
+				}
+
 				// Check budget expiration
 				if (candidate.expired || candidate.attemptCount >= maxAttempts) {
 					const terminalStatus = candidate.expired ? 'expired' : 'exhausted';
@@ -1403,7 +1472,7 @@ class NotificationRedriveService {
 
 				// Claim record with lease
 				const claimed = await this.claimRecord(candidate, leaseMs);
-			if (!claimed) {
+				if (!claimed) {
 					continue;
 				}
 
@@ -1439,13 +1508,26 @@ class NotificationRedriveService {
 
 					let results;
 					try {
+						const redriveAttemptNumber = (claimed.attemptCount || 0) + 1;
+						const redriveIdempotencyKey = buildRedriveIdempotencyKey(claimed.id, claimed.channel, claimed.attemptCount || 0);
+						const idempotencyKeysByChannel = { [claimed.channel]: redriveIdempotencyKey };
 						results = await notificationManager.sendToChannels(
-							alertPayload,
+							{
+								...alertPayload,
+								idempotencyKey: redriveIdempotencyKey,
+								idempotencyKeysByChannel,
+								redrive: {
+									attemptNumber: redriveAttemptNumber,
+									idempotencyKey: redriveIdempotencyKey,
+									deadLetterId: claimed.id,
+								},
+							},
 							[claimed.channel],
 							{
 								...options,
 								...chunkResumeOptions,
 								isRedrive: true,
+								idempotencyKey: redriveIdempotencyKey,
 								parentSpan: options.parentSpan,
 								signal: dispatchSignal,
 							},
@@ -1467,6 +1549,24 @@ class NotificationRedriveService {
 						if (claimed.repeatCooldown?.key && claimed.repeatCooldown.channel) {
 							signalRepeatCooldown.refresh(claimed.repeatCooldown.key, [claimed.repeatCooldown.channel]);
 						}
+						if (claimed.flipGuard?.signal && signalFlipGuard.isEnabled()) {
+							try {
+								const createdAtMs = toMillis(claimed.createdAt);
+								const flipResult = signalFlipGuard.recordFireIfNotSuperseded(
+									claimed.flipGuard.signal,
+									createdAtMs,
+								);
+								if (
+									flipResult?.updated
+									&& claimed.flipGuard.annotated
+									&& flipResult.previousSide !== claimed.flipGuard.signal.side
+								) {
+									signalFlipGuard.recordAnnotation();
+								}
+							} catch (error) {
+								console.warn('[NotificationRedriveService] Failed to update flip guard after redrive:', error.message);
+							}
+						}
 						// Delivery succeeded
 						const marked = await this.markTerminal(claimed.id, 'delivered', {
 							deliveredAt: toTimestamp(new Date()),
@@ -1479,6 +1579,17 @@ class NotificationRedriveService {
 						} else {
 							errorCount += 1;
 						}
+					} else if (channelResult && channelResult.category === 'SNOOZED') {
+						const activeSnooze = typeof snoozeService?.getActive === 'function' ? snoozeService.getActive() : null;
+						const snoozeExpiresAt = activeSnooze?.expiresAt ? new Date(activeSnooze.expiresAt) : new Date(Date.now() + 60000);
+						await this.markRetry(
+							claimed.id,
+							claimed.attemptCount || 0,
+							channelResult.error || 'Channel is currently snoozed by operator',
+							null,
+							claimed.chunkResume,
+							{ nextAttemptAtDate: snoozeExpiresAt },
+						);
 					} else {
 						// Delivery failed again
 						const nextAttempts = (claimed.attemptCount || 0) + 1;
@@ -1758,7 +1869,7 @@ class NotificationRedriveService {
 				let finalWritePayload = null;
 				const txPromise = firestore.runTransaction(async (transaction) => {
 					const doc = await transaction.get(docRef);
-					let writePayload = { ...payload };
+					const writePayload = { ...payload };
 					deliveredDelta = this._sessionDeliveredDelta || 0;
 					exhaustedDelta = this._sessionExhaustedDelta || 0;
 
@@ -1767,10 +1878,10 @@ class NotificationRedriveService {
 						const existingDelivered = Number(data?.deliveredCount) || 0;
 						const existingExhausted = Number(data?.exhaustedCount) || 0;
 						const existingSweepAtMs = parseSweepTimestampMs(data?.lastSweepAt);
-						const currentSweepAtMs = parseSweepTimestampMs(payload.lastSweepAt);
+						const payloadSweepAtMs = parseSweepTimestampMs(payload.lastSweepAt);
 
 						// If persisted heartbeat has a newer sweep completion time, do not overwrite sweep metadata
-						if (existingSweepAtMs > currentSweepAtMs) {
+						if (existingSweepAtMs > payloadSweepAtMs) {
 							if (deliveredDelta > 0 || exhaustedDelta > 0) {
 								const deltaPayload = {
 									deliveredCount: existingDelivered + deliveredDelta,
@@ -1782,7 +1893,7 @@ class NotificationRedriveService {
 							return;
 						}
 						// If exact same completion millisecond, use process sequence as tie-breaker
-						if (existingSweepAtMs === currentSweepAtMs) {
+						if (existingSweepAtMs === payloadSweepAtMs) {
 							const existingSequence = Number(data?.sequence) || 0;
 							if (existingSequence > sequence) {
 								if (deliveredDelta > 0 || exhaustedDelta > 0) {
@@ -1932,8 +2043,7 @@ class NotificationRedriveService {
 
 		// Keep underlying read promise single-flight until it settles
 		if (!this._activeTelemetryReadPromise) {
-			let readPromise;
-			readPromise = Promise.resolve()
+			const readPromise = Promise.resolve()
 				.then(() => this._performSyncWorkerTelemetry(firestore))
 				.catch((error) => {
 					console.warn('[NotificationRedriveService] Telemetry read error:', error.message);
@@ -2483,4 +2593,5 @@ module.exports = {
 	notificationRedriveService,
 	stripUndefinedFieldsDeep,
 	calculateBackoffMs,
+	buildRedriveIdempotencyKey,
 };

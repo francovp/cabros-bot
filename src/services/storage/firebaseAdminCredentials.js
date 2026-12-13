@@ -94,7 +94,7 @@ function validateServiceAccount(record) {
 	if (missing.length > 0) {
 		throw new FirebaseAdminCredentialsError(
 			`FIREBASE_SERVICE_ACCOUNT_JSON is missing required field(s): ${missing.join(', ')}`,
-			{ code: 'FIREBASE_CREDENTIALS_MISSING_FIELDS' }
+			{ code: 'FIREBASE_CREDENTIALS_MISSING_FIELDS' },
 		);
 	}
 
@@ -103,7 +103,7 @@ function validateServiceAccount(record) {
 	} catch (error) {
 		throw new FirebaseAdminCredentialsError(
 			'FIREBASE_SERVICE_ACCOUNT_JSON private_key is not a valid PEM key',
-			{ code: 'FIREBASE_CREDENTIALS_INVALID_KEY', cause: error }
+			{ code: 'FIREBASE_CREDENTIALS_INVALID_KEY', cause: error },
 		);
 	}
 
@@ -153,7 +153,7 @@ function getApplicationDefaultCredential(admin) {
 		throw new FirebaseAdminCredentialsError(
 			'firebase-admin does not expose credential.applicationDefault(); '
 			+ 'cannot resolve Application Default Credentials',
-			{ code: 'FIREBASE_CREDENTIALS_ADC_UNSUPPORTED' }
+			{ code: 'FIREBASE_CREDENTIALS_ADC_UNSUPPORTED' },
 		);
 	}
 	return admin.credential.applicationDefault();
@@ -194,7 +194,7 @@ function buildCredentialResult(admin, parsed, {
 			+ 'Application Default Credentials reads GOOGLE_APPLICATION_CREDENTIALS, the well-known gcloud '
 			+ 'ADC file, or the managed-runtime metadata server — never an inline value. Store the credentials '
 			+ 'in a file and point GOOGLE_APPLICATION_CREDENTIALS at it, or provide a service-account JSON inline.',
-			{ code: 'FIREBASE_CREDENTIALS_UNSUPPORTED_TYPE' }
+			{ code: 'FIREBASE_CREDENTIALS_UNSUPPORTED_TYPE' },
 		);
 	}
 
@@ -231,7 +231,7 @@ function getAdminModule() {
 	} catch (error) {
 		throw new FirebaseAdminCredentialsError(
 			'Failed to load firebase-admin module: ' + error.message,
-			{ code: 'FIREBASE_ADMIN_MODULE_MISSING', cause: error }
+			{ code: 'FIREBASE_ADMIN_MODULE_MISSING', cause: error },
 		);
 	}
 }
@@ -302,7 +302,7 @@ function loadFirebaseAdminCredentials(options = {}) {
 		} catch (error) {
 			throw new FirebaseAdminCredentialsError(
 				'FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON: ' + error.message,
-				{ code: 'FIREBASE_CREDENTIALS_INVALID_JSON', cause: error }
+				{ code: 'FIREBASE_CREDENTIALS_INVALID_JSON', cause: error },
 			);
 		}
 		const { projectId } = softValidateServiceAccount(parsed);
@@ -324,7 +324,7 @@ function loadFirebaseAdminCredentials(options = {}) {
 		} catch (error) {
 			throw new FirebaseAdminCredentialsError(
 				`GOOGLE_APPLICATION_CREDENTIALS path is not readable: ${filePath}`,
-				{ code: 'FIREBASE_CREDENTIALS_UNREADABLE_FILE', cause: error }
+				{ code: 'FIREBASE_CREDENTIALS_UNREADABLE_FILE', cause: error },
 			);
 		}
 		const { parsed, projectId } = readAndValidateFile(filePath);
@@ -409,7 +409,7 @@ function resolveFirebaseAdminCredentials(options = {}) {
 			? error
 			: new FirebaseAdminCredentialsError(
 				'Unexpected error loading Firebase admin credentials: ' + error.message,
-				{ code: 'FIREBASE_CREDENTIALS_LOAD_FAILED', cause: error }
+				{ code: 'FIREBASE_CREDENTIALS_LOAD_FAILED', cause: error },
 			);
 		return {
 			status: CREDENTIAL_STATUS.INVALID,

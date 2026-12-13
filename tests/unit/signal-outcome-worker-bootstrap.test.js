@@ -8,8 +8,8 @@ describe('signal outcome worker bootstrap', () => {
 	it('loads shared monitoring before the scheduler service', () => {
 		const workerPath = path.join(__dirname, '../../src/workers/signalOutcomeWorker.js');
 		const source = fs.readFileSync(workerPath, 'utf8');
-		const instrumentationImport = source.indexOf("require('../../instrument.js')");
-		const serviceImport = source.indexOf("require('../services/storage/SignalOutcomeService')");
+		const instrumentationImport = source.indexOf('require(\'../../instrument.js\')');
+		const serviceImport = source.indexOf('require(\'../services/storage/SignalOutcomeService\')');
 
 		expect(instrumentationImport).toBeGreaterThanOrEqual(0);
 		expect(instrumentationImport).toBeLessThan(serviceImport);

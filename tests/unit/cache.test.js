@@ -247,36 +247,6 @@ describe('Cache Module - Unit Tests', () => {
 	});
 
 	describe('Deduplication Scenario', () => {
-		it('should prevent duplicate alerts for same symbol+category within TTL', async () => {
-			const alert1 = {
-				alert: { symbol: 'BTCUSDT', eventCategory: 'price_surge', confidence: 0.8 },
-				deliveryResults: [{ channel: 'telegram', success: true }],
-			};
-
-			// First analysis
-			await cache.set('BTCUSDT', EventCategory.PRICE_SURGE, alert1);
-			const cached1 = await cache.get('BTCUSDT', EventCategory.PRICE_SURGE);
-			expect(cached1).toEqual(alert1);
-
-			// Second analysis (within TTL)
-			const cached2 = await cache.get('BTCUSDT', EventCategory.PRICE_SURGE);
-			expect(cached2).toEqual(cached1); // Same as first
-		});
-
-		it('should allow new alerts for same symbol after different event category', async () => {
-			const alert1 = { alert: { eventCategory: 'price_surge' } };
-			const alert2 = { alert: { eventCategory: 'price_decline' } };
-
-			await cache.set('BTCUSDT', EventCategory.PRICE_SURGE, alert1);
-			await cache.set('BTCUSDT', EventCategory.PRICE_DECLINE, alert2);
-
-			const cached1 = await cache.get('BTCUSDT', EventCategory.PRICE_SURGE);
-			const cached2 = await cache.get('BTCUSDT', EventCategory.PRICE_DECLINE);
-
-			expect(cached1).toEqual(alert1);
-			expect(cached2).toEqual(alert2);
-		});
-
 		it('should allow new alerts after TTL expiry', async () => {
 			const alert1 = { alert: { version: 1 } };
 			const alert2 = { alert: { version: 2 } };

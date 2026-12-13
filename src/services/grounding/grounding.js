@@ -13,7 +13,9 @@ const sentryService = require('../monitoring/SentryService');
 const { deriveAssetContext, deriveCleanSearchQuery } = require('../tradingview/parseTradingViewSignal');
 const { getRuntimeConfig } = require('../remoteConfig/RemoteConfigService');
 const { registerGlobalUsage, tokenCostBudgetService } = require('../../lib/tokenUsage');
+const { CircuitBreaker } = require('../../lib/circuitBreaker');
 
+const geminiCircuitBreaker = new CircuitBreaker({ name: 'gemini' });
 const promptService = getPromptService();
 const coalescedSearches = new Map();
 
@@ -24,6 +26,7 @@ function startSearch({ searchQuery, maxSources, signal, timeoutMs }) {
 		maxResults: maxSources,
 		signal,
 		timeoutMs,
+		...(Number.isFinite(timeoutMs) && timeoutMs > 0 ? { deadline: Date.now() + timeoutMs } : {}),
 	});
 }
 
@@ -89,6 +92,15 @@ async function deriveSearchQuery(alertText, opts = {}) {
 		return alertText;
 	}
 
+	const attempt = typeof geminiCircuitBreaker.acquireAttempt === 'function'
+		? geminiCircuitBreaker.acquireAttempt()
+		: { allowed: geminiCircuitBreaker.canExecute(), token: geminiCircuitBreaker.isHalfOpen() ? Symbol('probe') : null };
+	if (!attempt.allowed) {
+		console.warn('[Grounding] Gemini circuit breaker is unavailable, falling back to raw alert text');
+		return alertText;
+	}
+	const probeToken = attempt.token;
+
 	try {
 		const { systemPrompt, userPrompt } = await promptService.getChatPrompt(
 			PromptKeys.SEARCH_QUERY_DERIVATION,
@@ -113,9 +125,20 @@ async function deriveSearchQuery(alertText, opts = {}) {
 			throw new Error('Invalid response from LLM');
 		}
 
+		geminiCircuitBreaker.recordSuccess(probeToken);
 		return response.text;
 	} catch (error) {
 		console.warn('[Grounding] Query derivation failed:', error.message);
+		const isGateRejected = error?.code === 'LLM_GATE_SHED'
+			|| error?.code === 'LLM_GATE_TIMEOUT'
+			|| error?.code === 'LLM_GATE_ABORTED'
+			|| Boolean(error?.shed)
+			|| Boolean(error?.timedOut);
+		if (!opts.signal?.aborted && !isGateRejected) {
+			geminiCircuitBreaker.recordFailure(error, probeToken);
+		} else if (probeToken) {
+			geminiCircuitBreaker.releaseProbe(probeToken);
+		}
 		// Fall back to truncated alert text
 		return alertText;
 	}
@@ -160,6 +183,18 @@ async function groundAlert({ text, options = {} }) {
 		? NEWS_ANALYSIS_SYSTEM_PROMPT
 		: undefined;
 
+	const attempt = typeof geminiCircuitBreaker.acquireAttempt === 'function'
+		? geminiCircuitBreaker.acquireAttempt()
+		: { allowed: geminiCircuitBreaker.canExecute(), token: geminiCircuitBreaker.isHalfOpen?.() ? Symbol('probe') : null };
+	if (!attempt.allowed) {
+		const cbError = new Error('Grounding failed: Gemini circuit breaker is OPEN');
+		cbError.category = 'circuit_breaker_open';
+		cbError.status = 503;
+		metrics.recordFailure('circuit_breaker_open', cbError, promptType);
+		throw cbError;
+	}
+	const probeToken = attempt.token;
+
 	let currentPhase = 'search';
 	const controller = new AbortController();
 	const signal = controller.signal;
@@ -192,8 +227,9 @@ async function groundAlert({ text, options = {} }) {
 			searchResponse = await Promise.race([coalescedSearch.promise, timeoutPromise]);
 		} catch (searchError) {
 			if (!coalescedSearch.shared || signal.aborted) throw searchError;
+			const remainingSearchMs = Math.max(1, timeoutMs - (Date.now() - startTime));
 			searchResponse = await Promise.race([
-				startSearch({ searchQuery, maxSources, signal, timeoutMs }),
+				startSearch({ searchQuery, maxSources, signal, timeoutMs: remainingSearchMs }),
 				timeoutPromise,
 			]);
 			ownsSearchUsage = true;
@@ -247,10 +283,20 @@ async function groundAlert({ text, options = {} }) {
 			} : {}),
 		};
 
+		geminiCircuitBreaker.recordSuccess(probeToken);
 		metrics.recordSuccess(Date.now() - startTime, promptType);
 		return response;
 	} catch (error) {
 		clearTimeout(timeoutId);
+		if (error && (error.category === 'circuit_breaker_open' || error.code === 'LLM_GATE_SHED' || error.code === 'LLM_GATE_TIMEOUT' || error.code === 'LLM_GATE_ABORTED' || error.shed || error.timedOut)) {
+			if (probeToken) {
+				geminiCircuitBreaker.releaseProbe(probeToken);
+			}
+			if (error.code === 'LLM_GATE_SHED' || error.code === 'LLM_GATE_TIMEOUT' || error.shed || error.timedOut) {
+				metrics.recordFailure('error', error, promptType);
+			}
+			throw error;
+		}
 		const isTimeout = error.message === 'Grounding timeout' ||
 			error.name === 'AbortError' ||
 			signal.aborted ||
@@ -258,6 +304,7 @@ async function groundAlert({ text, options = {} }) {
 
 		if (isTimeout) {
 			const phaseError = new Error(`Grounding ${currentPhase} timeout`);
+			geminiCircuitBreaker.recordFailure(phaseError, probeToken);
 			metrics.recordFailure('timeout', phaseError, promptType);
 			sentryService.captureRuntimeError({
 				channel: 'grounding',
@@ -268,6 +315,7 @@ async function groundAlert({ text, options = {} }) {
 			throw new Error('Grounding timeout');
 		}
 
+		geminiCircuitBreaker.recordFailure(error, probeToken);
 		metrics.recordFailure('error', error, promptType);
 		throw new Error(`Grounding failed: ${error.message}`);
 	}
@@ -277,5 +325,10 @@ module.exports = {
 	groundAlert,
 	deriveSearchQuery,
 	getCoalescingStatus,
-	_resetForTesting: () => coalescedSearches.clear(),
+	getCircuitBreakerStatus: () => geminiCircuitBreaker.getStatus(),
+	_getCircuitBreakerForTesting: () => geminiCircuitBreaker,
+	_resetForTesting: () => {
+		coalescedSearches.clear();
+		geminiCircuitBreaker.reset();
+	},
 };

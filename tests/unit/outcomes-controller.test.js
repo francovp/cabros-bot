@@ -5,6 +5,9 @@ const {
 	listOutcomes,
 	summarizeOutcomes,
 	getOutcomesCalibration,
+	getOutcomesTrend,
+	getOutcomesLeaderboard,
+	getOutcomesCooccurrence,
 	getOutcomeById,
 	exportOutcomes,
 	parseExportLimit,
@@ -15,16 +18,23 @@ const {
 	parseLimit,
 	parseStatus,
 	parseWindow,
+	parseTrendWindow,
 	parseOptionalTimestamp,
+	parseGroupBy,
+	parseCompare,
 } = require('../../src/controllers/outcomes/outcomes');
 const signalOutcomeService = require('../../src/services/storage/SignalOutcomeService');
 const sentryService = require('../../src/services/monitoring/SentryService');
 
 jest.mock('../../src/services/storage/SignalOutcomeService', () => ({
 	isEnabled: jest.fn(),
+	isLeaderboardEnabled: jest.fn(() => true),
 	listOutcomes: jest.fn(),
 	summarizeOutcomes: jest.fn(),
+	getOutcomesLeaderboard: jest.fn(),
+	getOutcomesCooccurrence: jest.fn(),
 	getOutcomesCalibration: jest.fn(),
+	getOutcomesTrend: jest.fn(),
 	getOutcomeById: jest.fn(),
 	exportOutcomes: jest.fn(),
 	STORAGE_UNAVAILABLE_CODE: 'STORAGE_UNAVAILABLE',
@@ -120,6 +130,72 @@ describe('Outcomes Controller Unit Tests', () => {
 						error: 'Invalid from timestamp. Use an ISO-8601 timestamp.',
 						code: 'INVALID_REQUEST',
 					},
+				});
+			});
+		});
+
+		describe('parseGroupBy', () => {
+			it('returns empty list when omitted', () => {
+				expect(parseGroupBy(undefined)).toEqual({ value: [] });
+				expect(parseGroupBy(null)).toEqual({ value: [] });
+				expect(parseGroupBy([])).toEqual({ value: [] });
+			});
+
+			it('accepts single axis string', () => {
+				expect(parseGroupBy('setupType')).toEqual({ value: ['setupType'] });
+				expect(parseGroupBy('SETUPTYPE')).toEqual({ value: ['setupType'] });
+			});
+
+			it('accepts array of axes (1D and 2D)', () => {
+				expect(parseGroupBy(['setupType'])).toEqual({ value: ['setupType'] });
+				expect(parseGroupBy(['setupType', 'timeframe'])).toEqual({ value: ['setupType', 'timeframe'] });
+				expect(parseGroupBy(['setupType', 'timeframe', 'exchange'])).toMatchObject({
+					error: expect.objectContaining({ code: 'INVALID_REQUEST' }),
+				});
+			});
+
+			it('deduplicates axes and trims whitespace', () => {
+				expect(parseGroupBy(['setupType', 'setupType', 'TIMEFRAME'])).toEqual({ value: ['setupType', 'timeframe'] });
+			});
+
+			it('rejects unsupported axis', () => {
+				expect(parseGroupBy('symbol')).toEqual({
+					error: expect.objectContaining({ code: 'INVALID_REQUEST' }),
+				});
+				expect(parseGroupBy(['setupType', 'invalid_axis'])).toEqual({
+					error: expect.objectContaining({ code: 'INVALID_REQUEST' }),
+				});
+			});
+
+			it('rejects non-string axis entries', () => {
+				expect(parseGroupBy([123])).toEqual({
+					error: expect.objectContaining({ code: 'INVALID_REQUEST' }),
+				});
+			});
+		});
+
+		describe('parseCompare', () => {
+			it('returns undefined when omitted', () => {
+				expect(parseCompare(undefined)).toEqual({ value: undefined });
+				expect(parseCompare(null)).toEqual({ value: undefined });
+				expect(parseCompare('')).toEqual({ value: undefined });
+			});
+
+			it('accepts supported compare modes', () => {
+				expect(parseCompare('last7d')).toEqual({ value: 'last7d' });
+				expect(parseCompare('LAST7D')).toEqual({ value: 'last7d' });
+				expect(parseCompare('previous7d')).toEqual({ value: 'previous7d' });
+			});
+
+			it('rejects unsupported compare modes', () => {
+				expect(parseCompare('last30d')).toEqual({
+					error: expect.objectContaining({ code: 'INVALID_REQUEST' }),
+				});
+			});
+
+			it('rejects non-string compare values', () => {
+				expect(parseCompare(123)).toEqual({
+					error: expect.objectContaining({ code: 'INVALID_REQUEST' }),
 				});
 			});
 		});
@@ -607,6 +683,85 @@ describe('Outcomes Controller Unit Tests', () => {
 			}));
 		});
 
+		it('returns 400 for invalid groupBy value', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/summary',
+				query: { groupBy: 'symbol' },
+			});
+			const res = httpMocks.createResponse();
+
+			await summarizeOutcomes(req, res);
+
+			expect(res.statusCode).toBe(400);
+			expect(res._getJSONData().code).toBe('INVALID_REQUEST');
+			expect(res._getJSONData().error).toContain('groupBy');
+		});
+
+		it('returns 400 for too many groupBy axes', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/summary',
+				query: { groupBy: ['setupType', 'timeframe', 'exchange'] },
+			});
+			const res = httpMocks.createResponse();
+
+			await summarizeOutcomes(req, res);
+
+			expect(res.statusCode).toBe(400);
+			expect(res._getJSONData().code).toBe('INVALID_REQUEST');
+		});
+
+		it('returns 400 for invalid compare value', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/summary',
+				query: { compare: 'last30d' },
+			});
+			const res = httpMocks.createResponse();
+
+			await summarizeOutcomes(req, res);
+
+			expect(res.statusCode).toBe(400);
+			expect(res._getJSONData().code).toBe('INVALID_REQUEST');
+			expect(res._getJSONData().error).toContain('compare');
+		});
+
+		it('passes groupBy and compare through to the service', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.summarizeOutcomes.mockResolvedValue({
+				available: true,
+				totalSignalsReceived: 1,
+			});
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/summary',
+				query: {
+					groupBy: ['setupType', 'timeframe'],
+					compare: 'last7d',
+				},
+			});
+			const res = httpMocks.createResponse();
+
+			await summarizeOutcomes(req, res);
+
+			expect(res.statusCode).toBe(200);
+			expect(signalOutcomeService.summarizeOutcomes).toHaveBeenCalledWith({
+				limit: 50,
+				symbol: undefined,
+				exchange: undefined,
+				status: undefined,
+				window: undefined,
+				from: undefined,
+				to: undefined,
+				groupBy: ['setupType', 'timeframe'],
+				compare: 'last7d',
+			});
+		});
+
 		it('returns 200 with aggregate summary on success', async () => {
 			signalOutcomeService.isEnabled.mockReturnValue(true);
 			const mockSummary = {
@@ -978,18 +1133,18 @@ describe('Outcomes Controller Unit Tests', () => {
 			});
 
 			it('neutralizes formula-leading strings without breaking numbers', () => {
-				expect(escapeCsvValue('=plain')).toBe(`'=plain`);
-				expect(escapeCsvValue('+boom')).toBe(`'+boom`);
+				expect(escapeCsvValue('=plain')).toBe('\'=plain');
+				expect(escapeCsvValue('+boom')).toBe('\'+boom');
 				expect(escapeCsvValue('-1')).toBe('-1');
-				expect(escapeCsvValue('@host')).toBe(`'@host`);
-				expect(escapeCsvValue('\t=attack')).toBe(`'\t=attack`);
-				expect(escapeCsvValue('\r=attack')).toBe(`"'\r=attack"`);
-				expect(escapeCsvValue('＝formula')).toBe(`'＝formula`);
-				expect(escapeCsvValue('＋formula')).toBe(`'＋formula`);
-				expect(escapeCsvValue('－formula')).toBe(`'－formula`);
-				expect(escapeCsvValue('＠formula')).toBe(`'＠formula`);
-				expect(escapeCsvValue('=SUM(1,1)')).toBe(`"'=SUM(1,1)"`);
-				expect(escapeCsvValue('=@SUM(1,1), "quoted"\r\n+next')).toBe(`"'=@SUM(1,1), ""quoted""\r\n+next"`);
+				expect(escapeCsvValue('@host')).toBe('\'@host');
+				expect(escapeCsvValue('\t=attack')).toBe('\'\t=attack');
+				expect(escapeCsvValue('\r=attack')).toBe('"\'\r=attack"');
+				expect(escapeCsvValue('＝formula')).toBe('\'＝formula');
+				expect(escapeCsvValue('＋formula')).toBe('\'＋formula');
+				expect(escapeCsvValue('－formula')).toBe('\'－formula');
+				expect(escapeCsvValue('＠formula')).toBe('\'＠formula');
+				expect(escapeCsvValue('=SUM(1,1)')).toBe('"\'=SUM(1,1)"');
+				expect(escapeCsvValue('=@SUM(1,1), "quoted"\r\n+next')).toBe('"\'=@SUM(1,1), ""quoted""\r\n+next"');
 			});
 
 			it('quotes values containing commas, quotes, or newlines', () => {
@@ -1305,6 +1460,362 @@ describe('Outcomes Controller Unit Tests', () => {
 			const res = httpMocks.createResponse();
 
 			await exportOutcomes(req, res);
+
+			expect(res.statusCode).toBe(503);
+			expect(res._getJSONData().code).toBe('STORAGE_UNAVAILABLE');
+		});
+	});
+
+	describe('parseTrendWindow', () => {
+		it('defaults to 1D when undefined', () => {
+			expect(parseTrendWindow(undefined)).toBe('1D');
+			expect(parseTrendWindow('')).toBe('1D');
+		});
+
+		it('accepts valid windows', () => {
+			expect(parseTrendWindow('1h')).toBe('1h');
+			expect(parseTrendWindow('4h')).toBe('4h');
+			expect(parseTrendWindow('1D')).toBe('1D');
+			expect(parseTrendWindow('1W')).toBe('1W');
+		});
+
+		it('returns null for unsupported windows', () => {
+			expect(parseTrendWindow('5m')).toBeNull();
+			expect(parseTrendWindow('15m')).toBeNull();
+			expect(parseTrendWindow('bogus')).toBeNull();
+		});
+	});
+
+	describe('getOutcomesTrend', () => {
+		it('returns 403 when outcome tracking is disabled', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(false);
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/trend',
+				query: { window: '1D' },
+			});
+			const res = httpMocks.createResponse();
+
+			await getOutcomesTrend(req, res);
+
+			expect(res.statusCode).toBe(403);
+			expect(res._getJSONData().code).toBe('FEATURE_DISABLED');
+		});
+
+		it('returns 400 when window is invalid', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/trend',
+				query: { window: 'invalid' },
+			});
+			const res = httpMocks.createResponse();
+
+			await getOutcomesTrend(req, res);
+
+			expect(res.statusCode).toBe(400);
+			expect(res._getJSONData().code).toBe('INVALID_REQUEST');
+			expect(res._getJSONData().error).toContain('Invalid window filter');
+		});
+
+		it('returns 400 when from date is invalid', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/trend',
+				query: { window: '1D', from: 'not-a-date' },
+			});
+			const res = httpMocks.createResponse();
+
+			await getOutcomesTrend(req, res);
+
+			expect(res.statusCode).toBe(400);
+			expect(res._getJSONData().code).toBe('INVALID_REQUEST');
+		});
+
+		it('returns 400 when from > to', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/trend',
+				query: {
+					window: '1D',
+					from: '2026-08-30T00:00:00.000Z',
+					to: '2026-08-01T00:00:00.000Z',
+				},
+			});
+			const res = httpMocks.createResponse();
+
+			await getOutcomesTrend(req, res);
+
+			expect(res.statusCode).toBe(400);
+			expect(res._getJSONData().code).toBe('INVALID_REQUEST');
+			expect(res._getJSONData().error).toContain('from must be before or equal to to');
+		});
+
+		it('returns 200 with trend data on success', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.getOutcomesTrend.mockResolvedValue({
+				success: true,
+				window: '1D',
+				bucket: 'all',
+				from: '2026-08-01',
+				to: '2026-08-20',
+				totalDays: 1,
+				trend: [
+					{
+						date: '2026-08-19',
+						window: '1D',
+						bucket: 'all',
+						sampleSize: 10,
+						wins: 7,
+						losses: 3,
+						hitRatePercent: 70.0,
+						avgMfe: 2.5,
+						avgMae: -0.8,
+						finalized: true,
+					},
+				],
+			});
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/trend',
+				query: { window: '1D', bucket: 'all' },
+			});
+			const res = httpMocks.createResponse();
+
+			await getOutcomesTrend(req, res);
+
+			expect(res.statusCode).toBe(200);
+			const data = res._getJSONData();
+			expect(data.success).toBe(true);
+			expect(data.trend).toHaveLength(1);
+			expect(data.trend[0].hitRatePercent).toBe(70.0);
+			expect(signalOutcomeService.getOutcomesTrend).toHaveBeenCalledWith(
+				expect.objectContaining({ window: '1D', bucket: 'all' }),
+			);
+		});
+
+		it('returns 503 when storage is unavailable', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const error = new Error('Signal outcome tracking is enabled but Firestore is unavailable.');
+			error.code = 'STORAGE_UNAVAILABLE';
+			signalOutcomeService.getOutcomesTrend.mockRejectedValue(error);
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/trend',
+				query: { window: '1D' },
+			});
+			const res = httpMocks.createResponse();
+
+			await getOutcomesTrend(req, res);
+
+			expect(res.statusCode).toBe(503);
+			expect(res._getJSONData().code).toBe('STORAGE_UNAVAILABLE');
+		});
+	});
+
+	describe('getOutcomesLeaderboard', () => {
+		it('returns 403 when feature is disabled or Remote Config disables leaderboard', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(false);
+			const req1 = httpMocks.createRequest({ method: 'GET', url: '/api/outcomes/leaderboard' });
+			const res1 = httpMocks.createResponse();
+			await getOutcomesLeaderboard(req1, res1);
+			expect(res1.statusCode).toBe(403);
+			expect(res1._getJSONData().code).toBe('FEATURE_DISABLED');
+			expect(res1._getJSONData().error).toContain('ENABLE_SIGNAL_OUTCOME_TRACKING=true');
+
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.isLeaderboardEnabled.mockReturnValueOnce(false);
+			const req2 = httpMocks.createRequest({ method: 'GET', url: '/api/outcomes/leaderboard' });
+			const res2 = httpMocks.createResponse();
+			await getOutcomesLeaderboard(req2, res2);
+			expect(res2.statusCode).toBe(403);
+			expect(res2._getJSONData().code).toBe('FEATURE_DISABLED');
+			expect(res2._getJSONData().error).toContain('ENABLE_OUTCOMES_LEADERBOARD=false');
+		});
+
+		it('returns 400 INVALID_REQUEST on invalid sort, minTrades > 1000, limit > 100, or > 31 day range', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.isLeaderboardEnabled.mockReturnValue(true);
+
+			const badQueries = [
+				{ sort: 'sharpe' },
+				{ minTrades: '1001' },
+				{ limit: '101' },
+				{ groupBy: 'bogus' },
+				{ window: '5m' },
+				{ from: '2026-07-01T00:00:00.000Z', to: '2026-08-15T00:00:00.000Z' },
+			];
+
+			for (const query of badQueries) {
+				const req = httpMocks.createRequest({
+					method: 'GET',
+					url: '/api/outcomes/leaderboard',
+					query,
+				});
+				const res = httpMocks.createResponse();
+				await getOutcomesLeaderboard(req, res);
+				expect(res.statusCode).toBe(400);
+				expect(res._getJSONData().code).toBe('INVALID_REQUEST');
+			}
+		});
+
+		it('returns 200 with ranked leaderboard and passes normalized params', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.isLeaderboardEnabled.mockReturnValue(true);
+			signalOutcomeService.getOutcomesLeaderboard.mockResolvedValue({
+				success: true,
+				groupBy: ['setupType', 'side'],
+				window: '1D',
+				ranked: [{ rank: 1, key: 'pullback:BUY', trades: 42 }],
+				excludedBelowThreshold: 1,
+				unreliableCohorts: [{ key: 'scalp:SELL', trades: 4, reason: 'below minTrades=10' }],
+				warnings: [],
+			});
+
+			const controller = new AbortController();
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/leaderboard',
+				requestId: 'req-lb-ctrl',
+				requestDeadlineSignal: controller.signal,
+				query: {
+					groupBy: ['setupType', 'side'],
+					window: '1d',
+					minTrades: '10',
+					sort: 'hitRate',
+					order: 'asc',
+					limit: '15',
+				},
+			});
+			const res = httpMocks.createResponse();
+
+			await getOutcomesLeaderboard(req, res);
+
+			expect(res.statusCode).toBe(200);
+			const data = res._getJSONData();
+			expect(data.success).toBe(true);
+			expect(data.requestId).toBe('req-lb-ctrl');
+			expect(data.ranked).toHaveLength(1);
+			expect(signalOutcomeService.getOutcomesLeaderboard).toHaveBeenCalledWith(expect.objectContaining({
+				groupBy: ['setupType', 'side'],
+				window: '1D',
+				minTrades: 10,
+				sort: 'hitRate',
+				order: 'asc',
+				limit: 15,
+				requestId: 'req-lb-ctrl',
+				signal: controller.signal,
+				nowMs: expect.any(Number),
+			}));
+		});
+
+		it('returns 503 STORAGE_UNAVAILABLE when Firestore is unavailable', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.isLeaderboardEnabled.mockReturnValue(true);
+			const error = new Error('Firestore down');
+			error.code = 'STORAGE_UNAVAILABLE';
+			signalOutcomeService.getOutcomesLeaderboard.mockRejectedValue(error);
+
+			const req = httpMocks.createRequest({ method: 'GET', url: '/api/outcomes/leaderboard' });
+			const res = httpMocks.createResponse();
+			await getOutcomesLeaderboard(req, res);
+
+			expect(res.statusCode).toBe(503);
+			expect(res._getJSONData().code).toBe('STORAGE_UNAVAILABLE');
+		});
+	});
+
+	describe('getOutcomesCooccurrence', () => {
+		it('returns 403 when signal outcome tracking is disabled', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(false);
+			const req = httpMocks.createRequest({ method: 'GET', url: '/api/outcomes/cooccurrence' });
+			const res = httpMocks.createResponse();
+			await getOutcomesCooccurrence(req, res);
+
+			expect(res.statusCode).toBe(403);
+			expect(res._getJSONData().code).toBe('FEATURE_DISABLED');
+			expect(signalOutcomeService.getOutcomesCooccurrence).not.toHaveBeenCalled();
+		});
+
+		it('returns 400 INVALID_REQUEST on invalid parameters without calling service', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/cooccurrence',
+				query: { minSamples: '0', bucketMinutes: '61' },
+			});
+			const res = httpMocks.createResponse();
+			await getOutcomesCooccurrence(req, res);
+
+			expect(res.statusCode).toBe(400);
+			expect(res._getJSONData().code).toBe('INVALID_REQUEST');
+			expect(signalOutcomeService.getOutcomesCooccurrence).not.toHaveBeenCalled();
+		});
+
+		it('returns 200 and forwards normalized parameters, requestId, and deadline signal', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.getOutcomesCooccurrence.mockResolvedValue({
+				success: true,
+				window: '1D',
+				bucketMinutes: 15,
+				minSamplesApplied: 20,
+				overallHitRate: 0.5,
+				cooccurrence: [{ pair: 'market-scanner + webhook-alert', lift: 1.5 }],
+				excludedBelowThreshold: 0,
+				warnings: [],
+			});
+
+			const controller = new AbortController();
+			const req = httpMocks.createRequest({
+				method: 'GET',
+				url: '/api/outcomes/cooccurrence',
+				requestId: 'req-cooc-ctrl',
+				requestDeadlineSignal: controller.signal,
+				query: {
+					window: '1d',
+					bucketMinutes: '15',
+					minSamples: '20',
+					limit: '10',
+					offset: '0',
+					source: 'webhook-alert',
+					enriched: 'true',
+					symbol: 'BINANCE:BTCUSDT',
+				},
+			});
+			const res = httpMocks.createResponse();
+			await getOutcomesCooccurrence(req, res);
+
+			expect(res.statusCode).toBe(200);
+			const data = res._getJSONData();
+			expect(data.success).toBe(true);
+			expect(data.requestId).toBe('req-cooc-ctrl');
+			expect(signalOutcomeService.getOutcomesCooccurrence).toHaveBeenCalledWith(expect.objectContaining({
+				window: '1D',
+				bucketMinutes: 15,
+				minSamples: 20,
+				limit: 10,
+				offset: 0,
+				source: 'webhook-alert',
+				enriched: true,
+				symbol: 'BTCUSDT',
+				exchange: 'BINANCE',
+				requestId: 'req-cooc-ctrl',
+				signal: controller.signal,
+				nowMs: expect.any(Number),
+			}));
+		});
+
+		it('returns 503 STORAGE_UNAVAILABLE when Firestore is unavailable', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const error = new Error('Firestore down');
+			error.code = 'STORAGE_UNAVAILABLE';
+			signalOutcomeService.getOutcomesCooccurrence.mockRejectedValue(error);
+
+			const req = httpMocks.createRequest({ method: 'GET', url: '/api/outcomes/cooccurrence' });
+			const res = httpMocks.createResponse();
+			await getOutcomesCooccurrence(req, res);
 
 			expect(res.statusCode).toBe(503);
 			expect(res._getJSONData().code).toBe('STORAGE_UNAVAILABLE');

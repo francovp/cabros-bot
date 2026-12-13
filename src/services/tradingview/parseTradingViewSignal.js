@@ -228,26 +228,26 @@ function deriveAssetContext(text) {
 	}
 
 	// Exchange identifiers may contain underscores (`FX_IDC`, `CME_MINI`, `CBOT_MINI`),
-// matching the pattern `parseTradingViewSignal` already uses. Without the `_` this
-// returned null for every underscore-exchange form, forcing callers to keep a
-// separate regex pass for those inputs.
+	// matching the pattern `parseTradingViewSignal` already uses. Without the `_` this
+	// returned null for every underscore-exchange form, forcing callers to keep a
+	// separate regex pass for those inputs.
 	const explicitExchangeMatch = text.match(/(?:^|\s)(?<exchange>[A-Z_]+):(?<symbol>[A-Z0-9._-]{2,20})/i);
 	if (explicitExchangeMatch && explicitExchangeMatch.groups && explicitExchangeMatch.groups.symbol) {
 		const symbol = explicitExchangeMatch.groups.symbol.toUpperCase();
 		const exchange = explicitExchangeMatch.groups.exchange.toUpperCase();
 
-	// Same neutrality rule as the parsed branch above: a known non-equity venue
-	// is neither equity nor crypto, so a crypto suffix must not relabel it.
-	let assetClass = NON_EQUITY_EXCHANGES.has(exchange) ? null : 'stock';
-	if (!NON_EQUITY_EXCHANGES.has(exchange)) {
-		if (CRYPTO_EXCHANGES.has(exchange)) {
-			assetClass = 'crypto';
-		} else if (STOCK_EXCHANGES.has(exchange)) {
-			assetClass = 'stock';
-		} else if (CRYPTO_SUFFIXES.some(s => symbol.endsWith(s))) {
-			assetClass = 'crypto';
+		// Same neutrality rule as the parsed branch above: a known non-equity venue
+		// is neither equity nor crypto, so a crypto suffix must not relabel it.
+		let assetClass = NON_EQUITY_EXCHANGES.has(exchange) ? null : 'stock';
+		if (!NON_EQUITY_EXCHANGES.has(exchange)) {
+			if (CRYPTO_EXCHANGES.has(exchange)) {
+				assetClass = 'crypto';
+			} else if (STOCK_EXCHANGES.has(exchange)) {
+				assetClass = 'stock';
+			} else if (CRYPTO_SUFFIXES.some(s => symbol.endsWith(s))) {
+				assetClass = 'crypto';
+			}
 		}
-	}
 
 		return {
 			symbol,

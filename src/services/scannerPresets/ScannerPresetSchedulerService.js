@@ -292,6 +292,7 @@ class ScannerPresetSchedulerService {
 				}
 			}
 		} catch (error) {
+			errorCount += 1;
 			console.error('[ScannerPresetScheduler] Sweep error:', error.message);
 			sentryService.captureRuntimeError({
 				channel: 'scanner-preset-scheduler',
@@ -318,19 +319,16 @@ class ScannerPresetSchedulerService {
 	async _fetchDuePresets(nowMs, batchLimit) {
 		const firestore = this.presetService._getFirestore();
 		if (firestore) {
-			try {
-				const snapshot = await firestore
-					.collection(COLLECTION_NAME)
-					.where('schedule.enabled', '==', true)
-					.get();
+			// Do not turn a failed scheduled read into an unbounded collection read.
+			const snapshot = await firestore
+				.collection(COLLECTION_NAME)
+				.where('schedule.enabled', '==', true)
+				.get();
 
-				const presets = snapshot && Array.isArray(snapshot.docs)
-					? snapshot.docs.map((doc) => this.presetService._formatFirestoreDoc(doc))
-					: [];
-				return this._selectDuePresetBatch(presets, nowMs, batchLimit);
-			} catch (err) {
-				console.warn('[ScannerPresetScheduler] Firestore fetch due presets failed, falling back:', err.message);
-			}
+			const presets = snapshot && Array.isArray(snapshot.docs)
+				? snapshot.docs.map((doc) => this.presetService._formatFirestoreDoc(doc))
+				: [];
+			return this._selectDuePresetBatch(presets, nowMs, batchLimit);
 		}
 
 		const allPresets = await this.presetService.listPresets();

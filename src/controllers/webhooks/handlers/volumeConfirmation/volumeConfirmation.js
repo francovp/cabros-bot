@@ -1,5 +1,6 @@
 const { sendErrorFrom } = require('../../../../lib/errorEnvelope');
 const { tradingViewMcpService } = require('../../../../services/tradingview/TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../../../../services/marketData/NativeMarketAnalysisService');
 const requestDeadline = require('../../../../lib/requestDeadline');
 const { resolveRequestId } = requestDeadline;
 const {
@@ -44,12 +45,20 @@ function postVolumeConfirmation() {
 					processingTimeMs: Math.max(0, Date.now() - startTime),
 				});
 			}
-			const analysis = await tradingViewMcpService.callVolumeConfirmation({
-				symbol: parsed.symbol,
-				exchange: parsed.exchange,
-				timeframe: parsed.timeframe,
-				signal: req.requestDeadlineSignal,
-			});
+			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+			const analysis = useNative
+				? await nativeMarketAnalysisService.analyzeVolumeConfirmation({
+					symbol: parsed.symbol,
+					exchange: parsed.exchange,
+					timeframe: parsed.timeframe,
+					signal: req.requestDeadlineSignal,
+				})
+				: await tradingViewMcpService.callVolumeConfirmation({
+					symbol: parsed.symbol,
+					exchange: parsed.exchange,
+					timeframe: parsed.timeframe,
+					signal: req.requestDeadlineSignal,
+				});
 			const decision = getVolumeDecision(analysis);
 			const isMultiTimeframeEnabled = process.env.ENABLE_TRADINGVIEW_CONFLUENCE_MULTI_TIMEFRAME === 'true';
 			let multiTimeframeAnalysis = null;
