@@ -72,8 +72,13 @@ services:
     value: web
   - key: SIGNAL_OUTCOME_EVALUATION_LEASE_MS
     value: 120000
+  # Durable TradingView jobs (#710): the Redis-free firestore-poller mode on
+  # BOTH the web producer and the dedicated worker below, so execution needs
+  # no Key Value broker. Previews stay in local mode and never queue work
+  # against the production collection. The REDIS_URL wiring further down is
+  # retained so an operator can still choose render-worker on both services.
   - key: JOB_EXECUTION_MODE
-    value: local
+    value: firestore-poller
     previewValue: local
   # BullMQ queue contract. Declared at the code defaults so an operator can see and
   # change them in the Render dashboard; until the paid Key Value is provisioned
@@ -199,8 +204,10 @@ services:
   startCommand: corepack enable && pnpm run start-worker
   maxShutdownDelaySeconds: 120
   envVars:
+  # Firestore-poller (#710): matches the web service so queued jobs always
+  # have a consumer; no Redis broker required.
   - key: JOB_EXECUTION_MODE
-    value: render-worker
+    value: firestore-poller
   # Mirrored from web so both sides resolve the same queue contract; the values
   # below are the in-code defaults.
   - key: JOB_QUEUE_ATTEMPTS
