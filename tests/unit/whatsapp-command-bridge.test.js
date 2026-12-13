@@ -897,10 +897,16 @@ describe('WhatsAppCommandBridgeService', () => {
 		});
 
 		test('expires seen receipts after the TTL window', () => {
+			// Freeze the clock before marking: with a 1ms TTL against the real
+			// clock, >1ms can elapse between mark and the immediate check under
+			// full-suite CI load, making the "seen" assertion timing-flaky
+			// (observed on PR #1609 CI). Mocked time keeps both assertions exact.
 			const service = new WhatsAppCommandBridgeService({ seenReceiptTtlMs: 1 });
+			const now = Date.now();
+			jest.spyOn(Date, 'now').mockReturnValue(now);
 			service._markReceiptSeen(8080);
 			expect(service._isSeenReceipt(8080)).toBe(true);
-			jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 50);
+			jest.spyOn(Date, 'now').mockReturnValue(now + 50);
 			expect(service._isSeenReceipt(8080)).toBe(false);
 		});
 
