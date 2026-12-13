@@ -6,7 +6,17 @@
  */
 
 const Sentry = require('@sentry/node');
-const { nodeProfilingIntegration } = require('@sentry/profiling-node');
+
+// Native profiling is optional: the package ships a CPU-profiler native
+// addon that cannot load in every runtime (e.g. Cloudflare Workers, issue
+// #1449). Fall back to `null` and simply skip the integration there;
+// Sentry error capture itself is unaffected.
+let nodeProfilingIntegration = null;
+try {
+	nodeProfilingIntegration = require('@sentry/profiling-node').nodeProfilingIntegration;
+} catch {
+	nodeProfilingIntegration = null;
+}
 
 /**
  * @typedef {'http-alert' | 'news-monitor' | 'telegram' | 'whatsapp' | 'discord' | 'grounding' | 'news-enrichment' | 'process'} RuntimeChannelId
@@ -314,6 +324,7 @@ class SentryService {
 					const extra = [Sentry.consoleLoggingIntegration({ levels: this.config.consoleLogLevels })];
 					// Add profiling integration only when tracing + profiling are both enabled
 					if (
+						nodeProfilingIntegration &&
 						this.config.tracesSampleRate !== undefined &&
 						this.config.profileSessionSampleRate !== undefined
 					) {

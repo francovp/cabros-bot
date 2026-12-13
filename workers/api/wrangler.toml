@@ -1,0 +1,72 @@
+# Cabros Bot — Cloudflare Workers deployment target (issue #1449).
+#
+# Opt-in HTTP-only API target. The Node/Render deployment in render.yaml
+# remains the owner of Telegram polling, schedulers, BullMQ consumers, the
+# signal-outcome evaluator, and Firestore-backed routes; see
+# docs/cloudflare-workers.md for the feature matrix before deploying.
+#
+# Secrets are NEVER stored in this file. Provision them as Cloudflare
+# secret bindings (values are prompted for / piped on stdin by wrangler):
+#
+#   wrangler secret put WEBHOOK_API_KEY
+#   wrangler secret put BOT_TOKEN
+#   wrangler secret put TELEGRAM_CHAT_ID
+#
+# Only non-secret `[vars]` belong below.
+
+name = "cabros-bot-api"
+# `dist/index.mjs` is produced by `node build.mjs` (see [build] below),
+# which bundles src/index.mjs and stubs the native Sentry profiler that
+# cannot load in the Workers runtime.
+main = "dist/index.mjs"
+compatibility_date = "2025-09-01"
+# The http server modules (used by Express `app.listen` behind
+# `httpServerHandler`) are native only from 2025-09-01 / with these flags;
+# older dates fall back to unenv stubs whose createServer throws.
+compatibility_flags = ["nodejs_compat", "enable_nodejs_http_modules", "enable_nodejs_http_server_modules"]
+workers_dev = true
+
+[build]
+command = "node build.mjs"
+
+[observability]
+enabled = true
+
+# Safe, non-secret defaults for the Workers target. Firestore-backed
+# storage stays off (firebase-admin/gRPC is unavailable in the Workers
+# runtime and those routes are gated); feature flags that need a
+# long-running owner stay off. Operators enable request-scoped features
+# (webhook delivery, MCP analysis) explicitly after preview verification.
+[vars]
+CABROS_DEPLOYMENT_TARGET = "cloudflare-workers"
+ENABLE_TELEGRAM_BOT = "false"
+ENABLE_WHATSAPP_ALERTS = "false"
+ENABLE_DISCORD_ALERTS = "false"
+ENABLE_GEMINI_GROUNDING = "false"
+ENABLE_MARKET_SCANNER = "false"
+ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION = "false"
+ENABLE_FIRESTORE_ALERT_STORAGE = "false"
+ENABLE_FIRESTORE_IDEMPOTENCY = "false"
+ENABLE_FIREBASE_REMOTE_CONFIG = "false"
+JOB_EXECUTION_MODE = "local"
+
+# Isolated preview worker: `wrangler deploy --env preview`.
+# Secrets must be provisioned on this worker separately
+# (`wrangler secret put WEBHOOK_API_KEY --env preview`); preview secrets
+# are not inherited from the production worker.
+[env.preview]
+name = "cabros-bot-api-preview"
+workers_dev = true
+
+[env.preview.vars]
+CABROS_DEPLOYMENT_TARGET = "cloudflare-workers"
+ENABLE_TELEGRAM_BOT = "false"
+ENABLE_WHATSAPP_ALERTS = "false"
+ENABLE_DISCORD_ALERTS = "false"
+ENABLE_GEMINI_GROUNDING = "false"
+ENABLE_MARKET_SCANNER = "false"
+ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION = "false"
+ENABLE_FIRESTORE_ALERT_STORAGE = "false"
+ENABLE_FIRESTORE_IDEMPOTENCY = "false"
+ENABLE_FIREBASE_REMOTE_CONFIG = "false"
+JOB_EXECUTION_MODE = "local"

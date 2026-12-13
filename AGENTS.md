@@ -873,6 +873,20 @@ Reconciling costs two extra point reads per call on the paths that previously re
 
 No new environment variable, endpoint, Remote Config key, or notification contract was added; this is a non-secret operational status addition.
 
+## Cloudflare Workers Deployment Target (Issue #1449)
+
+`workers/api/` is an opt-in, HTTP-only deployment target: `src/index.mjs` mounts the same Express app (`app.js`) and `/api` router behind `cloudflare:node`'s `httpServerHandler`, gated by `src/lib/workersTarget.js`. It never imports `index.js`/`worker.js`, never launches Telegraf (a bot instance is constructed only as a Bot API client), and never starts a timer — the Node/Render entry points are unchanged and remain the owners of all process work (`PROCESS_OWNED_WORK` in `workersTarget.js` is the canonical list, each with its Render owner).
+
+Invariants to preserve:
+
+- **`CABROS_DEPLOYMENT_TARGET=cloudflare-workers` is set only by the Workers entry.** It is environment-only (deployment gate, excluded from Remote Config, documented in `.env.example`). Setting it on Render would gate production routes — never do it.
+- **Gated routes fail loud, never degrade silently.** Jobs, trading, alerts/outcomes/symbol-analyses reads, scanner presets, subscribers, preferences, SSE, and news-monitor analysis/pause surfaces return `503 WORKERS_TARGET_UNAVAILABLE` (`retryable: false`) on Workers because they need a process owner or Firestore (firebase-admin/gRPC is unavailable in workerd). Do not "fix" a 503 by falling back to per-isolate memory state.
+- **The bundle step is load-bearing.** `workers/api/build.mjs` stubs `@sentry/node` (no-op surface; Sentry is disabled on Workers — use Workers Logs), native profiling, `depd` (eval-based), `http2`/`child_process`/`worker_threads`/`tty`, aliases `debug` to its browser build, bundles prompt defaults, and rewrites builtin `require()` calls to a banner registry — Wrangler's re-bundle cannot see requires hidden in pre-bundled CJS wrappers. Compatibility date must stay ≥ 2025-09-01 or native HTTP server modules fall back to unenv stubs whose `createServer` throws.
+- **Init is lazy inside `fetch`.** Module evaluation at Workers global scope forbids `crypto.randomUUID()` etc.; the entry defers `initializeWorker()` to the first request and marks `bootstrapReadiness` (telegram/news components disabled, notification services required).
+- **Secrets are bindings only** (`wrangler secret put`, values never in `wrangler.toml`/examples/logs). `workers/api/smoke.sh` probes health/ready/openapi/status, API-key rejection, validation, and the gate, printing the probed URL and exiting non-zero on failure; record the exact deployed version ID from Wrangler output before cutover/rollback (see `docs/cloudflare-workers.md`).
+
+**Coverage**: `tests/unit/cloudflare-workers.test.js` (gate matrix, owners, entry/wrangler/no-secret contract, docs-router gating), plus local `wrangler dev` + `workers/api/smoke.sh` evidence recorded on the PR. No endpoint, OpenAPI, Postman, or Remote Config change was added; the gate only activates on the Workers target.
+
 ## External Uptime Monitoring (Issue #1107)
 
 Production liveness is detected from **outside** the deployment. On 2026-08-31 the hosting platform removed the production deployment platform-side (trial expiry); the public URL answered `404 {"status":"error","code":404,"message":"Application not found"}` and nothing detected it for six days, because every check that lived inside the deployment — including the self-reported `/healthcheck` and the in-repo smoke probe — was structurally blind to it.
