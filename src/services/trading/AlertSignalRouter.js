@@ -781,6 +781,9 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			const startedAt = Date.now();
 			const failLivePreSubmit = async (errorCode, error) => {
 				await finishAutoTrade(reservation, 'failed', { errorCode });
+				if (executionGate.isGateEnabled()) {
+					executionGate.recordLifecycle(signalId, 'rejected', { reason: errorCode });
+				}
 				await recordAutoTradeOutcome({
 					status: 'failed',
 					order,
