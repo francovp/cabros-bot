@@ -159,6 +159,23 @@ describe('watchlist decision service', () => {
 		expect(providers.accountProvider).not.toHaveBeenCalled();
 	});
 
+	it('uses Binance quote-asset resolution for pairs like ETHBTC (Codex P2)', async () => {
+		const providers = okProviders({
+			quoteProvider: jest.fn(async () => ({ price: 98, observedAt: NOW_ISO, source: 'binance' })),
+			accountProvider: jest.fn(async () => ({
+				ETH: { available: '2', locked: '0', ledgerQuantity: '2', discrepancy: false },
+			})),
+		});
+		const service = createWatchlistDecisionService(providers);
+		const result = await service.explainDecisions(
+			{ signals: [sellSignal({ symbol: 'ETHBTC' })], accountMode: true },
+			{ nowMs: NOW_MS },
+		);
+		const [item] = result.decisions;
+		expect(item.account.asset).toBe('ETH');
+		expect(item.decision).toBe('exit-review');
+	});
+
 	it('waits when only locked inventory exists and when the ledger disagrees', async () => {
 		const lockedProviders = okProviders({
 			quoteProvider: jest.fn(async () => ({ price: 98, observedAt: NOW_ISO, source: 'binance' })),
@@ -547,5 +564,39 @@ describe('default watchlist providers', () => {
 			listFills: jest.fn(async () => { throw new Error('down'); }),
 		});
 		await expect(bothDown.accountProvider()).resolves.toBeNull();
+	});
+
+	it('groups ledger positions by resolved base asset for ETHBTC pairs (Codex P2)', async () => {
+		const fill = {
+			environment: 'testnet', symbol: 'ETHBTC', baseAsset: 'ETH', quoteAsset: 'BTC',
+			side: 'BUY', price: '0.05', qty: '2', quoteQty: '0.1', commission: '0',
+			commissionAsset: 'BTC', commissionQuote: '0', binanceOrderId: '1', clientOrderId: 'c1',
+			alertId: null, origin: 'manual', filledAt: '2026-09-01T10:00:00.000Z', tradeId: 9,
+		};
+		const providers = createDefaultProviders({
+			getBalances: jest.fn(async () => ({ balances: [{ asset: 'ETH', free: '2', locked: '0' }] })),
+			listFills: jest.fn(async () => ({ fills: [fill] })),
+		});
+		await expect(providers.accountProvider()).resolves.toEqual({
+			ETH: { available: '2', locked: '0', ledgerQuantity: '2', discrepancy: false },
+		});
+	});
+
+	it('treats a truncated ledger scan as unavailable evidence, not a discrepancy (Codex P2)', async () => {
+		const fill = {
+			environment: 'testnet', symbol: 'BTCUSDT', baseAsset: 'BTC', quoteAsset: 'USDT',
+			side: 'BUY', price: '100', qty: '1', quoteQty: '100', commission: '0',
+			commissionAsset: 'USDT', commissionQuote: '0', binanceOrderId: '1', clientOrderId: 'c1',
+			alertId: null, origin: 'manual', filledAt: '2026-09-01T10:00:00.000Z', tradeId: 1,
+		};
+		const providers = createDefaultProviders({
+			getBalances: jest.fn(async () => ({ balances: [{ asset: 'BTC', free: '0.5', locked: '0' }] })),
+			// Scan cap hit: only the oldest prefix is returned, so FIFO
+			// quantities from it must not be asserted against Spot balances.
+			listFills: jest.fn(async () => ({ fills: [fill], scanTruncated: true, maxScan: 5000 })),
+		});
+		await expect(providers.accountProvider()).resolves.toEqual({
+			BTC: { available: '0.5', locked: '0', ledgerQuantity: null, discrepancy: null },
+		});
 	});
 });

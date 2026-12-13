@@ -23,7 +23,7 @@
 const crypto = require('crypto');
 const { tradeLedgerService, ENVIRONMENTS } = require('../trading/TradeLedgerService');
 const { matchFifo, buildPositions } = require('../trading/tradePnl');
-const { binanceOrderService } = require('../trading/BinanceOrderService');
+const { binanceOrderService, deriveSymbolAssets } = require('../trading/BinanceOrderService');
 const SignalOutcomeService = require('../storage/SignalOutcomeService');
 const equityMarketDataService = require('../storage/EquityMarketDataService');
 
@@ -251,12 +251,19 @@ function validateWatchlistDecisionRequest(body) {
 
 const QUOTE_SUFFIXES = ['FDUSD', 'USDT', 'USDC', 'BUSD', 'TUSD', 'USD', 'EUR', 'GBP', 'BRL', 'PERP'];
 
-function deriveBaseAsset(symbol) {
+function deriveBaseAsset(symbol, exchange) {
 	if (typeof symbol !== 'string' || !symbol.trim()) return null;
 	const normalized = symbol.trim().toUpperCase();
 	if (normalized.includes('/')) {
 		const base = normalized.split('/')[0].trim();
 		return base || null;
+	}
+	// Binance Spot pairs can be quoted in BTC, ETH, BNB, EUR, or TRY
+	// (ETHBTC resolves to ETH); reuse the order service's resolver rather
+	// than a USDT-only suffix guess that mistreats those pairs.
+	if (String(exchange || '').toUpperCase() === 'BINANCE' && typeof deriveSymbolAssets === 'function') {
+		const { baseAsset } = deriveSymbolAssets(normalized);
+		if (baseAsset) return baseAsset;
 	}
 	for (const suffix of QUOTE_SUFFIXES) {
 		if (normalized.length > suffix.length && normalized.endsWith(suffix)) {
@@ -508,7 +515,7 @@ function buildDecision({ signal, nowMs, evaluatedAt, horizon, accountMode, accou
 	}
 
 	// Account context.
-	const asset = deriveBaseAsset(signal.symbol);
+	const asset = deriveBaseAsset(signal.symbol, signal.exchange);
 	const account = buildAccountContext({ asset, side: signal.side, accountMode, accountFailed, accountByAsset, add });
 
 	reasons.sort((a, b) => (REASON_ORDER.get(a.code) ?? 999) - (REASON_ORDER.get(b.code) ?? 999));
@@ -774,16 +781,21 @@ function createDefaultProviders(deps = {}) {
 
 		let ledgerByAsset = null;
 		try {
-			const { fills } = await listFills({ environment: resolveTraderEnvironment() });
-			const { openLots } = matchFifo(fills || []);
-			const positions = buildPositions(openLots, {});
-			ledgerByAsset = {};
-			for (const position of positions) {
-				const asset = deriveBaseAsset(position.symbol);
-				if (!asset) continue;
-				const prev = Number(ledgerByAsset[asset] || 0);
-				const qty = Number(position.qty || 0);
-				ledgerByAsset[asset] = String(prev + (Number.isFinite(qty) ? qty : 0));
+			const { fills, scanTruncated } = await listFills({ environment: resolveTraderEnvironment() });
+			// A truncated scan returns only an oldest-first prefix; FIFO
+			// quantities from incomplete history are not evidence, so the
+			// ledger stays unavailable instead of fabricating discrepancies.
+			if (scanTruncated !== true) {
+				const { openLots } = matchFifo(fills || []);
+				const positions = buildPositions(openLots, {});
+				ledgerByAsset = {};
+				for (const position of positions) {
+					const asset = deriveBaseAsset(position.symbol, 'BINANCE');
+					if (!asset) continue;
+					const prev = Number(ledgerByAsset[asset] || 0);
+					const qty = Number(position.qty || 0);
+					ledgerByAsset[asset] = String(prev + (Number.isFinite(qty) ? qty : 0));
+				}
 			}
 		} catch {
 			ledgerByAsset = null;
