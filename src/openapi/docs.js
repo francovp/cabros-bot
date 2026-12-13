@@ -41,11 +41,15 @@ function getOpenApiDocsRouter() {
 		return res.json(contract);
 	});
 
+	// This router is mounted before the rate limiter in app.js by design:
+	// public docs/admin assets must not consume the protected /api budget.
+	/* codeql[js/missing-rate-limiting] */
 	router.get('/docs', rejectWorkersFileAsset, (req, res) => {
 		res.set('Cache-Control', 'no-cache');
 		return res.sendFile(docsHtmlPath);
 	});
 
+	/* codeql[js/missing-rate-limiting] */
 	router.get('/docs/swagger-initializer.js', rejectWorkersFileAsset, (req, res) => res.sendFile(initializerPath));
 	router.use('/docs', rejectWorkersFileAsset, express.static(swaggerUiDist.getAbsoluteFSPath(), {
 		index: false,
@@ -53,6 +57,7 @@ function getOpenApiDocsRouter() {
 		maxAge: '1d',
 	}));
 
+	/* codeql[js/missing-rate-limiting] */
 	router.get('/admin', rejectWorkersFileAsset, (req, res) => {
 		res.set('Cache-Control', 'no-cache');
 		return res.sendFile(path.join(adminDir, 'index.html'));
