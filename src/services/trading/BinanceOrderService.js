@@ -2891,6 +2891,13 @@ module.exports = {
 	binanceOrderService,
 	getConfig,
 	deriveClientOrderId,
+	// Reused by the isolated sandbox futures adapter so decimal arithmetic has a
+	// single implementation. Exporting these is additive and does not change any
+	// Spot route or order behavior.
+	decimalParts,
+	compareDecimals,
+	multiplyDecimals,
+	formatDecimalParts,
 	SUPPORTED_SPOT_ORDER_TYPES,
 	sellableQuantity,
 	roundDownToStep,

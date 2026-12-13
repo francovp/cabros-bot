@@ -518,3 +518,14 @@ Behavior:
 - When resolved as `placed`: marks status as `submitted`, updates `orderId`, retains repeat suppression cooldown, and audits the mutation.
 - Fully idempotent: repeat calls with identical determinations return `{ success: true, idempotent: true, action: 'already_resolved', reservation }`. Conflicting determinations fail closed with `409 CONFLICT`.
 
+### Binance USDⓈ-M Futures Sandbox (protected shorts, issue #1605)
+
+`GET /api/trading/futures-sandbox/status`, `GET /api/trading/futures-sandbox/position`, `POST|DELETE /api/trading/futures-sandbox/shorts`, `POST /api/trading/futures-sandbox/protection`, and `GET|POST /api/trading/futures-sandbox/reconciliation[/:reservationId]` operate an isolated, opt-in sandbox adapter. It is off by default (`ENABLE_BINANCE_FUTURES_SANDBOX`), uses a dedicated credential, a fixed `https://testnet.binancefuture.com` host, the BTCUSDT USDⓈ-M USDT perpetual only, one-way position mode, isolated margin and 1× leverage. Production endpoints, credential overlap with the Spot pilot, hedge mode, cross margin, leverage above 1×, COIN-M products and unknown exchange state all fail closed before any signed request. Spot routes are unchanged and no automation is wired to this adapter.
+
+Behavior:
+- A short may only open while flat and requires a protective `stopPrice` above entry. A fully filled entry is followed by a reduce-only BUY `STOP_MARKET` protection; a partial fill reports protection `unprotected` with `requiresAttention: true` instead of claiming safety.
+- Closes and protections are always reduce-only and scoped to the owned quantity; competing reduce-only exits are cancelled before submission, so a close can never grow or reverse the position.
+- Live submissions require an `Idempotency-Key`, reuse the deterministic client-order-id pattern of the Spot service, and take a durable hash-only reservation in `futuresSandboxReservations` before submitting. Uncertain submissions become `AMBIGUOUS` and must be reconciled; they are never silently retried.
+- Position reporting separates realized P&L (closed trades) from mark-to-market unrealized P&L and reports fees, funding, funding rate and liquidation price/risk where available. Raw account payloads and credentials are never returned.
+- Emergency pause: set `ENABLE_BINANCE_FUTURES_SANDBOX=false` and redeploy. Rollback is removing that flag (and optionally the dedicated credentials) — no Spot behavior depends on it.
+
