@@ -26,7 +26,9 @@ jest.mock('../../src/services/monitoring/SentryService', () => ({
 
 jest.mock('../../src/services/storage/SignalOutcomeService', () => ({
 	isEnabled: jest.fn(),
+	isLeaderboardEnabled: jest.fn(() => true),
 	listOutcomes: jest.fn(),
+	getOutcomesLeaderboard: jest.fn(),
 	STORAGE_UNAVAILABLE_CODE: 'STORAGE_UNAVAILABLE',
 }));
 
@@ -36,12 +38,18 @@ jest.mock('../../src/services/storage/AlertStorageService', () => ({
 	STORAGE_UNAVAILABLE_CODE: 'STORAGE_UNAVAILABLE',
 }));
 
+jest.mock('../../src/services/storage/AlertAcknowledgementService', () => ({
+	isEnabled: jest.fn(),
+	summarizeAcknowledgements: jest.fn(),
+}));
+
 const { captureRuntimeError } = require('../../src/services/monitoring/SentryService');
 const { jobService } = require('../../src/services/jobs/JobService');
 const { getNewsMonitor } = require('../../src/controllers/webhooks/handlers/newsMonitor/newsMonitor');
 const { tradingViewMcpService } = require('../../src/services/tradingview/TradingViewMcpService');
 const signalOutcomeService = require('../../src/services/storage/SignalOutcomeService');
 const alertStorageService = require('../../src/services/storage/AlertStorageService');
+const alertAcknowledgementService = require('../../src/services/storage/AlertAcknowledgementService');
 const {
 	cryptoBotCmd,
 	expandedAnalysisCmd,
@@ -51,6 +59,8 @@ const {
 	newsMonitorCmd,
 	helpCmd,
 	outcomesCommand,
+	topCommand,
+	pretradeCheckCommand,
 	buildHelpMessage,
 	getTelegramCommandMenu,
 	parseCommandArgs,
@@ -103,6 +113,14 @@ describe('Telegram TradingView commands', () => {
 		expect(next).toHaveBeenCalledTimes(4);
 	});
 
+	it('limits public /start enrollments to five per chat each minute', async () => {
+		const next = jest.fn();
+		const contexts = Array.from({ length: 6 }, () => buildContext('/start enroll'));
+		for (const context of contexts) await telegramCommandRateLimiter(context, next);
+		expect(next).toHaveBeenCalledTimes(5);
+		expect(contexts[5].reply).toHaveBeenCalledWith(expect.stringContaining('demasiadas solicitudes'));
+	});
+
 	it.each(['/analysis', '/news'])('applies canonical limits to the %s alias', async (command) => {
 		const next = jest.fn();
 		const contexts = Array.from({ length: 4 }, () => buildContext(command));
@@ -121,6 +139,14 @@ describe('Telegram TradingView commands', () => {
 
 		expect(next).toHaveBeenCalledTimes(10);
 		expect(contexts[10].reply).toHaveBeenCalledWith(expect.stringContaining('demasiadas solicitudes para /history'));
+	});
+
+	it('limits watchlist commands per chat before they reach storage', async () => {
+		const next = jest.fn();
+		const contexts = Array.from({ length: 21 }, () => buildContext('/watchlist add BTCUSDT'));
+		for (const context of contexts) await telegramCommandRateLimiter(context, next);
+		expect(next).toHaveBeenCalledTimes(20);
+		expect(contexts[20].reply).toHaveBeenCalledWith(expect.stringContaining('demasiadas solicitudes para /watchlist'));
 	});
 
 	it.each(['/preferences', '/filter', '/quiet', '/threshold', '/categories'])('applies canonical limits to the %s preference alias', async (command) => {
@@ -624,7 +650,7 @@ describe('Telegram TradingView commands', () => {
 				expect(context.telegram.callApi).toHaveBeenCalledWith(
 					'sendMessage',
 					expect.objectContaining({ chat_id: 123, text: expect.stringContaining('degradado') }),
-					expect.objectContaining({ signal: expect.any(Object) })
+					expect.objectContaining({ signal: expect.any(Object) }),
 				);
 				expect(receivedSignal).toBeDefined();
 				expect(receivedSignal.aborted).toBe(true);
@@ -867,8 +893,10 @@ describe('Telegram TradingView commands', () => {
 				{ command: 'scanner', description: 'Escaneo de mercado en TradingView' },
 				{ command: 'noticias', description: 'Monitor y análisis de noticias con IA' },
 				{ command: 'outcomes', description: 'Rendimiento reciente de señales evaluadas' },
+				{ command: 'top', description: 'Ranking de setups por expectancy y hit rate' },
 				{ command: 'history', description: 'Consulta alertas recientes' },
 				{ command: 'preferencias', description: 'Preferencias de alertas para este chat' },
+				{ command: 'watchlist', description: 'Gestiona símbolos de interés para este chat' },
 				{ command: 'version', description: 'Confirma la versión, commit y uptime del bot' },
 				{ command: 'help', description: 'Muestra este mensaje de ayuda' },
 				{ command: 'start', description: 'Muestra este mensaje de ayuda' },
@@ -895,6 +923,7 @@ describe('Telegram TradingView commands', () => {
 			expect(message).toContain('/news');
 			expect(message).toContain('/outcomes');
 			expect(message).toContain('/rendimiento');
+			expect(message).toContain('/top');
 			expect(message).toContain('/jobs');
 			expect(message).toContain('/trabajos');
 			expect(message).toContain('/history');
@@ -1016,6 +1045,7 @@ describe('Telegram TradingView commands', () => {
 
 		beforeEach(() => {
 			jest.clearAllMocks();
+			alertAcknowledgementService.isEnabled.mockReturnValue(false);
 		});
 
 		it('replies with a formatted summary of recent evaluated outcomes for the requested symbol', async () => {
@@ -1112,6 +1142,57 @@ describe('Telegram TradingView commands', () => {
 				}),
 			);
 			expect(context.reply.mock.calls[0][0]).toContain('No pude consultar los resultados');
+		});
+
+		it('adds a you-took footer when acknowledgements exist for the symbol', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.listOutcomes.mockResolvedValue({
+				outcomes: [evaluatedOutcome],
+				hasMore: false,
+				nextBefore: null,
+			});
+			alertAcknowledgementService.isEnabled.mockReturnValue(true);
+			alertAcknowledgementService.summarizeAcknowledgements.mockResolvedValue({
+				total: 10,
+				breakdown: { took_trade: 4, skipped: 5, no_trade_no_signal: 1, snoozed: 0 },
+				bySymbol: { BTCUSDT: 10 },
+				byExchange: { BINANCE: 10 },
+				storage: 'firestore',
+				window: { from: null, to: null, limit: 1000 },
+			});
+			const context = buildContext('/outcomes BINANCE:BTCUSDT');
+
+			await outcomesCommand(context);
+
+			expect(alertAcknowledgementService.summarizeAcknowledgements).toHaveBeenCalledWith(
+				expect.objectContaining({ symbol: 'BTCUSDT', exchange: 'BINANCE' }),
+			);
+			const reply = context.reply.mock.calls[0][0];
+			expect(reply).toContain('Tú tomaste 4 de 10 señales');
+		});
+
+		it('omits the acknowledgement footer when no acknowledgements exist', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.listOutcomes.mockResolvedValue({
+				outcomes: [evaluatedOutcome],
+				hasMore: false,
+				nextBefore: null,
+			});
+			alertAcknowledgementService.isEnabled.mockReturnValue(true);
+			alertAcknowledgementService.summarizeAcknowledgements.mockResolvedValue({
+				total: 0,
+				breakdown: { took_trade: 0, skipped: 0, no_trade_no_signal: 0, snoozed: 0 },
+				bySymbol: {},
+				byExchange: {},
+				storage: 'firestore',
+				window: { from: null, to: null, limit: 1000 },
+			});
+			const context = buildContext('/outcomes BINANCE:BTCUSDT');
+
+			await outcomesCommand(context);
+
+			const reply = context.reply.mock.calls[0][0];
+			expect(reply).not.toContain('Tú tomaste');
 		});
 
 		it('escapes MarkdownV2 special characters in generated outcome values', async () => {
@@ -1211,5 +1292,371 @@ describe('Telegram TradingView commands', () => {
 			expect(receivedSignal.aborted).toBe(true);
 			expect(captureRuntimeError).not.toHaveBeenCalled();
 		}, 12000);
+
+		it('replies with trend summary when /outcomes trend is invoked', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.getOutcomesTrend = jest.fn().mockResolvedValue({
+				success: true,
+				window: '1D',
+				bucket: 'all',
+				trend: [
+					{
+						date: '2026-08-20',
+						window: '1D',
+						bucket: 'all',
+						sampleSize: 10,
+						wins: 7,
+						losses: 3,
+						hitRatePercent: 70.0,
+						avgMfe: 2.5,
+						avgMae: -0.8,
+						finalized: true,
+					},
+				],
+			});
+			const context = buildContext('/outcomes trend');
+
+			await outcomesCommand(context);
+
+			expect(signalOutcomeService.getOutcomesTrend).toHaveBeenCalledWith(
+				expect.objectContaining({ window: '1D', bucket: 'all' }),
+			);
+			expect(context.reply).toHaveBeenCalledTimes(1);
+			const reply = context.reply.mock.calls[0][0];
+			expect(reply).toContain('Tendencia de resultados');
+			expect(reply).toContain('2026\\-08\\-20');
+			expect(reply).toContain('70\\.0% acierto');
+			expect(reply).toContain('7/10');
+		});
+
+		it('supports requesting 14 or 30 days via /outcomes trend 14', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.getOutcomesTrend = jest.fn().mockResolvedValue({
+				success: true,
+				window: '1D',
+				bucket: 'all',
+				trend: [
+					{
+						date: '2026-08-15',
+						window: '1D',
+						bucket: 'all',
+						sampleSize: 8,
+						wins: 6,
+						losses: 2,
+						hitRatePercent: 75.0,
+						avgMfe: 3.0,
+						avgMae: -0.5,
+						finalized: true,
+					},
+				],
+			});
+			const context = buildContext('/outcomes trend 14');
+
+			await outcomesCommand(context);
+
+			expect(signalOutcomeService.getOutcomesTrend).toHaveBeenCalledWith(
+				expect.objectContaining({ window: '1D', bucket: 'all' }),
+			);
+			expect(context.reply).toHaveBeenCalledTimes(1);
+			const reply = context.reply.mock.calls[0][0];
+			expect(reply).toContain('últimos 14 días');
+			expect(reply).toContain('2026\\-08\\-15');
+			expect(reply).toContain('75\\.0% acierto');
+		});
+
+		it('splits long trend responses across multiple messages to stay within Telegram character limits', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const points = Array.from({ length: 100 }, (_, i) => ({
+				date: `2026-0${Math.floor(i / 28) + 1}-${String((i % 28) + 1).padStart(2, '0')}`,
+				window: '1D',
+				bucket: 'all',
+				sampleSize: 10,
+				wins: 7,
+				losses: 3,
+				hitRatePercent: 70.0,
+				avgMfe: 2.5,
+				avgMae: -0.8,
+				finalized: true,
+			}));
+			signalOutcomeService.getOutcomesTrend = jest.fn().mockResolvedValue({
+				success: true,
+				window: '1D',
+				bucket: 'all',
+				trend: points,
+			});
+			const context = buildContext('/outcomes trend 100');
+
+			await outcomesCommand(context);
+
+			expect(context.reply.mock.calls.length).toBeGreaterThan(1);
+			for (const call of context.reply.mock.calls) {
+				const message = call[0];
+				expect(message.length).toBeLessThanOrEqual(4096);
+				expect(call[1]).toEqual({ parse_mode: 'MarkdownV2' });
+			}
+		});
+
+		it('replies with friendly empty state when /outcomes trend has no snapshots', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.getOutcomesTrend = jest.fn().mockResolvedValue({
+				success: true,
+				window: '1D',
+				bucket: 'all',
+				trend: [],
+			});
+			const context = buildContext('/outcomes trend');
+
+			await outcomesCommand(context);
+
+			expect(context.reply).toHaveBeenCalledTimes(1);
+			expect(context.reply.mock.calls[0][0]).toContain('Sin snapshots diarios de resultados todavía');
+		});
+	});
+
+	describe('topCommand', () => {
+		beforeEach(() => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.isLeaderboardEnabled.mockReturnValue(true);
+		});
+
+		it('replies with disabled message matching /outcomes when tracking is off or Remote Config disables leaderboard', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(false);
+			const ctx = buildContext('/top');
+			await topCommand(ctx);
+			expect(ctx.reply).toHaveBeenCalledWith(
+				'El seguimiento de resultados de señales está desactivado — pide a un operador que active ENABLE_SIGNAL_OUTCOME_TRACKING',
+			);
+
+			ctx.reply.mockClear();
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.isLeaderboardEnabled.mockReturnValue(false);
+			await topCommand(ctx);
+			expect(ctx.reply).toHaveBeenCalledWith(
+				'El seguimiento de resultados de señales está desactivado — pide a un operador que active ENABLE_SIGNAL_OUTCOME_TRACKING',
+			);
+		});
+
+		it('replies with MarkdownV2 usage hint on invalid arguments or limit > 10', async () => {
+			const ctxBad = buildContext('/top bogusAxis');
+			await topCommand(ctxBad);
+			expect(ctxBad.reply).toHaveBeenCalledWith(
+				expect.stringContaining('Uso: `/top'),
+				{ parse_mode: 'MarkdownV2' },
+			);
+
+			const ctxOver = buildContext('/top limit=15');
+			await topCommand(ctxOver);
+			expect(ctxOver.reply).toHaveBeenCalledWith(
+				expect.stringContaining('Uso: `/top'),
+				{ parse_mode: 'MarkdownV2' },
+			);
+		});
+
+		it('renders top 5 ranked entries with escaped MarkdownV2 chars and Wilson fallback when R-CI is null', async () => {
+			signalOutcomeService.getOutcomesLeaderboard.mockResolvedValueOnce({
+				groupBy: ['setupType'],
+				window: '1D',
+				minTradesApplied: 10,
+				sort: 'expectancy',
+				ranked: Array.from({ length: 5 }, (_, idx) => ({
+					rank: idx + 1,
+					key: idx === 0 ? 'pullback_v2+BTC.USDT-1D' : `setup-${idx + 1}`,
+					trades: 40 - idx,
+					hitRate: 0.65 - (idx * 0.05),
+					hitRateCI95: { lower: 0.45, upper: 0.78 },
+					expectancyR: idx === 1 ? null : 0.42 - (idx * 0.2),
+					expectancyRCI95: idx === 1 ? null : { lower: 0.1 - (idx * 0.15), upper: 0.74 - (idx * 0.15) },
+					isStatisticallyReliable: idx === 0,
+				})),
+				excludedBelowThreshold: 2,
+				coverage: { truncatedByScanLimit: true },
+			});
+
+			const ctx = buildContext('/top');
+			await topCommand(ctx);
+
+			expect(signalOutcomeService.getOutcomesLeaderboard).toHaveBeenCalledWith(expect.objectContaining({
+				groupBy: ['setupType'],
+				window: '1D',
+				minTrades: 10,
+				limit: 5,
+				signal: expect.any(Object),
+			}));
+			expect(ctx.reply).toHaveBeenCalledWith(expect.any(String), { parse_mode: 'MarkdownV2' });
+			const message = ctx.reply.mock.calls[0][0];
+			expect(message).toContain('*🏆 Top Outcomes \\(1D\\)*');
+			expect(message).toContain('`#1` ✅ *pullback\\_v2\\+BTC\\.USDT\\-1D*');
+			expect(message).toContain('CI Wilson \\[45%, 78%\\]');
+			expect(message).toContain('`#5` ⚠️ *setup\\-5*');
+			expect(message).toContain('2 cohortes bajo `minTrades=10` excluidas');
+			expect(message).toContain('límite de 1000 señales del rango\\.');
+
+			// Ensure unescaped parentheses outside backticks never leak into MarkdownV2 text
+			for (const line of message.split('\n')) {
+				const withoutCode = line.replace(/`[^`]+`/g, '');
+				expect(withoutCode).not.toMatch(/(?<!\\)[()]/);
+			}
+		});
+
+		it('parses optional positional and key=value filters and shows truncation notice on empty result', async () => {
+			signalOutcomeService.getOutcomesLeaderboard.mockResolvedValueOnce({
+				groupBy: ['exchange'],
+				window: '4h',
+				minTradesApplied: 25,
+				sort: 'expectancy',
+				ranked: [],
+				excludedBelowThreshold: 3,
+				coverage: { truncatedByScanLimit: true },
+			});
+
+			const ctx = buildContext('/top exchange window=4h minTrades=25 limit=10');
+			await topCommand(ctx);
+
+			expect(signalOutcomeService.getOutcomesLeaderboard).toHaveBeenCalledWith(expect.objectContaining({
+				groupBy: ['exchange'],
+				window: '4h',
+				minTrades: 25,
+				limit: 10,
+			}));
+			const replyMsg = ctx.reply.mock.calls[0][0];
+			expect(replyMsg).toContain('Sin cohortes con al menos 25 trades evaluados en 4h\\.');
+			expect(replyMsg).toContain('límite de 1000 señales del rango\\.');
+		});
+
+		it('handles maintenance mode, timeout without Sentry noise, and unexpected error with canonical Sentry capture', async () => {
+			const previous = process.env.ENABLE_MAINTENANCE_MODE;
+			process.env.ENABLE_MAINTENANCE_MODE = 'true';
+			try {
+				const ctx = {
+					...buildContext('/top'),
+					chat: { id: 999826, type: 'private' },
+				};
+				await topCommand(ctx);
+				expect(ctx.reply).toHaveBeenCalledTimes(1);
+				expect(signalOutcomeService.getOutcomesLeaderboard).not.toHaveBeenCalled();
+			} finally {
+				if (previous === undefined) delete process.env.ENABLE_MAINTENANCE_MODE;
+				else process.env.ENABLE_MAINTENANCE_MODE = previous;
+			}
+
+			captureRuntimeError.mockClear();
+			const timeoutError = new Error('Top leaderboard query timed out');
+			timeoutError.name = 'TimeoutError';
+			timeoutError.code = 'TIMEOUT';
+			signalOutcomeService.getOutcomesLeaderboard.mockRejectedValueOnce(timeoutError);
+			const ctxTimeout = buildContext('/top');
+			await topCommand(ctxTimeout);
+			expect(captureRuntimeError).not.toHaveBeenCalled();
+			expect(ctxTimeout.reply).toHaveBeenCalledWith(
+				'No pude consultar el leaderboard de resultados ahora mismo. Intenta nuevamente más tarde.',
+			);
+
+			captureRuntimeError.mockClear();
+			const unexpected = new Error('Unexpected failure');
+			signalOutcomeService.getOutcomesLeaderboard.mockRejectedValueOnce(unexpected);
+			const ctxErr = buildContext('/top');
+			await topCommand(ctxErr);
+			expect(captureRuntimeError).toHaveBeenCalledWith(expect.objectContaining({
+				channel: 'telegram',
+				error: unexpected,
+				feature: 'telegram-commands',
+				extra: expect.objectContaining({ command: 'topCommand' }),
+			}));
+			expect(ctxErr.reply).toHaveBeenCalledWith(
+				'No pude consultar el leaderboard de resultados ahora mismo. Intenta nuevamente más tarde.',
+			);
+		});
+
+		it('handles STORAGE_UNAVAILABLE gracefully with fail-open message', async () => {
+			const error = new Error('Firestore down');
+			error.code = 'STORAGE_UNAVAILABLE';
+			signalOutcomeService.getOutcomesLeaderboard.mockRejectedValueOnce(error);
+
+			const ctx = buildContext('/top');
+			await topCommand(ctx);
+
+			expect(ctx.reply).toHaveBeenCalledWith(
+				'El almacenamiento de resultados no está disponible en este momento. Intenta nuevamente más tarde.',
+			);
+		});
+	});
+
+	describe('pretradeCheckCommand', () => {
+		it('sends maintenance reply when maintenance mode is active', async () => {
+			const previous = process.env.ENABLE_MAINTENANCE_MODE;
+			process.env.ENABLE_MAINTENANCE_MODE = 'true';
+			try {
+				const context = buildContext('/check BTCUSDT');
+				await pretradeCheckCommand(context);
+				expect(context.reply).toHaveBeenCalled();
+			} finally {
+				if (previous === undefined) delete process.env.ENABLE_MAINTENANCE_MODE;
+				else process.env.ENABLE_MAINTENANCE_MODE = previous;
+			}
+		});
+
+		it('replies with usage hint when symbol is missing', async () => {
+			const context = buildContext('/check');
+			await pretradeCheckCommand(context);
+			expect(context.reply).toHaveBeenCalledWith(
+				'Uso: `/check <simbolo>` — por ejemplo `/check BTCUSDT` o `/check BINANCE:BTCUSDT`',
+				{ parse_mode: 'MarkdownV2' },
+			);
+		});
+
+		it('replies with pretrade check result on valid symbol', async () => {
+			const pretradeService = require('../../src/controllers/pretradeCheck/pretradeCheck');
+			const spy = jest.spyOn(pretradeService, 'composePretradeCheck').mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				price: { available: true, price: 50000, percentChange: 1.5, assetClass: 'crypto' },
+				hitRate: { available: true, hitRatePercent: 80, winWindows: 4, evaluatedWindows: 5, windowDays: 7 },
+				durationMs: 25,
+			});
+			try {
+				const context = buildContext('/check BTCUSDT');
+				await pretradeCheckCommand(context);
+				expect(context.reply).toHaveBeenCalledTimes(1);
+				const replyMsg = context.reply.mock.calls[0][0];
+				expect(replyMsg).toContain('Pre\\-trade check');
+				expect(replyMsg).toContain('$50000');
+			} finally {
+				spy.mockRestore();
+			}
+		});
+
+		it('handles error gracefully and replies with fail-open message', async () => {
+			const pretradeService = require('../../src/controllers/pretradeCheck/pretradeCheck');
+			const spy = jest.spyOn(pretradeService, 'composePretradeCheck').mockRejectedValueOnce(new Error('service down'));
+			try {
+				const context = buildContext('/check BTCUSDT');
+				await pretradeCheckCommand(context);
+				expect(context.reply).toHaveBeenCalledWith('No pude generar el pre-trade check ahora mismo. Intenta nuevamente más tarde.');
+			} finally {
+				spy.mockRestore();
+			}
+		});
+	});
+});
+
+
+describe('registered start command monitoring', () => {
+	it('keeps the Sentry receiver when onboarding fails', async () => {
+		const service = require('../../src/services/enrollments/ChatEnrollmentsService');
+		const sentry = require('../../src/services/monitoring/SentryService');
+		const previous = process.env.ENABLE_CHAT_ENROLLMENTS;
+		process.env.ENABLE_CHAT_ENROLLMENTS = 'true';
+		const read = jest.spyOn(service, 'getByChatId').mockRejectedValue(new Error('storage unavailable'));
+		sentry.captureRuntimeError.mockImplementation(function() { expect(this).toBe(sentry); });
+		try {
+			const { startCmd } = require('../../src/controllers/commands');
+			const ctx = { chat: { id: 42, type: 'private' }, payload: 'enroll', reply: jest.fn().mockResolvedValue() };
+			await startCmd(ctx);
+			expect(ctx.reply).toHaveBeenCalledTimes(1);
+		} finally {
+			read.mockRestore();
+			sentry.captureRuntimeError.mockReset();
+			if (previous === undefined) delete process.env.ENABLE_CHAT_ENROLLMENTS;
+			else process.env.ENABLE_CHAT_ENROLLMENTS = previous;
+		}
 	});
 });

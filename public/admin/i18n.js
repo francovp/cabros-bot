@@ -34,14 +34,18 @@
 		'nav.status': 'Status',
 		'nav.diagnostics': 'Diagnostics',
 		'nav.alerts': 'Alerts',
+		'nav.analytics': 'Analytics',
+		'nav.feedback': 'Feedback',
 		'nav.outcomes': 'Outcomes',
 		'nav.presets': 'Presets',
 		'nav.subscribers': 'Subscribers',
 		'nav.jobs': 'Jobs',
 		'nav.orders': 'Orders',
 		'nav.analysis': 'Analysis',
+		'nav.symbolAnalysis': 'Symbol analysis',
 		'nav.trading': 'Trading',
 		'nav.newsMonitor': 'News monitor',
+		'nav.whatChanged': 'What changed',
 		'nav.playground': 'Operations',
 
 		// Section View Titles
@@ -51,13 +55,17 @@
 		'views.diagnostics': 'Diagnostics',
 		'views.trading': 'Trading',
 		'views.alerts': 'Alerts',
+		'views.analytics': 'Analytics',
+		'views.feedback': 'Feedback',
 		'views.outcomes': 'Outcomes',
 		'views.presets': 'Presets',
 		'views.subscribers': 'Subscribers',
 		'views.jobs': 'Jobs',
 		'views.orders': 'Orders',
 		'views.analysis': 'Analysis',
+		'views.symbolAnalysis': 'Symbol analysis',
 		'views.newsMonitor': 'News monitor',
+		'views.whatChanged': 'What changed',
 		'views.playground': 'Playground',
 
 		// Auth card
@@ -246,6 +254,22 @@
 		'Unconfigured': 'Unconfigured',
 		'Needs attention': 'Needs attention',
 		'Unknown': 'Unknown',
+
+		// Release notes ("What changed")
+		'releaseNotes.eyebrow': 'Release notes',
+		'releaseNotes.subtitle': 'Recent merged changes grouped by UTC day, with type and breaking-change filters.',
+		'releaseNotes.sinceLabel': 'Since',
+		'releaseNotes.windowLabel': 'Window',
+		'releaseNotes.window100': '100 entries',
+		'releaseNotes.window50': '50 entries',
+		'releaseNotes.apply': 'Apply',
+		'releaseNotes.notGenerated': 'No changelog.json generated yet. Run pnpm run build:changelog to populate release notes.',
+		'releaseNotes.unavailableReason': 'Changelog unavailable ({reason}). Run pnpm run build:changelog to regenerate.',
+		'releaseNotes.versionLabel': 'Version',
+		'releaseNotes.entriesLabel': 'Entries shown',
+		'releaseNotes.breakingLabel': 'Breaking',
+		'releaseNotes.daysLabel': 'Days',
+		'releaseNotes.empty': 'No release-note entries match the current filters.',
 	};
 
 	const es = {
@@ -267,14 +291,18 @@
 		'nav.status': 'Estado',
 		'nav.diagnostics': 'Diagnósticos',
 		'nav.alerts': 'Alertas',
+		'nav.analytics': 'Analítica',
+		'nav.feedback': 'Feedback',
 		'nav.outcomes': 'Resultados',
 		'nav.presets': 'Plantillas',
 		'nav.subscribers': 'Suscriptores',
 		'nav.jobs': 'Tareas',
 		'nav.orders': 'Órdenes',
 		'nav.analysis': 'Análisis',
+		'nav.symbolAnalysis': 'Análisis de símbolo',
 		'nav.trading': 'Trading',
 		'nav.newsMonitor': 'Monitor de noticias',
+		'nav.whatChanged': 'Novedades',
 		'nav.playground': 'Operaciones',
 
 		// Section View Titles
@@ -284,13 +312,17 @@
 		'views.diagnostics': 'Diagnósticos',
 		'views.trading': 'Trading',
 		'views.alerts': 'Alertas',
+		'views.analytics': 'Analítica',
+		'views.feedback': 'Feedback',
 		'views.outcomes': 'Resultados',
 		'views.presets': 'Plantillas',
 		'views.subscribers': 'Suscriptores',
 		'views.jobs': 'Tareas',
 		'views.orders': 'Órdenes',
 		'views.analysis': 'Análisis',
+		'views.symbolAnalysis': 'Análisis de símbolo',
 		'views.newsMonitor': 'Monitor de noticias',
+		'views.whatChanged': 'Novedades',
 		'views.playground': 'Área de pruebas',
 
 		// Auth card
@@ -479,6 +511,22 @@
 		'Unconfigured': 'No configurado',
 		'Needs attention': 'Requiere atención',
 		'Unknown': 'Desconocido',
+
+		// Release notes ("What changed")
+		'releaseNotes.eyebrow': 'Notas de versión',
+		'releaseNotes.subtitle': 'Cambios recientes agrupados por día UTC, con filtros por tipo y cambios incompatibles.',
+		'releaseNotes.sinceLabel': 'Desde',
+		'releaseNotes.windowLabel': 'Ventana',
+		'releaseNotes.window100': '100 entradas',
+		'releaseNotes.window50': '50 entradas',
+		'releaseNotes.apply': 'Aplicar',
+		'releaseNotes.notGenerated': 'Aún no se generó changelog.json. Ejecuta pnpm run build:changelog para poblar las notas de versión.',
+		'releaseNotes.unavailableReason': 'Registro de cambios no disponible ({reason}). Ejecuta pnpm run build:changelog para regenerarlo.',
+		'releaseNotes.versionLabel': 'Versión',
+		'releaseNotes.entriesLabel': 'Entradas mostradas',
+		'releaseNotes.breakingLabel': 'Incompatibles',
+		'releaseNotes.daysLabel': 'Días',
+		'releaseNotes.empty': 'Ninguna nota de versión coincide con los filtros actuales.',
 	};
 
 	const locales = { en, es };
@@ -496,8 +544,9 @@
 		// 1. URL (?lang=...)
 		try {
 			let searchStr = '';
-			if (typeof search === 'string') searchStr = search;
-			else if (typeof window !== 'undefined' && window.location && window.location.search) {
+			if (typeof search === 'string') {
+				searchStr = search;
+			} else if (typeof window !== 'undefined' && window.location && window.location.search) {
 				searchStr = window.location.search;
 			}
 			if (searchStr) {

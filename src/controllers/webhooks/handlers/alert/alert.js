@@ -9,22 +9,25 @@ const sentryService = require('../../../../services/monitoring/SentryService');
 const { TokenUsageTracker, tokenCostBudgetService } = require('../../../../lib/tokenUsage');
 const { trackBackgroundTask } = require('../../../../lib/backgroundTaskTracker');
 const alertStorageService = require('../../../../services/storage/AlertStorageService');
+const alertAcknowledgementService = require('../../../../services/storage/AlertAcknowledgementService');
+const { getCalibratedRiskMetadata } = require('../../../../services/prompts/promptRiskMetadata');
 const {
 	NotificationRoutingValidationError,
 	parseNotificationRouting,
 	validateNotificationRouting,
 	assertChannelsAvailable,
-	sendWithNotificationRouting,
 	getRequestedChannels,
 	getDeliveredChannels,
 	resolveSymbolRouteDispatches,
 } = require('../../../../services/notification/requestRouting');
+const { validateWatchlistFlag, sendWithWatchlistRouting } = require('../../../../services/watchlist/watchlistRouting');
 const { getRuntimeConfig } = require('../../../../services/remoteConfig/RemoteConfigService');
 const { resolveRequestId } = require('../../../../lib/requestDeadline');
 const { resolveDryRun } = require('../../../../lib/dryRunRequest');
 const { validateTraderIntent } = require('../../../../lib/traderIntent');
 const { parseTradingViewSignal, TIMEFRAME_MAP } = require('../../../../services/tradingview/parseTradingViewSignal');
 const { signalRepeatCooldown, oppositeKeyOf, buildSignalKey } = require('../../../../services/alerts/signalRepeatCooldown');
+const { signalFlipGuard } = require('../../../../services/alerts/signalFlipGuard');
 const {
 	buildMinAlertContext,
 	applyMinAlertContext,
@@ -38,6 +41,8 @@ const { classifySignal } = require('../../../../services/alerts/signalClassifier
 const { notificationRedriveService } = require('../../../../services/notification/NotificationRedriveService');
 const { isPreviewEnvironment } = require('../../../../lib/deploymentEnvironment');
 const { alertSubscriberDeliveryService } = require('../../../../services/subscribers/AlertSubscriberDeliveryService');
+const { alertSubscriberService } = require('../../../../services/subscribers/AlertSubscriberService');
+const { alertCoalescer, fingerprint: coalesceFingerprint } = require('../../../../services/alerts/alertCoalescer');
 const { buildReplyMarkup } = require('../../../../services/alerts/telegramAlertKeyboard');
 const { routeAlertToOrder, isEnabled: isAutoTradeEnabled } = require('../../../../services/trading/AlertSignalRouter');
 const {
@@ -133,6 +138,7 @@ function getNotificationManagerBootstrapStatus() {
  */
 function resetNotificationManagerForTesting() {
 	bootstrapResetForTesting();
+	alertCoalescer.reset();
 }
 
 function resolveBot(botOrGetter) {
@@ -250,6 +256,8 @@ async function processEnrichment(alert, options) {
 				parsedSignal: parsed,
 			});
 			if (enrichedAlert && typeof enrichedAlert === 'object') {
+				// Caller text is authoritative; provider output cannot supply a trigger.
+				enrichedAlert.original_text = alert.text;
 				if (alert.session && !enrichedAlert.session) {
 					enrichedAlert.session = alert.session;
 				}
@@ -305,6 +313,9 @@ async function processEnrichment(alert, options) {
 		if (ctx && ctx.applied) {
 			alert.minAlertContext = ctx;
 			alert.enriched = applyMinAlertContext(alert.enriched || null, ctx);
+			if (alert.enriched && !alert.enriched.original_text) {
+				alert.enriched.original_text = alert.text;
+			}
 			enriched = enriched || true;
 			const footerLine = buildFooterPriceSourceLine(ctx, runtimeConfig);
 			if (footerLine && alert.enriched) {
@@ -362,8 +373,12 @@ async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId, sig
 			executed: Boolean(outcome && outcome.executed),
 			...(outcome && outcome.reason ? { reason: outcome.reason } : {}),
 			...(outcome && outcome.symbol ? { symbol: outcome.symbol } : {}),
+			...(outcome && outcome.orderType ? { orderType: outcome.orderType } : {}),
 			...(outcome && outcome.dryRun !== undefined ? { dryRun: outcome.dryRun } : {}),
 			...(outcome && outcome.orderId ? { orderId: outcome.orderId } : {}),
+			...(outcome && outcome.orderListId !== undefined ? { orderListId: outcome.orderListId } : {}),
+			...(outcome && outcome.plan ? { plan: outcome.plan } : {}),
+			...(outcome && outcome.expectancySnapshot ? { expectancySnapshot: outcome.expectancySnapshot } : {}),
 			...(outcome && outcome.policyGate ? { policyGate: outcome.policyGate } : {}),
 			...(outcome && outcome.simulated ? { simulated: outcome.simulated } : {}),
 		};
@@ -447,6 +462,28 @@ function buildCooldownGateAudit(name, requestedChannels, allowedChannels) {
 	};
 }
 
+function serializeOutcomeAnnotation(annotation, { includeTotals = true } = {}) {
+	if (!annotation) return null;
+	return {
+		exchange: annotation.exchange,
+		symbol: annotation.symbol,
+		side: annotation.side,
+		setupType: annotation.setupType,
+		windowLabel: annotation.windowLabel,
+		sampleSize: annotation.sampleSize,
+		...(Number.isFinite(annotation.expectancySampleCount) ? { expectancySampleCount: annotation.expectancySampleCount } : {}),
+		hitRatePercent: annotation.hitRatePercent,
+		expectancyR: annotation.expectancyR,
+		...(includeTotals ? {
+			totalWins: annotation.totalWins,
+			totalLosses: annotation.totalLosses,
+		} : {}),
+		suppressed: Boolean(annotation.suppressed),
+		suppressionReason: annotation.suppressionReason || null,
+		summary: annotation.summary,
+	};
+}
+
 async function processOutcomeAnnotation(alert, options = {}) {
 	if (!outcomeAnnotationService.isEnabled()) {
 		return null;
@@ -465,12 +502,18 @@ async function processOutcomeAnnotation(alert, options = {}) {
 		: null;
 
 	const timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : undefined;
+	const dryRun = Boolean(options.dryRun);
+	const lookupOptions = {
+		...(timeoutMs !== undefined ? { timeoutMs } : {}),
+		...(dryRun ? { dryRun: true } : {}),
+	};
+	alert.outcomeAnnotationEvaluated = true;
 	const annotation = await outcomeAnnotationService.annotate({
 		exchange: parsed.exchange || null,
 		symbol: parsed.symbol,
 		side: parsed.side,
 		setupType,
-	}, timeoutMs !== undefined ? { timeoutMs } : undefined);
+	}, Object.keys(lookupOptions).length > 0 ? lookupOptions : undefined);
 
 	if (annotation && annotation.summary) {
 		const existingExtra = typeof alert.extraText === 'string' && alert.extraText.length > 0
@@ -486,19 +529,7 @@ async function processOutcomeAnnotation(alert, options = {}) {
 			alert.enriched.extraText = existingEnrichedExtra
 				? `${existingEnrichedExtra}\n${annotation.summary}`
 				: annotation.summary;
-			alert.enriched.outcomeAnnotation = {
-				exchange: annotation.exchange,
-				symbol: annotation.symbol,
-				side: annotation.side,
-				setupType: annotation.setupType,
-				windowLabel: annotation.windowLabel,
-				sampleSize: annotation.sampleSize,
-				hitRatePercent: annotation.hitRatePercent,
-				expectancyR: annotation.expectancyR,
-				totalWins: annotation.totalWins,
-				totalLosses: annotation.totalLosses,
-				summary: annotation.summary,
-			};
+			alert.enriched.outcomeAnnotation = serializeOutcomeAnnotation(annotation);
 		}
 		alert.outcomeAnnotation = {
 			...annotation,
@@ -538,6 +569,83 @@ function getCooldownChannelIdentity(channel, routing) {
 function getCooldownChannelIdentityForDestination(channel, destination) {
 	const fingerprint = crypto.createHash('sha256').update(destination).digest('hex').slice(0, 16);
 	return `${channel}:${fingerprint}`;
+}
+
+function evaluateFlipContext(parsedSignal) {
+	if (!parsedSignal || !signalFlipGuard.isEnabled()) {
+		return null;
+	}
+	try {
+		return signalFlipGuard.evaluate(parsedSignal);
+	} catch (error) {
+		console.warn('[Alert] Flip guard evaluation failed, failing open:', error.message);
+		return null;
+	}
+}
+
+function annotateAlertWithFlip(alert, verdict, parsedSignal) {
+	if (!alert || !verdict || !verdict.annotated) {
+		return alert;
+	}
+	const directionLabel = verdict.previousDirection === 'BUY' ? 'COMPRA' : 'VENTA';
+	const hoursLabel = verdict.hoursDelta >= 1
+		? `${Math.round(verdict.hoursDelta * 10) / 10}h`
+		: `${Math.round(verdict.hoursDelta * 60)}min`;
+	const note = `⚠️ señal opuesta hace ${hoursLabel} (${directionLabel})`;
+	if (typeof alert.text === 'string') {
+		alert.text = `${alert.text}\n${note}`;
+	}
+	if (alert.enriched && typeof alert.enriched === 'object') {
+		alert.enriched.flipWarning = note;
+	}
+	alert.flipContext = {
+		previousDirection: verdict.previousDirection,
+		previousAt: new Date(verdict.previousAt).toISOString(),
+		hoursDelta: verdict.hoursDelta,
+		...(parsedSignal && parsedSignal.timeframe ? { timeframe: parsedSignal.timeframe } : {}),
+		...(parsedSignal && parsedSignal.exchange ? { exchange: parsedSignal.exchange } : {}),
+		...(parsedSignal && parsedSignal.symbol ? { symbol: parsedSignal.symbol } : {}),
+	};
+	return alert;
+}
+
+function recordFlipFire(parsedSignal) {
+	if (!parsedSignal || !signalFlipGuard.isEnabled()) {
+		return;
+	}
+	try {
+		signalFlipGuard.recordFire(parsedSignal);
+	} catch (error) {
+		console.warn('[Alert] Flip guard recordFire failed, failing open:', error.message);
+	}
+}
+
+function hasUsableFlipTimeframe(parsedSignal) {
+	return Boolean(
+		parsedSignal
+		&& parsedSignal.rawTimeframe
+		&& Object.prototype.hasOwnProperty.call(TIMEFRAME_MAP, parsedSignal.rawTimeframe)
+		&& TIMEFRAME_MAP[parsedSignal.rawTimeframe] === parsedSignal.timeframe,
+	);
+}
+
+function applyFlipGuard(alert, parsedSignal, { recordState = false } = {}) {
+	if (!parsedSignal || !hasUsableFlipTimeframe(parsedSignal)) {
+		return false;
+	}
+	const verdict = evaluateFlipContext(parsedSignal);
+	let annotated = false;
+	if (verdict && verdict.annotated) {
+		annotateAlertWithFlip(alert, verdict, parsedSignal);
+		annotated = true;
+		if (recordState) {
+			signalFlipGuard.recordAnnotation();
+		}
+	}
+	if (recordState) {
+		recordFlipFire(parsedSignal);
+	}
+	return annotated;
 }
 
 function getChannelName(identity) {
@@ -614,10 +722,12 @@ function postAlert(botOrGetter) {
 		let alertText = '';
 		let alert = null;
 		let notificationManager = null;
+		let coalesceReservation = null;
 
 		try {
 			const requestSpan = sentryService.getActiveSpan();
 			const routing = parseNotificationRouting(typeof body === 'object' ? body : undefined);
+			routing.requireWatchlistMatch = validateWatchlistFlag(body && body.requireWatchlistMatch);
 			const traderIntent = validateTraderIntent(
 				typeof body === 'object' && body ? body.traderIntent : undefined,
 			);
@@ -672,12 +782,27 @@ function postAlert(botOrGetter) {
 			const parsedSignal = parseTradingViewSignal(text);
 			const session = parsedSignal?.session
 				|| (parsedSignal?.exchange && isEquityExchange(parsedSignal.exchange) ? classifySession({ exchange: parsedSignal.exchange, symbol: parsedSignal.symbol }) : undefined);
+			// Chart attachments (GH-799) need the validated bars to reach delivery.
+			// Only finite OHLCV-shaped bars are forwarded; malformed data falls
+			// back to text-only delivery in the renderer. Bounded to 60 bars.
+			const chartBars = Array.isArray(body?.chartBars)
+				? body.chartBars.filter((bar) => bar && typeof bar === 'object'
+					&& [bar.open, bar.high, bar.low, bar.close].every((v) => Number.isFinite(Number(v)))).slice(-60)
+				: [];
+			const chartSymbol = typeof body?.chartSymbol === 'string' && body.chartSymbol.trim()
+				? body.chartSymbol.trim().toUpperCase()
+				: (typeof body?.symbol === 'string' && body.symbol.trim() ? body.symbol.trim().toUpperCase()
+					: (typeof parsedSignal?.symbol === 'string' && parsedSignal.symbol.trim() ? parsedSignal.symbol.trim().toUpperCase() : undefined));
 			alert = {
 				text,
 				source,
 				signalClass,
+				...(parsedSignal && parsedSignal.exchange ? { exchange: parsedSignal.exchange } : {}),
+				...(parsedSignal?.symbol ? { symbol: parsedSignal.symbol } : {}),
+				...(parsedSignal?.timeframe ? { timeframe: parsedSignal.timeframe } : {}),
 				...(session ? { session } : {}),
 				...(traderIntent ? { traderIntent } : {}),
+				...(chartBars.length >= 2 && chartSymbol ? { chartBars, chartSymbol } : {}),
 				...truncation,
 			};
 
@@ -708,16 +833,43 @@ function postAlert(botOrGetter) {
 				assertChannelsAvailable(notificationManager, routing);
 			}
 
+			// Subscribers complete asynchronously, so channel success cannot prove
+			// their delivery. Alternate routing and order side effects bypass this cache.
+			try {
+				const config = getRuntimeConfig();
+				if (config.ENABLE_ALERT_COALESCE === true && !dryRun && !autoTradeRequested
+					&& !routing.symbolRoutes && !routing.destinations && !routing.requireWatchlistMatch) {
+					const subscribers = alertSubscriberService.getStorageStatus();
+					if (!subscribers.enabled && subscribers.activeCount === 0) {
+						notificationManager = notificationManager || bootstrapGetInitialized()
+							|| await bootstrapGetOrInitialize(resolveBot(botOrGetter));
+						validateNotificationRouting(notificationManager, routing);
+						const channels = getRequestedChannels(notificationManager, routing, alert.text);
+						const destinations = channels.map(channel => getCooldownChannelIdentity(channel, routing));
+						const key = coalesceFingerprint({ body, query: req.query, destinations });
+						coalesceReservation = await alertCoalescer.acquire(key, requestId, config.ALERT_COALESCE_WINDOW_MS, req.requestDeadlineSignal);
+						if (req.requestDeadlineSignal?.aborted) return;
+						if (coalesceReservation?.originalRequestId) {
+							return res.json({ success: true, coalesced: true,
+								originalRequestId: coalesceReservation.originalRequestId, requestId });
+						}
+					}
+				}
+			} catch (_) {
+				// Optional cache failures never block alert delivery.
+			}
+
 			const tokenUsage = new TokenUsageTracker('grounding');
 			const enriched = await processEnrichment(alert, { tokenUsage, useTradingViewData, parentSpan: requestSpan, parsedSignal });
 
 			const tokenUsageJSON = tokenUsage.toJSON();
 			tokenUsageJSON.formattedSummary = tokenUsage.formatSummary();
 
-			const outcomeAnnotation = await processOutcomeAnnotation(alert);
+			const outcomeAnnotation = await processOutcomeAnnotation(alert, { dryRun });
 
 			if (dryRun) {
 				console.debug('[Alert] Dry-run mode: skipping delivery; decision persistence is opt-in');
+				applyFlipGuard(alert, parsedSignal, { recordState: false });
 				const dryRunNotificationManager = notificationManager || bootstrapGetInitialized();
 				const dryRunRequestedChannels = getRequestedChannels(dryRunNotificationManager, routing, alert.text);
 				const requestedChannelMode = getRequestedChannelMode(routing, alert.text);
@@ -735,25 +887,14 @@ function postAlert(botOrGetter) {
 					dryRun: true,
 					...truncation,
 					enriched,
-					outcomeAnnotation: outcomeAnnotation
-						? {
-							summary: outcomeAnnotation.summary,
-							exchange: outcomeAnnotation.exchange,
-							symbol: outcomeAnnotation.symbol,
-							side: outcomeAnnotation.side,
-							setupType: outcomeAnnotation.setupType,
-							windowLabel: outcomeAnnotation.windowLabel,
-							sampleSize: outcomeAnnotation.sampleSize,
-							hitRatePercent: outcomeAnnotation.hitRatePercent,
-							expectancyR: outcomeAnnotation.expectancyR,
-						}
-						: null,
+					outcomeAnnotation: serializeOutcomeAnnotation(outcomeAnnotation, { includeTotals: false }),
 					payload: {
 						text: alert.text,
 						enrichedData: alert.enriched || null,
 						signalClass: alert.signalClass,
 						...(alert.traderIntent ? { traderIntent: alert.traderIntent } : {}),
 					},
+					flipContext: alert.flipContext || undefined,
 					tokenUsage: tokenUsageJSON,
 					requestId,
 				});
@@ -761,6 +902,9 @@ function postAlert(botOrGetter) {
 					const dryRunPersistence = alertStorageService.saveAlert({
 						requestId,
 						text: alert.text,
+						chartBars: alert.chartBars || null,
+						chartSymbol: alert.chartSymbol || null,
+						timeframe: alert.timeframe || parsedSignal?.timeframe || null,
 						enriched,
 						enrichmentData: alert.enriched || null,
 						tokenUsage: tokenUsageJSON,
@@ -771,6 +915,7 @@ function postAlert(botOrGetter) {
 						tradingViewEnrichmentApplied: Boolean(alert.enriched && alert.enriched.tradingViewEnrichmentApplied === true),
 						tradingViewEnrichmentStatus: alert.tradingViewEnrichmentStatus,
 						source: alert.source,
+						flipContext: alert.flipContext || undefined,
 						decision: dryRunDecision,
 					});
 					trackBackgroundTask(Promise.resolve(dryRunPersistence).catch(() => {}));
@@ -790,7 +935,10 @@ function postAlert(botOrGetter) {
 			// reservation is made before delivery so overlapping requests cannot
 			// both send; failed channels remain retryable.
 			let suppressedRepeat = false;
-			let suppressionReason = null;
+			const suppressedOutcome = Boolean(outcomeAnnotation && outcomeAnnotation.suppressed === true);
+			let suppressionReason = suppressedOutcome
+				? (outcomeAnnotation.suppressionReason || 'negative_expectancy')
+				: null;
 			let reservation = null;
 			let crossReservation = null;
 			let deliveryRouting = routing;
@@ -804,6 +952,31 @@ function postAlert(botOrGetter) {
 				: [];
 			const cooldownChannels = cooldownChannelNames.map((channel) => getCooldownChannelIdentity(channel, routing));
 			const cooldownGateAudits = [];
+			if (outcomeAnnotation) {
+				cooldownGateAudits.push({
+					name: 'outcome-informed-gating',
+					decision: suppressedOutcome ? 'suppress' : 'allow',
+					...(suppressedOutcome ? { reason: suppressionReason } : {}),
+					evidence: {
+						sampleSize: outcomeAnnotation.sampleSize ?? null,
+						expectancyR: outcomeAnnotation.expectancyR ?? null,
+						hitRatePercent: outcomeAnnotation.hitRatePercent ?? null,
+						setupType: outcomeAnnotation.setupType || null,
+					},
+				});
+			}
+			if (suppressedOutcome) {
+				console.log('[Alert] Outcome-informed suppression triggered:', JSON.stringify({
+					requestId,
+					symbol: outcomeAnnotation.symbol,
+					exchange: outcomeAnnotation.exchange,
+					side: outcomeAnnotation.side,
+					setupType: outcomeAnnotation.setupType || null,
+					sampleSize: outcomeAnnotation.sampleSize,
+					expectancyR: outcomeAnnotation.expectancyR,
+					suppressionReason,
+				}));
+			}
 			// Unsupported timeframes normalize to the default timeframe, so
 			// they must never enter either cooldown store: a raw token like
 			// "3M" collapses to "1h" and stays unsuppressed, while "4H"
@@ -814,7 +987,7 @@ function postAlert(botOrGetter) {
 			&& Object.prototype.hasOwnProperty.call(TIMEFRAME_MAP, parsedSignal.rawTimeframe)
 			&& TIMEFRAME_MAP[parsedSignal.rawTimeframe] === parsedSignal.timeframe,
 			);
-			if (signalRepeatCooldown.isEnabled()) {
+			if (signalRepeatCooldown.isEnabled() && !suppressedOutcome) {
 				if (parsedSignal && hasUsableTimeframe) {
 					await notificationRedriveService.reconcileRepeatCooldown(buildSignalKey(parsedSignal), cooldownChannels);
 					const verdict = signalRepeatCooldown.reserve(
@@ -861,7 +1034,7 @@ function postAlert(botOrGetter) {
 			// (BINANCE:BTCUSDT(D) VENTA then BINANCE:BTCUSDT(240) VENTA) is one trading
 			// idea; CB-230 cannot catch it because its key includes timeframe. Runs after
 			// the CB-230 gate so an already-suppressed request is not double-booked.
-			if (crossTimeframeSuppressionEnabled && !suppressedRepeat && parsedSignal && hasUsableTimeframe) {
+			if (crossTimeframeSuppressionEnabled && !suppressedRepeat && !suppressedOutcome && parsedSignal && hasUsableTimeframe) {
 				const crossVerdict = crossTimeframeCooldown.reserve(parsedSignal, cooldownChannels);
 				if (crossVerdict.suppressed) {
 					suppressedRepeat = true;
@@ -890,6 +1063,15 @@ function postAlert(botOrGetter) {
 				}
 			}
 
+			const deliverySuppressed = suppressedRepeat || suppressedOutcome;
+			let flipGuardAnnotated = false;
+			if (!deliverySuppressed) {
+				// Opt-in opposite-flip guard: annotate opposite-direction flips inside
+				// the cooldown window without blocking delivery (fail-open). Runs after
+				// suppression gates so suppressed alerts never mutate live flip state;
+				// state is recorded only after delivery succeeds.
+				flipGuardAnnotated = applyFlipGuard(alert, parsedSignal, { recordState: false });
+			}
 			let results;
 			// Inline keyboard markup is opt-in: only when alert storage is
 			// enabled (so /api/alerts/:alertId/replay can resolve the alert
@@ -905,12 +1087,15 @@ function postAlert(botOrGetter) {
 				const telegramEnabled = process.env.ENABLE_TELEGRAM_BOT === 'true';
 				const telegramRequested = requestedChannels.length === 0
 					|| requestedChannels.includes('telegram');
-				if (storageEnabled && telegramEnabled && telegramRequested && !suppressedRepeat) {
+				const ackEnabled = typeof alertAcknowledgementService.isEnabled === 'function'
+					&& alertAcknowledgementService.isEnabled();
+				if (storageEnabled && telegramEnabled && telegramRequested && !deliverySuppressed) {
 					inlineAlertId = uuidv4();
 					const replyMarkup = buildReplyMarkup({
 						alertId: inlineAlertId,
 						hasEnrichment: Boolean(alert.enriched),
 						includeReplay: true,
+						includeAcknowledgements: ackEnabled,
 					});
 					if (replyMarkup) {
 						inlineReplyMarkup = replyMarkup;
@@ -924,7 +1109,7 @@ function postAlert(botOrGetter) {
 			let burstSignalCount;
 			let aggregated = false;
 			try {
-				if (suppressedRepeat) {
+				if (deliverySuppressed) {
 					results = [];
 				} else {
 					// A held alert dispatches after its request span ended, so the
@@ -932,11 +1117,22 @@ function postAlert(botOrGetter) {
 					// report a duration longer than the span that contains it).
 					const willBuffer = burstAggregator.isEnabled()
 						&& buildBurstGroupKey({ parsedSignal, routing: deliveryRouting }) !== null;
+					const flipGuardOptions = parsedSignal && hasUsableFlipTimeframe(parsedSignal)
+						? {
+							signal: {
+								exchange: parsedSignal.exchange || null,
+								symbol: parsedSignal.symbol,
+								timeframe: parsedSignal.timeframe,
+								side: parsedSignal.side,
+							},
+							annotated: flipGuardAnnotated,
+						}
+						: undefined;
 					const dispatchOutcome = await burstAggregator.dispatch({
 						parsedSignal,
 						alert,
 						routing: deliveryRouting,
-						deliver: async (overrides = {}) => sendWithNotificationRouting(
+						deliver: async (overrides = {}) => sendWithWatchlistRouting(
 							notificationManager,
 							overrides.alert || alert,
 							deliveryRouting,
@@ -946,6 +1142,7 @@ function postAlert(botOrGetter) {
 								// reservations; each member finalizes its own reservation
 								// against the shared delivery results instead.
 								repeatCooldown: overrides.dropRepeatCooldown ? undefined : repeatCooldownOptions,
+								flipGuard: overrides.dropRepeatCooldown ? undefined : flipGuardOptions,
 							},
 						),
 					});
@@ -963,13 +1160,24 @@ function postAlert(botOrGetter) {
 				}
 				throw error;
 			}
-			const deliveredChannels = suppressedRepeat ? [] : getDeliveredChannels(results);
+			const deliveredChannels = deliverySuppressed ? [] : getDeliveredChannels(results);
+			if (!deliverySuppressed && deliveredChannels.length > 0 && parsedSignal && hasUsableFlipTimeframe(parsedSignal)) {
+				if (flipGuardAnnotated) {
+					signalFlipGuard.recordAnnotation();
+				}
+				recordFlipFire(parsedSignal);
+			}
+			try {
+				alertCoalescer.finish(coalesceReservation, !deliverySuppressed && requestedChannels.length > 0
+					&& requestedChannels.every(channel => deliveredChannels.includes(channel))
+					&& results.length > 0 && results.every(result => result?.success === true && !result.skipped));
+			} catch (_) { /* Cache errors fail open. */ }
 			const zeroChannelRedriveExpected = requestedChannels.length === 0
 			&& !notificationManager.isIntentionalApiOnly();
 			const keepFailedForRedrive = notificationRedriveService.isEnabled()
 			&& notificationRedriveService.getWorkerRole() !== 'disabled'
 			&& (notificationRedriveService.getWorkerRole() === 'web' || notificationRedriveService.hasDurableStore())
-			&& (results.some((result) => result && !result.success) || zeroChannelRedriveExpected);
+				&& (results.some((result) => result && !result.success && !result.skipped) || zeroChannelRedriveExpected);
 			// A reservation that notified nobody must not swallow the next real signal
 			// on another timeframe, unless the redrive queue owns the retry.
 			if (crossReservation && !keepFailedForRedrive) {
@@ -982,7 +1190,7 @@ function postAlert(botOrGetter) {
 			}
 			if (reservation) {
 				const failedChannelNames = new Set(
-					results.filter((result) => result && !result.success).map((result) => result.channel),
+					results.filter((result) => result && !result.success && !result.skipped).map((result) => result.channel),
 				);
 				const supersededReservationChannels = new Set();
 				if (notificationRedriveService.isEnabled() && failedChannelNames.size > 0) {
@@ -1082,6 +1290,8 @@ function postAlert(botOrGetter) {
 				...truncation,
 				enriched,
 				suppressedRepeat: suppressedRepeat || undefined,
+				flipContext: alert.flipContext || undefined,
+				suppressedOutcome: suppressedOutcome || undefined,
 				suppressionReason: suppressionReason || undefined,
 				aggregated: aggregated || undefined,
 				burstAggregateId,
@@ -1123,24 +1333,15 @@ function postAlert(botOrGetter) {
 				processingTimeMs,
 				tradingViewEnrichmentApplied: Boolean(alert.enriched && alert.enriched.tradingViewEnrichmentApplied === true),
 				tradingViewEnrichmentStatus: alert.tradingViewEnrichmentStatus,
-				outcomeAnnotation: outcomeAnnotation
-					? {
-						exchange: outcomeAnnotation.exchange,
-						symbol: outcomeAnnotation.symbol,
-						side: outcomeAnnotation.side,
-						setupType: outcomeAnnotation.setupType,
-						windowLabel: outcomeAnnotation.windowLabel,
-						sampleSize: outcomeAnnotation.sampleSize,
-						hitRatePercent: outcomeAnnotation.hitRatePercent,
-						expectancyR: outcomeAnnotation.expectancyR,
-						totalWins: outcomeAnnotation.totalWins,
-						totalLosses: outcomeAnnotation.totalLosses,
-						summary: outcomeAnnotation.summary,
-					}
-					: null,
+				outcomeAnnotation: serializeOutcomeAnnotation(outcomeAnnotation),
 				suppressedRepeat,
+				flipContext: alert.flipContext || undefined,
+				suppressedOutcome,
 				suppressionReason,
 				signalClass: alert.signalClass,
+				chartBars: alert.chartBars || null,
+				chartSymbol: alert.chartSymbol || null,
+				timeframe: alert.timeframe || null,
 				source: body.source || 'webhook-alert',
 				telegramChatId: routing.telegramChatId,
 				telegramThreadId: routing.telegramThreadId,
@@ -1167,22 +1368,24 @@ function postAlert(botOrGetter) {
 				});
 			trackBackgroundTask(postPersistenceTask);
 
-			const subscriberDispatchTask = alertSubscriberDeliveryService.dispatchAlert({
-				alertId: inlineAlertId || undefined,
-				text: alert.text,
-				symbol: extracted.symbol !== 'unknown' ? extracted.symbol : null,
-				exchange: extracted.exchange || null,
-				side: parsedSignal?.side || null,
-				enriched,
-				enrichmentData: alert.enriched || null,
-				channels: requestedChannels,
-				source: body.source || 'webhook-alert',
-			}).catch((err) => {
-				console.warn('[WebhookAlert] Subscriber dispatch task failed:', err && err.message);
-			});
-			trackBackgroundTask(subscriberDispatchTask);
+			if (!deliverySuppressed) {
+				const subscriberDispatchTask = alertSubscriberDeliveryService.dispatchAlert({
+					alertId: inlineAlertId || undefined,
+					text: alert.text,
+					symbol: extracted.symbol !== 'unknown' ? extracted.symbol : null,
+					exchange: extracted.exchange || null,
+					side: parsedSignal?.side || null,
+					enriched,
+					enrichmentData: alert.enriched || null,
+					channels: requestedChannels,
+					source: body.source || 'webhook-alert',
+				}).catch((err) => {
+					console.warn('[WebhookAlert] Subscriber dispatch task failed:', err && err.message);
+				});
+				trackBackgroundTask(subscriberDispatchTask);
+			}
 
-			if (signalOutcomeService.isEnabled() && !suppressedRepeat) {
+			if (signalOutcomeService.isEnabled() && !deliverySuppressed) {
 				if (parsedSignal) {
 					const mcpPrice = (alert.enriched && typeof alert.enriched.current_price === 'number' && Number.isFinite(alert.enriched.current_price) && alert.enriched.current_price > 0)
 						? alert.enriched.current_price
@@ -1190,11 +1393,12 @@ function postAlert(botOrGetter) {
 							? alert.enriched.price_data.current_price
 							: null;
 
-					const riskMetadata = alert.enriched && typeof alert.enriched === 'object' ? {
-						invalidation_level: alert.enriched.invalidation_level !== undefined ? alert.enriched.invalidation_level : alert.enriched.invalidationLevel,
-						target_level: alert.enriched.target_level !== undefined ? alert.enriched.target_level : alert.enriched.targetLevel,
-						setup_type: alert.enriched.setup_type !== undefined ? alert.enriched.setup_type : alert.enriched.setupType,
-						risk_reward_ratio: alert.enriched.risk_reward_ratio !== undefined ? alert.enriched.risk_reward_ratio : alert.enriched.riskRewardRatio,
+					const safeRiskMetadata = getCalibratedRiskMetadata(alert.enriched);
+					const riskMetadata = safeRiskMetadata ? {
+						invalidation_level: safeRiskMetadata.invalidation_level !== undefined ? safeRiskMetadata.invalidation_level : safeRiskMetadata.invalidationLevel,
+						target_level: safeRiskMetadata.target_level !== undefined ? safeRiskMetadata.target_level : safeRiskMetadata.targetLevel,
+						setup_type: safeRiskMetadata.setup_type !== undefined ? safeRiskMetadata.setup_type : safeRiskMetadata.setupType,
+						risk_reward_ratio: safeRiskMetadata.risk_reward_ratio !== undefined ? safeRiskMetadata.risk_reward_ratio : safeRiskMetadata.riskRewardRatio,
 					} : null;
 
 					const stopLevel = riskMetadata && typeof riskMetadata.invalidation_level === 'number' && Number.isFinite(riskMetadata.invalidation_level) && riskMetadata.invalidation_level > 0
@@ -1245,6 +1449,9 @@ function postAlert(botOrGetter) {
 						sources: alert.enriched && Array.isArray(alert.enriched.sources) ? alert.enriched.sources : [],
 						tokenUsage: tokenUsageJSON,
 						processingTimeMs: Date.now() - startTime,
+						...(alert.enriched?.promptProvenance
+							? { promptProvenance: alert.enriched.promptProvenance }
+							: (alert.enriched?.prompt_provenance ? { promptProvenance: alert.enriched.prompt_provenance } : {})),
 					}).catch(() => {});
 				}
 			}
@@ -1294,6 +1501,10 @@ function postAlert(botOrGetter) {
 				details: (upstreamEnvelope && upstreamEnvelope.details) || undefined,
 			});
 			res.status(status).json(envelope);
+		} finally {
+			try {
+				if (coalesceReservation?.entry?.pending) alertCoalescer.finish(coalesceReservation, false);
+			} catch (_) { /* Cache errors fail open. */ }
 		}
 	};
 }

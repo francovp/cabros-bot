@@ -7,6 +7,7 @@ const dns = require('dns');
 const net = require('net');
 const { createManagedInterval } = require('../../lib/backgroundTimerRegistry');
 const { tradingViewMcpService } = require('../tradingview/TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../marketData/NativeMarketAnalysisService');
 const {
 	parseExpandedAnalysisAlertRequest,
 	buildExpandedAnalysisAlertReport,
@@ -17,6 +18,7 @@ const {
 	parseMarketScannerRequest,
 	buildMarketScannerReport,
 	prepareMarketScannerItems,
+	resolvePositionSizingOptions,
 	recordMarketScannerOutcomes,
 } = require('../tradingview/marketScannerReport');
 const { enrichScannerItemsWithTrendConfluence } = require('../tradingview/marketScannerConfluence');
@@ -262,7 +264,7 @@ class JobService {
 		return Boolean(
 			job &&
 			now - new Date(job.createdAt).getTime() > EXPIRATION_MS &&
-			TERMINAL_JOB_STATUSES.has(job.status)
+			TERMINAL_JOB_STATUSES.has(job.status),
 		);
 	}
 
@@ -330,6 +332,7 @@ class JobService {
 			formatted.scanResults = this._compactScanResults(
 				job.fullScanResults,
 				job.requestMetadata?.ranked === true,
+				job.positionSizingOptions,
 			);
 		}
 
@@ -1014,80 +1017,86 @@ class JobService {
 
 		const signal = controller.signal;
 
-		try {
-			if (queuedExecution && job.deliveryCheckpoint?.status === 'completed') {
-				job.deliveryResults = job.deliveryCheckpoint.results || [];
-				job.summary = job.type === 'market-scanner'
-					? this._buildScannerSummary(job.fullScanResults || [], job.deliveryResults)
-					: this._buildExpandedSummary(job.fullResults || [], job.deliveryResults);
-				job.status = 'completed';
-				this._recordJobOutcomes(job, parsed);
-			} else if (job.type === 'expanded-analysis') {
-				await this._executeExpandedAnalysis(job, parsed, signal, botOrGetter);
-			} else if (job.type === 'market-scanner') {
-				await this._executeMarketScanner(job, parsed, signal, botOrGetter);
-			}
-		} catch (error) {
-			if (claimLost || (error && error.code === 'JOB_CLAIM_LOST')) {
-				if (!claimLost) {
-					markClaimLost();
+		const executeWork = async () => {
+			try {
+				if (queuedExecution && job.deliveryCheckpoint?.status === 'completed') {
+					job.deliveryResults = job.deliveryCheckpoint.results || [];
+					job.summary = job.type === 'market-scanner'
+						? this._buildScannerSummary(job.fullScanResults || [], job.deliveryResults)
+						: this._buildExpandedSummary(job.fullResults || [], job.deliveryResults);
+					job.status = 'completed';
+					this._recordJobOutcomes(job, parsed);
+				} else if (job.type === 'expanded-analysis') {
+					await this._executeExpandedAnalysis(job, parsed, signal, botOrGetter);
+				} else if (job.type === 'market-scanner') {
+					await this._executeMarketScanner(job, parsed, signal, botOrGetter);
 				}
-				return;
+			} catch (error) {
+				if (claimLost || (error && error.code === 'JOB_CLAIM_LOST')) {
+					if (!claimLost) {
+						markClaimLost();
+					}
+					return;
+				}
+				console.error(`[JobService] Job ${jobId} failed:`, error.message);
+
+				const currentJob = await this.repository.get(jobId);
+				if (currentJob && currentJob.status === 'cancelled') {
+					return;
+				}
+
+				const deliveryCompleted = job.deliveryCheckpoint?.status === 'completed';
+				if (deliveryCompleted) {
+					console.warn(
+						`[JobService] Delivery completed but final persistence failed for ${jobId}:`,
+						error.message,
+					);
+					job.deliveryResults = job.deliveryResults || job.deliveryCheckpoint.results || [];
+					job.requestedChannels = job.requestedChannels || job.deliveryCheckpoint.requestedChannels;
+					job.summary = job.summary || (job.type === 'market-scanner'
+						? this._buildScannerSummary(job.fullScanResults || [], job.deliveryResults)
+						: this._buildExpandedSummary(job.fullResults || [], job.deliveryResults));
+					job.status = 'completed';
+					job.error = null;
+					job.code = null;
+					this._recordJobOutcomes(job, parsed);
+				} else {
+					const isTimeout =
+						error.message.includes('timed out') ||
+						error.name === 'TimeoutError' ||
+						error.name === 'AbortError' ||
+						(job.fullResults && job.fullResults.some((r) => r.status === 'timeout')) ||
+						(job.fullScanResults && job.fullScanResults.some((r) => r.status === 'timeout'));
+
+					job.status = isTimeout ? 'timed_out' : 'failed';
+					job.error = error.message;
+					job.code = error.code || (isTimeout ? 'JOB_TIMEOUT' : 'INTERNAL_ERROR');
+				}
+
+				sentryService.captureRuntimeError({
+					channel: 'job-service',
+					error,
+					attributes: {
+						jobId,
+						jobType: job.type,
+					},
+				});
 			}
-			console.error(`[JobService] Job ${jobId} failed:`, error.message);
-
-			const currentJob = await this.repository.get(jobId);
-			if (currentJob && currentJob.status === 'cancelled') {
-				return;
-			}
-
-			const deliveryCompleted = job.deliveryCheckpoint?.status === 'completed';
-			if (deliveryCompleted) {
-				console.warn(
-					`[JobService] Delivery completed but final persistence failed for ${jobId}:`,
-					error.message,
-				);
-				job.deliveryResults = job.deliveryResults || job.deliveryCheckpoint.results || [];
-				job.requestedChannels = job.requestedChannels || job.deliveryCheckpoint.requestedChannels;
-				job.summary = job.summary || (job.type === 'market-scanner'
-					? this._buildScannerSummary(job.fullScanResults || [], job.deliveryResults)
-					: this._buildExpandedSummary(job.fullResults || [], job.deliveryResults));
-				job.status = 'completed';
-				job.error = null;
-				job.code = null;
-				this._recordJobOutcomes(job, parsed);
-			} else {
-				const isTimeout =
-					error.message.includes('timed out') ||
-					error.name === 'TimeoutError' ||
-					error.name === 'AbortError' ||
-					(job.fullResults && job.fullResults.some((r) => r.status === 'timeout')) ||
-					(job.fullScanResults && job.fullScanResults.some((r) => r.status === 'timeout'));
-
-				job.status = isTimeout ? 'timed_out' : 'failed';
-				job.error = error.message;
-				job.code = error.code || (isTimeout ? 'JOB_TIMEOUT' : 'INTERNAL_ERROR');
-			}
-
-			sentryService.captureRuntimeError({
-				channel: 'job-service',
-				error,
-				attributes: {
-					jobId,
-					jobType: job.type,
-				},
-			});
+		};
+		let executionError;
+		let executionFailed = false;
+		try {
+			await executeWork();
+		} catch (error) {
+			executionError = error;
+			executionFailed = true;
 		} finally {
 			clearTimeout(timeoutId);
 			if (claimHeartbeat) {
 				await claimHeartbeat.stop();
 			}
 			this.activeControllers.delete(jobId);
-			if (claimLost) {
-				if (claimRenewalError) {
-					throw claimRenewalError;
-				}
-			} else {
+			if (!claimLost) {
 				const finalJob = await this.repository.get(jobId);
 				if (finalJob && finalJob.status === 'cancelled') {
 					if (job._workerId) {
@@ -1102,18 +1111,19 @@ class JobService {
 							awaitDelivery: queuedExecution,
 						});
 					}
-					return;
+				} else {
+					job.totalDurationMs = Date.now() - startTime;
+					this._finishQueuedExecution(job);
+					job.updatedAt = new Date().toISOString();
+					await this._persistJob(job);
+					await this._triggerCallbackIfConfigured(job, {
+						awaitDelivery: queuedExecution,
+					});
 				}
-
-				job.totalDurationMs = Date.now() - startTime;
-				this._finishQueuedExecution(job);
-				job.updatedAt = new Date().toISOString();
-				await this._persistJob(job);
-				await this._triggerCallbackIfConfigured(job, {
-					awaitDelivery: queuedExecution,
-				});
 			}
 		}
+		if (claimLost && claimRenewalError) throw claimRenewalError;
+		if (executionFailed) throw executionError;
 	}
 
 	async _executeExpandedAnalysis(job, parsed, signal, botOrGetter) {
@@ -1151,15 +1161,32 @@ class JobService {
 					const analysisRequest = { ...input, timeframe };
 					if (signal) analysisRequest.signal = signal;
 
-					const analysis = await tradingViewMcpService.analyzeSymbolIdentifier(analysisRequest);
+					const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+					const analysis = useNative
+						? {
+							...(await nativeMarketAnalysisService.analyzeSymbol(analysisRequest)),
+							requested_symbol: input.raw,
+							requested_exchange: input.exchange,
+							requested_timeframe: timeframe,
+						}
+						: await tradingViewMcpService.analyzeSymbolIdentifier(analysisRequest);
+					if (useNative && (!analysis || analysis.supported === false || analysis.status !== 'ok')) {
+						throw new Error((analysis && analysis.reason) || `Native analysis unavailable for ${input.raw}`);
+					}
 					let multiTimeframe = null;
 					if (includeMultiTimeframe) {
 						try {
-							multiTimeframe = await tradingViewMcpService.callMultiTimeframeAnalysis({
-								symbol: input.symbol,
-								exchange: input.exchange,
-								signal,
-							});
+							multiTimeframe = useNative
+								? await nativeMarketAnalysisService.analyzeMultiTimeframe({
+									symbol: input.symbol,
+									exchange: input.exchange,
+									signal,
+								})
+								: await tradingViewMcpService.callMultiTimeframeAnalysis({
+									symbol: input.symbol,
+									exchange: input.exchange,
+									signal,
+								});
 						} catch (mErr) {
 							console.warn('[JobService] Multi-timeframe analysis failed for', input.raw, mErr.message);
 						}
@@ -1294,7 +1321,13 @@ class JobService {
 					scanOptions.signal = signal;
 				}
 
-				const result = await tradingViewMcpService.callScanTool(scanType, args, scanOptions);
+				const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+				const result = useNative
+					? await nativeMarketAnalysisService.runScanner(scanType, args, scanOptions)
+					: await tradingViewMcpService.callScanTool(scanType, args, scanOptions);
+				if (result && result.supported === false) {
+					throw new Error(result.reason || `Unsupported scanner: ${scanType}`);
+				}
 				const items = Array.isArray(result) ? result : (result && Array.isArray(result.result) ? result.result : []);
 
 				let enrichedItems = items;
@@ -1373,11 +1406,13 @@ class JobService {
 			return;
 		}
 
+		job.positionSizingOptions = resolvePositionSizingOptions();
 		const alertText = buildMarketScannerReport(job.fullScanResults, {
 			exchange,
 			timeframe,
 			now: new Date(),
 			ranked: parsed.ranked === true,
+			...job.positionSizingOptions,
 		});
 		job.alertText = alertText;
 
@@ -1631,7 +1666,7 @@ class JobService {
 		});
 	}
 
-	_compactScanResults(results, includeScores = false) {
+	_compactScanResults(results, includeScores = false, positionSizingOptions = null) {
 		return results.map((result) => {
 			if (result.status === 'error' || result.status === 'timeout') {
 				return {
@@ -1648,11 +1683,12 @@ class JobService {
 			};
 
 			if (includeScores && Array.isArray(result.items) && result.items.length > 0) {
-				compact.scores = prepareMarketScannerItems(result, true).map((item) => ({
+				compact.scores = prepareMarketScannerItems(result, true, positionSizingOptions || resolvePositionSizingOptions()).map((item) => ({
 					symbol: item.symbol,
 					score: item._score,
 					reason: item._scoreReason,
 					...(item._trendConfluence ? { trendConfluence: item._trendConfluence } : {}),
+					...(item._positionSizing ? { positionSizing: item._positionSizing } : {}),
 				}));
 			}
 
@@ -1843,7 +1879,7 @@ class JobService {
 			const successfulSymbols = new Set(
 				results
 					.filter((r) => r.status === 'analyzed')
-					.map((r) => r.symbol)
+					.map((r) => r.symbol),
 			);
 			failedItems = (job.requestMetadata.symbols || []).filter((sym) => !successfulSymbols.has(sym));
 		} else if (type === 'market-scanner') {
@@ -1851,7 +1887,7 @@ class JobService {
 			const successfulScans = new Set(
 				results
 					.filter((r) => r.status === 'success')
-					.map((r) => r.scan)
+					.map((r) => r.scan),
 			);
 			failedItems = (job.requestMetadata.scans || []).filter((scan) => !successfulScans.has(scan));
 		}
@@ -1942,8 +1978,7 @@ class JobService {
 		}
 
 		const previousCallback = this.callbackChains.get(job.jobId);
-		let callbackPromise;
-		callbackPromise = Promise.resolve(previousCallback)
+		const callbackPromise = Promise.resolve(previousCallback)
 			.catch(() => undefined)
 			.then(() => this._sendCallbackWithRetry(job, callbackClaim.deliveryId))
 			.catch((err) => {

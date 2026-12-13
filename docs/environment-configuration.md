@@ -10,7 +10,7 @@
 - `TELEGRAM_CHAT_ID` - Telegram chat ID where alerts are sent
 - `ENABLE_TELEGRAM_BOT` - Enable Telegram bot (`true` or `false`)
 - `ENABLE_TELEGRAM_COMMAND_RATE_LIMITING` - Enable per-chat throttling for expensive Telegram commands (`true` by default; security control, excluded from Remote Config)
-- `TELEGRAM_COMMAND_RATE_LIMITS_JSON` - Optional JSON overrides for per-command `max` and `windowMs`; defaults are `/precio` 10 per 60 seconds and `/analisis`, `/scanner`, `/noticias` 3 per hour. Values are bounded to `max` 1-1000 and `windowMs` 1-86400000; invalid values use defaults (security control, excluded from Remote Config)
+- `TELEGRAM_COMMAND_RATE_LIMITS_JSON` - Optional JSON overrides for per-command `max` and `windowMs`; defaults are `/precio` 10 per 60 seconds, `/watchlist` 20 per 60 seconds, and `/analisis`, `/scanner`, `/noticias` 3 per hour. Values are bounded to `max` 1-1000 and `windowMs` 1-86400000; invalid values use defaults (security control, excluded from Remote Config)
 
 ### Optional Variables
 
@@ -24,9 +24,15 @@
 
 #### Security
 
+- `ENABLE_REQUEST_VALIDATION` - Runtime OpenAPI 3.1 validation for the six protected webhook POST endpoints (`/api/webhook/alert`, `/message`, `/expanded-analysis-alert`, `/market-scanner-alert`, `/volume-confirmation`, and `/symbol-analysis`). Default: `true`; only the literal value `false` disables this middleware, while existing handler checks remain active. Validation runs after the app rate limiter, API-key authentication, and maintenance gate, before idempotency reservation and handler execution. This is a request-security gate, so it is environment-only and excluded from Firebase Remote Config.
 - `WEBHOOK_API_KEY` - API key for webhook ingest, including `/api/webhook/*` and `/api/news-monitor`. Required in production-like environments (`NODE_ENV=production`, Render, Vercel, Railway), where webhook endpoints fail closed with HTTP 503 if unset. The legacy `api-key` query parameter is deprecated ([GH-756](https://github.com/francovp/cabros-bot/issues/756)); query strings may leak through reverse-proxy access logs, so a one-time warning is emitted on use. When the dedicated keys below are unset, this remains the backward-compatible admin or Binance credential fallback.
+- `ENABLE_API_KEY_ROTATION` - Opt-in flag (`true` to enable, `false` by default) allowing `WEBHOOK_API_KEY_PREVIOUS` and `WEBHOOK_API_KEY_NEXT` overlap slots alongside `WEBHOOK_API_KEY` for zero-downtime key rotation, tagging `req.apiKeySlot`, emitting `X-Cabros-Key-Slot`, and exposing slot metrics on `/api/status`. Classified as **environment-only** (security credential control; excluded from Firebase Remote Config).
+- `WEBHOOK_API_KEY_PREVIOUS` - Optional retiring webhook API key accepted during the overlap window when `ENABLE_API_KEY_ROTATION=true` and `WEBHOOK_API_KEY` is configured. Classified as **environment-only** (secret credential; excluded from Firebase Remote Config).
+- `WEBHOOK_API_KEY_PREVIOUS_EXPIRES_AT` - Optional ISO-8601 timestamp after which `WEBHOOK_API_KEY_PREVIOUS` is automatically revoked with a one-time info log; unparseable timestamps emit a one-time warning and fail open to keep `previous` active. Classified as **environment-only** (security credential control; excluded from Firebase Remote Config).
+- `WEBHOOK_API_KEY_NEXT` - Optional pre-staged next webhook API key accepted when `ENABLE_API_KEY_ROTATION=true` and `WEBHOOK_API_KEY` is configured, allowing callers to cut over before promoting it to `WEBHOOK_API_KEY`. Classified as **environment-only** (secret credential; excluded from Firebase Remote Config).
 - `ADMIN_API_KEY` - Optional dedicated secret for admin/operator routes. When configured, it is accepted only through the `x-api-key` header and replaces `WEBHOOK_API_KEY` for API-key authentication on those routes; Firebase ID-token auth remains available. When unset, admin API-key auth keeps the legacy webhook-key behavior. Environment-only; excluded from Firebase Remote Config.
 - `BINANCE_TRADING_API_KEY` - Optional dedicated secret for Binance trading routes. When configured, it is accepted only through the `x-api-key` header and is the only API-key credential accepted on that surface. When unset, admin authentication remains the fallback. Environment-only; excluded from Firebase Remote Config.
+- `OUTCOME_CHANGES_API_KEY` - Optional dedicated read-only secret for `GET /api/outcomes/changes` (proactive follow-up / scheduled polling integrations). Accepted only through the `x-api-key` header and rejected by trading, replay, webhook, and general admin routes. Classified as **environment-only** (secret credential; excluded from Firebase Remote Config).
 - `API_KEY_QUERY_SUNSET` - Optional UTC sunset date (`YYYY-MM-DD`) for the deprecated `api-key` query-parameter auth path. After this date, requests authenticated only via `?api-key=...` are rejected with `401 API_KEY_QUERY_REMOVED`; the `x-api-key` header continues to work. Leave unset to keep accepting the legacy query parameter indefinitely. Classified as environment-only for Remote Config parity (auth/transport sunset policy; excluded from the Remote Config template).
 - `WEBHOOK_MAX_BODY_SIZE` - Maximum accepted webhook request body size for `/api/webhook/*` and `/api/news-monitor` (default `256kb`). Applies to `application/json`, `text/plain`, and `application/x-www-form-urlencoded` bodies. Accepts human-readable units (`b`, `kb`, `mb`, `gb`). Values outside `[1kb, 10mb]` or malformed strings fall back to the default with a startup warning. Oversized payloads are rejected with a structured `413 PAYLOAD_TOO_LARGE` response before any controller or middleware downstream of the body parsers runs, so a misconfigured client cannot consume CPU/memory by streaming a 10 MB body. Classified as environment-only (security control; excluded from Remote Config).
 - `ENABLE_FIREBASE_ADMIN_AUTH` - Enable opt-in Firebase email/password authentication for the browser admin console (`false` by default)
@@ -71,6 +77,8 @@ To report a vulnerability, see [`SECURITY.md`](../SECURITY.md) — the project d
 - `NOTIFICATION_REDRIVE_MAX_AGE_MS` - Maximum lifespan of dead-letter records before expiration (default: `3600000`, Remote Config supported)
 - Firestore-backed `notificationDeadLetters` records use `expiresAt`; run `bash ops/configure-operational-collection-retention.sh` once per project to enable native TTL and optionally backfill legacy records.
 - `ZERO_CHANNEL_ALERT_COOLDOWN_MS` - Cooldown between admin notifications when all channels are disabled in milliseconds (default: `300000`, Remote Config supported)
+- `ADMIN_PAGE_DEDUP_TTL_MS` - TTL for admin paging deduplication in milliseconds (default: `300000`, 0 disables deduplication, Remote Config supported)
+- `GLOBAL_ALERT_BUDGET_PER_24H` - In-process rolling 24h cap on successful per-channel alert deliveries (default: `500`, 0 disables cap, Remote Config supported, range: `0`–`1000000`)
 - `ENABLE_API_ONLY_MODE` - Declare intentional API-only mode without notification delivery, suppressing zero-channel alerts and dead-letters (default: `false`, Remote Config supported)
 - `ENABLE_MAINTENANCE_MODE` - Remotely toggleable incident response kill switch (`true` or `false`, default: `false`, Remote Config supported). When active, gates incoming webhook alerts and bot commands with HTTP 503 while preserving `/healthcheck` and `/api/status`.
 
@@ -95,6 +103,8 @@ To report a vulnerability, see [`SECURITY.md`](../SECURITY.md) — the project d
 - `GROUNDING_TIMEOUT_MS` - Grounding request timeout (default: `30000` ms; Remote Config supported)
 - `GROUNDING_MAX_LENGTH` - Maximum alert text length used in grounding prompts (default: `2000` characters; Remote Config supported)
 - `ALERT_GROUNDING_COALESCE_MS` - Optional equity-alert search coalescing window in milliseconds (default: `0`, disabled; Remote Config supported)
+- `LLM_GLOBAL_MAX_CONCURRENT` - Process-wide maximum concurrent in-flight LLM calls across all Gemini-backed surfaces (default: unset / unbounded, valid integer range: `1`-`50`; Remote Config supported)
+- `LLM_GLOBAL_QUEUE_TIMEOUT_MS` - Maximum queue wait in milliseconds before shedding excess callers when the global concurrency cap is reached (default: `0` = shed immediately, valid integer range: `0`-`30000`; Remote Config supported)
 - `GEMINI_API_KEY` and `BRAVE_SEARCH_API_KEY` are credentials; `BRAVE_SEARCH_ENDPOINT` is an external destination; `FORCE_BRAVE_SEARCH` and `MODEL_PROVIDER` control provider routing. Keep all of them environment-only.
 - `FORCE_BRAVE_SEARCH=true` requires `BRAVE_SEARCH_API_KEY`; the configuration doctor and runtime readiness report this missing prerequisite.
 - Configured `AZURE_LLM_ENDPOINT`, `CF_AIG_BASE_URL`, and `BRAVE_SEARCH_ENDPOINT` values must use HTTP or HTTPS; the configuration doctor validates their URL syntax.
@@ -106,11 +116,17 @@ The Remote Config model-selector defaults use the deployment's in-app values, pr
 - `ENABLE_TOKEN_COST_BUDGET` - Enable daily LLM token cost tracking and budget limits (`true` or `false`, default: `false`; Remote Config supported)
 - `TOKEN_COST_DAILY_BUDGET_USD` - Maximum daily spend in USD before LLM calls fail open safely (default: `5.00`, range `0.01`-`10000.00`; Remote Config supported)
 - `TOKEN_COST_WARN_THRESHOLD_PCT` - Percentage of daily budget that triggers an admin Telegram alert (default: `80`, range `1`-`100`; Remote Config supported)
+- `ENABLE_DRY_RUN_COST` - Enable pre-flight cost estimation (`dryRun=cost`) and `POST /api/operations/estimate` (default: `true`; Remote Config supported)
+- `COST_ESTIMATION_OUTPUT_TOKENS_NEWS` - Output-token budget per news symbol for cost estimation (default: `400`, range `10`-`8000`; Remote Config supported)
+- `COST_ESTIMATION_OUTPUT_TOKENS_ANALYSIS` - Output-token budget per expanded-analysis symbol (default: `800`, range `10`-`8000`; Remote Config supported)
+- `COST_ESTIMATION_OUTPUT_TOKENS_SCANNER` - Output-token budget per scanner candidate (default: `600`, range `10`-`8000`; Remote Config supported)
+- `COST_ESTIMATION_DAILY_QUOTA_TOKENS` - Daily token quota denominator for quotaImpact (default: `1000000`, range `1000`-`100000000`; Remote Config supported)
+- `LLM_COST_RATES_JSON` - Public per-model LLM rate overrides as JSON `{model:{input,output}}` per 1M tokens (default: empty; Remote Config supported)
 
 #### Cloudflare AI Gateway
 
 - `MODEL_PROVIDER=cloudflare` selects Cloudflare runtime routing when the gateway credentials are configured
-- `ENABLE_CLOUDFLARE_AIG` only exposes Cloudflare readiness in status/capabilities (`true` or `false`, default: `false`); it does not select the runtime provider
+- `ENABLE_CLOUDFLARE_AIG` only exposes Cloudflare readiness in status/capabilities (`true` or `false`, default: `false`); it does not select the runtime provider (environment-only; excluded from Remote Config)
 - `CF_AIG_TOKEN` - Cloudflare AI Gateway token; keep it in a secret store
 - `CF_AIG_BASE_URL` - OpenAI-compatible Cloudflare gateway base URL
 - `CF_AIG_MODEL` - Gateway target model (default: `google-ai-studio/gemini-2.5-flash`)
@@ -125,7 +141,10 @@ Enabled in production (`render.yaml`: `value: true`, `previewValue: false` on th
 - `LANGFUSE_BASE_URL` - Langfuse base URL (default: `https://cloud.langfuse.com`). Must be an HTTP(S) URL; only its host is reported by `/api/status`. Environment-only: an external destination.
 - `LANGFUSE_PROMPT_LABEL` - Prompt label to fetch (default: `latest` in local/dev/test, `production` in production-like environments; `render.yaml` pins `production`). Environment-only.
 - `LANGFUSE_PROMPT_CACHE_TTL_SECONDS` - Prompt cache TTL in seconds (default: `0` for `latest`, `60` for `production`; `render.yaml` pins `300`). Must be a non-negative integer. Environment-only.
+- `PROMPT_FALLBACK_ON_DRIFT` - When `true`, use the local `alert-enrichment` prompt if its Langfuse version lacks required schema or calibration markers. Default `false` keeps the existing remote-prompt behavior. Firebase Remote Config eligible: a non-secret runtime safety setting; the published template defaults to `false` and overrides the environment until changed and republished.
 - Optional local prompt overrides: `SEARCH_QUERY_PROMPT`, `GEMINI_SYSTEM_PROMPT`, `ALERT_ENRICHMENT_SYSTEM_PROMPT`, `NEWS_ANALYSIS_SYSTEM_PROMPT`, and `CONFIDENCE_ENRICHMENT_SYSTEM_PROMPT`. Unset values use the versioned local fallback files.
+
+`dependencies.promptLifecycle` on authenticated `/api/status` and `/api/capabilities` reports the distinct drifted prompt-name/version transitions detected in the last 24 hours, the latest timestamp, and the prompt name. `durableReadReady=false` means the bounded Firestore read has not succeeded, so the count may be incomplete. Each transition is stored once in Firestore `promptDriftEvents` with an `expiresAt` timestamp 30 days later; deploy `firestore.indexes.json` to enable native TTL. The count measures new drifted versions, not alert volume. Drift writes and Sentry reporting are fail open. Roll back a bad remote version by moving the Langfuse production label to a known-good version; enabling `PROMPT_FALLBACK_ON_DRIFT` is an additional local-file fallback.
 
 ##### Verifying Langfuse prompts are actually resolving
 
@@ -169,6 +188,7 @@ Unlike equity market data, this feature **does** run a bounded startup probe (5s
 - `TRADINGVIEW_MCP_DEFAULT_EXCHANGE` - Default exchange when not present in signal (default: `BINANCE`; one exchange token starting with a letter or digit and containing letters, digits, `.`, `_`, or `-`); Firebase Remote Config can override this environment fallback
 - `TRADINGVIEW_MCP_DEFAULT_TIMEFRAME` - Default timeframe fallback (default: `1D` for `/api/webhook/expanded-analysis-alert`, `1h` for webhook signal enrichment)
 - `ENABLE_TRADINGVIEW_MCP_CACHE` - Enable a bounded, process-local TTL cache for successful identical MCP tool calls (`true` or `false`, default: `false`; Firebase Remote Config eligible)
+- `MARKET_ANALYSIS_PROVIDER` - Select market analysis provider (`auto`, `native`, or `mcp`, default: `auto`; Firebase Remote Config eligible). `native` routes supported workflows to Binance Spot / Twelve Data with zero outbound TradingView MCP calls and disables MCP warmup/readiness probes.
 - `TRADINGVIEW_MCP_CACHE_TTL_MS` - Cache lifetime in milliseconds (`10000`-`600000`, default: `90000`; Firebase Remote Config eligible)
 - `ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION` - Enable volume confirmation validation for TradingView alerts (`true` or `false`, default: `false`)
 - `ENABLE_TRADINGVIEW_CONFLUENCE_ENRICHMENT` - Enable optional `combined_analysis` confluence enrichment for TradingView webhook alerts (`true` or `false`, default: `false`)
@@ -178,9 +198,14 @@ Unlike equity market data, this feature **does** run a bounded startup probe (5s
 - `ENABLE_SYMBOL_ANALYSIS_MULTI_AGENT` - Enable multi-agent consensus analysis fallback for `/api/webhook/symbol-analysis` (`true` or `false`, default: `false`)
 - `SYMBOL_ANALYSIS_MIN_RISK_REWARD_RATIO` - Minimum risk/reward ratio required for `/api/webhook/symbol-analysis` BUY/SELL plans (`0.1`-`10`, default: `1.5`; Firebase Remote Config eligible). Plans below this floor are downgraded to `NO_TRADE` with `risk.rejectionReason: "risk_reward_below_minimum"` after checking alternative S/R, Bollinger, and ATR target candidates.
 - `ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION` - Suppress duplicate channel delivery for the same `exchange|symbol|timeframe|side` signal within its cooldown window; suppressed alerts are still persisted with a `suppressedRepeat: true` marker and opposite-side flips always deliver (`true` or `false`, default: `false`)
+- `ENABLE_ALERT_FLIP_GUARD` - Annotate (fail-open) opposite-direction flips for the same `exchange|symbol|timeframe` within the cooldown window with a `⚠️ señal opuesta hace Xh` line; delivery is never blocked (`true` or `false`, default: `false`)
+- `ALERT_FLIP_COOLDOWN_HOURS` - Cooldown length in hours for opposite-signal flip annotation (`1`-`168`, default: `24`)
 - `ALERT_SIGNAL_COOLDOWN_BARS` - Cooldown length in alert-timeframe bars for repeat suppression (`1`-`10`, default: `1`)
 - `ENABLE_ALERT_DECISION_AUDIT` - Persist bounded decision details (parsed signal, enrichment outcome, gates, and channel dispatch) on stored webhook alerts (`true` or `false`, default: `false`; request-time Remote Config eligible)
-- `ENABLE_OUTCOME_INFORMED_DELIVERY` - Append a bounded per-(exchange, symbol, side, setupType) historical outcome annotation to webhook alerts when evaluations exist; this phase annotates only and does not suppress delivery (`true` or `false`, default: `false`; Remote Config eligible)
+- `ENABLE_OUTCOME_INFORMED_DELIVERY` - Append a bounded per-(exchange, symbol, side, setupType) historical outcome annotation to webhook alerts when evaluations exist (`true` or `false`, default: `false`; Remote Config eligible)
+- `ENABLE_OUTCOME_SUPPRESSION` - Opt-in phase 2 outcome-informed suppression (requires `ENABLE_OUTCOME_INFORMED_DELIVERY=true`): suppresses channel delivery (`suppressedOutcome: true`, `suppressionReason: "negative_expectancy"`) and skips auto-trade with `NEGATIVE_EXPECTANCY_SUPPRESSED` when side-specific evaluated R-bearing sample size (`expectancySampleCount`) meets `OUTCOME_SUPPRESSION_MIN_SAMPLE` and `expectancyR < OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R`; missing side history (which annotates only), insufficient R-bearing data, or lookup errors fail open (`true` or `false`, default: `false`; Remote Config eligible)
+- `OUTCOME_SUPPRESSION_MIN_SAMPLE` - Minimum evaluated outcomes with finite `rMultiple` (`expectancySampleCount`) on the matching side required before outcome-informed suppression can trigger (`1`-`100`, default: `10`; Remote Config eligible)
+- `OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R` - Expectancy ceiling in R-multiples below which outcome-informed suppression triggers (`-10`-`0`, default: `-0.25`; Remote Config eligible)
 - `OUTCOME_ANNOTATION_LOOKBACK_DAYS` - Lookback window for outcome annotation aggregation (`1`-`365`, default: `30`; Remote Config eligible)
 - `OUTCOME_ANNOTATION_MIN_SAMPLE` - Minimum historical sample size required to render an annotation (`1`-`100`, default: `5`; Remote Config eligible)
 - `OUTCOME_ANNOTATION_TIMEOUT_MS` - Bounded outcome lookup timeout in milliseconds (`50`-`10000`, default: `2000`; Remote Config eligible)
@@ -205,6 +230,9 @@ Unlike equity market data, this feature **does** run a bounded startup probe (5s
 - `SIGNAL_OUTCOME_ENTRY_PRICE_SOURCES` - Optional comma-separated first-success provider chain (`mcp`, `binance`, `twelve-data`, `gemini`); empty preserves the existing crypto (`mcp,binance,gemini`) and equity (`twelve-data`) defaults. Active chains are reported under `dependencies.signalOutcomeWorker.entryPriceSources`.
 - `SIGNAL_OUTCOME_WINDOWS` - Ordered comma-separated evaluation windows (`1m`, `5m`, `15m`, `30m`, `1h`, `4h`, `1D`, `1W`, or `1M`; default: `1h,4h,1D,1W`). Invalid, duplicate, or empty values fall back to the default. Remote Config eligible.
 - `SIGNAL_OUTCOME_WINDOW_LABELS` - Optional JSON object mapping configured window keys to display labels (default: empty; omitted labels use the window key). Remote Config eligible.
+- `SIGNAL_OUTCOME_ROLLUP_ENABLED` - Enable automatic daily outcome rollup computation during scheduled worker sweeps (`true` or `false`, default: `true`). Remote Config eligible.
+- `ENABLE_OUTCOMES_LEADERBOARD` - Runtime kill-switch for `GET /api/outcomes/leaderboard`, Telegram `/top`, and `featureFlags.outcomesLeaderboard` (`true` or `false`, default: `true`; requires `ENABLE_SIGNAL_OUTCOME_TRACKING=true`). Remote Config eligible.
+- `SIGNAL_OUTCOME_ROLLUP_TTL_DAYS` - Retention for `tradingSignalOutcomesDaily` records in days (`30`-`365`, default: `180`). Remote Config eligible.
 - `ENABLE_EQUITY_MARKET_DATA` - Opt in to equity/forex/index outcome evaluation for `NASDAQ`, `BATS`, `NYSE`, `AMEX`, `NYSE ARCA`, `FX_IDC`, and `SPCFD` signals (`true` or `false`, default: `false`)
 - `EQUITY_MARKET_DATA_PROVIDER` - Equity provider name; currently `twelve-data`
 - `TWELVE_DATA_API_KEY` - Twelve Data API key; sent in the `Authorization` header and never returned by status endpoints
@@ -352,7 +380,7 @@ Until that runs, the collection grows without bound. This is a deployment step �
 - `JOB_BACKLOG_PAGE_COOLDOWN_MS` - Cooldown in milliseconds between repeated backlog pages so a sustained stall cannot storm the operator (`1000`-`86400000`, default: `900000` / 15m, Remote Config supported)
 - `JOB_BACKLOG_PROBE_INTERVAL_MS` - Interval in milliseconds between background backlog depth probes (`1000`-`3600000`, default: `60000` / 1m, Remote Config supported)
 
-The probe reads BullMQ waiting/delayed/failed/active counts plus a bounded Firestore count of non-terminal `queued` durable rows, and surfaces them on `GET /api/status` and `GET /api/capabilities` under `dependencies.jobExecutionQueue` (`waitingCount`, `delayedCount`, `failedCount`, `activeCount`, `durableQueuedCount`, `oldestQueuedAgeMs`, `backlogAlert`). No Redis URL or credential is exposed. When `oldestQueuedAgeMs` crosses the threshold, the monitor pages `TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID` once per cooldown window and sends a single all-clear when the backlog drains. All probing and paging fails open: a probe or notification failure never blocks job intake or alert delivery.
+The probe reads BullMQ waiting/delayed/failed/active counts plus a bounded Firestore count of non-terminal `queued` durable rows, and surfaces them on `GET /api/status` and `GET /api/capabilities` under `dependencies.jobExecutionQueue` (`waitingCount`, `delayedCount`, `failedCount`, `activeCount`, `durableQueuedCount`, `oldestQueuedAgeMs`, `backlogAlert`). No Redis URL or credential is exposed. When Firestore is enabled, a bounded coordinator lease and shared incident state (`jobBacklogMonitorLocks/singleton`) deduplicate paging and recovery across web replicas (`backlogAlert.isLeaseHolder` identifies the active pager while all replicas keep probing and converge on shared alert state). Because Telegram delivery is an external side effect, ambiguous post-send crashes preserve at-least-once retry semantics rather than suppressing alerts. All probing and paging fails open: a probe or notification failure never blocks job intake or alert delivery.
 
 `render.yaml` provisions a starter Background Worker and Key Value store. The web service remains on `JOB_EXECUTION_MODE=local` by default; switching it to `render-worker` requires the worker, Redis, and Firestore credentials to be available. For deployments without Redis, `JOB_EXECUTION_MODE=firestore-poller` allows dedicated workers to poll Firestore directly without extra infrastructure. The API returns `503 JOB_QUEUE_UNAVAILABLE` instead of accepting a job when durable storage or queue requirements are not met. If enqueue acknowledgement and deterministic Redis reconciliation both fail in `render-worker` mode, it returns `503 JOB_QUEUE_ACCEPTANCE_UNKNOWN` with the durably stored `jobId`; the worker periodically re-enqueues durable queued rows, retries retained failed BullMQ jobs, and recovers expired claims after Redis recovers.
 
@@ -382,6 +410,8 @@ When signal-outcome tracking is disabled, or when no measurements exist in the r
 - `FIREBASE_REMOTE_CONFIG_REFRESH_INTERVAL_MS` - Bounded refresh cadence (default: `900000`, maximum: `86400000`)
 - `FIREBASE_REMOTE_CONFIG_LOAD_TIMEOUT_MS` - Maximum template-load wait (default: `10000`, maximum: `30000`)
 - `FIREBASE_REMOTE_CONFIG_MAX_AGE_MS` - Maximum age of a successful template before environment/default fallback (default: `3600000`, maximum: `604800000`)
+- `FIREBASE_REMOTE_CONFIG_ALERT_FAILURE_THRESHOLD` - Consecutive Remote Config load failures before paging operators and recording a Sentry failure (default: `3`, bounds `1`–`100`; environment-only loader setting excluded from Remote Config because it governs alerting when template loads fail)
+- `FIREBASE_REMOTE_CONFIG_PAGE_COOLDOWN_MS` - Minimum cooldown in milliseconds between repeat Remote Config outage or staleness operator pages (default: `3600000`, bounds `1000`–`86400000`; environment-only loader setting excluded from Remote Config for the same reason)
 
 ##### Worker startup jitter
 
@@ -399,7 +429,7 @@ The Remote Config bootstrap fetch uses environment values because the published 
 
 `GET /api/status` and `GET /api/capabilities` expose the effective values at `dependencies.startupJitter` as `global`, `signalOutcome`, `redrive`, `scannerPreset`, and `remoteConfig`.
 
-The allow-list contains news thresholds, timeouts, concurrency, quota retries, TradingView timeouts/retries, `GENERIC_MESSAGE_MAX_LENGTH` (integer `1`-`20000`, default `4000`), `SIGNAL_OUTCOME_WINDOWS`, `SIGNAL_OUTCOME_WINDOW_LABELS`, `SIGNAL_OUTCOME_RETENTION_DAYS` (retention in days between `1` and `3650`, default `365`), the five startup-jitter settings (integer `0`-`30000`, default `5000`), `ENABLE_MESSAGE_FOOTER_METADATA`, `ENABLE_MAINTENANCE_MODE` (an operational incident-response kill switch), per-chat user preferences (`ENABLE_FIRESTORE_CHAT_PREFERENCES`, `CHAT_PREFERENCES_RETENTION_DAYS` between `1` and `365`, `CHAT_PREFERENCES_CACHE_TTL_MS` between `1000` and `3600000`), and the five Firestore storage gates (`ENABLE_FIRESTORE_ALERT_STORAGE`, `ENABLE_FIRESTORE_ALERT_SUBSCRIBERS`, `ENABLE_FIRESTORE_IDEMPOTENCY`, `ENABLE_FIRESTORE_JOB_STORAGE`, `ENABLE_FIRESTORE_SCANNER_PRESETS`, all boolean, default `false`). Remote values are parsed as numbers/booleans and must satisfy the existing finite, integer, positive, and range constraints. Credentials, API keys, webhook authentication, permanent security controls, route/security gates, and Telegram destinations are never read from Remote Config.
+The allow-list contains news thresholds, timeouts, concurrency, quota retries, TradingView timeouts/retries, `LLM_GLOBAL_MAX_CONCURRENT` (process-wide in-flight LLM cap between `1` and `50`), `LLM_GLOBAL_QUEUE_TIMEOUT_MS` (queue timeout between `0` and `30000` ms), `GENERIC_MESSAGE_MAX_LENGTH` (integer `1`-`20000`, default `4000`), `SIGNAL_OUTCOME_WINDOWS`, `SIGNAL_OUTCOME_WINDOW_LABELS`, `SIGNAL_OUTCOME_RETENTION_DAYS` (retention in days between `1` and `3650`, default `365`), the five startup-jitter settings (integer `0`-`30000`, default `5000`), `ENABLE_MESSAGE_FOOTER_METADATA`, `ENABLE_ENVIRONMENT_BANNER` (boolean, default `true`, optional response headers only; template uses `useInAppDefault`), `ENABLE_MAINTENANCE_MODE` (an operational incident-response kill switch), per-chat user preferences (`ENABLE_FIRESTORE_CHAT_PREFERENCES`, `CHAT_PREFERENCES_RETENTION_DAYS` between `1` and `365`, `CHAT_PREFERENCES_CACHE_TTL_MS` between `1000` and `3600000`), and the five Firestore storage gates (`ENABLE_FIRESTORE_ALERT_STORAGE`, `ENABLE_FIRESTORE_ALERT_SUBSCRIBERS`, `ENABLE_FIRESTORE_IDEMPOTENCY`, `ENABLE_FIRESTORE_JOB_STORAGE`, `ENABLE_FIRESTORE_SCANNER_PRESETS`, all boolean, default `false`). Remote values are parsed as numbers/booleans and must satisfy the existing finite, integer, positive, and range constraints. Credentials, API keys, webhook authentication, permanent security controls, route/security gates, and Telegram destinations are never read from Remote Config.
 
 ##### Storage gates resolve `remote ?? env`, not `env || remote`
 
@@ -508,22 +538,28 @@ Real-time administrative events (job progress, scanner results, alert delivery e
 - `RATE_LIMIT_TIER_TRADING_MAX` - Per-endpoint maximum for Binance order reads, writes, and previews (default: `10` requests per 60 seconds; invalid values use the default).
 - `RATE_LIMIT_TIER_STANDARD_MAX` - Per-endpoint maximum for the volume-confirmation webhook (default: `30` requests per 60 seconds; invalid values use the default). All webhook and news-monitor ingest paths also share a 1,000-request aggregate bucket per `RATE_LIMIT_WINDOW_MS`; mapped webhook tiers enforce both limits, while alert and message use only the aggregate bucket.
 - `RATE_LIMIT_TIER_LIGHT_MAX` - Per-endpoint maximum for status and capabilities endpoints (default: `100` requests per 60 seconds; invalid values use the default).
+- `ENABLE_RESPONSE_COMPRESSION` - Response gzip compression for eligible payloads above 1 KB (default: enabled; set exactly `false` to disable). This is environment-only because middleware is mounted at process startup, before Firebase Remote Config loads. The threshold remains 1024 bytes and the compression level remains 6.
+- `ENABLE_HTTP_CONDITIONAL_GET` - Enable SHA-1 weak `ETag`, `Cache-Control: private, max-age=0, must-revalidate`, and `304 Not Modified` short-circuiting on wrapped GET endpoints (`true` or `false`, default: `true`; Remote Config supported). Bandwidth optimization only (backend queries still run); set `false` to preserve native Express ETag semantics globally.
 
 The endpoint tiers use separate per-endpoint buckets keyed by the existing API-key hash and trusted client IP; URL query strings, trailing slashes, and case do not change the bucket. All webhook and news-monitor ingest paths share a finite aggregate bucket of 1,000 requests per `RATE_LIMIT_WINDOW_MS`; mapped webhook tiers are applied in addition to this aggregate ceiling. These request-rate limits are security controls, remain environment-only, and are intentionally excluded from Firebase Remote Config. `/healthcheck`, `/ready`, `/openapi.json`, `/docs`, `/admin`, and associated static assets are mounted before the rate limiter and remain exempt.
 - `LOG_LEVEL` - Structured JSON log verbosity (`debug`, `info`, `warn`, `error`, `silent`; defaults to `debug` in development and `info` in production). The logger automatically masks sensitive plain-object keys, bare-scalar secrets preceded by sensitive labels, URL query secrets, embedded JSON strings, Authorization/Bearer credentials, Telegram bot tokens, Discord webhook tokens, OpenAI keys, and dynamically registered request-scoped secrets via `registerSecretValue` / `clearSecretValue`.
+- `ENABLE_AUDIT_LOGGING` - Enable structured audit logging for security-sensitive operations (default: `true`; set exactly `false` to disable). Emits structured audit events (`AUTH_FAILURE`, `ORDER_SUBMITTED`, `ORDER_COMPLETED`, `ORDER_REJECTED`, `ADMIN_ACTION`, `CONFIG_CHANGE`) with logical stream `audit`. This is an environment-only security and compliance control, excluded from Firebase Remote Config per the documented policy that security gates stay environment-only.
+- `AUDIT_LOG_LEVEL` - Console log level for audit events (default: `info`; allowed: `debug`, `info`, `warn`, `error`).
 - `SERVICE_NAME` - Optional service name included in JSON logs (default: package name or `cabros-bot`)
 
 #### News Monitoring (003-news-monitor)
 
 - `ENABLE_NEWS_MONITOR` - Enable news monitoring endpoint (`true` or `false`, default: `false`)
 - `ENABLE_NEWS_MONITOR_CLASSIFIER` - Re-check Gemini `none` headlines with classifier.dev (`true` or `false`, default: `false`). Sends the symbol and generated headline externally; this privacy gate is environment-only and excluded from Firebase Remote Config.
-- `NEWS_SYMBOLS_CRYPTO` - Default crypto symbols if not provided in request (comma-separated, e.g., `BTCUSDT,ETHUSD`)
-- `NEWS_SYMBOLS_STOCKS` - Default stock symbols if not provided in request (comma-separated)
+- `NEWS_SYMBOLS_CRYPTO` - Default crypto symbols if not provided in request (comma-separated, e.g., `BTCUSDT,ETHUSD`). Fresh published Remote Config overrides the environment for webhook and scheduler; an empty published string clears the list.
+- `NEWS_SYMBOLS_STOCKS` - Default stock symbols if not provided in request (comma-separated). Fresh published Remote Config overrides the environment for webhook and scheduler; an empty published string clears the list.
 - `NEWS_ALERT_THRESHOLD` - Confidence score threshold for sending alerts (default: `0.7`, range 0.0-1.0)
 - `NEWS_CACHE_TTL_HOURS` - Cache time-to-live for deduplication (default: `6` hours)
 - `NEWS_CACHE_MAX_ENTRIES` - Maximum in-memory news-cache entries before LRU eviction (default: `5000`, range `1`-`1000000`; Remote Config supported)
 - `NEWS_DELIVERY_LOCK_MAX_ENTRIES` - Maximum in-memory channel delivery leases (default: `1000`, range `1`-`100000`; active leases are preserved)
 - `ENABLE_NEWS_MONITOR_PERSISTENT_DEDUP` - Enable Firestore-backed news deduplication (`true` or `false`, default: `false`; failures fall back to memory)
+- `ENABLE_NEWS_NARRATIVE_CLUSTERING` - Enable opt-in intra-batch narrative clustering before dispatch for `/api/news-monitor` (`true` or `false`, default: `false`; Remote Config supported, fail-open). Consolidates multi-symbol bursts about the same underlying story within a batch into one story notification, tags each member's `alert.enriched.narrativeCluster`, and reports `summary.narrativeClustered`. Cross-request clustering is deferred to v2.
+- `NEWS_NARRATIVE_CLUSTER_WINDOW_MS` - Bounded narrative clustering window in milliseconds (default: `600000` ms / 10 minutes, range: `60000`-`3600000`; Remote Config supported). Out-of-window stories split into independent clusters.
 - `NEWS_TIMEOUT_MS` - Per-symbol analysis timeout (default: `30000` ms)
 - `NEWS_GEMINI_CONCURRENCY` - Max concurrent Gemini-backed symbol analyses. Production policy is `3`; unset keeps legacy parallel fan-out for backward compatibility.
 - `NEWS_GEMINI_QUOTA_MAX_RETRIES` - Max per-symbol retries for Gemini `429 RESOURCE_EXHAUSTED` errors (default: `2`)
@@ -534,6 +570,9 @@ The endpoint tiers use separate per-endpoint buckets keyed by the existing API-k
 - `NEWS_MAX_ALERTS_PER_WINDOW_MS` - Sliding volume-window duration (default: `300000` ms / 5 minutes, range: `1000`-`3600000`; Remote Config supported)
 - `ENABLE_BINANCE_PRICE_CHECK` - Enable Binance crypto price fetching (`true` or `false`, default: `false`)
 - `BINANCE_DATA_BASE_URL` - Optional custom Binance market-data host for public data (klines, ticker, avgPrice), e.g. `https://data-api.binance.vision` (default: unset / `https://api.binance.com`)
+- `PRICE_CACHE_TTL_MS_CRYPTO` — `/precio` crypto TTL (default `15000` ms; integer `1000`–`600000`; Remote Config supported).
+- `PRICE_CACHE_TTL_MS_EQUITY` — `/precio` equity TTL (default `60000` ms; integer `1000`–`600000`; Remote Config supported).
+- `PRICE_CACHE_MAX_ENTRIES_PER_BUCKET` — process-local LRU capacity per provider bucket (default `256`; integer `1`–`10000`; Remote Config supported). Each replica caches independently.
 - `BINANCE_FETCH_TIMEOUT_MS` - Binance price request timeout (default: `5000` ms)
 
 #### Binance Spot Order Execution
@@ -550,7 +589,7 @@ The endpoint tiers use separate per-endpoint buckets keyed by the existing API-k
 
 `POST /api/trading/binance/orders` requires `admin.operator` access through the existing API-key or Firebase admin authentication flow, and fails closed if neither mechanism is configured. When `BINANCE_TRADING_API_KEY` is configured, the trading routes accept only that header credential. If it is unset, admin authentication remains the fallback. The endpoint supports Binance Spot `MARKET`, `LIMIT`, `LIMIT_MAKER`, `STOP_LOSS`, `STOP_LOSS_LIMIT`, `TAKE_PROFIT`, and `TAKE_PROFIT_LIMIT` orders, plus `trailingDelta` in BIPS when the symbol's side/type-specific `TRAILING_DELTA` filter allows it. It validates live symbol status and exchange filters, and uses the existing `binance` `MainClient`. MARKET orders accept either `quoteOrderQty` or base asset `quantity` (evaluated using average price against the configured notional cap). Quantity-based MARKET BUYs are converted to an exchange-enforced `quoteOrderQty` at the estimated average price so Binance itself caps the realized quote spend at `BINANCE_TRADING_MAX_NOTIONAL`; quantity-based MARKET SELLs keep base-quantity sizing.
 
-`BRACKET_LIMIT` submits one native Spot OTOCO order list: a LIMIT working order and a pending take-profit/stop-limit pair that Binance arms only after the entry fills. BUY entries use pending-above `LIMIT_MAKER` take-profit and pending-below `STOP_LOSS_LIMIT`; SELL entries use pending-above `STOP_LOSS_LIMIT` and pending-below `TAKE_PROFIT_LIMIT`, with `takeProfitPrice` as both trigger and limit. It requires `quantity`, `price`, `stopPrice`, `stopLimitPrice`, `takeProfitPrice`, and `timeInForce`; `BRACKET_MARKET` and Futures-only order type names are unsupported. Live brackets require an idempotency key and Firestore-backed reservation; if that reservation cannot be made, the service fails closed before submitting. Query the existing GET route with `orderListId` or `listClientOrderId` to reconcile the list. Pending and partially filled bracket detail has no expiry; terminal detail becomes eligible for Firestore TTL one hour after its terminal transition. Firestore TTL deletion runs asynchronously, while the permanent hash-only reservation remains to prevent replay after detail cleanup. The `/admin` Orders view provides an operator-only bracket form, with latest alert stop/target values offered as editable suggestions.
+`BRACKET_LIMIT` submits one native Spot OTOCO order list: a LIMIT working order and a pending take-profit/stop-limit pair that Binance arms only after the entry fills. BUY entries use pending-above `LIMIT_MAKER` take-profit and pending-below `STOP_LOSS_LIMIT`; SELL entries use pending-above `STOP_LOSS_LIMIT` and pending-below `TAKE_PROFIT_LIMIT`, with `takeProfitPrice` as both trigger and limit. It requires `quantity`, `price`, `stopPrice`, `stopLimitPrice`, `takeProfitPrice`, and `timeInForce: GTC`; `BRACKET_MARKET` and Futures-only order type names are unsupported. Live brackets require an idempotency key and Firestore-backed reservation; if that reservation cannot be made, the service fails closed before submitting. Query the existing GET route with `orderListId` or `listClientOrderId` to reconcile the list. Pending and partially filled bracket detail has no expiry; terminal detail becomes eligible for Firestore TTL one hour after its terminal transition. Firestore TTL deletion runs asynchronously, while the permanent hash-only reservation remains to prevent replay after detail cleanup. The `/admin` Orders view provides an operator-only bracket form, with latest alert stop/target values offered as editable suggestions.
 
 Market-executed contingent BUYs (`STOP_LOSS` and `TAKE_PROFIT`) are checked against `quantity × max(averagePrice, stopPrice)`; a trailing-only BUY without `stopPrice` fails closed because its trigger has no fixed price bound. This is an estimate, and market fills may slip beyond the trigger. Limit-executed contingent orders use their limit `price` for the configured notional check.
 
@@ -562,23 +601,31 @@ The response and audit logs include only sanitized order metadata. API credentia
 
 #### Auto-Trade (Alert-to-Order Bridge)
 
-Opt-in bridging of an enriched TradingView alert to a Binance Spot order. This closes the alerting-to-execution gap tracked in #955; Spot contingent types and `BRACKET_LIMIT` remain available only through the separately gated operator order endpoint (#805).
+Opt-in bridging of an enriched TradingView alert to a Binance Spot order. This closes the alerting-to-execution gap tracked in #955 and #1496; when enriched alerts carry valid risk levels (`invalidation_level < current_price < target_level`), auto-trade sizes positions by risk and submits a `BRACKET_LIMIT` (OTOCO) order with attached stop-loss and take-profit legs.
 
 Auto-trade is opt-in **twice** — the operator sets `ENABLE_AUTO_TRADE=true` and the caller additionally passes `autoTrade=true` to `POST /api/webhook/alert`. Explicit query values must be `true` or `false`; malformed or repeated query values and non-boolean body values return HTTP 400 with the standard `INVALID_REQUEST` envelope before delivery. It never runs in preview deployments. **Dry-run is the default**, so enabling the flag alone validates the entire path (request validation, exchange-info filters, notional bounds) without mutating Binance.
 
 - `ENABLE_AUTO_TRADE` - Master operator switch (`true` or `false`, default: `false`). Security control; environment-only and excluded from Firebase Remote Config.
 - `AUTO_TRADE_DRY_RUN` - Validate without submitting (`true` or `false`, default: `true`). Set to `false` only after testnet and demo validation.
-- `AUTO_TRADE_MAX_NOTIONAL` - Per-order quote-asset cap (default: `100`). The effective cap is the **lower** of this and `BINANCE_TRADING_MAX_NOTIONAL`, so it can only tighten the existing limit.
-- `AUTO_TRADE_MIN_ABS_SENTIMENT` - Minimum positive `sentiment_score` before a BUY may trigger an order (default: `0.3`, range `0`-`1`); missing or bearish scores are rejected.
+- `AUTO_TRADE_MAX_NOTIONAL` - Per-order quote-asset cap for BUY auto-trade (default: `100`). The effective cap is the **lower** of this and `BINANCE_TRADING_MAX_NOTIONAL`, so it can only tighten the existing limit.
+- `AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL` - Cap SELL auto-trade exits to `AUTO_TRADE_MAX_NOTIONAL` worth of base asset (`true` or `false`, default: `false` = close full free balance of the symbol).
+- `AUTO_TRADE_MIN_ABS_SENTIMENT` - Minimum absolute `sentiment_score` before a BUY (positive) or SELL (negative) may trigger an order (default: `0.3`, range `0`-`1`); missing or direction-mismatched scores are rejected.
 - `AUTO_TRADE_COOLDOWN_BARS` - Duplicate-signal cooldown in bars (default: `1`, range `1`-`10`; out-of-range integers clamp). The key includes the side, so an opposite-side flip is never suppressed.
+- `AUTO_TRADE_RISK_PER_TRADE_QUOTE` - Target quote-asset risk per trade for OTOCO bracket sizing (`qty = riskPerTradeQuote / (entry - invalidation_level)`, capped by `AUTO_TRADE_MAX_NOTIONAL` across every bracket leg; default: `10`, range `>0`-`1000000`).
+- `AUTO_TRADE_MIN_RISK_REWARD` - Minimum risk-reward ratio computed from tick-rounded bracket prices (`(target - entry) / (entry - stop)`, default: `1.5`, range `0`-`100`).
+- `AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT` - Fail-closed protective exit gate (`true` or `false`, default: `true`). When `true`, BUY alerts missing valid risk levels skip with `PROTECTIVE_EXIT_UNAVAILABLE`, low R:R skips with `RISK_REWARD_BELOW_THRESHOLD`, and sub-minimum quantities skip with `RISK_QUANTITY_BELOW_MINIMUM`. Set to `false` to fall back to fixed-notional `MARKET BUY`.
+- `AUTO_TRADE_MAX_OPEN_POSITIONS` - Optional maximum number of concurrent open auto-trade positions (positive integer >= `1`; unset = disabled). Blocks new `BUY`s with `MAX_OPEN_POSITIONS_REACHED`.
+- `AUTO_TRADE_MAX_TOTAL_EXPOSURE` - Optional maximum total open auto-trade exposure in quote currency (positive number; unset = disabled). Blocks new `BUY`s with `MAX_EXPOSURE_REACHED`.
+- `AUTO_TRADE_MAX_DAILY_LOSS` - Optional maximum realized loss per UTC day in quote currency (positive number; unset = disabled). Breaches block new `BUY`s with `DAILY_LOSS_LIMIT_REACHED`, auto-pause trading via `TradingControlService` (`auto_risk_limit`), and notify the operator once.
+- `AUTO_TRADE_MAX_CONSECUTIVE_LOSSES` - Optional maximum consecutive losing round-trip trades (positive integer >= `1`; unset = disabled). Breaches block new `BUY`s with `LOSS_STREAK_LIMIT_REACHED`, auto-pause trading via `TradingControlService` (`auto_risk_limit`), and notify the operator once.
 
-The bridge is deliberately conservative. It only submits a `MARKET` `BUY`, and only when the alert was parsed as a TradingView signal (`EXCHANGE:SYMBOL(TIMEFRAME) COMPRA|VENTA|BUY|SELL`) and enrichment produced both a sentiment score and an observed price. It never infers trade direction from sentiment, because that would risk inverting a trader's intent.
+The bridge is deliberately conservative. It submits `BRACKET_LIMIT` `BUY` (or `MARKET` `BUY` when `AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT=false`) and balance-sized `MARKET` `SELL` exits (closing the full free base-asset balance by default, or capped when `AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL=true`), and only when the alert was parsed as a TradingView signal (`EXCHANGE:SYMBOL(TIMEFRAME) COMPRA|VENTA|BUY|SELL`) and enrichment produced a direction-aligned sentiment score (and an observed price for `BUY`). It never infers trade direction from sentiment, because that would risk inverting a trader's intent.
 
 **Live (non-dry-run) orders additionally require** an explicit `BINANCE` signal exchange, a supported raw timeframe, `ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION=true`, and a request-body `signalId` (`1`-`128` ASCII letters, digits, `.`, `_`, `:`, or `-`). The signal producer must reuse the same ID on retries and send a new ID for each new bar or signal occurrence. A Firestore transaction atomically creates a permanent occurrence reservation and updates a shared `(exchange, symbol, timeframe, side)` cooldown slot before submitting to Binance. An unavailable reservation fails closed for trading. A duplicate or conflicting occurrence cannot submit again, including after a process restart; distinct occurrences inside the cooldown cannot race across replicas. The Binance client-order ID also includes `signalId` for exchange reconciliation. Ambiguous submissions retain the reservation for manual reconciliation.
 
 Live Binance work runs as a tracked background task after the reservation. The webhook returns `200` with `autoTrade.reason: "ORDER_PENDING"` while the order is in flight; that response does not claim that Binance accepted the order. The reservation records `submitted`, `failed`, or `unknown` when the task finishes. Shutdown drains tracked tasks, and a process crash leaves a pending reservation that cannot be replayed automatically.
 
-`ENABLE_AUTO_TRADE`, `AUTO_TRADE_DRY_RUN`, `AUTO_TRADE_MAX_NOTIONAL`, `AUTO_TRADE_MIN_ABS_SENTIMENT`, and `AUTO_TRADE_COOLDOWN_BARS` remain environment-only. Each directly controls whether, when, or how much money may be ordered; remote changes to these safety controls would bypass deployment review. They are therefore excluded from Firebase Remote Config.
+`ENABLE_AUTO_TRADE`, `AUTO_TRADE_DRY_RUN`, `AUTO_TRADE_MAX_NOTIONAL`, `AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL`, `AUTO_TRADE_MIN_ABS_SENTIMENT`, `AUTO_TRADE_COOLDOWN_BARS`, `AUTO_TRADE_RISK_PER_TRADE_QUOTE`, `AUTO_TRADE_MIN_RISK_REWARD`, `AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT`, `AUTO_TRADE_MAX_OPEN_POSITIONS`, `AUTO_TRADE_MAX_TOTAL_EXPOSURE`, `AUTO_TRADE_MAX_DAILY_LOSS`, and `AUTO_TRADE_MAX_CONSECUTIVE_LOSSES` remain environment-only. Each directly controls whether, when, or how much money may be ordered; remote changes to these safety controls would bypass deployment review. They are therefore excluded from Firebase Remote Config. When any portfolio guardrail is configured and auto-trade is live (`AUTO_TRADE_DRY_RUN=false`), `AlertSignalRouter` evaluates the trade ledger before reserving a `BUY` and fails closed with `RISK_STATE_UNAVAILABLE` if the ledger is disabled or unreadable (alert delivery is unaffected). Current limits and utilization are exposed under `GET /api/status` (`trading.autoTrade.riskGuards`).
 
 For valid requests, auto-trade failures **never block alert delivery**. The alert response remains HTTP 200 and reports a non-sensitive `autoTrade` summary instead:
 
@@ -586,7 +633,7 @@ For valid requests, auto-trade failures **never block alert delivery**. The aler
 { "success": true, "autoTrade": { "requested": true, "executed": false, "reason": "SENTIMENT_BELOW_THRESHOLD" } }
 ```
 
-`SELL` signals are intentionally **not** auto-executed. The read-only balances endpoint exists, but a safe SELL sizing and reservation workflow is deferred to #955 Phase 2.
+`SELL` signals are sized against the free base-asset balance via `getSellableQuantity` (never exceeding free balance; zero/dust balances skip with `NO_POSITION_TO_SELL` or `SELL_BELOW_MIN_NOTIONAL`, and balance lookup failures skip with `BALANCE_UNAVAILABLE` without affecting alert delivery). In live mode, open protective `SELL` orders for the symbol are cancelled before submitting the `MARKET` `SELL`.
 
 `GET /api/trading/binance/account/balances` is the read-only sibling used to size a `SELL` or a "close position" against the real free balance. It requires `admin.viewer` (or the API key) rather than `admin.operator`, and inherits the same `ENABLE_BINANCE_TRADING`, credentials and `BINANCE_TRADING_ALLOWED_SYMBOLS` gates, so a disabled or unconfigured deployment answers `403 FEATURE_DISABLED` / `503 BINANCE_TRADING_UNAVAILABLE` instead of reaching Binance. The allow-list is **derived**: base and quote assets are parsed from `BINANCE_TRADING_ALLOWED_SYMBOLS`, so `BTCUSDT,ETHUSDT` exposes exactly `BTC`, `ETH` and `USDT` and nothing else. Only `asset`, `free` and `locked` are returned, as unmodified decimal strings — no float conversion — and account identifiers, permissions, commission tiers and the raw Binance account payload are never exposed. Disallowed `asset`/`symbol` filters are rejected with `400 INVALID_ORDER_REQUEST` before any provider call; a provider timeout or failure returns `502 BINANCE_BALANCE_QUERY_FAILED` with no secret material in the body or the logs. Responses are cached in-process for `BINANCE_BALANCE_CACHE_MS` to keep dashboard polling from spiking Binance request weight; pass `refresh=true` when sizing a live order.
 
@@ -595,7 +642,7 @@ For valid requests, auto-trade failures **never block alert delivery**. The aler
 - `ENABLE_TRADE_LEDGER` - Master gate for persisting Binance Spot order fills to Firestore (`tradeFills` collection, no TTL) and enabling `GET /api/trading/positions`, `GET /api/trading/pnl/summary`, and `GET /api/trading/trades` (`true` or `false`, default: `false`). Environment-only (process-startup gate; excluded from Remote Config).
 - `TRADE_LEDGER_MAX_SCAN` - Maximum durable trade fill documents scanned from Firestore when aggregating open positions, round trips, and P&L summaries (integer, default `5000`, range `1`-`20000`). Remote Config eligible; fresh valid Remote Config overrides the environment setting, and invalid values fall back to the default or environment value.
 
-- `ENABLE_LLM_ALERT_ENRICHMENT` - Enable optional secondary LLM enrichment (`true` or `false`, default: `false`)
+- `ENABLE_LLM_ALERT_ENRICHMENT` - Enable optional secondary LLM enrichment (`true` or `false`, default: `false`; Remote Config supported)
 - `AZURE_LLM_ENDPOINT` - Azure AI Inference endpoint URL (required if enrichment enabled)
 - `AZURE_LLM_KEY` - Azure AI Inference API key (required if enrichment enabled)
 - `AZURE_LLM_MODEL` - Azure AI LLM model name (e.g., `gpt-4o`, required if enrichment enabled)
@@ -611,14 +658,14 @@ Audit writes are fail-open: a failed audit write is logged as a warning and neve
 
 #### Runtime Error Monitoring (005-sentry-runtime-errors)
 
-- `ENABLE_SENTRY` - Enable Sentry error reporting (`true` or `false`, default: `false`)
-- `SENTRY_DSN` - Sentry Data Source Name (DSN) from your Sentry project settings
+- `ENABLE_SENTRY` - Enable Sentry error reporting (`true` or `false`, default: `false`; process-startup gate, environment-only and excluded from Remote Config)
+- `SENTRY_DSN` - Sentry Data Source Name (DSN) from your Sentry project settings (secret/credential, environment-only and excluded from Remote Config)
 - `SENTRY_ENVIRONMENT` - Explicit environment tag (`production`, `preview`, `development`). Auto-derived if not set
 - `SENTRY_RELEASE` - Explicit release tag (e.g., `v1.2.3`). Auto-derived from git commit if not set
 - `SENTRY_SEND_ALERT_CONTENT` - Include alert text in error events (`true` or `false`, default: `true`)
 - `SENTRY_SAMPLE_RATE_ERRORS` - Error sample rate from 0.0 to 1.0 (default: `1.0` = 100%)
-- `SENTRY_TRACES_SAMPLE_RATE` - Trace sample rate from 0.0 to 1.0 (leave unset to disable tracing and custom spans)
-- `SENTRY_PROFILE_SESSION_SAMPLE_RATE` - Profiling session sample rate from 0.0 to 1.0 (leave unset to disable profiling; requires `SENTRY_TRACES_SAMPLE_RATE` to be set)
+- `SENTRY_TRACES_SAMPLE_RATE` - Trace sample rate from 0.0 to 1.0 (leave unset to disable tracing and custom spans; startup initialization control, environment-only and excluded from Remote Config)
+- `SENTRY_PROFILE_SESSION_SAMPLE_RATE` - Profiling session sample rate from 0.0 to 1.0 (leave unset to disable profiling; requires `SENTRY_TRACES_SAMPLE_RATE` to be set; startup initialization control, environment-only and excluded from Remote Config)
 - `SENTRY_CONSOLE_LOG_LEVELS` - Comma-separated console levels sent as Sentry Logs (default: `warn,error`; allowed: `debug`, `info`, `warn`, `error`, `log`, `assert`, `trace`)
 - `ENABLE_SENTRY_DEBUG_ROUTE` - Mount `GET /debug-sentry` only for explicit local/manual validation (`true` enables it; default disabled so normal runtime returns `404`)
 - Sentry Logs are enabled automatically when `ENABLE_SENTRY=true`; configured console levels are sent as Sentry Logs.
@@ -626,8 +673,8 @@ Audit writes are fail-open: a failed audit write is logged as a warning and neve
 #### TradingView Market Scanner Alerts
 
 - `ENABLE_MARKET_SCANNER` - Enable market scanner endpoint (`true` or `false`, default: `false`)
-- `MARKET_SCANNER_DEFAULT_EXCHANGE` - Default exchange when not provided in request (default: `BINANCE`)
-- `MARKET_SCANNER_TIMEOUT_MS` - Timeout in milliseconds for scanner webhook process (default: `90000`, max `120000`)
+- `MARKET_SCANNER_DEFAULT_EXCHANGE` - Default exchange when not provided in request (default: `BINANCE`). Remote Config supports any non-empty TradingView identifier; requests and saved presets retain their explicit exchange.
+- `MARKET_SCANNER_TIMEOUT_MS` - Timeout in milliseconds for scanner webhook and synchronous preset runs (default: `90000`, max `120000`). Published Remote Config values must be integers `1000`–`120000`; invalid or stale values preserve legacy environment parsing. These four news/scanner template keys use `useInAppDefault: true` until explicitly configured.
 
 #### Scanner Preset Storage
 
@@ -691,6 +738,16 @@ Manual and scheduled runs resolve the same saved destinations. The manual `POST 
 - `ALERT_SCHEDULER_LEASE_MS` - Distributed concurrency lock lease duration in milliseconds (default: `120000`, bounds `10000`-`600000`).
 - `ALERT_SCHEDULER_SCHEDULES` - JSON array defining recurring news and scanner schedules.
 - `dependencies.alertScheduler` in `/api/status` exposes `enabled`, `configured`, `ready`, `status`, `role`, `running`, `scheduleCount`, `lastRunAt`, `lastRunDurationMs`, `lastRunExecutedCount`, `lastRunErrorCount`, and `lastError` without secrets.
+
+#### Chat Subscription Scheduler
+
+- `ENABLE_CHAT_SUBSCRIPTION_SCHEDULER` - Enable recurring execution of per-chat `/subscribe` reports (default: `false`; environment-only process-startup gate).
+- `CHAT_SUBSCRIPTION_SCHEDULER_ROLE` - Scheduler worker role: `web` (default), `worker`, or `disabled` (environment-only process role gate).
+- `CHAT_SUBSCRIPTION_SCHEDULER_INTERVAL_MS` - Background sweep interval in milliseconds (default: `60000`, bounds `1000`-`3600000`, Remote Config eligible).
+- `CHAT_SUBSCRIPTION_SCHEDULER_BATCH_LIMIT` - Maximum due chat subscriptions processed per sweep (default: `25`, bounds `1`-`100`, Remote Config eligible).
+- `CHAT_SUBSCRIPTION_SCHEDULER_LEASE_MS` - Distributed concurrency lock lease duration in milliseconds (default: `120000`, bounds `10000`-`600000`, Remote Config eligible).
+- `CHAT_SUBSCRIPTION_MIN_INTERVAL_MS` - Minimum allowed interval in milliseconds for `/subscribe` and `POST /api/chat-subscriptions` (default: `3600000` = 60 minutes, bounds `60000`-`86400000`; environment-only burst-abuse guardrail).
+- `dependencies.chatSubscriptionWorker` in `/api/status` and `/api/capabilities` exposes `enabled`, `configured`, `ready`, `status`, `role`, `running`, `intervalMs`, `batchLimit`, `lastRunAt`, `lastRunDurationMs`, `lastRunScannedCount`, `lastRunExecutedCount`, `lastRunErrorCount`, and `nextSweepAt` without secrets.
 
 
 ---
@@ -808,3 +865,11 @@ AZURE_LLM_MODEL=openai/gpt-5-mini
 # enriched_confidence = min(gemini_confidence, llm_confidence)
 # Prevents false positives from LLM hallucination
 ```
+
+## Exact alert coalescing
+
+`ENABLE_ALERT_COALESCE=false` and `ALERT_COALESCE_WINDOW_MS=5000` (integer 1–60000) are Remote Config eligible, non-secret runtime tuning settings for POST /api/webhook/alert only. See the README for delivery, bypass and process-local limits. No auth, destination or startup controls are added.
+
+## Release Notes Startup Notification
+
+- `RELEASE_NOTES_TELEGRAM_NOTIFY` - Opt-in flag (`true` or `false`, default: `false`) controlling whether startup deployment notifications in deployed environments publish a summarized MarkdownV2 release note from `changelog.json` (capped at 5 entries per type, redacted for secrets/URLs, and deduplicated per commit across restarts via Firestore `releaseNoteNotifications`) instead of the short commit-only banner. Classified as **environment-only** (process-startup gate evaluated before Remote Config loads; excluded from Firebase Remote Config).

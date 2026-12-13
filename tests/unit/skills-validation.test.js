@@ -163,7 +163,7 @@ describe('test-skills-e2e.sh test runner (#1220)', () => {
 		});
 
 		it('Tier 1: parses single-quoted name in frontmatter', () => {
-			createSkill('quoted-skill', "---\nname: 'quoted-skill'\ndescription: Quoted name\n---\n# Title\nContent here.\n");
+			createSkill('quoted-skill', '---\nname: \'quoted-skill\'\ndescription: Quoted name\n---\n# Title\nContent here.\n');
 
 			const result = runValidation(['--skills-dir', `${tempDir}/`, '--tier', '1']);
 			expect(result.status).toBe(0);

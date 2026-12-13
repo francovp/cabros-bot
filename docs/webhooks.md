@@ -258,7 +258,11 @@ This endpoint returns `502` in two distinct shapes:
 
 ### POST /api/webhook/alert
 
+Optional `requireWatchlistMatch: true` filters the resolved Telegram chat against its `/watchlist` for a known alert symbol. A mismatch adds `{ "channel": "telegram", "success": false, "skipped": "watchlist" }` to `results`; it is not a delivery failure or redrive candidate. Missing watchlist, unknown symbol, and storage read failure allow delivery. WhatsApp and Discord routing is unchanged. Non-boolean values return `400 INVALID_REQUEST`.
+
 Send alert via webhook. Accepts either JSON or plain text.
+
+Enriched notifications can identify a caller-supplied entry with one standalone line, for example `Entry trigger: 101.5`. Only a single positive decimal line is interpreted; multiple or malformed lines remain plain alert text. The reference quote and the independent `traderIntent` plan are separate.
 
 Optional headers:
 - `x-request-id`: Optional client-supplied correlation ID (1-128 printable ASCII characters). If omitted or invalid, a UUIDv4 is generated. The value is attached to the request as `req.requestId`, echoed back as the `X-Request-Id` response header, persisted on stored alerts, and forwarded to Sentry tags when reporting errors.
@@ -301,7 +305,7 @@ BTC price is at $45,000 - breakout detected!
 }
 ```
 
-**Outcome-informed annotation (GH-587).** When `ENABLE_OUTCOME_INFORMED_DELIVERY=true`, a parseable symbol and side are annotated from bounded historical `SignalOutcomeService` aggregates when the configured lookback and minimum sample yield data. The summary is appended to the alert notification and exposed as nullable `outcomeAnnotation` in the dry-run response and stored alert. The lookup fails open: unavailable storage or a timeout leaves the alert deliverable without an annotation. This phase annotates alerts only; it does not suppress delivery.
+**Outcome-informed annotation & suppression (GH-587).** When `ENABLE_OUTCOME_INFORMED_DELIVERY=true`, a parseable symbol and side are annotated from bounded historical `SignalOutcomeService` aggregates when the configured lookback and minimum sample yield data. The summary is appended to the alert notification and exposed as nullable `outcomeAnnotation` in the dry-run response and stored alert. In annotate-only mode (`ENABLE_OUTCOME_SUPPRESSION=false`, default), alerts still deliver and `autoTrade=true` continues trading while recording `expectancySnapshot` in order provenance. When `ENABLE_OUTCOME_SUPPRESSION=true` and a side-specific aggregate meets `OUTCOME_SUPPRESSION_MIN_SAMPLE` (default `10`, counting only evaluated outcomes with finite `rMultiple` via `expectancySampleCount`) with `expectancyR < OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R` (default `-0.25`), channel delivery is skipped (`suppressedOutcome: true`, `suppressionReason: "negative_expectancy"`, alert still persisted via `/api/alerts`), `/api/status` increments `dependencies.outcomeInformedDelivery.suppressed`, and `autoTrade=true` skips with `NEGATIVE_EXPECTANCY_SUPPRESSED`. Missing side-specific buckets (which fall back to `ALL` for annotation only), insufficient R-bearing sample sizes, missing `expectancyR`, lookup errors, or timeouts fail open and deliver normally.
 
 **Truncation metadata (GH-637).** `validateAlert()` clips alert text to 4,000 characters
 (plus an ellipsis). When the submitted text exceeds that cap, the 200 response — and the
@@ -453,6 +457,8 @@ Rules:
   at all. The buffer is in-process, so a multi-replica deployment may aggregate partially.
 
 ### POST /api/webhook/message
+
+The same optional `requireWatchlistMatch: true` applies to a parseable symbol in `message`. It filters only Telegram; unknown symbols and missing or unreadable lists deliver normally. Non-boolean values return `400 INVALID_REQUEST`.
 
 Deliver a generic, non-alert message to the enabled notification channels. Use this when the payload is
 operator-authored automation output rather than a TradingView alert or scanner run.

@@ -185,7 +185,7 @@ describe('deployment preflight helper (scripts/preflight-deployment.sh)', () => 
 		const mockRenderScript = path.join(mockBinDir, 'render');
 		fs.writeFileSync(
 			mockRenderScript,
-			'#!/usr/bin/env bash\nif [ "$1" = "version" ]; then echo \'render "cli" v3.4.5\'; echo \'Extra build info line 2\'; echo \'Extra info line 3\'; exit 0; fi\nexit 0\n'
+			'#!/usr/bin/env bash\nif [ "$1" = "version" ]; then echo \'render "cli" v3.4.5\'; echo \'Extra build info line 2\'; echo \'Extra info line 3\'; exit 0; fi\nexit 0\n',
 		);
 		fs.chmodSync(mockRenderScript, 0o755);
 

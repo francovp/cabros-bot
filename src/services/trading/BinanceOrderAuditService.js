@@ -231,6 +231,7 @@ function formatAuditRecord(doc) {
 		origin: data.origin || 'manual',
 		alertId: data.alertId ?? null,
 		setupType: data.setupType ?? null,
+		...(data.expectancySnapshot ? { expectancySnapshot: data.expectancySnapshot } : {}),
 		response: data.response ?? null,
 		processingMs: data.processingMs ?? 0,
 		expiresAt: toIsoString(data.expiresAt),
@@ -398,6 +399,9 @@ class BinanceOrderAuditService {
 				origin: typeof params.origin === 'string' && params.origin ? params.origin : (params.req?.body?.origin || 'manual'),
 				alertId: typeof params.alertId === 'string' && params.alertId ? params.alertId : (params.req?.body?.alertId || null),
 				setupType: typeof params.setupType === 'string' && params.setupType ? params.setupType : (params.req?.body?.setupType || null),
+				...(params.expectancySnapshot && typeof params.expectancySnapshot === 'object'
+					? { expectancySnapshot: sanitizeFirestoreValue(params.expectancySnapshot) }
+					: {}),
 				response: sanitizeFirestoreValue(params.response ?? null),
 				processingMs: typeof params.processingMs === 'number' && Number.isFinite(params.processingMs)
 					? Math.max(0, Math.round(params.processingMs))

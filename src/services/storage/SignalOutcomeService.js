@@ -4,6 +4,9 @@ const crypto = require('crypto');
 const admin = require('firebase-admin');
 const { createHash } = require('node:crypto');
 const AlertStorageService = require('./AlertStorageService');
+const dailyRollupService = require('./SignalOutcomeDailyRollupService');
+const { firestoreWriteMetricsService } = require('./FirestoreWriteMetricsService');
+const { classifyFirestoreError, FIRESTORE_ERROR_CATEGORIES } = require('./firestoreErrorCategories');
 const equityMarketDataService = require('./EquityMarketDataService');
 const geminiPriceService = require('../grounding/geminiPriceService');
 const { trackBackgroundTask } = require('../../lib/backgroundTaskTracker');
@@ -12,6 +15,7 @@ const { createManagedInterval } = require('../../lib/backgroundTimerRegistry');
 const { getRuntimeConfig } = require('../remoteConfig/RemoteConfigService');
 const { applyStartupJitter, resolveStartupJitterMs } = require('../../lib/startupJitter');
 const { MainClient } = require('binance');
+const tradingViewMcpService = require('../tradingview/TradingViewMcpService');
 const {
 	parseEntryPriceSources,
 	getEntryPriceSourceChains: buildEntryPriceSourceChains,
@@ -20,8 +24,19 @@ const { getDeploymentIdentity } = require('../../lib/deploymentEnvironment');
 const { validateTraderIntent, isCompleteTraderIntent } = require('../../lib/traderIntent');
 
 const { encodeAlertPaginationCursor, parseAlertPaginationCursor } = require('./alertPaginationCursor');
+const {
+	encodeOutcomeChangeCursor,
+	isOutcomeChangeCursorExpired,
+	parseOutcomeChangeCursor,
+} = require('./outcomeChangeCursor');
 
 const COLLECTION_NAME = 'tradingSignalOutcomes';
+const CHANGES_COLLECTION_NAME = 'signalOutcomeChanges';
+const TRACKED_CHANGE_WINDOWS = Object.freeze(['1h', '4h', '1D', '1W']);
+const DEFAULT_CHANGE_LIMIT = 50;
+const MAX_CHANGE_LIMIT = 100;
+const CHANGE_SCAN_PAGE_SIZE = 100;
+const MAX_CHANGE_SCAN_PAGES = 10;
 const HEARTBEAT_COLLECTION_NAME = 'workerHeartbeats';
 const HEARTBEAT_DOCUMENT_ID = 'signal-outcome';
 const HEARTBEAT_WRITE_TIMEOUT_MS = 5000;
@@ -57,7 +72,7 @@ function computeCalibrationBatchSize(targetLimit) {
 	const parsedLimit = Number.isFinite(numericLimit) && numericLimit > 0 ? numericLimit : CALIBRATION_SCAN_BATCH_SIZE_CEILING;
 	return Math.min(
 		Math.max(parsedLimit, CALIBRATION_SCAN_BATCH_SIZE_FLOOR),
-		CALIBRATION_SCAN_BATCH_SIZE_CEILING
+		CALIBRATION_SCAN_BATCH_SIZE_CEILING,
 	);
 }
 
@@ -93,6 +108,10 @@ const REASON_BINANCE_UNAVAILABLE = 'binance_unavailable';
 const REASON_BINANCE_REGION_BLOCKED = 'binance_region_blocked';
 const REASON_GEMINI_UNAVAILABLE = 'gemini_unavailable';
 const REASON_MARKET_DATA_REGION_BLOCKED = 'market_data_region_blocked';
+const REASON_MCP_PRICE_FAILED = 'mcp_price_failed';
+const REASON_MCP_BREAKER_OPEN = 'mcp_breaker_open';
+const ENTRY_PRICE_SOURCE_MCP = 'tradingview_mcp';
+const MCP_ENTRY_PRICE_TIMEOUT_MS = 5000;
 const REGION_BLOCK_MESSAGE_PATTERNS = [
 	'restricted location',
 	'service unavailable from restricted',
@@ -102,6 +121,12 @@ const DEFAULT_SIGNAL_OUTCOME_RETENTION_DAYS = 365;
 const MAX_SIGNAL_OUTCOME_RETENTION_DAYS = 3650;
 const MAX_OUTCOME_BREAKDOWN_BUCKETS = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const VALID_GROUP_BY_AXES = new Set(['setupType', 'timeframe', 'exchange', 'window']);
+const VALID_COMPARE_MODES = new Set(['last7d', 'previous7d']);
+const DEFAULT_GROUP_BY_BUCKET_MIN_SIZE = 20;
+const GROUP_BY_BUCKET_CONFIDENCE_THRESHOLDS = { high: 100, medium: 50 };
+const GROUP_BY_MAX_AXES = 2;
+const COMPARE_WINDOW_MS = 7 * DAY_MS;
 const SESSION_TIME_ZONE = 'America/New_York';
 const SESSION_ANCHOR_VERSION = 'v1';
 const REGULAR_EQUITY_EXCHANGES = new Set(['AMEX', 'BATS', 'NASDAQ', 'NYSE', 'NYSE ARCA']);
@@ -116,6 +141,7 @@ let workerStartupPending = false;
 let workerStartupGeneration = 0;
 let workerStartupAbortController = null;
 let activeEvaluationPromise = null;
+let activeSweepPromise = null;
 let shutdownRequested = false;
 let activeIntervalMs = null;
 let lastRunAt = null;
@@ -569,24 +595,131 @@ function resolveBinanceBaseUrl() {
 	return DEFAULT_BINANCE_DATA_BASE_URL;
 }
 
+const { resolveProviderMode } = require('../marketData/capabilityMatrix');
+
+function isMcpOutcomePriceEnabled() {
+	if (resolveProviderMode() === 'native') {
+		return false;
+	}
+	return process.env.ENABLE_MCP_OUTCOME_PRICES === 'true';
+}
+
+function parseCoinAnalysisPrice(analysis) {
+	if (!analysis || typeof analysis !== 'object') {
+		return null;
+	}
+	const priceData = analysis.price_data && typeof analysis.price_data === 'object' ? analysis.price_data : null;
+	const candidates = [];
+	if (priceData) {
+		candidates.push(priceData.current_price, priceData.close);
+	}
+	candidates.push(analysis.current_price, analysis.close, analysis.price);
+	for (const candidate of candidates) {
+		if (candidate === null || candidate === undefined) continue;
+		const parsed = typeof candidate === 'number' ? candidate : parseFloat(candidate);
+		if (Number.isFinite(parsed) && parsed > 0) {
+			return parsed;
+		}
+	}
+	return null;
+}
+
+async function fetchEntryPriceFromMcp({ symbol, exchange, timeframe }) {
+	if (!tradingViewMcpService || typeof tradingViewMcpService.callCoinAnalysis !== 'function') {
+		return { price: null, reason: REASON_MCP_PRICE_FAILED };
+	}
+	if (typeof tradingViewMcpService.isBreakerOpen === 'function' && tradingViewMcpService.isBreakerOpen()) {
+		return { price: null, reason: REASON_MCP_BREAKER_OPEN };
+	}
+	const safeTimeframe = typeof timeframe === 'string' && timeframe.trim() !== '' ? timeframe : '1D';
+	const abortController = new AbortController();
+	const timerId = setTimeout(() => abortController.abort(), MCP_ENTRY_PRICE_TIMEOUT_MS);
+	try {
+		const analysis = await tradingViewMcpService.callCoinAnalysis({
+			symbol,
+			exchange,
+			timeframe: safeTimeframe,
+			signal: abortController.signal,
+		});
+		const price = parseCoinAnalysisPrice(analysis);
+		if (price === null) {
+			return { price: null, reason: REASON_MCP_PRICE_FAILED };
+		}
+		return { price, reason: null };
+	} catch (err) {
+		const category = err && err.category === 'circuit_breaker_open' ? REASON_MCP_BREAKER_OPEN : REASON_MCP_PRICE_FAILED;
+		console.warn(`[SignalOutcomeService] Failed to fetch entry price from TradingView MCP for ${exchange}:${symbol}: ${err.message}`);
+		return { price: null, reason: category };
+	} finally {
+		clearTimeout(timerId);
+	}
+}
+
 function isRegionBlockedError(err) {
 	if (!err) {
- return false;
-}
+		return false;
+	}
 	const message = typeof err.message === 'string' ? err.message : '';
 	const code = err.code;
 	if (code === 451) {
- return true;
-}
+		return true;
+	}
 	if (typeof code === 'string' && code.trim() === '451') {
- return true;
-}
+		return true;
+	}
 	const lower = message.toLowerCase();
 	return REGION_BLOCK_MESSAGE_PATTERNS.some((pattern) => lower.includes(pattern));
 }
 
+const {
+	queryOutcomesLeaderboard,
+	clearLeaderboardCache,
+	DEFAULT_LEADERBOARD_WINDOW,
+} = require('./outcomesLeaderboard');
+const {
+	queryOutcomesCooccurrence,
+	buildSummaryCooccurrenceSection,
+	clearCooccurrenceCache,
+	DEFAULT_COOCCURRENCE_WINDOW,
+} = require('./outcomesCooccurrence');
+
+function normalizeOutcomePromptProvenance(provenance) {
+	if (!provenance || typeof provenance !== 'object') {
+		return null;
+	}
+	const source = typeof provenance.source === 'string' && provenance.source.trim()
+		? provenance.source.trim()
+		: null;
+	const name = typeof provenance.name === 'string' && provenance.name.trim()
+		? provenance.name.trim()
+		: null;
+	if (!source) {
+		return null;
+	}
+	return {
+		...(name ? { name } : {}),
+		source,
+		...(typeof provenance.label === 'string' && provenance.label.trim() ? { label: provenance.label.trim() } : {}),
+		...(Number.isInteger(provenance.version) ? { version: provenance.version } : {}),
+		...(typeof provenance.schemaDriftDetected === 'boolean' ? { schemaDriftDetected: provenance.schemaDriftDetected } : {}),
+	};
+}
+
 function isEnabled() {
 	return process.env.ENABLE_SIGNAL_OUTCOME_TRACKING === 'true';
+}
+
+/**
+ * Check whether the outcomes leaderboard feature is enabled via master tracking gate
+ * and non-secret Remote Config override (`ENABLE_OUTCOMES_LEADERBOARD`).
+ * @returns {boolean}
+ */
+function isLeaderboardEnabled() {
+	if (!isEnabled()) {
+		return false;
+	}
+	const runtimeConfig = getRuntimeConfig();
+	return runtimeConfig?.ENABLE_OUTCOMES_LEADERBOARD !== false;
 }
 
 function getWorkerRole() {
@@ -829,12 +962,18 @@ function normalizeAssetClass(rawAssetClass) {
 const DEFAULT_MAX_RETRY_ATTEMPTS = 3;
 const DEFAULT_MAX_RETRY_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
-function determineEligibility(normSymbolInfo, assetClass, entryPrice, equityProviderName = null, entryPriceReason = null) {
+function determineEligibility(normSymbolInfo, assetClass, entryPrice, equityProviderName = null, entryPriceReason = null, resolvedEntryPriceSource = null) {
 	const isClassifiedBareStock = normSymbolInfo.exchange === 'UNKNOWN' && assetClass === 'stock';
 	if (normSymbolInfo.symbol === 'UNKNOWN' || (normSymbolInfo.exchange === 'UNKNOWN' && !isClassifiedBareStock)) {
 		return {
 			state: 'unparseable_symbol',
 			reason: 'Symbol or exchange unparseable or unknown',
+		};
+	}
+	if (resolvedEntryPriceSource === ENTRY_PRICE_SOURCE_MCP && entryPrice !== null && entryPrice !== undefined) {
+		return {
+			state: 'supported_provider',
+			reason: 'TradingView MCP market data supported',
 		};
 	}
 	if (normSymbolInfo.exchange !== 'BINANCE'
@@ -859,7 +998,9 @@ function determineEligibility(normSymbolInfo, assetClass, entryPrice, equityProv
 			|| entryPriceReason === REASON_GEMINI_UNAVAILABLE
 			|| entryPriceReason === 'twelve_data_unavailable'
 			|| entryPriceReason === 'twelve_data_rate_limited'
-			|| entryPriceReason === 'twelve_data_timeout';
+			|| entryPriceReason === 'twelve_data_timeout'
+			|| entryPriceReason === REASON_MCP_PRICE_FAILED
+			|| entryPriceReason === REASON_MCP_BREAKER_OPEN;
 		if (isTransient) {
 			return {
 				state: 'pending_entry_price',
@@ -880,18 +1021,21 @@ function determineEligibility(normSymbolInfo, assetClass, entryPrice, equityProv
 }
 
 const WINDOW_CONFIGS = {
-	'1m': { durationMs: 1 * 60 * 1000, interval: '1m' },
-	'5m': { durationMs: 5 * 60 * 1000, interval: '5m' },
-	'15m': { durationMs: 15 * 60 * 1000, interval: '15m' },
-	'30m': { durationMs: 30 * 60 * 1000, interval: '30m' },
-	'1h': { durationMs: 1 * 60 * 60 * 1000, interval: '5m' },
-	'4h': { durationMs: 4 * 60 * 60 * 1000, interval: '15m' },
-	'1D': { durationMs: 24 * 60 * 60 * 1000, interval: '1h' },
-	'1W': { durationMs: 7 * 24 * 60 * 60 * 1000, interval: '4h' },
-	'1M': { durationMs: 30 * DAY_MS, interval: '1D' },
+	'1m': { durationMs: 1 * 60 * 1000, interval: '1m', intervalMs: 60 * 1000 },
+	'5m': { durationMs: 5 * 60 * 1000, interval: '5m', intervalMs: 5 * 60 * 1000 },
+	'15m': { durationMs: 15 * 60 * 1000, interval: '15m', intervalMs: 15 * 60 * 1000 },
+	'30m': { durationMs: 30 * 60 * 1000, interval: '30m', intervalMs: 30 * 60 * 1000 },
+	'1h': { durationMs: 1 * 60 * 60 * 1000, interval: '5m', intervalMs: 5 * 60 * 1000 },
+	'4h': { durationMs: 4 * 60 * 60 * 1000, interval: '15m', intervalMs: 15 * 60 * 1000 },
+	'1D': { durationMs: 24 * 60 * 60 * 1000, interval: '1h', intervalMs: 60 * 60 * 1000 },
+	'1W': { durationMs: 7 * 24 * 60 * 60 * 1000, interval: '4h', intervalMs: 4 * 60 * 60 * 1000 },
+	'1M': { durationMs: 30 * DAY_MS, interval: '1D', intervalMs: DAY_MS },
 };
 
 function evaluateTraderPlan(sortedKlines, intent) {
+	if (!Array.isArray(sortedKlines) || sortedKlines.length === 0) {
+		return null;
+	}
 	let exitPrice = parseFloat(sortedKlines[sortedKlines.length - 1][4]);
 	let firstHit = null;
 	let firstHitTime = null;
@@ -961,6 +1105,7 @@ async function recordSignalInternal({
 	assetClass,
 	session,
 	traderIntent,
+	promptProvenance,
 } = {}) {
 	if (!isEnabled()) {
 		return null;
@@ -1114,7 +1259,22 @@ async function recordSignalInternal({
 			entryPriceReason = null;
 		}
 
-		const eligibility = determineEligibility(normSymbolInfo, normAssetClass, entryPrice, equityProviderName, entryPriceReason);
+		if (entryPrice === null && entryPriceReason !== 'binance_invalid_symbol' && isMcpOutcomePriceEnabled()) {
+			const mcpResult = await fetchEntryPriceFromMcp({
+				symbol: normSymbolInfo.symbol,
+				exchange: normSymbolInfo.exchange,
+				timeframe,
+			});
+			if (mcpResult.price !== null) {
+				entryPrice = mcpResult.price;
+				entryPriceSource = ENTRY_PRICE_SOURCE_MCP;
+				entryPriceReason = null;
+			} else if (entryPriceReason === null || entryPriceReason === equityMarketDataService.REASONS.UNAVAILABLE) {
+				entryPriceReason = mcpResult.reason || REASON_MCP_PRICE_FAILED;
+			}
+		}
+
+		const eligibility = determineEligibility(normSymbolInfo, normAssetClass, entryPrice, equityProviderName, entryPriceReason, entryPriceSource);
 		const isEligible = eligibility.state === 'supported_provider' || eligibility.state === 'pending_entry_price';
 		const normalizedConfidenceScore = normalizeConfidenceScore(confidenceScore);
 		const isScannerSource = CALIBRATION_SCANNER_SOURCES.includes(source);
@@ -1250,6 +1410,10 @@ async function recordSignalInternal({
 			tokenUsage: tokenUsage || null,
 			processingTimeMs: typeof processingTimeMs === 'number' && Number.isFinite(processingTimeMs) ? processingTimeMs : null,
 			...(cleanTraderIntent ? { traderIntent: cleanTraderIntent } : {}),
+			...(() => {
+				const cleanProvenance = normalizeOutcomePromptProvenance(promptProvenance);
+				return cleanProvenance ? { promptProvenance: cleanProvenance } : {};
+			})(),
 			marketDataProvider: normSymbolInfo.exchange === 'BINANCE' ? 'binance' : (equityProviderName || null),
 			outcomeWindows,
 			outcomeWindowLabels,
@@ -1288,7 +1452,15 @@ async function recordSignalInternal({
 }
 
 function recordSignal(params) {
-	return trackBackgroundTask(recordSignalInternal(params));
+	return trackBackgroundTask(
+		recordSignalInternal(params).then((id) => {
+			if (id) {
+				clearLeaderboardCache();
+				clearCooccurrenceCache();
+			}
+			return id;
+		}),
+	);
 }
 
 /**
@@ -1324,22 +1496,22 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 
 		const effectiveLimit = parsePositiveInteger(
 			options.limit !== undefined ? options.limit : getRuntimeConfig().SIGNAL_OUTCOME_EVALUATION_BATCH_LIMIT,
-			50
+			50,
 		);
 
 		const effectiveMaxDurationMs = parseTimerInterval(
 			options.maxDurationMs !== undefined ? options.maxDurationMs : getRuntimeConfig().SIGNAL_OUTCOME_EVALUATION_MAX_DURATION_MS,
-			30000
+			30000,
 		);
 
 		const maxRetryAttempts = parsePositiveInteger(
 			options.maxRetryAttempts !== undefined ? options.maxRetryAttempts : getRuntimeConfig().SIGNAL_OUTCOME_MAX_RETRY_ATTEMPTS,
-			DEFAULT_MAX_RETRY_ATTEMPTS
+			DEFAULT_MAX_RETRY_ATTEMPTS,
 		);
 
 		const maxRetryAgeMs = parsePositiveInteger(
 			options.maxRetryAgeMs !== undefined ? options.maxRetryAgeMs : getRuntimeConfig().SIGNAL_OUTCOME_MAX_RETRY_AGE_MS,
-			DEFAULT_MAX_RETRY_AGE_MS
+			DEFAULT_MAX_RETRY_AGE_MS,
 		);
 
 		const leaseMs = options.leaseMs !== undefined && options.leaseMs !== null
@@ -1439,6 +1611,9 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 						: ((equityMarketDataService.isSupportedExchange(data.exchange) || isClassifiedBareStock) && !equityProviderName
 							? equityMarketDataService.REASONS.NOT_CONFIGURED
 							: 'unsupported_exchange');
+					const previousStatuses = Object.fromEntries(
+						Object.entries(data.outcomes || {}).map(([k, v]) => [k, v && v.status]),
+					);
 					const outcomes = { ...data.outcomes };
 					for (const winKey of Object.keys(outcomes)) {
 						if (outcomes[winKey].status === 'pending') {
@@ -1446,16 +1621,24 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 							outcomes[winKey].reason = state;
 						}
 					}
-					await doc.ref.update({
-						outcomeEvaluated: true,
-						eligibilityState: state,
-						eligibilityReason: state === 'unparseable_symbol'
-							? 'Symbol or exchange unparseable or unknown'
-							: state === equityMarketDataService.REASONS.NOT_CONFIGURED
-								? 'Twelve Data equity market-data provider is not configured'
-								: `Exchange ${data.exchange} not supported by Binance market-data evaluator`,
-						marketDataProvider: data.marketDataProvider || equityProviderName,
+					await commitOutcomeUpdateWithChanges({
+						firestore,
+						docRef: doc.ref,
+						docId: doc.id,
+						data,
+						previousStatuses,
 						outcomes,
+						updateFields: {
+							outcomeEvaluated: true,
+							eligibilityState: state,
+							eligibilityReason: state === 'unparseable_symbol'
+								? 'Symbol or exchange unparseable or unknown'
+								: state === equityMarketDataService.REASONS.NOT_CONFIGURED
+									? 'Twelve Data equity market-data provider is not configured'
+									: `Exchange ${data.exchange} not supported by Binance market-data evaluator`,
+							marketDataProvider: data.marketDataProvider || equityProviderName,
+							outcomes,
+						},
 					});
 					evaluatedCount++;
 					lastEvaluatedDoc = doc;
@@ -1609,6 +1792,9 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 					const isExpired = (now - receivedAtMs) > maxRetryAgeMs || entryAttempts >= maxRetryAttempts;
 
 					if (isStructural || isExpired) {
+						const previousStatuses = Object.fromEntries(
+							Object.entries(data.outcomes || {}).map(([k, v]) => [k, v && v.status]),
+						);
 						const outcomes = { ...data.outcomes };
 						for (const winKey of Object.keys(outcomes)) {
 							if (outcomes[winKey].status === 'pending') {
@@ -1619,13 +1805,21 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 								}
 							}
 						}
-						await doc.ref.update({
-							outcomeEvaluated: true,
-							eligibilityState: isStructural && entryPriceError ? (entryPriceError.reason || 'missing_entry_price') : 'missing_entry_price',
-							eligibilityReason: 'Entry price unavailable for symbol',
-							entryPriceAttempts: entryAttempts,
-							lastEntryPriceAttemptAt: lastAttemptAt,
+						await commitOutcomeUpdateWithChanges({
+							firestore,
+							docRef: doc.ref,
+							docId: doc.id,
+							data,
+							previousStatuses,
 							outcomes,
+							updateFields: {
+								outcomeEvaluated: true,
+								eligibilityState: isStructural && entryPriceError ? (entryPriceError.reason || 'missing_entry_price') : 'missing_entry_price',
+								eligibilityReason: 'Entry price unavailable for symbol',
+								entryPriceAttempts: entryAttempts,
+								lastEntryPriceAttemptAt: lastAttemptAt,
+								outcomes,
+							},
 						});
 						evaluatedCount++;
 						lastEvaluatedDoc = doc;
@@ -1642,6 +1836,9 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 				}
 			}
 
+			const previousStatuses = Object.fromEntries(
+				Object.entries(data.outcomes || {}).map(([k, v]) => [k, v && v.status]),
+			);
 			const outcomes = { ...data.outcomes };
 
 			for (const [winKey, outcome] of Object.entries(outcomes)) {
@@ -1706,6 +1903,31 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 							endTime: targetTimeMs,
 							timeoutMs: remainingMs,
 						});
+					}
+
+					if (data.exchange === 'BINANCE' && Array.isArray(klines)) {
+						const hasValidInterval = Number.isFinite(config.intervalMs) && config.intervalMs > 0;
+						if (Number.isFinite(receivedAtMs)) {
+							if (hasValidInterval) {
+								outcome.firstBarPartial = receivedAtMs % config.intervalMs !== 0;
+							}
+							if (Number.isFinite(targetTimeMs) && hasValidInterval) {
+								outcome.lastBarPartial = targetTimeMs % config.intervalMs !== 0;
+							}
+							klines = klines.filter((kline) => {
+								if (!Array.isArray(kline) || kline[0] === null || kline[0] === '' || typeof kline[0] === 'boolean') {
+									return false;
+								}
+								const openTime = Number(kline[0]);
+								if (!Number.isFinite(openTime) || openTime < receivedAtMs) {
+									return false;
+								}
+								if (Number.isFinite(targetTimeMs) && hasValidInterval && openTime + config.intervalMs > targetTimeMs) {
+									return false;
+								}
+								return true;
+							});
+						}
 					}
 
 					if (!Array.isArray(klines) || klines.length === 0) {
@@ -1947,7 +2169,15 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 				if (allResolved) {
 					updateFields.outcomeEvaluated = true;
 				}
-				await doc.ref.update(updateFields);
+				await commitOutcomeUpdateWithChanges({
+					firestore,
+					docRef: doc.ref,
+					docId: doc.id,
+					data,
+					previousStatuses,
+					outcomes,
+					updateFields,
+				});
 				evaluatedCount++;
 			}
 
@@ -1970,6 +2200,10 @@ async function evaluatePendingOutcomesInternal(options = {}) {
 		console.warn('[SignalOutcomeService] Failed to evaluate pending outcomes:', error.message);
 		return { scannedCount, evaluatedCount, error: error.message };
 	} finally {
+		if (evaluatedCount > 0) {
+			clearLeaderboardCache();
+			clearCooccurrenceCache();
+		}
 		if (leaseRenewHandle) {
 			await leaseRenewHandle.stop();
 			leaseRenewHandle = null;
@@ -2015,11 +2249,47 @@ function runScheduledSweep() {
 		return undefined;
 	}
 
-	return evaluatePendingOutcomes()
-		.then(() => persistWorkerHeartbeat())
+	if (activeSweepPromise) {
+		return activeSweepPromise;
+	}
+
+	const sweepPromise = (async () => {
+		const sweepStartTime = Date.now();
+		const maxDurationMs = parseTimerInterval(getRuntimeConfig().SIGNAL_OUTCOME_EVALUATION_MAX_DURATION_MS, 30000);
+		const sweepResult = await evaluatePendingOutcomes({ maxDurationMs });
+		if (sweepResult && sweepResult.skipped && sweepResult.reason === 'already_evaluating') {
+			return sweepResult;
+		}
+		try {
+			const firestore = AlertStorageService.getFirestore();
+			if (firestore && dailyRollupService.isOutcomeRollupEnabled()) {
+				const elapsed = Date.now() - sweepStartTime;
+				const remainingBudgetMs = Math.max(0, maxDurationMs - elapsed);
+				if (remainingBudgetMs > 0) {
+					await dailyRollupService.rollupOutcomesDaily({
+						firestore,
+						maxDurationMs: remainingBudgetMs,
+						deadline: sweepStartTime + maxDurationMs,
+					});
+				}
+			}
+		} catch (rollupErr) {
+			console.warn('[SignalOutcomeService] Daily outcome rollup failed:', rollupErr.message);
+		}
+		await persistWorkerHeartbeat();
+		return sweepResult;
+	})()
 		.catch((err) => {
 			console.warn('[SignalOutcomeService] Scheduled worker sweep failed:', err.message);
+		})
+		.finally(() => {
+			if (activeSweepPromise === sweepPromise) {
+				activeSweepPromise = null;
+			}
 		});
+
+	activeSweepPromise = sweepPromise;
+	return sweepPromise;
 }
 
 /**
@@ -2140,14 +2410,15 @@ function stopWorker(options = {}) {
 	activeIntervalMs = null;
 	lastEvaluatedDoc = null;
 
-	if (options.drain !== true || !activeEvaluationPromise) {
+	const activeDrainPromise = activeSweepPromise || activeEvaluationPromise;
+	if (options.drain !== true || !activeDrainPromise) {
 		isEvaluating = false;
 		return persistWorkerHeartbeat();
 	}
 
 	const drainTimeoutMs = Math.min(getWorkerStatus().maxDurationMs, MAX_WORKER_DRAIN_TIMEOUT_MS);
 	return awaitWithTimeout(
-		activeEvaluationPromise,
+		activeDrainPromise,
 		drainTimeoutMs,
 		`Dedicated worker drain timed out after ${drainTimeoutMs}ms`,
 	)
@@ -2222,7 +2493,7 @@ function createCoverageBucket() {
 	};
 }
 
-function createEmptyMetricsSummary(breakdownTypes = []) {
+function createEmptyMetricsSummary(breakdownTypes = [], window = undefined) {
 	const summary = {
 		available: false,
 		totalSignalsReceived: 0,
@@ -2273,6 +2544,7 @@ function createEmptyMetricsSummary(breakdownTypes = []) {
 				},
 			},
 		},
+		cooccurrence: buildSummaryCooccurrenceSection([], { window }),
 	};
 	if (breakdownTypes.includes('symbol')) {
 		summary.symbolBreakdown = [];
@@ -2525,6 +2797,7 @@ function buildWindowStatsShape(bucket) {
 			? parseFloat(((bucket.stopHits / bucket.stopEligibleWindows) * 100).toFixed(2))
 			: 0,
 		expectancyR: bucket.rCount > 0 ? parseFloat((bucket.totalR / bucket.rCount).toFixed(4)) : null,
+		expectancySampleCount: bucket.rCount,
 		averageRiskRewardRatio: bucket.riskRewardRatioCount > 0
 			? parseFloat((bucket.totalRiskRewardRatio / bucket.riskRewardRatioCount).toFixed(2))
 			: null,
@@ -2538,17 +2811,501 @@ function buildWindowStatsShape(bucket) {
 	};
 }
 
+function normalizeGroupBy(rawGroupBy) {
+	if (rawGroupBy === undefined || rawGroupBy === null || rawGroupBy === '') {
+		return { value: [] };
+	}
+	const list = Array.isArray(rawGroupBy)
+		? rawGroupBy
+		: (typeof rawGroupBy === 'string' ? [rawGroupBy] : null);
+	if (list === null) {
+		return {
+			error: buildInvalidGroupByError(),
+		};
+	}
+	const normalized = [];
+	for (const entry of list) {
+		if (typeof entry !== 'string') {
+			return { error: buildInvalidGroupByError() };
+		}
+		const trimmed = entry.trim();
+		if (!trimmed) {
+			return { error: buildInvalidGroupByError() };
+		}
+		let canonical = null;
+		for (const candidate of VALID_GROUP_BY_AXES) {
+			if (candidate.toLowerCase() === trimmed.toLowerCase()) {
+				canonical = candidate;
+				break;
+			}
+		}
+		if (!canonical) {
+			return { error: buildInvalidGroupByError() };
+		}
+		if (!normalized.includes(canonical)) {
+			normalized.push(canonical);
+		}
+	}
+	if (normalized.length === 0 || normalized.length > GROUP_BY_MAX_AXES) {
+		return { error: buildInvalidGroupByError() };
+	}
+	return { value: normalized };
+}
+
+function buildInvalidGroupByError() {
+	const supported = Array.from(VALID_GROUP_BY_AXES).join(', ');
+	const error = new Error(`Invalid groupBy. Provide one or two axes from: ${supported}.`);
+	error.code = 'INVALID_REQUEST';
+	return error;
+}
+
+function normalizeCompare(rawCompare) {
+	if (rawCompare === undefined || rawCompare === null || rawCompare === '') {
+		return { value: null };
+	}
+	if (typeof rawCompare !== 'string') {
+		return {
+			error: buildInvalidCompareError(),
+		};
+	}
+	const trimmed = rawCompare.trim();
+	let canonical = null;
+	for (const candidate of VALID_COMPARE_MODES) {
+		if (candidate.toLowerCase() === trimmed.toLowerCase()) {
+			canonical = candidate;
+			break;
+		}
+	}
+	if (!canonical) {
+		return { error: buildInvalidCompareError() };
+	}
+	return { value: canonical };
+}
+
+function buildInvalidCompareError() {
+	const supported = Array.from(VALID_COMPARE_MODES).join(', ');
+	const error = new Error(`Invalid compare. Use one of: ${supported}.`);
+	error.code = 'INVALID_REQUEST';
+	return error;
+}
+
+function deriveGroupByBucketConfidence(count) {
+	if (count >= GROUP_BY_BUCKET_CONFIDENCE_THRESHOLDS.high) {
+		return 'high';
+	}
+	if (count >= GROUP_BY_BUCKET_CONFIDENCE_THRESHOLDS.medium) {
+		return 'medium';
+	}
+	return 'low';
+}
+
+function bucketKeyFromAxes(axes, doc) {
+	const key = {};
+	let skip = false;
+	for (const axis of axes) {
+		let rawValue;
+		if (axis === 'setupType') {
+			rawValue = typeof doc.setupType === 'string' && doc.setupType.trim()
+				? doc.setupType.trim()
+				: null;
+		} else if (axis === 'timeframe') {
+			rawValue = typeof doc.timeframe === 'string' && doc.timeframe.trim()
+				? doc.timeframe.trim()
+				: null;
+		} else if (axis === 'exchange') {
+			rawValue = doc.exchange || null;
+		} else if (axis === 'window') {
+			rawValue = doc.outcomeWindow || (Array.isArray(doc.outcomes) && doc.outcomes[0] && doc.outcomes[0].window) || null;
+		}
+		if (!rawValue) {
+			skip = true;
+			break;
+		}
+		key[axis] = rawValue;
+	}
+	if (skip) {
+		return null;
+	}
+	return key;
+}
+
+function buildBucketFromGroup(evaluatedDocs) {
+	const accumulator = createWindowAccumulator();
+	for (const doc of evaluatedDocs) {
+		const outcomes = doc.outcomes || {};
+		for (const outcome of Object.values(outcomes)) {
+			if (outcome && outcome.status === 'evaluated') {
+				accumulateWindowBucket(accumulator, doc, outcome, 'ALL');
+			}
+		}
+	}
+	if (!accumulator.ALL || accumulator.ALL.totalWinsEvaluated === 0) {
+		return {
+			totalSignals: 0,
+			hitRatePercent: 0,
+			targetEligibleWindows: 0,
+			stopEligibleWindows: 0,
+			targetHitRatePercent: 0,
+			stopHitRatePercent: 0,
+			expectancyR: null,
+			expectancySampleCount: 0,
+			averageRiskRewardRatio: null,
+			avgRrr: null,
+			averageReturnPercent: 0,
+			averageMfePercent: 0,
+			averageMaePercent: 0,
+			maxAdverseExcursionPercent: 0,
+		};
+	}
+	return buildWindowStatsShape(accumulator.ALL);
+}
+
+function buildComparisonWindow(parsedFrom, parsedTo) {
+	const toMs = parsedTo.getTime();
+	const fromMs = parsedFrom.getTime();
+	return {
+		current: {
+			from: parsedFrom.toISOString(),
+			to: parsedTo.toISOString(),
+			durationMs: Math.max(0, toMs - fromMs),
+		},
+		baseline: {
+			from: new Date(fromMs - COMPARE_WINDOW_MS).toISOString(),
+			to: new Date(toMs - COMPARE_WINDOW_MS).toISOString(),
+			durationMs: COMPARE_WINDOW_MS,
+		},
+	};
+}
+
+async function fetchOutcomeDocs(firestore, parsedFrom, parsedTo, { filters = null, abortSignal = null } = {}) {
+	const retentionDays = getSignalOutcomeRetentionDays();
+	const retentionCutoffMs = Date.now() - (retentionDays * DAY_MS);
+	const effectiveFromMs = Math.max(parsedFrom.getTime(), retentionCutoffMs);
+	if (effectiveFromMs > parsedTo.getTime()) {
+		return [];
+	}
+	const effectiveFrom = new Date(effectiveFromMs);
+	const targetLimit = 1000;
+	const batchSize = Math.min(targetLimit, 100);
+	const activeDocs = [];
+	let lastDoc = null;
+	const hasFilters = Boolean(filters && (filters.symbol || filters.exchange || filters.setupType || filters.status || filters.window));
+
+	while (activeDocs.length < targetLimit) {
+		if (abortSignal && abortSignal.aborted) {
+			const abortError = abortSignal.reason instanceof Error
+				? abortSignal.reason
+				: new Error('Outcome query aborted');
+			throw abortError;
+		}
+
+		let query = firestore
+			.collection(COLLECTION_NAME)
+			.where('receivedAt', '>=', admin.firestore.Timestamp.fromDate(effectiveFrom))
+			.where('receivedAt', '<=', admin.firestore.Timestamp.fromDate(parsedTo))
+			.limit(batchSize);
+
+		if (lastDoc) {
+			query = query.startAfter(lastDoc);
+		}
+
+		let snapshot;
+		try {
+			snapshot = await query.get();
+		} catch (error) {
+			throw createStorageUnavailableError(error);
+		}
+
+		if (!snapshot || snapshot.empty) {
+			break;
+		}
+
+		for (const doc of snapshot.docs) {
+			const data = doc.data() || {};
+			if (isRetentionExpired(data)) {
+				continue;
+			}
+			const receivedAtMs = getTimestampMillis(data.receivedAt);
+			if (receivedAtMs !== null && (receivedAtMs < effectiveFromMs || receivedAtMs > parsedTo.getTime())) {
+				continue;
+			}
+			const formatted = {
+				...data,
+				id: doc.id,
+				receivedAt: getDocTimestamp(data),
+			};
+			if (hasFilters && !matchesOutcomeFilters(formatted, filters)) {
+				continue;
+			}
+			activeDocs.push(formatted);
+			if (activeDocs.length >= targetLimit) {
+				break;
+			}
+		}
+
+		if (snapshot.docs.length < batchSize) {
+			break;
+		}
+		lastDoc = snapshot.docs[snapshot.docs.length - 1];
+	}
+
+	return activeDocs;
+}
+
+function computeRateDelta(currentRate, previousRate, currentEligible, previousEligible) {
+	if (currentEligible === 0 || previousEligible === 0) {
+		return null;
+	}
+	return parseFloat((currentRate - previousRate).toFixed(2));
+}
+
+function computeScalarDelta(currentValue, previousValue) {
+	if (currentValue === null || currentValue === undefined
+		|| previousValue === null || previousValue === undefined) {
+		return null;
+	}
+	return parseFloat((currentValue - previousValue).toFixed(4));
+}
+
+function buildGroupByBuckets(docs, evaluatedDocs, axes) {
+	const groups = new Map();
+	const evaluatedSet = new Set(evaluatedDocs);
+	for (const doc of docs) {
+		const key = bucketKeyFromAxes(axes, doc);
+		if (!key) continue;
+		const keyStr = JSON.stringify(key);
+		if (!groups.has(keyStr)) {
+			groups.set(keyStr, { key, members: [], evaluatedMembers: [] });
+		}
+		groups.get(keyStr).members.push(doc);
+		if (evaluatedSet.has(doc)) {
+			groups.get(keyStr).evaluatedMembers.push(doc);
+		}
+	}
+
+	const buckets = [];
+	for (const group of groups.values()) {
+		const stats = buildBucketFromGroup(group.evaluatedMembers);
+		const bucket = {
+			groupKey: group.key,
+			count: group.members.length,
+			evaluatedCount: group.evaluatedMembers.length,
+			coveragePercent: group.members.length > 0
+				? parseFloat(((group.evaluatedMembers.length / group.members.length) * 100).toFixed(2))
+				: 0,
+			confidence: deriveGroupByBucketConfidence(group.members.length),
+			targetHitRatePercent: stats.targetHitRatePercent,
+			stopHitRatePercent: stats.stopHitRatePercent,
+			expectancyR: stats.expectancyR,
+			hitRatePercent: stats.hitRatePercent,
+			targetEligibleWindows: stats.targetEligibleWindows,
+			stopEligibleWindows: stats.stopEligibleWindows,
+			populationNote: group.members.length < DEFAULT_GROUP_BY_BUCKET_MIN_SIZE
+				? `Bucket has ${group.members.length} signals, below the ${DEFAULT_GROUP_BY_BUCKET_MIN_SIZE}-signal noise floor; treat confidence as low.`
+				: null,
+		};
+		buckets.push(bucket);
+	}
+	buckets.sort((a, b) => (b.count - a.count) || JSON.stringify(a.groupKey).localeCompare(JSON.stringify(b.groupKey)));
+	return buckets;
+}
+
+function buildSummaryDelta(currentSummary, baselineSummary) {
+	return {
+		targetHitRatePercent: computeRateDelta(
+			currentSummary.targetHitRatePercent,
+			baselineSummary.targetHitRatePercent,
+			currentSummary.targetEligibleSignalWindows,
+			baselineSummary.targetEligibleSignalWindows,
+		),
+		stopHitRatePercent: computeRateDelta(
+			currentSummary.stopHitRatePercent,
+			baselineSummary.stopHitRatePercent,
+			currentSummary.stopEligibleSignalWindows,
+			baselineSummary.stopEligibleSignalWindows,
+		),
+		expectancyR: computeScalarDelta(currentSummary.expectancyR, baselineSummary.expectancyR),
+		count: currentSummary.totalSignalsEvaluated - baselineSummary.totalSignalsEvaluated,
+	};
+}
+
+function projectBaselineForDelta(baselineDocs) {
+	let allTargetHits = 0;
+	let allStopHits = 0;
+	let allEvaluatedWindows = 0;
+	let allTargetEligible = 0;
+	let allStopEligible = 0;
+	let allTotalR = 0;
+	let allRCount = 0;
+	const evaluatedDocs = [];
+	for (const doc of baselineDocs) {
+		const hasTargetBarrier = typeof doc.target === 'number' && Number.isFinite(doc.target) && doc.target > 0;
+		const hasStopBarrier = typeof doc.stop === 'number' && Number.isFinite(doc.stop) && doc.stop > 0;
+		const outcomesValues = doc.outcomes ? Object.values(doc.outcomes) : [];
+		const hasEvaluated = outcomesValues.some((o) => o && o.status === 'evaluated');
+		if (hasEvaluated) {
+			evaluatedDocs.push(doc);
+		}
+		for (const outcome of outcomesValues) {
+			if (outcome && outcome.status === 'evaluated') {
+				allEvaluatedWindows++;
+				if (hasTargetBarrier) allTargetEligible++;
+				if (hasStopBarrier) allStopEligible++;
+				if (outcome.targetHit === true || outcome.firstHit === 'target') allTargetHits++;
+				if (outcome.stopHit === true || outcome.firstHit === 'stop') allStopHits++;
+				if (typeof outcome.rMultiple === 'number' && Number.isFinite(outcome.rMultiple)) {
+					allTotalR += outcome.rMultiple;
+					allRCount++;
+				}
+			}
+		}
+	}
+	const targetHitRatePercent = allTargetEligible > 0 ? parseFloat(((allTargetHits / allTargetEligible) * 100).toFixed(2)) : 0;
+	const stopHitRatePercent = allStopEligible > 0 ? parseFloat(((allStopHits / allStopEligible) * 100).toFixed(2)) : 0;
+	const expectancyR = allRCount > 0 ? parseFloat((allTotalR / allRCount).toFixed(4)) : null;
+	return {
+		evaluatedDocs,
+		summaryShape: {
+			targetHitRatePercent,
+			stopHitRatePercent,
+			expectancyR,
+			totalSignalsEvaluated: evaluatedDocs.length,
+			targetEligibleSignalWindows: allTargetEligible,
+			stopEligibleSignalWindows: allStopEligible,
+		},
+	};
+}
+
+async function finalizeSummaryWithGroupingAndCompare(summary, axes, compare, groupingContext, compareContext) {
+	const finalSummary = { ...summary };
+	let baselineDocs = null;
+	let baselineEvaluatedByKey = null;
+
+	if (compare && compareContext) {
+		baselineDocs = await fetchBaselineDocsForContext(compareContext, groupingContext ? groupingContext.docs : null);
+		finalSummary.comparisonWindow = buildComparisonWindow(compareContext.parsedFrom, compareContext.parsedTo);
+		if (axes && axes.length > 0) {
+			baselineEvaluatedByKey = new Map();
+			for (const doc of baselineDocs) {
+				const key = bucketKeyFromAxes(axes, doc);
+				if (!key) continue;
+				const keyStr = JSON.stringify(key);
+				if (!baselineEvaluatedByKey.has(keyStr)) {
+					baselineEvaluatedByKey.set(keyStr, []);
+				}
+				const hasEvaluated = Object.values(doc.outcomes || {}).some((o) => o && o.status === 'evaluated');
+				if (hasEvaluated) {
+					baselineEvaluatedByKey.get(keyStr).push(doc);
+				}
+			}
+		}
+	}
+
+	if (axes && axes.length > 0) {
+		const buckets = buildGroupByBuckets(
+			groupingContext ? groupingContext.docs : [],
+			groupingContext ? groupingContext.evaluatedDocs : [],
+			axes,
+		);
+		if (compare && baselineEvaluatedByKey) {
+			for (const bucket of buckets) {
+				const baselineBucketMembers = baselineEvaluatedByKey.get(JSON.stringify(bucket.groupKey)) || [];
+				if (baselineBucketMembers.length === 0) {
+					bucket.delta = {
+						count: null,
+						targetHitRatePercent: null,
+						stopHitRatePercent: null,
+						expectancyR: null,
+					};
+					continue;
+				}
+				const baselineStats = buildBucketFromGroup(baselineBucketMembers);
+				bucket.delta = {
+					count: bucket.count - baselineBucketMembers.length,
+					targetHitRatePercent: computeRateDelta(
+						bucket.targetHitRatePercent,
+						baselineStats.targetHitRatePercent,
+						bucket.targetEligibleWindows,
+						baselineStats.targetEligibleWindows,
+					),
+					stopHitRatePercent: computeRateDelta(
+						bucket.stopHitRatePercent,
+						baselineStats.stopHitRatePercent,
+						bucket.stopEligibleWindows,
+						baselineStats.stopEligibleWindows,
+					),
+					expectancyR: computeScalarDelta(bucket.expectancyR, baselineStats.expectancyR),
+				};
+			}
+		}
+		finalSummary.buckets = buckets;
+	}
+
+	if (compare && baselineDocs && (!axes || axes.length === 0)) {
+		const baseline = projectBaselineForDelta(baselineDocs);
+		finalSummary.delta = buildSummaryDelta(compareContext.topLevelSummaryShape, baseline.summaryShape);
+	}
+
+	return finalSummary;
+}
+
+async function fetchBaselineDocsForContext(compareContext, currentDocs) {
+	const { firestore, parsedFrom, filters = null, abortSignal = null } = compareContext;
+	if (!firestore) {
+		return [];
+	}
+	const retentionDays = getSignalOutcomeRetentionDays();
+	const retentionCutoffMs = Date.now() - (retentionDays * DAY_MS);
+	const baselineTo = new Date(parsedFrom.getTime() - 1);
+	const baselineFromMs = Math.max(parsedFrom.getTime() - COMPARE_WINDOW_MS, retentionCutoffMs);
+	if (baselineFromMs >= baselineTo.getTime()) {
+		return [];
+	}
+	const baselineFrom = new Date(baselineFromMs);
+	const baselineDocs = await fetchOutcomeDocs(firestore, baselineFrom, baselineTo, { filters, abortSignal });
+	if (currentDocs && currentDocs.length > 0) {
+		const currentIds = new Set(currentDocs.map((doc) => doc.id).filter(Boolean));
+		return baselineDocs.filter((doc) => !currentIds.has(doc.id));
+	}
+	return baselineDocs;
+}
+
 /**
  * Compute aggregated metrics.
+ *
+ * Optional grouping/compare support:
+ * - `groupBy` accepts a list of axes (1D or 2D) drawn from `setupType`,
+ *   `timeframe`, `exchange`, and `window`. When supplied, the response
+ *   additionally returns a `buckets[]` array with per-axis `groupKey`,
+ *   `count`, `targetHitRatePercent`, `stopHitRatePercent`, `expectancyR`,
+ *   `coveragePercent`, and a `confidence` label derived from `count`.
+ * - `compare` accepts `last7d` (paired with `previous7d`) to attach a
+ *   `delta` object to each bucket and to the top-level rates when no
+ *   grouping is supplied. `compare` is mutually exclusive with the
+ *   `from`/`to` filters because the response would otherwise be ambiguous.
  */
-async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType, status, window, breakdown, signal: abortSignal } = {}) {
+async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType, status, window, breakdown, groupBy, compare, signal: abortSignal } = {}) {
 	const firestore = AlertStorageService.getFirestore();
 	if (!firestore) {
 		throw createStorageUnavailableError();
 	}
 	const requestedBreakdowns = normalizeBreakdownTypes(breakdown);
 
-	const parsedFrom = from ? new Date(from) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+	const normalizedGroupBy = normalizeGroupBy(groupBy);
+	if (normalizedGroupBy.error) {
+		throw normalizedGroupBy.error;
+	}
+	const normalizedCompare = normalizeCompare(compare);
+	if (normalizedCompare.error) {
+		throw normalizedCompare.error;
+	}
+	if (normalizedCompare.value && (from || to)) {
+		const error = new Error('compare=last7d cannot be combined with from/to filters; pick one or the other so the baseline window stays unambiguous.');
+		error.code = 'INVALID_REQUEST';
+		throw error;
+	}
+
+	const parsedFrom = from ? new Date(from) : new Date(Date.now() - 30 * DAY_MS);
 	const parsedTo = to ? new Date(to) : new Date();
 
 	const retentionDays = getSignalOutcomeRetentionDays();
@@ -2557,7 +3314,13 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 		? parsedFrom.getTime()
 		: Math.max(parsedFrom.getTime(), retentionCutoffMs);
 	if (effectiveFromMs > parsedTo.getTime()) {
-		return createEmptyMetricsSummary(requestedBreakdowns);
+		return finalizeSummaryWithGroupingAndCompare(
+			createEmptyMetricsSummary(requestedBreakdowns, window),
+			normalizedGroupBy.value,
+			normalizedCompare.value,
+			null,
+			null,
+		);
 	}
 	const effectiveFrom = new Date(effectiveFromMs);
 
@@ -2598,14 +3361,21 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 		}
 
 		for (const doc of snapshot.docs) {
-			if (isRetentionExpired(doc.data() || {})) {
+			const data = doc.data() || {};
+			if (isRetentionExpired(data)) {
 				continue;
+			}
+			if (normalizedCompare.value) {
+				const receivedAtMs = getTimestampMillis(data.receivedAt);
+				if (receivedAtMs !== null && (receivedAtMs < effectiveFromMs || receivedAtMs > parsedTo.getTime())) {
+					continue;
+				}
 			}
 			if (hasFilters) {
 				const formatted = {
-					...doc.data(),
+					...data,
 					id: doc.id,
-					receivedAt: getDocTimestamp(doc.data()),
+					receivedAt: getDocTimestamp(data),
 				};
 				if (!matchesOutcomeFilters(formatted, { symbol, exchange, setupType, status, window, from, to })) {
 					continue;
@@ -2624,7 +3394,13 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 	}
 
 	if (matchedDocs.length === 0) {
-		return createEmptyMetricsSummary(requestedBreakdowns);
+		return finalizeSummaryWithGroupingAndCompare(
+			createEmptyMetricsSummary(requestedBreakdowns, window),
+			normalizedGroupBy.value,
+			normalizedCompare.value,
+			null,
+			null,
+		);
 	}
 
 	const docs = matchedDocs.map(doc => ({
@@ -2634,10 +3410,16 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 	}));
 
 	if (docs.length === 0) {
-		return createEmptyMetricsSummary(requestedBreakdowns);
+		return finalizeSummaryWithGroupingAndCompare(
+			createEmptyMetricsSummary(requestedBreakdowns, window),
+			normalizedGroupBy.value,
+			normalizedCompare.value,
+			null,
+			null,
+		);
 	}
 
-	let totalSignalsReceived = docs.length;
+	const totalSignalsReceived = docs.length;
 	let totalSignalsEligible = 0;
 	let totalSignalsEvaluated = 0;
 	let totalSignalsPending = 0;
@@ -3129,6 +3911,11 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 				},
 			},
 		},
+		cooccurrence: buildSummaryCooccurrenceSection(docs, {
+			window,
+			parsedFrom: effectiveFrom,
+			parsedTo,
+		}),
 	};
 	if (requestedBreakdowns.includes('symbol')) {
 		summary.symbolBreakdown = sortOutcomeBreakdown(symbolBreakdownBuckets, 'symbol');
@@ -3143,7 +3930,42 @@ async function summarizeOutcomes({ from, to, limit, symbol, exchange, setupType,
 			breakdownState.truncated,
 		);
 	}
-	return summary;
+
+	const topLevelSummaryShape = {
+		targetHitRatePercent: overallTargetHitRatePercent,
+		stopHitRatePercent: overallStopHitRatePercent,
+		expectancyR: overallExpectancyR,
+		totalSignalsEvaluated,
+		targetEligibleSignalWindows: allTargetEligible,
+		stopEligibleSignalWindows: allStopEligible,
+	};
+
+	const groupingContext = normalizedGroupBy.value.length > 0
+		? {
+			axes: normalizedGroupBy.value,
+			docs,
+			evaluatedDocs: evaluatedSignals,
+		}
+		: null;
+
+	const compareFilters = hasFilters
+		? { symbol, exchange, setupType, status, window }
+		: null;
+
+	return finalizeSummaryWithGroupingAndCompare(
+		summary,
+		normalizedGroupBy.value,
+		normalizedCompare.value,
+		groupingContext,
+		{
+			topLevelSummaryShape,
+			parsedFrom,
+			parsedTo,
+			firestore,
+			filters: compareFilters,
+			abortSignal,
+		},
+	);
 }
 
 async function getMetricsSummary({ from, to, limit, breakdown } = {}) {
@@ -3298,6 +4120,11 @@ function formatOutcomeDocument(doc) {
 		tokenUsage: summarizeTokenUsage(data.tokenUsage),
 		processingTimeMs: typeof data.processingTimeMs === 'number' && Number.isFinite(data.processingTimeMs) ? data.processingTimeMs : null,
 		...(data.traderIntent && typeof data.traderIntent === 'object' ? { traderIntent: data.traderIntent } : {}),
+		...((data.promptProvenance && typeof data.promptProvenance === 'object')
+			? { promptProvenance: data.promptProvenance }
+			: (data.prompt_provenance && typeof data.prompt_provenance === 'object'
+				? { promptProvenance: data.prompt_provenance }
+				: {})),
 	};
 
 	if (Object.prototype.hasOwnProperty.call(data, 'sessionContext')) {
@@ -3797,7 +4624,7 @@ function computeCalibration(docs = [], options = {}) {
 	const qualifyingIndex = candidates.findIndex(c =>
 		c.cumulativeCount >= minCandidateSample &&
 		c.cumulativeHitRate >= 0.50 &&
-		c.bucket.targetHitRate >= 0.50
+		c.bucket.targetHitRate >= 0.50,
 	);
 	if (qualifyingIndex === -1) {
 		return {
@@ -4063,6 +4890,8 @@ function _resetForTesting() {
 	binanceClient = null;
 	lastEvaluatedDoc = null;
 	isEvaluating = false;
+	activeSweepPromise = null;
+	activeEvaluationPromise = null;
 	shutdownRequested = false;
 	workerStartupGeneration += 1;
 	if (workerStartupAbortController) {
@@ -4080,16 +4909,400 @@ function _resetForTesting() {
 	lastRunRegionBlockedCount = 0;
 	lastRunLeaseHeld = false;
 	leaseHeldSkipCount = 0;
+	clearLeaderboardCache();
+	clearCooccurrenceCache();
+}
+
+async function rollupOutcomesDaily(options = {}) {
+	const firestore = AlertStorageService.getFirestore();
+	return dailyRollupService.rollupOutcomesDaily({ firestore, ...options });
+}
+
+async function getOutcomesTrend(options = {}) {
+	const firestore = AlertStorageService.getFirestore();
+	return dailyRollupService.getOutcomesTrend({ firestore, ...options });
+}
+
+function createOutcomeDocsFetcher(defaultSignal = null) {
+	return async (parsedFrom, parsedTo, abortSignal) => {
+		const firestore = AlertStorageService.getFirestore();
+		if (!firestore) {
+			throw createStorageUnavailableError();
+		}
+		return fetchOutcomeDocs(firestore, parsedFrom, parsedTo, {
+			abortSignal: abortSignal || defaultSignal || null,
+		});
+	};
+}
+
+/**
+ * Return a ranked, statistically-guarded cohort leaderboard over bounded `tradingSignalOutcomes` reads.
+ * @param {Object} [options]
+ * @returns {Promise<Object>}
+ */
+async function getOutcomesLeaderboard(options = {}) {
+	return queryOutcomesLeaderboard(options, {
+		fetchDocs: createOutcomeDocsFetcher(options.signal || null),
+	});
+}
+
+/**
+ * Return source-pair co-occurrence analytics over bounded `tradingSignalOutcomes` reads.
+ * @param {Object} [options]
+ * @returns {Promise<Object>}
+ */
+async function getOutcomesCooccurrence(options = {}) {
+	return queryOutcomesCooccurrence(options, {
+		fetchDocs: createOutcomeDocsFetcher(options.signal || null),
+	});
+}
+
+function toIsoTimestamp(value) {
+	const ms = getTimestampMillis(value);
+	return ms !== null ? new Date(ms).toISOString() : null;
+}
+
+/**
+ * Build a sanitized, deterministic outcome change record for `signalOutcomeChanges`.
+ * @param {Object} params
+ * @returns {Object}
+ */
+function buildOutcomeChangeRecord({
+	outcomeId,
+	exchange,
+	symbol,
+	horizon,
+	outcome = {},
+	receivedAt = null,
+	recordedAt = undefined,
+} = {}) {
+	const hasExplicitRecordedAt = recordedAt !== undefined && recordedAt !== null;
+	const rawDate = hasExplicitRecordedAt
+		? (recordedAt instanceof Date ? recordedAt : new Date(recordedAt))
+		: new Date();
+	const recordedDate = Number.isNaN(rawDate.getTime()) ? new Date() : rawDate;
+	const safeExchange = typeof exchange === 'string' && exchange.trim() ? exchange.trim().toUpperCase() : null;
+	const safeSymbol = typeof symbol === 'string' && symbol.trim() ? symbol.trim().toUpperCase() : null;
+	const state = outcome && outcome.status ? String(outcome.status) : 'unavailable';
+	const eventId = `${outcomeId}:${horizon}`;
+	const serverTimestamp = !hasExplicitRecordedAt
+		&& admin.firestore
+		&& admin.firestore.FieldValue
+		&& typeof admin.firestore.FieldValue.serverTimestamp === 'function'
+		? admin.firestore.FieldValue.serverTimestamp()
+		: null;
+	const record = {
+		eventId,
+		outcomeId,
+		exchange: safeExchange,
+		symbol: safeSymbol,
+		horizon,
+		state,
+		recordedAt: serverTimestamp || admin.firestore.Timestamp.fromDate(recordedDate),
+		expiresAt: buildRetentionExpiryTimestamp(recordedDate),
+	};
+	if (typeof receivedAt === 'string' && receivedAt.trim()) {
+		record.receivedAt = receivedAt.trim();
+	}
+	if (state === 'evaluated') {
+		if (typeof outcome.price === 'number' && Number.isFinite(outcome.price)) {
+			record.price = outcome.price;
+		}
+		if (typeof outcome.return === 'number' && Number.isFinite(outcome.return)) {
+			record.return = outcome.return;
+		}
+	} else if (outcome && typeof outcome.reason === 'string' && outcome.reason.trim()) {
+		record.reason = outcome.reason.trim();
+	}
+	return record;
+}
+
+async function commitOutcomeUpdateWithChanges({
+	firestore,
+	docRef,
+	docId,
+	data,
+	previousStatuses,
+	outcomes,
+	updateFields,
+	recordedAt = undefined,
+}) {
+	const changeRecords = TRACKED_CHANGE_WINDOWS
+		.filter((winKey) => {
+			const prev = previousStatuses[winKey];
+			const next = outcomes[winKey] && outcomes[winKey].status;
+			return prev === 'pending' && (next === 'evaluated' || next === 'unavailable');
+		})
+		.map((winKey) => buildOutcomeChangeRecord({
+			outcomeId: docId,
+			exchange: data.exchange,
+			symbol: data.symbol,
+			horizon: winKey,
+			outcome: outcomes[winKey],
+			receivedAt: toIsoTimestamp(data.receivedAt),
+			recordedAt,
+		}));
+
+	if (changeRecords.length > 0 && typeof firestore.batch === 'function') {
+		const batch = firestore.batch();
+		batch.update(docRef, updateFields);
+		for (const record of changeRecords) {
+			batch.set(firestore.collection(CHANGES_COLLECTION_NAME).doc(record.eventId), record, { merge: false });
+		}
+		await batch.commit();
+		return;
+	}
+
+	await docRef.update(updateFields);
+	for (const record of changeRecords) {
+		await firestore.collection(CHANGES_COLLECTION_NAME).doc(record.eventId).set(record);
+	}
+}
+
+function extractTimestampCursorFields(value) {
+	const recordedAt = toIsoTimestamp(value);
+	if (!recordedAt) {
+		return null;
+	}
+	const result = { recordedAt };
+	if (
+		value
+		&& Number.isInteger(value.seconds)
+		&& value.seconds >= 0
+		&& Number.isInteger(value.nanoseconds)
+		&& value.nanoseconds >= 0
+		&& value.nanoseconds < 1000000000
+	) {
+		result.recordedAtSeconds = value.seconds;
+		result.recordedAtNanoseconds = value.nanoseconds;
+	}
+	return result;
+}
+
+function formatOutcomeChangeDocument(doc) {
+	const data = (doc && typeof doc.data === 'function' ? doc.data() : doc) || {};
+	const eventId = data.eventId || (doc && doc.id) || null;
+	const formatted = {
+		eventId,
+		outcomeId: data.outcomeId || null,
+		exchange: data.exchange || null,
+		symbol: data.symbol || null,
+		horizon: data.horizon || null,
+		state: data.state || null,
+		recordedAt: toIsoTimestamp(data.recordedAt),
+	};
+	if (data.receivedAt) {
+		formatted.receivedAt = toIsoTimestamp(data.receivedAt) || data.receivedAt;
+	}
+	if (typeof data.price === 'number' && Number.isFinite(data.price)) {
+		formatted.price = data.price;
+	}
+	if (typeof data.return === 'number' && Number.isFinite(data.return)) {
+		formatted.return = data.return;
+	}
+	if (typeof data.reason === 'string' && data.reason.trim()) {
+		formatted.reason = data.reason;
+	}
+	return formatted;
+}
+
+function isChangeRecordExpired(data, retentionDays) {
+	if (!data) return false;
+	const now = Date.now();
+	const explicitExpiry = getTimestampMillis(data.expiresAt);
+	if (explicitExpiry !== null && explicitExpiry <= now) {
+		return true;
+	}
+	const recordedMs = getTimestampMillis(data.recordedAt);
+	if (recordedMs !== null && recordedMs + (retentionDays * DAY_MS) <= now) {
+		return true;
+	}
+	return false;
+}
+
+/**
+ * List persisted terminal outcome changes in ascending chronological order with
+ * opaque cursor resumption and bounded page/scan limits.
+ * @param {Object} [options]
+ * @returns {Promise<Object>}
+ */
+async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchange, symbol, signal } = {}) {
+	const normalizedLimit = Number.isInteger(limit) ? limit : Number.parseInt(limit, 10);
+	if (!Number.isInteger(normalizedLimit) || normalizedLimit < 1 || normalizedLimit > MAX_CHANGE_LIMIT) {
+		const error = new Error(`limit must be an integer between 1 and ${MAX_CHANGE_LIMIT}`);
+		error.code = 'INVALID_REQUEST';
+		throw error;
+	}
+
+	const retentionDays = getSignalOutcomeRetentionDays();
+	const parsedCursor = cursor ? parseOutcomeChangeCursor(cursor) : null;
+	if (cursor && !parsedCursor) {
+		const error = new Error(INVALID_CURSOR_MESSAGE);
+		error.code = 'INVALID_CURSOR';
+		throw error;
+	}
+	if (parsedCursor && isOutcomeChangeCursorExpired(parsedCursor, retentionDays)) {
+		const error = new Error('Cursor has expired beyond the outcome change retention window');
+		error.code = 'CURSOR_EXPIRED';
+		error.retentionDays = retentionDays;
+		throw error;
+	}
+
+	const firestore = AlertStorageService.getFirestore();
+	if (!firestore) {
+		firestoreWriteMetricsService.recordReadFailure('signalOutcomes', FIRESTORE_ERROR_CATEGORIES.UNINITIALIZED);
+		const error = new Error('Signal outcome change persistence is unavailable');
+		error.code = 'PERSISTENCE_UNAVAILABLE';
+		throw error;
+	}
+
+	const exchangeFilter = typeof exchange === 'string' && exchange.trim()
+		? exchange.trim().toUpperCase()
+		: null;
+	const symbolFilter = typeof symbol === 'string' && symbol.trim()
+		? symbol.trim().toUpperCase()
+		: null;
+
+	const matches = [];
+	const targetCount = normalizedLimit + 1;
+	const retentionCutoffTs = admin.firestore.Timestamp.fromDate(
+		new Date(Date.now() - (retentionDays * DAY_MS)),
+	);
+	let pageCursor = parsedCursor
+		? {
+			recordedAt: parsedCursor.recordedAt,
+			...(Number.isInteger(parsedCursor.recordedAtSeconds) && Number.isInteger(parsedCursor.recordedAtNanoseconds)
+				? {
+					recordedAtSeconds: parsedCursor.recordedAtSeconds,
+					recordedAtNanoseconds: parsedCursor.recordedAtNanoseconds,
+				}
+				: {}),
+			id: parsedCursor.id,
+		}
+		: null;
+	let lastMatchedCursor = null;
+	let scanBudgetExhausted = false;
+
+	for (let page = 0; page < MAX_CHANGE_SCAN_PAGES && matches.length < targetCount; page++) {
+		if (signal && signal.aborted) {
+			const abortErr = new Error('Signal outcome changes query was aborted');
+			abortErr.name = 'AbortError';
+			abortErr.code = 'ABORTED';
+			throw abortErr;
+		}
+
+		let query = firestore
+			.collection(CHANGES_COLLECTION_NAME)
+			.where('recordedAt', '>', retentionCutoffTs)
+			.orderBy('recordedAt', 'asc')
+			.orderBy(admin.firestore.FieldPath.documentId(), 'asc')
+			.limit(CHANGE_SCAN_PAGE_SIZE);
+
+		if (pageCursor) {
+			const cursorTs = (
+				Number.isInteger(pageCursor.recordedAtSeconds)
+				&& Number.isInteger(pageCursor.recordedAtNanoseconds)
+				&& admin.firestore
+				&& typeof admin.firestore.Timestamp === 'function'
+			)
+				? new admin.firestore.Timestamp(pageCursor.recordedAtSeconds, pageCursor.recordedAtNanoseconds)
+				: admin.firestore.Timestamp.fromDate(new Date(pageCursor.recordedAt));
+			query = query.startAfter(cursorTs, pageCursor.id);
+		}
+
+		let snapshot;
+		try {
+			snapshot = await query.get();
+			firestoreWriteMetricsService.recordReadSuccess('signalOutcomes');
+		} catch (cause) {
+			firestoreWriteMetricsService.recordReadFailure('signalOutcomes', classifyFirestoreError(cause));
+			const error = new Error('Signal outcome change persistence is unavailable');
+			error.code = 'PERSISTENCE_UNAVAILABLE';
+			error.cause = cause;
+			throw error;
+		}
+
+		if (!snapshot || snapshot.empty || !Array.isArray(snapshot.docs) || snapshot.docs.length === 0) {
+			break;
+		}
+
+		for (const doc of snapshot.docs) {
+			const rawData = doc.data() || {};
+			if (isChangeRecordExpired(rawData, retentionDays)) {
+				continue;
+			}
+			const formatted = formatOutcomeChangeDocument(doc);
+			if (exchangeFilter && String(formatted.exchange || '').toUpperCase() !== exchangeFilter) {
+				continue;
+			}
+			if (symbolFilter && String(formatted.symbol || '').toUpperCase() !== symbolFilter) {
+				continue;
+			}
+			matches.push(formatted);
+			if (matches.length <= normalizedLimit) {
+				const tsFields = extractTimestampCursorFields(rawData.recordedAt);
+				lastMatchedCursor = tsFields
+					? { ...tsFields, id: formatted.eventId }
+					: { recordedAt: formatted.recordedAt, id: formatted.eventId };
+			}
+			if (matches.length >= targetCount) {
+				break;
+			}
+		}
+
+		if (snapshot.docs.length < CHANGE_SCAN_PAGE_SIZE) {
+			break;
+		}
+
+		const lastDoc = snapshot.docs[snapshot.docs.length - 1];
+		const lastTsFields = extractTimestampCursorFields((lastDoc.data() || {}).recordedAt);
+		if (!lastTsFields) {
+			break;
+		}
+		pageCursor = { ...lastTsFields, id: lastDoc.id };
+		if (page === MAX_CHANGE_SCAN_PAGES - 1 && matches.length < targetCount) {
+			scanBudgetExhausted = true;
+		}
+	}
+
+	const hasMore = matches.length > normalizedLimit || scanBudgetExhausted;
+	const changes = matches.length > normalizedLimit ? matches.slice(0, normalizedLimit) : matches;
+	const nextCursor = scanBudgetExhausted && pageCursor
+		? encodeOutcomeChangeCursor(pageCursor)
+		: (lastMatchedCursor
+			? encodeOutcomeChangeCursor(lastMatchedCursor)
+			: (cursor ? String(cursor).trim() : null));
+
+	return {
+		changes,
+		count: changes.length,
+		hasMore,
+		nextCursor,
+		retentionDays,
+	};
 }
 
 module.exports = {
 	isEnabled,
+	isLeaderboardEnabled,
+	getOutcomesLeaderboard,
+	clearLeaderboardCache,
+	DEFAULT_LEADERBOARD_WINDOW,
+	getOutcomesCooccurrence,
+	clearCooccurrenceCache,
+	DEFAULT_COOCCURRENCE_WINDOW,
 	recordSignal,
 	getSessionContext,
 	evaluatePendingOutcomes,
+	evaluateTraderPlan,
+	rollupOutcomesDaily,
+	getOutcomesTrend,
+	dailyRollupService,
 	getMetricsSummary,
 	summarizeOutcomes,
 	listOutcomes,
+	listOutcomeChanges,
+	buildOutcomeChangeRecord,
 	getOutcomeById,
 	exportOutcomes,
 	computeCalibration,
@@ -4103,6 +5316,10 @@ module.exports = {
 	stopWorker,
 	getWorkerStatus,
 	getWorkerRole,
+	isMcpOutcomePriceEnabled,
+	REASON_MCP_PRICE_FAILED,
+	REASON_MCP_BREAKER_OPEN,
+	ENTRY_PRICE_SOURCE_MCP,
 	getLeaseMs,
 	acquireSweepLease,
 	renewSweepLease,
@@ -4113,6 +5330,7 @@ module.exports = {
 	getConfiguredOutcomeWindows,
 	getOutcomeWindowLabels,
 	COLLECTION_NAME,
+	CHANGES_COLLECTION_NAME,
 	HEARTBEAT_COLLECTION_NAME,
 	LOCK_COLLECTION_NAME,
 	STORAGE_UNAVAILABLE_CODE,
@@ -4120,4 +5338,5 @@ module.exports = {
 	isUsMarketHalfDay,
 	isUsMarketHoliday,
 	_resetForTesting,
+	_runScheduledSweepForTesting: runScheduledSweep,
 };

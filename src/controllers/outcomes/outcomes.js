@@ -2,8 +2,11 @@
 
 const sentryService = require('../../services/monitoring/SentryService');
 const signalOutcomeService = require('../../services/storage/SignalOutcomeService');
+const alertAcknowledgementService = require('../../services/storage/AlertAcknowledgementService');
 const { parseAlertPaginationCursor } = require('../../services/storage/alertPaginationCursor');
 const { sendErrorFrom, STANDARD_ERROR_CODES } = require('../../lib/errorEnvelope');
+const { normalizeLeaderboardOptions } = require('../../services/storage/outcomesLeaderboard');
+const { normalizeCooccurrenceOptions } = require('../../services/storage/outcomesCooccurrence');
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
@@ -26,6 +29,14 @@ const OUTCOME_EXPORT_FIELDS = [
 	'outcomes',
 ];
 const VALID_STATUSES = new Set(['pending', 'evaluated', 'unavailable']);
+const VALID_TREND_WINDOWS = {
+	'1h': '1h',
+	'4h': '4h',
+	'1d': '1D',
+	'1D': '1D',
+	'1w': '1W',
+	'1W': '1W',
+};
 const VALID_WINDOWS = {
 	'1m': '1m',
 	'5m': '5m',
@@ -37,6 +48,9 @@ const VALID_WINDOWS = {
 	'1w': '1W',
 	'1M': '1M',
 };
+const VALID_GROUP_BY_AXES = new Set(['setupType', 'timeframe', 'exchange', 'window']);
+const VALID_COMPARE_MODES = new Set(['last7d', 'previous7d']);
+const MAX_GROUP_BY_AXES = 2;
 
 function parseLimit(rawLimit) {
 	if (rawLimit === undefined) {
@@ -179,6 +193,23 @@ function parseBreakdown(rawBreakdown) {
 	return [...new Set(values)];
 }
 
+function parseAcknowledgementsFlag(rawValue) {
+	if (rawValue === undefined) {
+		return false;
+	}
+	if (typeof rawValue !== 'string') {
+		return null;
+	}
+	const normalized = rawValue.trim().toLowerCase();
+	if (normalized === 'true') {
+		return true;
+	}
+	if (normalized === 'false') {
+		return false;
+	}
+	return null;
+}
+
 function parseOptionalTimestamp(rawValue, name) {
 	if (rawValue === undefined) {
 		return { value: undefined };
@@ -194,6 +225,86 @@ function parseOptionalTimestamp(rawValue, name) {
 	}
 
 	return { value: new Date(rawValue).toISOString() };
+}
+
+function parseGroupBy(rawGroupBy) {
+	const list = Array.isArray(rawGroupBy)
+		? rawGroupBy
+		: (rawGroupBy === undefined || rawGroupBy === null ? [] : [rawGroupBy]);
+	if (list.length === 0) {
+		return { value: [] };
+	}
+	const supported = Array.from(VALID_GROUP_BY_AXES).join(', ');
+	const normalized = [];
+	for (const entry of list) {
+		if (typeof entry !== 'string' || !entry.trim()) {
+			return {
+				error: {
+					error: `Invalid groupBy. Provide one or two axes from: ${supported}.`,
+					code: 'INVALID_REQUEST',
+				},
+			};
+		}
+		const axis = entry.trim();
+		let canonical = null;
+		for (const candidate of VALID_GROUP_BY_AXES) {
+			if (candidate.toLowerCase() === axis.toLowerCase()) {
+				canonical = candidate;
+				break;
+			}
+		}
+		if (!canonical) {
+			return {
+				error: {
+					error: `Invalid groupBy. Provide one or two axes from: ${supported}.`,
+					code: 'INVALID_REQUEST',
+				},
+			};
+		}
+		if (!normalized.includes(canonical)) {
+			normalized.push(canonical);
+		}
+	}
+	if (normalized.length > MAX_GROUP_BY_AXES) {
+		return {
+			error: {
+				error: `Invalid groupBy. Provide at most ${MAX_GROUP_BY_AXES} axes.`,
+				code: 'INVALID_REQUEST',
+			},
+		};
+	}
+	return { value: normalized };
+}
+
+function parseCompare(rawCompare) {
+	if (rawCompare === undefined || rawCompare === null || rawCompare === '') {
+		return { value: undefined };
+	}
+	if (typeof rawCompare !== 'string') {
+		return {
+			error: {
+				error: `Invalid compare. Use one of: ${Array.from(VALID_COMPARE_MODES).join(', ')}.`,
+				code: 'INVALID_REQUEST',
+			},
+		};
+	}
+	const trimmed = rawCompare.trim();
+	let canonical = null;
+	for (const candidate of VALID_COMPARE_MODES) {
+		if (candidate.toLowerCase() === trimmed.toLowerCase()) {
+			canonical = candidate;
+			break;
+		}
+	}
+	if (!canonical) {
+		return {
+			error: {
+				error: `Invalid compare. Use one of: ${Array.from(VALID_COMPARE_MODES).join(', ')}.`,
+				code: 'INVALID_REQUEST',
+			},
+		};
+	}
+	return { value: canonical };
 }
 
 function listOutcomes(req, res) {
@@ -353,6 +464,23 @@ function summarizeOutcomes(req, res) {
 			? req.query.exchange.trim()
 			: undefined;
 
+		const groupBy = parseGroupBy(req.query.groupBy);
+		if (groupBy.error) {
+			return sendErrorFrom(res, 400, groupBy.error);
+		}
+
+		const compare = parseCompare(req.query.compare);
+		if (compare.error) {
+			return sendErrorFrom(res, 400, compare.error);
+		}
+
+		if (compare.value && (from.value || to.value)) {
+			return sendErrorFrom(res, 400, {
+				error: 'compare=last7d cannot be combined with from/to filters; pick one or the other so the baseline window stays unambiguous.',
+				code: 'INVALID_REQUEST',
+			});
+		}
+
 		let setupType;
 		if (req.query.setupType !== undefined) {
 			if (typeof req.query.setupType !== 'string' || !req.query.setupType.trim()) {
@@ -362,6 +490,14 @@ function summarizeOutcomes(req, res) {
 				});
 			}
 			setupType = req.query.setupType.trim();
+		}
+
+		const includeAcknowledgments = parseAcknowledgementsFlag(req.query.includeAcknowledgments);
+		if (includeAcknowledgments === null) {
+			return sendErrorFrom(res, 400, {
+				error: 'Invalid includeAcknowledgments flag. Use true or false.',
+				code: 'INVALID_REQUEST',
+			});
 		}
 
 		const summaryParams = {
@@ -374,8 +510,37 @@ function summarizeOutcomes(req, res) {
 			window,
 			from: from.value,
 			to: to.value,
+			...(groupBy.value.length > 0 ? { groupBy: groupBy.value } : {}),
+			...(compare.value !== undefined ? { compare: compare.value } : {}),
 		};
 		const summary = await signalOutcomeService.summarizeOutcomes(summaryParams);
+
+		if (includeAcknowledgments === true) {
+			try {
+				if (alertAcknowledgementService.isEnabled()) {
+					const ackSummary = await alertAcknowledgementService.summarizeAcknowledgements({
+						symbol,
+						exchange,
+						from: from.value,
+						to: to.value,
+						limit: 1000,
+					});
+					summary.acknowledgementBreakdown = {
+						total: ackSummary.total,
+						breakdown: ackSummary.breakdown,
+						bySymbol: ackSummary.bySymbol,
+						byExchange: ackSummary.byExchange,
+						storage: ackSummary.storage,
+						window: ackSummary.window,
+					};
+				} else {
+					summary.acknowledgementBreakdown = alertAcknowledgementService.buildEmptyAcknowledgementSummary();
+				}
+			} catch (ackError) {
+				console.warn('[OutcomesController] Failed to read acknowledgement breakdown:', ackError.message);
+				summary.acknowledgementBreakdown = alertAcknowledgementService.buildEmptyAcknowledgementSummary();
+			}
+		}
 
 		return res.status(200).json({
 			success: true,
@@ -528,9 +693,195 @@ function getOutcomesCalibration(req, res) {
 	});
 }
 
+function parseTrendWindow(rawWindow) {
+	if (rawWindow === undefined || (typeof rawWindow === 'string' && rawWindow.trim() === '')) return '1D';
+	if (typeof rawWindow !== 'string') return null;
+	const trimmed = rawWindow.trim();
+	return VALID_TREND_WINDOWS[trimmed] || null;
+}
+
+function getOutcomesTrend(req, res) {
+	return handleAsync(req, res, '/api/outcomes/trend', async () => {
+		if (!signalOutcomeService.isEnabled()) {
+			return sendErrorFrom(res, 403, {
+				error: 'Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.',
+				code: 'FEATURE_DISABLED',
+			});
+		}
+
+		const window = parseTrendWindow(req.query.window);
+		if (window === null) {
+			return sendErrorFrom(res, 400, {
+				error: 'Invalid window filter. Use 1h, 4h, 1D, or 1W.',
+				code: 'INVALID_REQUEST',
+			});
+		}
+
+		const from = parseOptionalTimestamp(req.query.from, 'from');
+		if (from.error) {
+			return sendErrorFrom(res, 400, from.error);
+		}
+
+		const to = parseOptionalTimestamp(req.query.to, 'to');
+		if (to.error) {
+			return sendErrorFrom(res, 400, to.error);
+		}
+
+		if (from.value && to.value && new Date(from.value) > new Date(to.value)) {
+			return sendErrorFrom(res, 400, {
+				error: 'Invalid time window. from must be before or equal to to.',
+				code: 'INVALID_REQUEST',
+			});
+		}
+
+		const bucket = typeof req.query.bucket === 'string' && req.query.bucket.trim()
+			? req.query.bucket.trim()
+			: 'all';
+
+		const trend = await signalOutcomeService.getOutcomesTrend({
+			window,
+			from: from.value,
+			to: to.value,
+			bucket,
+		});
+
+		return res.status(200).json(trend);
+	});
+}
+
+/**
+ * GET /api/outcomes/leaderboard - Ranked, statistically-guarded cohort leaderboard.
+ */
+function getOutcomesLeaderboard(req, res) {
+	return handleAsync(req, res, '/api/outcomes/leaderboard', async () => {
+		const trackingEnabled = signalOutcomeService.isEnabled();
+		const leaderboardEnabled = typeof signalOutcomeService.isLeaderboardEnabled !== 'function'
+			|| signalOutcomeService.isLeaderboardEnabled();
+		if (!trackingEnabled || !leaderboardEnabled) {
+			return sendErrorFrom(res, 403, {
+				error: !trackingEnabled
+					? 'Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.'
+					: 'Outcomes leaderboard feature is disabled by runtime configuration (ENABLE_OUTCOMES_LEADERBOARD=false).',
+				code: 'FEATURE_DISABLED',
+			});
+		}
+
+		const query = req.query || {};
+		const nowMs = Date.now();
+		let parsed;
+		try {
+			parsed = normalizeLeaderboardOptions({
+				groupBy: query.groupBy,
+				window: query.window,
+				minTrades: query.minTrades,
+				sort: query.sort,
+				order: query.order,
+				limit: query.limit,
+				from: query.from,
+				to: query.to,
+			}, nowMs);
+		} catch (validationError) {
+			return sendErrorFrom(res, 400, {
+				error: validationError.message,
+				code: 'INVALID_REQUEST',
+			});
+		}
+
+		const requestId = req.requestId || (typeof res.getHeader === 'function' ? res.getHeader('X-Request-Id') : null) || null;
+		const leaderboard = await signalOutcomeService.getOutcomesLeaderboard({
+			groupBy: parsed.groupBy,
+			window: parsed.window,
+			minTrades: parsed.minTrades,
+			sort: parsed.sort,
+			order: parsed.order,
+			limit: parsed.limit,
+			from: query.from ? parsed.parsedFrom.toISOString() : undefined,
+			to: query.to ? parsed.parsedTo.toISOString() : undefined,
+			nowMs,
+			requestId,
+			signal: req.requestDeadlineSignal || req.abortSignal || null,
+		});
+
+		return res.status(200).json({
+			...leaderboard,
+			requestId: requestId || leaderboard?.requestId || null,
+		});
+	});
+}
+
+/**
+ * GET /api/outcomes/cooccurrence - Source-pair co-occurrence & agreement lift analytics.
+ */
+function getOutcomesCooccurrence(req, res) {
+	return handleAsync(req, res, '/api/outcomes/cooccurrence', async () => {
+		if (!signalOutcomeService.isEnabled()) {
+			return sendErrorFrom(res, 403, {
+				error: 'Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.',
+				code: 'FEATURE_DISABLED',
+			});
+		}
+
+		const query = req.query || {};
+		const nowMs = Date.now();
+		let parsed;
+		try {
+			parsed = normalizeCooccurrenceOptions({
+				from: query.from,
+				to: query.to,
+				bucketMinutes: query.bucketMinutes,
+				window: query.window,
+				minSamples: query.minSamples,
+				limit: query.limit,
+				offset: query.offset,
+				source: query.source,
+				enriched: query.enriched,
+				symbol: query.symbol,
+				exchange: query.exchange,
+			}, nowMs);
+		} catch (validationError) {
+			return sendErrorFrom(res, 400, {
+				error: validationError.message,
+				code: 'INVALID_REQUEST',
+			});
+		}
+
+		const requestId = req.requestId || (typeof res.getHeader === 'function' ? res.getHeader('X-Request-Id') : null) || null;
+		const cooccurrence = await signalOutcomeService.getOutcomesCooccurrence({
+			from: query.from,
+			to: query.to,
+			bucketMinutes: parsed.bucketMinutes,
+			window: parsed.window,
+			minSamples: parsed.minSamples,
+			limit: parsed.limit,
+			offset: parsed.offset,
+			source: parsed.source,
+			enriched: parsed.enriched,
+			symbol: parsed.symbol,
+			exchange: parsed.exchange,
+			nowMs,
+			requestId,
+			signal: req.requestDeadlineSignal || req.abortSignal || null,
+			_normalized: parsed,
+		});
+
+		return res.status(200).json(
+			requestId && cooccurrence && cooccurrence.requestId !== requestId
+				? { ...cooccurrence, requestId }
+				: cooccurrence,
+		);
+	});
+}
+
 function handleAsync(req, res, endpoint, handler) {
 	return Promise.resolve(handler()).catch((error) => {
-		if (error.code === 'ABORTED' && req.requestDeadlineSignal?.aborted) return undefined;
+		const deadlineAborted = Boolean(req.requestDeadlineSignal?.aborted || req.requestDeadlineExceeded);
+		if (deadlineAborted && (
+			error.code === 'ABORTED'
+			|| error.name === 'AbortError'
+			|| error === req.requestDeadlineSignal?.reason
+		)) {
+			return undefined;
+		}
 		console.error('[OutcomesController] Request failed:', error.message);
 		const statusCode = error.statusCode || error.status || (error.code === signalOutcomeService.STORAGE_UNAVAILABLE_CODE ? 503 : (error.code === 'INVALID_REQUEST' ? 400 : 500));
 		sentryService.captureRuntimeError({
@@ -547,6 +898,28 @@ function handleAsync(req, res, endpoint, handler) {
 }
 
 function handleError(error, req, res, route) {
+	if (error.code === 'PERSISTENCE_UNAVAILABLE') {
+		return sendErrorFrom(res, 503, {
+			error: error.message,
+			code: 'PERSISTENCE_UNAVAILABLE',
+		});
+	}
+
+	if (error.code === 'CURSOR_EXPIRED') {
+		return sendErrorFrom(res, 410, {
+			error: error.message,
+			code: 'CURSOR_EXPIRED',
+			...(error.retentionDays !== undefined ? { retentionDays: error.retentionDays } : {}),
+		});
+	}
+
+	if (error.code === 'INVALID_CURSOR') {
+		return sendErrorFrom(res, 400, {
+			error: error.message,
+			code: 'INVALID_CURSOR',
+		});
+	}
+
 	if (error.code === signalOutcomeService.STORAGE_UNAVAILABLE_CODE) {
 		return sendErrorFrom(res, 503, {
 			error: error.message,
@@ -582,10 +955,69 @@ function handleError(error, req, res, route) {
 	});
 }
 
+/**
+ * GET /api/outcomes/changes - Bounded incremental feed of terminal outcome changes.
+ * @param {import('express').Request} req
+ * @param {import('express').Response} res
+ * @returns {Promise<void>}
+ */
+function listOutcomeChanges(req, res) {
+	return handleAsync(req, res, '/api/outcomes/changes', async () => {
+		if (!signalOutcomeService.isEnabled()) {
+			return sendErrorFrom(res, 403, {
+				error: 'Signal outcome tracking feature is disabled. Set ENABLE_SIGNAL_OUTCOME_TRACKING=true to enable.',
+				code: 'FEATURE_DISABLED',
+			});
+		}
+
+		const limit = parseLimit(req.query.limit);
+		if (limit === null) {
+			return sendErrorFrom(res, 400, {
+				error: `Invalid limit parameter. Must be an integer between 1 and ${MAX_LIMIT}.`,
+				code: 'INVALID_REQUEST',
+			});
+		}
+
+		const cursor = typeof req.query.cursor === 'string' && req.query.cursor.trim()
+			? req.query.cursor.trim()
+			: undefined;
+		const exchange = typeof req.query.exchange === 'string' && req.query.exchange.trim()
+			? req.query.exchange.trim().toUpperCase()
+			: undefined;
+		const symbol = typeof req.query.symbol === 'string' && req.query.symbol.trim()
+			? req.query.symbol.trim().toUpperCase()
+			: undefined;
+
+		const result = await signalOutcomeService.listOutcomeChanges({
+			cursor,
+			limit,
+			exchange,
+			symbol,
+			signal: req.requestDeadlineSignal,
+		});
+
+		res.status(200).json({
+			changes: result.changes,
+			count: result.count,
+			hasMore: result.hasMore,
+			nextCursor: result.nextCursor,
+			retentionDays: result.retentionDays,
+			filters: {
+				...(exchange ? { exchange } : {}),
+				...(symbol ? { symbol } : {}),
+			},
+		});
+	});
+}
+
 module.exports = {
 	listOutcomes,
+	listOutcomeChanges,
 	summarizeOutcomes,
 	getOutcomesCalibration,
+	getOutcomesTrend,
+	getOutcomesLeaderboard,
+	getOutcomesCooccurrence,
 	getOutcomeById,
 	exportOutcomes,
 	parseLimit,
@@ -600,5 +1032,11 @@ module.exports = {
 	MAX_EXPORT_LIMIT,
 	parseStatus,
 	parseWindow,
+	parseTrendWindow,
 	parseOptionalTimestamp,
+	parseGroupBy,
+	parseCompare,
+	VALID_GROUP_BY_AXES,
+	VALID_COMPARE_MODES,
+	MAX_GROUP_BY_AXES,
 };

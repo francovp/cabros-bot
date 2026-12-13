@@ -1,0 +1,84 @@
+{
+	"info": {
+		"name": "CabrosBot",
+		"description": "Collection for Cabros Bot API - Telegram + WhatsApp crypto/stock alert bot with TradingView MCP integration. Dedicated rate-limit tiers use independent 60-second per-endpoint buckets: heavy 5, trading 10, standard 30, and light 100 requests by default. All webhook/news ingest paths share an aggregate 1,000-request bucket per RATE_LIMIT_WINDOW_MS; tiered webhook routes enforce both the aggregate and per-endpoint limits, while alert/message use only the aggregate. Other routes use RATE_LIMIT_WINDOW_MS and RATE_LIMIT_MAX.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"variable": [
+		{
+			"key": "baseUrl",
+			"value": "http://localhost:80",
+			"type": "string"
+		},
+		{
+			"key": "apiKey",
+			"value": "your-webhook-api-key-here",
+			"type": "string"
+		},
+		{
+			"key": "adminApiKey",
+			"value": "your-admin-api-key-here",
+			"type": "string"
+		},
+		{
+			"key": "binanceTradingApiKey",
+			"value": "your-binance-trading-api-key-here",
+			"type": "string"
+		},
+		{
+			"key": "webhookTimestamp",
+			"value": "1700000000000",
+			"type": "string"
+		},
+		{
+			"key": "webhookSignature",
+			"value": "sha256=8f8b7d6c5b4a39281716151413121110ffeeddccbbaa99887766554433221100",
+			"type": "string"
+		},
+		{
+			"key": "replayIdempotencyKey",
+			"value": "replay-key-1",
+			"type": "string"
+		},
+		{
+			"key": "replayBefore",
+			"value": "eyJ2IjoxLCJyZWNlaXZlZEF0IjoiMjAyNi0wNi0wNlQxMjozNDo1Ni4wMDBaIiwiaWQiOiJhbGVydC0xX2hhc2hfdHNfdXVpZCJ9",
+			"type": "string"
+		},
+		{
+			"key": "jobCreateIdempotencyKey",
+			"value": "job-create-001",
+			"type": "string"
+		},
+		{
+			"key": "jobCreateCallbackIdempotencyKey",
+			"value": "job-create-callback-001",
+			"type": "string"
+		},
+		{
+			"key": "jobScannerIdempotencyKey",
+			"value": "job-scanner-001",
+			"type": "string"
+		},
+		{
+			"key": "jobScannerCallbackIdempotencyKey",
+			"value": "job-scanner-callback-001",
+			"type": "string"
+		},
+		{
+			"key": "jobRetryIdempotencyKey",
+			"value": "job-retry-001",
+			"type": "string"
+		},
+		{
+			"key": "jobRetryFailedIdempotencyKey",
+			"value": "job-retry-failed-001",
+			"type": "string"
+		},
+		{
+			"key": "firebaseIdToken",
+			"value": "paste-firebase-id-token-here",
+			"type": "string"
+		}
+	]
+}

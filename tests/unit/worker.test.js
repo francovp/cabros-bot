@@ -33,6 +33,7 @@ describe('Render worker shutdown', () => {
 			jest.doMock('../../src/services/remoteConfig/RemoteConfigService', () => ({
 				start: startRc,
 				stop: stopRc,
+				applyRuntimeConfig: jest.fn(),
 				// worker.js now also starts the user price alert worker, which reads
 				// the runtime config through this module.
 				getRuntimeConfig: () => ({}),

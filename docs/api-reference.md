@@ -14,6 +14,19 @@ For specific domain APIs, see:
 
 The canonical API contract is served publicly at [`/openapi.json`](http://localhost:80/openapi.json), with interactive Swagger UI at [`/docs`](http://localhost:80/docs), and the operator console at [`/admin`](http://localhost:80/admin). Use those endpoints for request schemas, response shapes, examples, and the current route inventory. Protected `/api` operations still require `x-api-key`; documentation and admin console assets are exempt from the global rate limit budget and never expose configured credentials.
 
+### GET /livez and GET /readyz
+
+`GET /livez` returns `200 {"status":"alive","uptimeMs":42500}` without dependency I/O, including during drain. `GET /readyz` returns `200` with `status: "ready"` or `503` with `status: "not_ready"` and a `checks` array of `{name, status}`. Both web probes are public and exempt from the API rate limiter. Query parameters are ignored and no request body is needed.
+
+Readiness combines bootstrap completion, the current process drain flag, and the existing cached, bounded dependency probes for Firestore, Gemini, TradingView MCP, Binance and Telegram. Names match those probes; `bootstrap`, `processLifecycle` and `dependencies` expose aggregate gates. Each check is `ready`, `unconfigured` (dependency skipped), or `fail`. At least one considered dependency must be healthy and every considered dependency must be healthy; all dependencies disabled returns 503, preserving the existing dependency-readiness verdict. Dependency results share the existing five-second cache; bootstrap and drain are checked after collection on every request. Provider errors and configuration are never exposed.
+
+Telegram being intentionally disabled in previews/API-only mode alone does not fail the web probe. Failed required Telegram startup still fails bootstrap. Worker health stays heartbeat-based; no worker HTTP listener is added. Existing `/healthcheck` and `/ready` response contracts and the production `healthCheckPath` remain unchanged. Operators can evaluate the new probes before changing platform routing; `/livez` is the dedicated liveness surface for new consumers.
+
+Example degraded response:
+```json
+{"status":"not_ready","checks":[{"name":"bootstrap","status":"ready"},{"name":"processLifecycle","status":"fail"},{"name":"dependencies","status":"ready"},{"name":"firestore","status":"ready"}]}
+```
+
 ### GET /healthcheck
 
 Liveness health check endpoint. The default behavior returns 200 with `uptime` only.
@@ -139,6 +152,15 @@ Machine-readable runtime status for operational tooling. This endpoint uses the 
 
 The response intentionally exposes only non-sensitive booleans and metadata: service identity, version, commit, environment, feature-flag state, delivery channel readiness, and dependency readiness/configuration status. Secret values such as bot tokens, API keys, DSNs, chat IDs, and provider URLs are not returned.
 
+The response also exposes deployment build metadata under `build`:
+- `commit`: Short 7-character commit SHA of the deployed revision, or `null` if unresolvable.
+- `full`: Full commit SHA when provided by platform-injected variables, otherwise `null`.
+- `repo`: Repository owner/slug (e.g. `francovp/cabros-bot`), or `null`.
+- `platform`: Deployed platform identity (`render`, `vercel`, `railway`), or `'unknown'`.
+- `environment`: Derived runtime environment (`production`, `preview`, `development`), or `'unknown'`.
+- `startedAt`: ISO-8601 timestamp when the process started.
+- `uptimeSeconds`: Integer seconds since process start (`process.uptime()`).
+
 When `ENABLE_NEWS_MONITOR=true`, `dependencies.newsMonitorCache` reports cache readiness, deduplication mode and backend, plus hit/miss totals, hit rate, current non-expired entries, evictions, approximate memory usage, and the last hit/miss timestamps. The block is omitted when the news monitor is disabled. These counters are process-local and reset on restart; the memory figure estimates serialized payload size plus key and entry overhead for resident entries, including expired entries still held until retrieval or cleanup. Durable deduplication readiness remains available under `dependencies.newsMonitorDedup`.
 
 For `ENABLE_NEWS_MONITOR=true`, the payload also reports the primary LLM dependency used by that flow as `dependencies.newsMonitorLlm`, including the resolved provider (`gemini`, `azure`, or `openrouter`) and whether that provider is actually configured for runtime use. When `FORCE_BRAVE_SEARCH=true`, the payload also exposes `dependencies.braveSearch` so the forced search path can be monitored independently of Gemini. When `ENABLE_GEMINI_GROUNDING=true` and `MODEL_PROVIDER=gemini`, `dependencies.gemini` requires both `GEMINI_API_KEY` and `GEMINI_MODEL_NAME`, matching the runtime path used for grounded alert generation. `dependencies.geminiQuota` reports whether a Gemini quota cooldown is active, bounded remaining cooldown duration, trigger counters, Brave search fallback events during cooldown, and grounding request telemetry counters (`totalRequests`, `successRequests`, `failureRequests`, `timeoutRequests`) without exposing prompts, error bodies, or provider credentials. `dependencies.groundingCoalescing` reports the bounded equity-alert search sharing window and hit/miss/failure counters. Firestore readiness treats `GOOGLE_APPLICATION_CREDENTIALS` as configured only when the referenced credential file exists and is readable.
@@ -206,6 +228,40 @@ Stored-alert read endpoints answer `503` with a machine-readable `category` so a
 `notificationChannelIntent` reports the operator-intent view of notification channel configuration (`telegram`, `whatsapp`, `discord`). It mirrors `NotificationChannel.isConfigured()`: a channel counts as `configured` when its enable flag is set **and** its required credentials/chat id/webhook are present — the same `ready` semantics `dependencyStatus` already uses. A channel with a webhook URL present but its enable flag off therefore reports as **not** configured, which is the same verdict the zero-channel admin page reaches because both call that one method. The view answers the question the zero-channel page exists to raise — a channel the operator never set up (`unconfigured`) versus one that is set up but currently failing. The page reports the same two sets, so an operator can reconcile an alert from the page and `/api/status` without inspecting credentials. Only channel names are exposed; never tokens, webhook URLs, or chat IDs.
 
 `adminPaging` reports whether operator pages are actually landing, which channel readiness cannot: a readiness block says `ready` from configuration alone, so it reports `ready` for a channel that is failing 100% of live sends. Operator pages (delivery-failure and zero-channel) are sent over the non-recursive admin path — the Telegram admin chat first, then the other operator-configured channels — and when the primary destination fails the fallback prefers whichever candidate's observed delivery health is best (`healthy` → `unknown` → `degraded` → `failing`, with a deterministic `discord`-then-`whatsapp` tie-break). A channel the operator never configured is never used, so no phantom page is produced. The block is omitted until a `NotificationManager` exists and exposes `status` (`unknown` before the first attempt, `ready` once a page landed, `degraded` when every page failed on every operator channel), `attempts`/`successes`/`failures`, `consecutiveFailures`, `lastSuccessAt`/`lastFailureAt`, `lastSuccessChannel`, `lastErrorCategory`, a truncated sanitized `lastError`, `fallbackEnabled`, and `fallbackChannels`. `consecutiveFailures` is the signal external uptime monitoring can page on. Admin paging never re-enters the broadcast dispatch path, so it cannot inflate `deliveryMetrics` or the dead-letter queue, and no destination value is ever exposed.
+
+### GET /api/delivery-incidents
+
+Retained, read-only timeline of observed degradation and recovery transitions for `admin-paging` and `delivery:<channel>` (`delivery:telegram`, `delivery:whatsapp`, `delivery:discord`). Gated by `admin.viewer` (or admin API key). Destination IDs, credentials, and raw provider error bodies are never persisted or returned.
+
+- **Thresholds & Evidence**: Uses the same health classification as `DeliveryMetricsService` (`failing`, `degraded`, `healthy`, `unknown`) and `adminPaging`. `unknown` and stale evidence (`stale: true` when `lastObservedAt` exceeds `staleAfterMs`) are never treated as recovery.
+- **Cursor Pagination**: Pass `nextCursor` as `cursor` on subsequent polls to page forward over retained history (`limit` 1–100, default 50). Returns `503 PERSISTENCE_UNAVAILABLE` (`historyAvailable: false`) if Firestore is uninitialized, and reports `samplingGaps` explicitly when gaps exceed `samplingGapThresholdMs`.
+- **Operator follow-up example (grouping notifications by `incidentId`)**:
+
+```js
+// Poll forward from the last saved cursor and group transitions by incidentId
+let cursor = loadSavedCursor();
+const groupedByIncident = new Map();
+
+do {
+  const url = new URL('/api/delivery-incidents', baseUrl);
+  if (cursor) url.searchParams.set('cursor', cursor);
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${viewerToken}` } });
+  const page = await res.json();
+
+  for (const tr of page.transitions) {
+    const group = groupedByIncident.get(tr.incidentId) || {
+      incidentId: tr.incidentId,
+      component: tr.component,
+      onsetAt: tr.incidentOnsetAt,
+      runbookRef: tr.runbookRef,
+      transitions: [],
+    };
+    group.transitions.push(tr);
+    groupedByIncident.set(tr.incidentId, group);
+  }
+  cursor = page.nextCursor;
+} while (cursor);
+```
 
 When `ENABLE_EQUITY_MARKET_DATA=true`, `dependencies.equityMarketData` reports Twelve Data readiness and the supported `BATS`/`NASDAQ`/`NYSE`/`AMEX`/`NYSE ARCA`/`FX_IDC`/`SPCFD` exchanges without exposing the API key. Signal outcome tracking uses `/quote` for missing entry prices and `/time_series` for bounded historical bars; provider, timeout, malformed-data, and quota failures mark equity outcomes unavailable without blocking alert delivery. Extended-hours data is excluded by default. Confirm current Twelve Data plan limits and licensing before production use: [pricing](https://twelvedata.com/pricing), [US equities coverage](https://support.twelvedata.com/en/articles/9935903-us-equities-market-data), and [commercial usage](https://support.twelvedata.com/en/articles/5332349-commercial-and-personal-usage).
 `dependencies.signalOutcomeWorker` reports the scheduler role, shutdown state, cadence/budgets, active entry-price chains, and the last-sweep heartbeat counters (`lastRunAt`, scanned, pending, evaluated, and error counts). The `worker` role is intended for the dedicated Render service; set the web service role to `disabled` during cutover so only one scheduler is active. A disabled local scheduler reports `ready: false` and `status: "disabled"` because it is not the process evaluating outcomes.
@@ -292,6 +348,7 @@ The `/admin` console is deployed as a static site on Firebase Hosting for the `c
 - **Backend API Connectivity**: When hosted on Firebase Hosting (`*.web.app` / `*.firebaseapp.com`), the admin console resolves `https://openclaw.tail5e4271.ts.net` by default. The `cabros_backend_origin` localStorage override takes precedence over `?backend=`; both accept only the exact HTTPS origins `https://openclaw.tail5e4271.ts.net` and `https://cabros-bot-production.up.railway.app`; arbitrary origins, wildcards, HTTP URLs, and malformed values are ignored before any credential-bearing request. `?backend=` is preserved across view navigation and filter state.
 - **Shareable URLs**: the active view and report filters live in the query string. `?view=<name>` selects one of `overview`, `status`, `alerts`, `outcomes`, `presets`, `jobs`, `orders`, `analysis`, or `playground`; filter fields are namespaced per form as `<scope>.<field>` (for example `?view=alerts&alerts.summary.from=2026-08-01T00:00&alerts.summary.limit=500`). Scope prefixes keep the Alerts summary and export filter sets independent because they are separate forms with separate defaults. Browser Back/Forward move between views without a page reload, a refresh preserves the view and its filters, and an unrecognized `view` value falls back to `overview` and rewrites the URL rather than rendering a blank workspace. A shared link still respects authentication: an unauthenticated deep link shows the sign-in card and issues no API request until sign-in.
 - **CORS & CSP Policy**: Backend CORS permits requests from the explicit allowlist (`https://cabros-bot.web.app`, `https://cabros-bot.firebaseapp.com`, `https://cabros-bot-production.up.railway.app`, `http://localhost:*`, and optional `CORS_ALLOWED_ORIGINS`), and Helmet CSP allows `connect-src` to Google Auth, Firebase Hosting origins, and the backend origin.
+- **Static-hosting security headers**: `firebase.json` declares `Content-Security-Policy` (with `frame-ancestors 'none'`, `default-src 'self'`, and the same Firebase/Auth/backend `connect-src` set as Helmet), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy` on both `**` and `/admin/**` so the hosted console is not embeddable in third-party frames. `src/admin/index.html` mirrors the same directives as `<meta http-equiv>` fallback, and `pnpm run build:hosting` regenerates the matching tags in `public/index.html` so the source of truth and the deployed assets stay in sync.
 - **CI/CD Deployment**: `.github/workflows/firebase-hosting.yml` automatically deploys pull requests to ephemeral Firebase preview channels and deploys the `live` channel on releases merged to `master`.
 - **Console Localization (`en` / `es`)**: The `/admin` console supports bilingual localization matching the bot's primary user language (`es`) and default English (`en`). Operators can toggle languages via the brand lockup selector (`<select id="admin-lang">`), the `?lang=es` or `?lang=en` URL query parameter, or `localStorage.admin_lang` (with fallback to `navigator.language` / `en`). Section titles, common actions, empty and error states, status row labels (`ready`, `degraded`, `unconfigured`, `disabled`, `misconfigured`), and filter form labels update dynamically while maintaining synchronization with `<html lang>`.
 - **Browser verification**: With the local console open in Playwright CLI, run `playwright-cli run-code --filename=scripts/check-admin-browser.js`. The check visits contract operations, edits and restores fields, submits to intercepted API responses, and checks mobile overflow. Screenshots are saved under `output/playwright/`.
@@ -398,7 +455,7 @@ The existing operator-gated Spot order route supports `MARKET`, `LIMIT`, `LIMIT_
 
 For market-executed contingent BUYs (`STOP_LOSS` and `TAKE_PROFIT`), the configured notional cap uses `quantity × max(averagePrice, stopPrice)`. A trailing-only BUY without a fixed `stopPrice` fails closed because its trigger has no bounded price. This is a pre-trade estimate; a market fill can still slip beyond its trigger price. Limit-executed contingent orders use their limit `price` for the cap check.
 
-`BRACKET_LIMIT` submits one native Spot OTOCO order list with a LIMIT entry and pending OCO exits, armed by Binance after the entry fills. For a BUY entry, the take-profit is a pending-above `LIMIT_MAKER` and the protective stop is a pending-below `STOP_LOSS_LIMIT`; for a SELL entry, the protective stop is pending-above `STOP_LOSS_LIMIT` and the take-profit is pending-below `TAKE_PROFIT_LIMIT` (using `takeProfitPrice` as both trigger and limit). It requires `quantity`, `price`, `stopPrice`, `stopLimitPrice`, `takeProfitPrice`, and `timeInForce`. `BRACKET_MARKET` and Futures-only order types are unsupported. Live brackets require a durable Firestore idempotency reservation before the single exchange submission; unavailable storage fails closed and an ambiguous result must be reconciled before retrying with the same key.
+`BRACKET_LIMIT` submits one native Spot OTOCO order list with a LIMIT entry and pending OCO exits, armed by Binance after the entry fills. For a BUY entry, the take-profit is a pending-above `LIMIT_MAKER` and the protective stop is a pending-below `STOP_LOSS_LIMIT`; for a SELL entry, the protective stop is pending-above `STOP_LOSS_LIMIT` and the take-profit is pending-below `TAKE_PROFIT_LIMIT` (using `takeProfitPrice` as both trigger and limit). It requires `quantity`, `price`, `stopPrice`, `stopLimitPrice`, `takeProfitPrice`, and `timeInForce: GTC`. `BRACKET_MARKET` and Futures-only order types are unsupported. Live brackets require a durable Firestore idempotency reservation before the single exchange submission; unavailable storage fails closed and an ambiguous result must be reconciled before retrying with the same key.
 
 Bracket lifecycle detail has no expiry while pending or partially filled. Once terminal, `expiresAt` is set to one hour after the observed terminal transition and Firestore TTL cleanup is asynchronous; the permanent reservation remains keyed by the SHA-256 idempotency-key hash. The `/admin` Orders view has an operator-only bracket form whose latest-alert prices remain editable suggestions. No new environment or Firebase Remote Config setting is required.
 

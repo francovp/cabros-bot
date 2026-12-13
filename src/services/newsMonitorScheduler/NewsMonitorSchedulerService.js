@@ -2,11 +2,12 @@
 
 /* global AbortController */
 
+const { resolveRemoteOverride } = require('../remoteConfig/resolveRemoteOverride');
 const crypto = require('crypto');
 const { v4: uuidv4 } = require('uuid');
 const { getAnalyzer, setNotificationManager } = require('../../controllers/webhooks/handlers/newsMonitor/analyzer');
 const { getNotificationManager } = require('../../controllers/webhooks/handlers/alert/alert');
-const { isNewsMonitorPaused } = require('../../controllers/webhooks/handlers/newsMonitor/pauseState');
+const { isNewsMonitorPaused, syncNewsMonitorPauseState } = require('../../controllers/webhooks/handlers/newsMonitor/pauseState');
 const alertStorageService = require('../storage/AlertStorageService');
 const sentryService = require('../monitoring/SentryService');
 const { getRuntimeConfig } = require('../remoteConfig/RemoteConfigService');
@@ -54,7 +55,7 @@ function parseEnvBool(value, fallback = false) {
 }
 
 function getSymbolsFromEnv(name) {
-	return (process.env[name] || '')
+	return (resolveRemoteOverride(name) ?? process.env[name] ?? '')
 		.split(',')
 		.map((s) => String(s).trim())
 		.filter(Boolean);
@@ -86,6 +87,9 @@ class NewsMonitorSchedulerService {
 		this.lastRunErrorCount = 0;
 		this.lastError = null;
 		this.isPausedFn = options.isPaused || isNewsMonitorPaused;
+		this.syncPauseStateFn = options.syncPauseState !== undefined
+			? options.syncPauseState
+			: (options.isPaused ? null : syncNewsMonitorPauseState);
 	}
 
 	isEnabled() {
@@ -267,6 +271,14 @@ class NewsMonitorSchedulerService {
 		let executedCount = 0;
 		let errorCount = 0;
 		let lastErrorMessage = null;
+
+		if (typeof this.syncPauseStateFn === 'function') {
+			try {
+				await this.syncPauseStateFn();
+			} catch {
+				// Fail-open: do not throw into the sweep execution
+			}
+		}
 
 		if (!parseEnvBool(process.env.ENABLE_NEWS_MONITOR, false)) {
 			// News monitor is disabled — skip sweep entirely.
@@ -550,10 +562,10 @@ class NewsMonitorSchedulerService {
 					if (typeof this.setNotificationManagerFn === 'function') {
 						this.setNotificationManagerFn(notificationManager);
 					} else {
-						const setNotificationManager = analyzer.setNotificationManager
+						const setAnalyzerNotificationManager = analyzer.setNotificationManager
 							|| analyzer.constructor.setNotificationManager;
-						if (typeof setNotificationManager === 'function') {
-							setNotificationManager.call(analyzer, notificationManager);
+						if (typeof setAnalyzerNotificationManager === 'function') {
+							setAnalyzerNotificationManager.call(analyzer, notificationManager);
 						}
 					}
 				} catch (err) {

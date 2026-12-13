@@ -22,6 +22,7 @@ const { tradingViewMcpService } = require('../../src/services/tradingview/Tradin
 const geminiQuotaManager = require('../../src/services/grounding/geminiQuotaManager');
 const groundingMetrics = require('../../src/services/grounding/metrics');
 const { deliveryMetricsService } = require('../../src/services/notification/DeliveryMetricsService');
+const { snoozeService } = require('../../src/services/notification/SnoozeService');
 const { firestoreWriteMetricsService } = require('../../src/services/storage/FirestoreWriteMetricsService');
 const persistentWriteHealthSchema = require('../../src/openapi/openapi.json')
 	.components.schemas.PersistentWriteDomainHealth;
@@ -29,13 +30,28 @@ const backgroundTimerStatsSchema = require('../../src/openapi/openapi.json')
 	.components.schemas.BackgroundTimerStats;
 const { getPromptService } = require('../../src/services/prompts');
 const { signalClassMetrics } = require('../../src/services/alerts/signalClassifier');
+const groundingService = require('../../src/services/grounding/grounding');
 const equityMarketDataService = require('../../src/services/storage/EquityMarketDataService');
 const { resetAdminAuthReadinessForTesting } = require('../../src/lib/adminAuth');
 const idempotencyStorageService = require('../../src/services/storage/IdempotencyStorageService');
 const newsAnalysisStorageService = require('../../src/services/storage/NewsAnalysisStorageService');
 const promptReadiness = require('../../src/services/prompts/promptReadiness');
 const symbolAnalysisStorageService = require('../../src/services/storage/SymbolAnalysisStorageService');
+const sentryService = require('../../src/services/monitoring/SentryService');
 const { getRoutes } = require('../../src/routes');
+const conditionalGet = require('../../src/lib/conditionalGet');
+const bootstrapReadiness = require('../../src/lib/bootstrapReadiness');
+const { workerHeartbeatMonitor } = require('../../src/services/workerHeartbeat/WorkerHeartbeatMonitor');
+const { assertWithinBudget } = require('../helpers/perfBudget');
+
+const defaultCircuitBreaker = Object.freeze({
+	state: 'closed',
+	consecutiveFailures: 0,
+	openedAt: null,
+	lastStateChangeAt: null,
+	failureThreshold: 5,
+	cooldownMs: 60000,
+});
 
 const testPrivateKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({
 	type: 'pkcs1',
@@ -90,7 +106,9 @@ describe('Status endpoints', () => {
 					persistentServer = candidateServer;
 					break;
 				}
-			} catch (_) {}
+			} catch {
+				// Retry another candidate server after a failed probe.
+			}
 			await new Promise((resolve) => candidateServer.close(resolve));
 		}
 	});
@@ -161,6 +179,7 @@ describe('Status endpoints', () => {
 		delete process.env.TRADINGVIEW_MCP_URL;
 		process.env.ENABLE_FIRESTORE_ALERT_STORAGE = 'true';
 		process.env.FIREBASE_SERVICE_ACCOUNT_JSON = validFirestoreServiceAccountJson;
+		workerHeartbeatMonitor._resetForTesting();
 		process.env.ENABLE_SENTRY = 'true';
 		process.env.SENTRY_DSN = 'https://dsn.example';
 		delete process.env.BRAVE_SEARCH_API_KEY;
@@ -172,12 +191,14 @@ describe('Status endpoints', () => {
 	});
 
 	afterEach(() => {
+		bootstrapReadiness.reset();
 		promptStatusSpies.forEach((spy) => spy.mockRestore());
 		promptStatusSpies = [];
 		remoteConfigService._resetForTesting();
 		geminiQuotaManager.resetForTesting();
 		groundingMetrics.resetForTesting();
 		deliveryMetricsService.resetForTesting();
+		conditionalGet.resetForTesting();
 		firestoreWriteMetricsService.resetForTesting();
 		resetAdminAuthReadinessForTesting();
 		tradingViewMcpService.runtimeStatus = savedTradingViewRuntimeStatus;
@@ -195,6 +216,27 @@ describe('Status endpoints', () => {
 
 		expect(response.status).toBe(401);
 		expect(response.body.error).toBe('Unauthorized: Missing API key');
+	});
+
+	it('reports a Telegram polling conflict without marking outbound delivery unavailable', async () => {
+		bootstrapReadiness.begin({ telegramRequired: true });
+		bootstrapReadiness.markFailed('telegramBot', new Error('409: terminated by other getUpdates request'));
+		for (const path of ['/api/status', '/api/capabilities']) {
+			const response = await request(app).get(path).set('x-api-key', 'status-key');
+			expect(response.body.dependencies.telegram).toMatchObject({ ready: false, status: 'failed' });
+			expect(response.body.readiness.errorCode).toBe('TELEGRAM_POLLING_CONFLICT');
+			expect(response.body.deliveryChannels.telegram).toEqual({ enabled: true, status: 'ready' });
+		}
+	});
+
+	it('marks dependencies.telegram failed when bootstrap fails while telegramBot is still pending', async () => {
+		bootstrapReadiness.begin({ telegramRequired: true });
+		bootstrapReadiness.fail(new Error('Bootstrap did not complete within 60000ms'));
+		for (const path of ['/api/status', '/api/capabilities']) {
+			const response = await request(app).get(path).set('x-api-key', 'status-key');
+			expect(response.body.dependencies.telegram).toMatchObject({ ready: false, status: 'failed' });
+			expect(response.body.readiness.errorCode).toBe('BOOTSTRAP_TIMEOUT');
+		}
 	});
 
 	it('exposes persistent-write health on both status aliases without provider errors', async () => {
@@ -247,7 +289,53 @@ describe('Status endpoints', () => {
 		expectNullHealthFieldsAllowedBySchema(health);
 	});
 
+	it('exposes non-secret effective Sentry runtime diagnostics on protected status', async () => {
+		const runtimeDiagnostics = {
+			initialized: true,
+			environment: 'production',
+			release: 'cabros-bot@abc1234',
+			tracesSampleRate: 0.1,
+			tracingEnabled: true,
+			dsnRouting: {
+				configured: true,
+				host: 'o123.ingest.sentry.io',
+				projectId: '4510434640330752',
+			},
+		};
+		const spy = jest.spyOn(sentryService, 'getRuntimeDiagnostics').mockReturnValue(runtimeDiagnostics);
+		promptStatusSpies.push(spy);
+
+		const response = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(response.body.dependencies.sentry.runtime).toEqual(runtimeDiagnostics);
+		expect(response.text).not.toContain('dsn-secret');
+	});
+
+	it('reports profiling disabled when the effective trace sample rate is zero', async () => {
+		process.env.SENTRY_TRACES_SAMPLE_RATE = '0';
+		process.env.SENTRY_PROFILE_SESSION_SAMPLE_RATE = '0.5';
+		const profilingEnabledSpy = jest.spyOn(sentryService, 'isProfilingEnabled').mockReturnValue(false);
+		promptStatusSpies.push(profilingEnabledSpy);
+
+		const response = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(sentryService.isProfilingEnabled).toHaveBeenCalled();
+		expect(response.body.dependencies.sentry.profiling).toEqual({
+			enabled: false,
+			configured: true,
+			ready: false,
+			status: 'disabled',
+		});
+	});
+
 	it('returns machine-readable status on /api/status', async () => {
+		const start = process.hrtime.bigint();
 		process.env.WORKER_STARTUP_JITTER_MS = '1000';
 		process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
 		process.env.SIGNAL_OUTCOME_WORKER_STARTUP_JITTER_MS = '125';
@@ -255,6 +343,8 @@ describe('Status endpoints', () => {
 		const response = await request(app)
 			.get('/api/status')
 			.set('x-api-key', 'status-key');
+		const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
+		assertWithinBudget('/api/status', durationMs);
 
 		expect(response.status).toBe(200);
 		expect(response.body.service).toEqual({
@@ -265,6 +355,12 @@ describe('Status endpoints', () => {
 		});
 		expect(response.body.service).not.toHaveProperty('timestamp');
 		expect(response.body.featureFlags.telegramBot).toBe(true);
+		expect(response.body.featureFlags.canaryAlert).toBe(false);
+		expect(response.body.featureFlags.priceQuoteCache).toBe(true);
+		expect(response.body.dependencies.priceQuoteCache).toMatchObject({
+			enabled: true, mode: 'in-memory', storage: 'memory',
+			ttlMs: { crypto: 15000, equity: 60000 }, maxEntriesPerBucket: 256,
+		});
 		expect(response.body.readiness).toEqual(expect.objectContaining({
 			status: 'pending',
 			ready: false,
@@ -285,6 +381,7 @@ describe('Status endpoints', () => {
 			configured: true,
 			ready: true,
 			status: 'ready',
+			circuitBreaker: defaultCircuitBreaker,
 		});
 		expect(response.body.dependencies.geminiQuota).toEqual({
 			enabled: true,
@@ -303,6 +400,16 @@ describe('Status endpoints', () => {
 			triggersTotal: 0,
 			braveFallbacksDuringCooldown: 0,
 			lastBraveFallbackAt: null,
+			concurrencyGate: {
+				maxConcurrent: null,
+				queueTimeoutMs: 0,
+				inFlight: 0,
+				queueDepth: 0,
+				acquiredTotal: 0,
+				shedTotal: 0,
+				timeoutTotal: 0,
+				abortedTotal: 0,
+			},
 			metrics: {
 				totalRequests: 0,
 				successRequests: 0,
@@ -318,7 +425,7 @@ describe('Status endpoints', () => {
 			misses: 0,
 			failures: 0,
 		});
-		expect(response.body.dependencies.tradingViewMcp).toEqual({
+		expect(response.body.dependencies.tradingViewMcp).toEqual(expect.objectContaining({
 			enabled: true,
 			configured: true,
 			ready: false,
@@ -369,7 +476,14 @@ describe('Status endpoints', () => {
 				request_failed: 0,
 			},
 			toolMetrics: {},
-		});
+		}));
+		expect(response.body.dependencies.tradingViewMcp.mcpTools).toEqual(expect.objectContaining({
+			discoveredSource: expect.any(String),
+			wired: expect.objectContaining({
+				coin_analysis: expect.objectContaining({ wired: true }),
+				top_gainers: expect.objectContaining({ wired: true }),
+			}),
+		}));
 		expect(response.body.dependencies.braveSearch).toEqual({
 			enabled: false,
 			configured: false,
@@ -383,6 +497,45 @@ describe('Status endpoints', () => {
 			configured: true,
 			ready: true,
 			status: 'ready',
+			rotationEnabled: false,
+			slots: ['current'],
+			previousExpiresAt: null,
+			scope: 'webhook',
+		});
+		expect(response.body.dependencies.adminApiKey).toEqual(expect.objectContaining({
+			scope: 'admin',
+		}));
+		expect(response.body.dependencies.binanceTradingApiKey).toEqual(expect.objectContaining({
+			scope: 'binance-trading',
+		}));
+	});
+
+	it('reports API key rotation slots when ENABLE_API_KEY_ROTATION is true', async () => {
+		process.env.ENABLE_API_KEY_ROTATION = 'true';
+		process.env.WEBHOOK_API_KEY = 'status-key';
+		process.env.WEBHOOK_API_KEY_PREVIOUS = 'old-key';
+		process.env.WEBHOOK_API_KEY_PREVIOUS_EXPIRES_AT = '2999-12-31T23:59:59.000Z';
+
+		const response = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(response.body.dependencies.webhookAuth).toEqual({
+			enabled: true,
+			configured: true,
+			ready: true,
+			status: 'ready',
+			rotationEnabled: true,
+			slots: ['current', 'previous'],
+			previousExpiresAt: '2999-12-31T23:59:59.000Z',
+			metrics: {
+				requestsBySlot: expect.objectContaining({
+					current: expect.any(Number),
+					previous: expect.any(Number),
+					next: expect.any(Number),
+				}),
+			},
 			scope: 'webhook',
 		});
 		expect(response.body.dependencies.adminApiKey).toEqual(expect.objectContaining({
@@ -494,6 +647,16 @@ describe('Status endpoints', () => {
 		expect(response.body.featureFlags.tradingViewConfluenceEnrichment).toBe(true);
 	});
 
+	it('reports canaryAlert as true when enabled', async () => {
+		process.env.ENABLE_CANARY_ALERT = 'true';
+		const response = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(response.body.featureFlags.canaryAlert).toBe(true);
+	});
+
 	it('exposes deliveryHealth as an empty object when NotificationManager is not initialized', async () => {
 		const response = await request(app)
 			.get('/api/status')
@@ -502,6 +665,104 @@ describe('Status endpoints', () => {
 		expect(response.status).toBe(200);
 		expect(response.body).toHaveProperty('deliveryHealth');
 		expect(response.body.deliveryHealth).toEqual({});
+	});
+
+	it('exposes MCP tool inventory under dependencies.tradingViewMcp.mcpTools using the static fallback catalog', async () => {
+		const originalFetch = tradingViewMcpService.mcpToolInventory._fetch;
+		tradingViewMcpService.mcpToolInventory._fetch = jest.fn().mockRejectedValue(new Error('ECONNREFUSED'));
+		tradingViewMcpService.mcpToolInventory._resetForTesting();
+		tradingViewMcpService.mcpToolInventory._url = 'https://example.test/mcp';
+		try {
+			const response = await request(app)
+				.get('/api/status')
+				.set('x-api-key', 'status-key');
+
+			expect(response.status).toBe(200);
+			const mcpTools = response.body.dependencies.tradingViewMcp.mcpTools;
+			expect(mcpTools).toBeDefined();
+			expect(mcpTools.discoveredSource).toBe('fallback-static-catalog');
+			expect(Array.isArray(mcpTools.discovered)).toBe(true);
+			expect(mcpTools.discovered).toEqual(expect.arrayContaining([
+				'coin_analysis',
+				'combined_analysis',
+				'multi_timeframe_analysis',
+				'volume_confirmation_analysis',
+				'top_gainers',
+				'top_losers',
+				'volume_breakout_scanner',
+				'smart_volume_scanner',
+				'bollinger_scan',
+				'backtest_strategy',
+				'compare_strategies',
+				'walk_forward_backtest_strategy',
+				'multi_agent_analysis',
+				'market_snapshot',
+				'rating_filter',
+				'consecutive_candles_scan',
+				'advanced_candle_pattern',
+			]));
+			expect(mcpTools.wired.coin_analysis).toEqual(expect.objectContaining({
+				wired: true,
+				callers: ['enrichFromSignal', 'alert/grounding'],
+				lastSuccessAt: null,
+				lastFailureAt: null,
+			}));
+			expect(mcpTools.wired.top_gainers).toEqual(expect.objectContaining({
+				wired: true,
+				callers: ['marketScanner'],
+			}));
+			expect(mcpTools.wired.backtest_strategy).toEqual(expect.objectContaining({ wired: false }));
+			expect(mcpTools.wired.multi_agent_analysis).toEqual(expect.objectContaining({ wired: false }));
+			expect(typeof mcpTools.discoveredAt).toBe('string');
+		} finally {
+			tradingViewMcpService.mcpToolInventory._fetch = originalFetch;
+		}
+	});
+
+	it('records per-tool telemetry in the MCP tool inventory after a successful call', async () => {
+		const originalCallTool = tradingViewMcpService._callTool;
+		tradingViewMcpService._callTool = jest.fn().mockResolvedValue({
+			price_data: { current_price: 70000 },
+		});
+		try {
+			await tradingViewMcpService.callCoinAnalysis({
+				symbol: 'BTCUSDT',
+				exchange: 'BINANCE',
+				timeframe: '1D',
+			});
+
+			const response = await request(app)
+				.get('/api/status')
+				.set('x-api-key', 'status-key');
+
+			expect(response.status).toBe(200);
+			const coinTelemetry = response.body.dependencies.tradingViewMcp.mcpTools.wired.coin_analysis;
+			expect(coinTelemetry.lastSuccessAt).not.toBeNull();
+		} finally {
+			tradingViewMcpService._callTool = originalCallTool;
+		}
+	});
+
+	it('returns an empty wired inventory when TradingView MCP enrichment is disabled and discovery fails', async () => {
+		process.env.ENABLE_TRADINGVIEW_MCP_ENRICHMENT = 'false';
+		const originalFetch = tradingViewMcpService.mcpToolInventory._fetch;
+		tradingViewMcpService.mcpToolInventory._fetch = jest.fn().mockRejectedValue(new Error('ECONNREFUSED'));
+		tradingViewMcpService.mcpToolInventory._resetForTesting();
+		tradingViewMcpService.mcpToolInventory._url = 'https://example.test/mcp';
+		try {
+			const response = await request(app)
+				.get('/api/status')
+				.set('x-api-key', 'status-key');
+
+			expect(response.status).toBe(200);
+			const mcpTools = response.body.dependencies.tradingViewMcp.mcpTools;
+			expect(mcpTools.discoveredSource).toBe('fallback-static-catalog');
+			expect(mcpTools.discovered).toEqual(expect.arrayContaining(['coin_analysis', 'multi_agent_analysis']));
+			expect(mcpTools.wired.coin_analysis.wired).toBe(true);
+			expect(mcpTools.wired.multi_agent_analysis.wired).toBe(false);
+		} finally {
+			tradingViewMcpService.mcpToolInventory._fetch = originalFetch;
+		}
 	});
 
 	it('reports scanner presets as ephemeral when no Firestore gate is enabled', async () => {
@@ -1031,6 +1292,60 @@ describe('Status endpoints', () => {
 		expect(response.body.dependencies.alertSignalRepeatSuppression.enabled).toBe(true);
 	});
 
+	it('reports global alert budget as enabled by default with the default capacity', async () => {
+		delete process.env.GLOBAL_ALERT_BUDGET_PER_24H;
+
+		const response = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(response.body.featureFlags.globalAlertBudget).toBe(true);
+		expect(response.body.dependencies.globalAlertBudget).toEqual(expect.objectContaining({
+			enabled: true,
+			used: 0,
+			capacity: 500,
+			remaining: 500,
+			resetAt: expect.any(String),
+		}));
+	});
+
+	it('reports global alert budget as disabled when capacity is set to 0', async () => {
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '0';
+
+		const response = await request(app)
+			.get('/api/capabilities')
+			.set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(response.body.featureFlags.globalAlertBudget).toBe(false);
+		expect(response.body.dependencies.globalAlertBudget).toEqual(expect.objectContaining({
+			enabled: false,
+			used: 0,
+			capacity: 0,
+			remaining: 0,
+			resetAt: expect.any(String),
+		}));
+	});
+
+	it('reports global alert budget with a custom capacity', async () => {
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '100';
+
+		const response = await request(app)
+			.get('/api/capabilities')
+			.set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(response.body.featureFlags.globalAlertBudget).toBe(true);
+		expect(response.body.dependencies.globalAlertBudget).toEqual(expect.objectContaining({
+			enabled: true,
+			used: 0,
+			capacity: 100,
+			remaining: 100,
+			resetAt: expect.any(String),
+		}));
+	});
+
 	it('reports alert cross-timeframe suppression as disabled by default', async () => {
 		delete process.env.ENABLE_ALERT_CROSS_TF_SUPPRESSION;
 		delete process.env.ALERT_CROSS_TF_WINDOW_MS;
@@ -1129,7 +1444,7 @@ describe('Status endpoints', () => {
 		process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
 		remoteConfigService._setRemoteOverridesForTesting(
 			{ ENABLE_SYMBOL_ANALYSIS_MULTI_AGENT: true },
-			Date.now()
+			Date.now(),
 		);
 
 		const response = await request(app)
@@ -1166,7 +1481,7 @@ describe('Status endpoints', () => {
 		process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
 		remoteConfigService._setRemoteOverridesForTesting(
 			{ ENABLE_API_ONLY_MODE: true },
-			Date.now()
+			Date.now(),
 		);
 
 		const response = await request(app)
@@ -1267,7 +1582,32 @@ describe('Status endpoints', () => {
 
 		expect(response.status).toBe(200);
 		expect(response.body.featureFlags.signalOutcomeTracking).toBe(true);
+		expect(response.body.featureFlags.outcomesLeaderboard).toBe(true);
 		expect(response.body.dependencies.signalOutcomeWorker.enabled).toBe(true);
+	});
+
+	it('derives featureFlags.outcomesLeaderboard from signalOutcomeTracking and allows Remote Config runtime toggle', async () => {
+		process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'false';
+		const disabledRes = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+		expect(disabledRes.status).toBe(200);
+		expect(disabledRes.body.featureFlags.outcomesLeaderboard).toBe(false);
+
+		process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+		process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
+		const remoteConfigService = require('../../src/services/remoteConfig/RemoteConfigService');
+		remoteConfigService._setRemoteOverridesForTesting({ ENABLE_OUTCOMES_LEADERBOARD: false });
+		try {
+			const overriddenRes = await request(app)
+				.get('/api/capabilities')
+				.set('x-api-key', 'status-key');
+			expect(overriddenRes.status).toBe(200);
+			expect(overriddenRes.body.featureFlags.signalOutcomeTracking).toBe(true);
+			expect(overriddenRes.body.featureFlags.outcomesLeaderboard).toBe(false);
+		} finally {
+			remoteConfigService._resetForTesting();
+		}
 	});
 
 	it('separates Langfuse configuration readiness from actual prompt serving', async () => {
@@ -1322,6 +1662,28 @@ describe('Status endpoints', () => {
 		}));
 		expect(JSON.stringify(response.body.dependencies.langfusePrompts)).not.toContain('sk-lf-status-secret');
 		expect(JSON.stringify(response.body.dependencies.langfusePrompts)).not.toContain('pk-lf-status-public');
+	});
+
+	it('exposes sanitized durable prompt drift status on /api/status', async () => {
+		const { promptDriftService } = require('../../src/services/prompts/PromptDriftService');
+		promptStatusSpies.push(jest.spyOn(promptDriftService, 'refresh').mockResolvedValue(true));
+		promptStatusSpies.push(jest.spyOn(promptDriftService, 'getStatus').mockReturnValue({
+			durableReadReady: true,
+			driftCount24h: 2,
+			lastDriftDetectedAt: '2026-10-28T08:00:00.000Z',
+			lastDriftPromptName: 'alert-enrichment',
+		}));
+
+		const response = await request(app).get('/api/status').set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(promptDriftService.refresh).toHaveBeenCalled();
+		expect(response.body.dependencies.promptLifecycle).toEqual({
+			durableReadReady: true,
+			driftCount24h: 2,
+			lastDriftDetectedAt: '2026-10-28T08:00:00.000Z',
+			lastDriftPromptName: 'alert-enrichment',
+		});
 	});
 
 	it('exposes prompt-resolution telemetry on /api/capabilities with per-prompt resolved source', async () => {
@@ -1460,6 +1822,53 @@ describe('Status endpoints', () => {
 				crypto: ['mcp', 'binance', 'gemini'],
 				equity: ['twelve-data'],
 			},
+			heartbeat: expect.objectContaining({
+				worker: 'signal-outcome',
+				role: 'worker',
+				enabled: true,
+				stalenessMultiplier: expect.any(Number),
+				thresholdMs: expect.any(Number),
+				checkedAt: expect.any(Number),
+			}),
+		});
+	});
+
+	it('marks signal-outcome worker heartbeat as missing when no heartbeat document exists', async () => {
+		process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+		process.env.SIGNAL_OUTCOME_WORKER_ROLE = 'worker';
+		// Reset monitor cache so a stale cached snapshot does not mask the missing state.
+		workerHeartbeatMonitor._resetForTesting();
+
+		const response = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(response.body.dependencies.signalOutcomeWorker.heartbeat).toMatchObject({
+			worker: 'signal-outcome',
+			role: 'worker',
+			enabled: true,
+			hasHeartbeat: false,
+			health: 'missing',
+		});
+	});
+
+	it('reports scanner-preset scheduler heartbeat with role-aware health', async () => {
+		process.env.ENABLE_SCANNER_PRESET_SCHEDULER = 'true';
+		process.env.SCANNER_PRESET_SCHEDULER_WORKER_ROLE = 'worker';
+		workerHeartbeatMonitor._resetForTesting();
+
+		const response = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(response.body.dependencies.scannerPresetScheduler.heartbeat).toMatchObject({
+			worker: 'scanner-preset-scheduler',
+			role: 'worker',
+			enabled: true,
+			stalenessMultiplier: expect.any(Number),
+			checkedAt: expect.any(Number),
 		});
 	});
 
@@ -1560,6 +1969,7 @@ describe('Status endpoints', () => {
 			lastSuccessAt: null,
 			lastFailureAt: null,
 			lastErrorReason: null,
+			circuitBreaker: defaultCircuitBreaker,
 			supportedExchanges: ['BATS', 'NASDAQ', 'NYSE', 'AMEX', 'NYSE ARCA', 'FX_IDC', 'SPCFD'],
 			timeoutMs: 5000,
 			rpm: 0,
@@ -2178,6 +2588,37 @@ describe('Status endpoints', () => {
 		});
 	});
 
+	it('syncs shared backlog alert state onto /api/status and /api/capabilities', async () => {
+		const { jobBacklogService } = require('../../src/services/jobs/JobBacklogService');
+		const syncSpy = jest.spyOn(jobBacklogService, 'syncSharedState').mockImplementation(async () => {
+			jobBacklogService.hasActiveAlert = true;
+			jobBacklogService.lastPagedAt = Date.parse('2026-12-01T20:00:00.000Z');
+			jobBacklogService.lastRecoveryAt = null;
+			jobBacklogService.isLeaseHolder = false;
+			return null;
+		});
+
+		try {
+			const statusRes = await request(app).get('/api/status').set('x-api-key', 'status-key');
+			const capRes = await request(app).get('/api/capabilities').set('x-api-key', 'status-key');
+
+			expect(statusRes.status).toBe(200);
+			expect(capRes.status).toBe(200);
+			expect(syncSpy).toHaveBeenCalledTimes(2);
+			for (const body of [statusRes.body, capRes.body]) {
+				expect(body.dependencies.jobExecutionQueue.backlogAlert).toMatchObject({
+					active: true,
+					pagedAt: '2026-12-01T20:00:00.000Z',
+					lastRecoveryAt: null,
+					isLeaseHolder: false,
+				});
+			}
+		} finally {
+			syncSpy.mockRestore();
+			jobBacklogService._resetForTesting();
+		}
+	});
+
 	it('reports Firestore job storage through the legacy alert-storage gate', async () => {
 		delete process.env.ENABLE_FIRESTORE_JOB_STORAGE;
 
@@ -2291,6 +2732,7 @@ describe('Status endpoints', () => {
 			configured: false,
 			ready: false,
 			status: 'misconfigured',
+			circuitBreaker: defaultCircuitBreaker,
 		});
 		expect(response.body.dependencies.geminiQuota).toEqual(expect.objectContaining({
 			enabled: true,
@@ -2316,6 +2758,7 @@ describe('Status endpoints', () => {
 			configured: true,
 			ready: true,
 			status: 'ready',
+			circuitBreaker: defaultCircuitBreaker,
 		});
 	});
 
@@ -2348,6 +2791,16 @@ describe('Status endpoints', () => {
 			triggersTotal: 1,
 			braveFallbacksDuringCooldown: 1,
 			lastBraveFallbackAt: expect.any(String),
+			concurrencyGate: {
+				maxConcurrent: null,
+				queueTimeoutMs: 0,
+				inFlight: 0,
+				queueDepth: 0,
+				acquiredTotal: 0,
+				shedTotal: 0,
+				timeoutTotal: 0,
+				abortedTotal: 0,
+			},
 			metrics: {
 				totalRequests: 2,
 				successRequests: 1,
@@ -2387,6 +2840,16 @@ describe('Status endpoints', () => {
 			triggersTotal: 0,
 			braveFallbacksDuringCooldown: 0,
 			lastBraveFallbackAt: null,
+			concurrencyGate: {
+				maxConcurrent: null,
+				queueTimeoutMs: 0,
+				inFlight: 0,
+				queueDepth: 0,
+				acquiredTotal: 0,
+				shedTotal: 0,
+				timeoutTotal: 0,
+				abortedTotal: 0,
+			},
 			metrics: {
 				totalRequests: 0,
 				successRequests: 0,
@@ -2413,6 +2876,7 @@ describe('Status endpoints', () => {
 			configured: true,
 			ready: true,
 			status: 'ready',
+			circuitBreaker: defaultCircuitBreaker,
 		});
 	});
 
@@ -2450,6 +2914,7 @@ describe('Status endpoints', () => {
 			configured: true,
 			ready: true,
 			status: 'ready',
+			circuitBreaker: defaultCircuitBreaker,
 		});
 		expect(response.body.dependencies.newsMonitorLlm).toEqual({
 			enabled: true,
@@ -2481,6 +2946,7 @@ describe('Status endpoints', () => {
 			configured: false,
 			ready: false,
 			status: 'disabled',
+			circuitBreaker: defaultCircuitBreaker,
 		});
 		expect(response.body.dependencies.braveSearch).toEqual({
 			enabled: true,
@@ -2570,6 +3036,7 @@ describe('Status endpoints', () => {
 			configured: false,
 			ready: false,
 			status: 'disabled',
+			circuitBreaker: defaultCircuitBreaker,
 		});
 		expect(response.body.dependencies.newsMonitorLlm).toEqual({
 			enabled: true,
@@ -2598,6 +3065,7 @@ describe('Status endpoints', () => {
 			configured: false,
 			ready: false,
 			status: 'disabled',
+			circuitBreaker: defaultCircuitBreaker,
 		});
 		expect(response.body.dependencies.newsMonitorLlm).toEqual({
 			enabled: true,
@@ -2690,7 +3158,7 @@ describe('Status endpoints', () => {
 		expect(response.status).toBe(200);
 		expect(response.body.featureFlags.marketScanner).toBe(true);
 		expect(response.body.featureFlags.tradingViewMcpEnrichment).toBe(false);
-		expect(response.body.dependencies.tradingViewMcp).toEqual({
+		expect(response.body.dependencies.tradingViewMcp).toEqual(expect.objectContaining({
 			enabled: true,
 			configured: true,
 			ready: false,
@@ -2713,6 +3181,9 @@ describe('Status endpoints', () => {
 				failureThreshold: 5,
 				cooldownMs: 600000,
 			},
+			mcpTools: expect.objectContaining({
+				discoveredSource: 'fallback-static-catalog',
+			}),
 			warmup: {
 				enabled: true,
 				running: false,
@@ -2740,7 +3211,7 @@ describe('Status endpoints', () => {
 				invalid_response: 0,
 				request_failed: 0,
 			},
-		});
+		}));
 	});
 
 	it('keeps observed MCP readiness visible after an always-mounted consumer uses it', async () => {
@@ -3274,6 +3745,11 @@ describe('Status endpoints', () => {
 		expect(response.status).toBe(200);
 		expect(response.body.service.environment).toBe('preview');
 		expect(response.body.featureFlags.telegramBot).toBe(true);
+		expect(response.body.featureFlags.priceQuoteCache).toBe(true);
+		expect(response.body.dependencies.priceQuoteCache).toMatchObject({
+			enabled: true, mode: 'in-memory', storage: 'memory',
+			ttlMs: { crypto: 15000, equity: 60000 }, maxEntriesPerBucket: 256,
+		});
 		expect(response.body.deliveryChannels.telegram).toEqual({ enabled: false, status: 'disabled' });
 		expect(response.body.dependencies.telegram.ready).toBe(false);
 	});
@@ -3728,6 +4204,26 @@ describe('Status endpoints', () => {
 		});
 	});
 
+	it('reports snooze dependency as inactive by default and active after activation', async () => {
+		snoozeService.resetForTesting();
+		const inactiveResponse = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+		expect(inactiveResponse.status).toBe(200);
+		expect(inactiveResponse.body.dependencies.snooze).toEqual({ active: false });
+
+		snoozeService.activate({ durationMs: 60_000, reason: 'integration-test' });
+		const activeResponse = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+		expect(activeResponse.status).toBe(200);
+		expect(activeResponse.body.dependencies.snooze.active).toBe(true);
+		expect(activeResponse.body.dependencies.snooze.reason).toBe('integration-test');
+		expect(activeResponse.body.dependencies.snooze.channels).toEqual(['telegram', 'whatsapp', 'discord']);
+		expect(typeof activeResponse.body.dependencies.snooze.expiresAt).toBe('string');
+		snoozeService.resetForTesting();
+	});
+
 	it('omits deliveryMetrics when no deliveries have been recorded', async () => {
 		const response = await request(app)
 			.get('/api/status')
@@ -3792,6 +4288,105 @@ describe('Status endpoints', () => {
 				discord: expect.objectContaining({ successRate: 1.0 }),
 			}),
 		}));
+	});
+
+	it('returns 304 Not Modified on /api/status when the representation is steady and 200 when httpCache counters change', async () => {
+		process.env.ENABLE_HTTP_CONDITIONAL_GET = 'true';
+		conditionalGet.resetForTesting();
+		const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1760000000000);
+		const uptimeSpy = jest.spyOn(process, 'uptime').mockReturnValue(123.45);
+		try {
+			const first = await request(app)
+				.get('/api/status')
+				.set('x-api-key', 'status-key');
+			expect(first.status).toBe(200);
+			expect(first.headers.etag).toMatch(/^W\/"[A-Za-z0-9+/=]+"$/);
+			expect(first.headers['cache-control']).toBe('private, max-age=0, must-revalidate');
+			expect(first.headers['x-conditional-get']).toBe('miss');
+			expect(first.body.featureFlags.httpConditionalGet).toBe(true);
+			expect(first.body.dependencies.httpCache).toEqual(expect.objectContaining({
+				enabled: true,
+				etagHits: 0,
+				etagMisses: 0,
+			}));
+
+			// Polling /api/status again with matching If-None-Match does not self-churn
+			// etagMisses/etagHits, so it achieves 304 Not Modified when steady.
+			const second = await request(app)
+				.get('/api/status')
+				.set('x-api-key', 'status-key')
+				.set('If-None-Match', first.headers.etag);
+			expect(second.status).toBe(304);
+			expect(second.text).toBe('');
+			expect(second.headers.etag).toBe(first.headers.etag);
+			expect(second.headers['cache-control']).toBe('private, max-age=0, must-revalidate');
+			expect(second.headers['x-conditional-get']).toBe('hit');
+
+			// Traffic on another wrapped read endpoint increments real httpCache stats,
+			// so the next /api/status poll sees changed representation -> 200 OK.
+			const presetMiss = await request(app)
+				.get('/api/scanner-presets')
+				.set('x-api-key', 'status-key');
+			expect(presetMiss.status).toBe(200);
+			const presetHit = await request(app)
+				.get('/api/scanner-presets')
+				.set('x-api-key', 'status-key')
+				.set('If-None-Match', presetMiss.headers.etag);
+			expect(presetHit.status).toBe(304);
+
+			const third = await request(app)
+				.get('/api/status')
+				.set('x-api-key', 'status-key')
+				.set('If-None-Match', first.headers.etag);
+			expect(third.status).toBe(200);
+			expect(third.headers['x-conditional-get']).toBe('miss');
+			expect(third.body.dependencies.httpCache).toEqual(expect.objectContaining({
+				enabled: true,
+				etagHits: 1,
+				etagMisses: 1,
+				shortCircuitedResponses: 1,
+			}));
+			expect(third.body.dependencies.httpCache.bodyBytesSaved).toBeGreaterThan(0);
+
+			// /api/capabilities also emits conditional GET headers and honors 304.
+			const capFirst = await request(app)
+				.get('/api/capabilities')
+				.set('x-api-key', 'status-key');
+			expect(capFirst.status).toBe(200);
+			expect(capFirst.headers.etag).toMatch(/^W\/"[A-Za-z0-9+/=]+"$/);
+			const capSecond = await request(app)
+				.get('/api/capabilities')
+				.set('x-api-key', 'status-key')
+				.set('If-None-Match', capFirst.headers.etag);
+			expect(capSecond.status).toBe(304);
+			expect(capSecond.text).toBe('');
+			expect(capSecond.headers['x-conditional-get']).toBe('hit');
+		} finally {
+			nowSpy.mockRestore();
+			uptimeSpy.mockRestore();
+		}
+	});
+
+	it('reports httpCache as disabled and preserves global Express ETag semantics when gate is false', async () => {
+		process.env.ENABLE_HTTP_CONDITIONAL_GET = 'false';
+		conditionalGet.resetForTesting();
+
+		const response = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+		expect(response.status).toBe(200);
+		expect(response.app?.get?.('etag') ?? app.get('etag')).toBe('weak');
+		// Native Express ETag remains active rather than being stripped globally.
+		expect(response.headers.etag).toBeDefined();
+		expect(response.headers['x-conditional-get']).toBeUndefined();
+		expect(response.headers['cache-control']).toBeUndefined();
+		expect(response.body.featureFlags.httpConditionalGet).toBe(false);
+		expect(response.body.dependencies.httpCache.enabled).toBe(false);
+
+		// Other wrapped GET routes also retain native Express ETag/304 behavior when disabled.
+		const bannerFirst = await request(app).get('/api/banner');
+		expect(bannerFirst.status).toBe(200);
+		expect(bannerFirst.headers.etag).toBeDefined();
 	});
 
 	describe('discord source routing feature flag', () => {
@@ -4141,6 +4736,38 @@ describe('Status endpoints', () => {
 
 			expect(response.status).toBe(200);
 			expect(response.body.featureFlags.binanceOrderAudit).toBe(true);
+		});
+	});
+
+	it('reports news narrative clustering as disabled by default and exposes the bounded window', async () => {
+		delete process.env.ENABLE_NEWS_NARRATIVE_CLUSTERING;
+		delete process.env.NEWS_NARRATIVE_CLUSTER_WINDOW_MS;
+
+		const response = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(response.body.featureFlags.newsNarrativeClustering).toBe(false);
+		expect(response.body.dependencies.narrativeClustering).toEqual({
+			enabled: false,
+			windowMs: 600000,
+		});
+	});
+
+	it('reports news narrative clustering when enabled with the configured window', async () => {
+		process.env.ENABLE_NEWS_NARRATIVE_CLUSTERING = 'true';
+		process.env.NEWS_NARRATIVE_CLUSTER_WINDOW_MS = '900000';
+
+		const response = await request(app)
+			.get('/api/capabilities')
+			.set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(response.body.featureFlags.newsNarrativeClustering).toBe(true);
+		expect(response.body.dependencies.narrativeClustering).toEqual({
+			enabled: true,
+			windowMs: 900000,
 		});
 	});
 });

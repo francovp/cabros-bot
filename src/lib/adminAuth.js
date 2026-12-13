@@ -7,6 +7,7 @@ const {
 	isAdminApiKeyScoped,
 	isValidAdminApiKey,
 	isValidBinanceTradingApiKey,
+	isValidOutcomeChangesApiKey,
 	_isQueryApiKeyPresent,
 	_isQueryAuthSunsetReached,
 	rejectQueryApiKeyAfterSunset,
@@ -15,6 +16,7 @@ const {
 } = require('./auth');
 const requestDeadline = require('./requestDeadline');
 const { sendErrorFrom } = require('./errorEnvelope');
+const { auditLog, AUDIT_CATEGORIES, stripQueryFromPath } = require('./auditLogger');
 
 const ADMIN_VIEWER = 'admin.viewer';
 const ADMIN_OPERATOR = 'admin.operator';
@@ -240,8 +242,24 @@ async function validateAdminAccess(req, res, next) {
 			return requestDeadline.guard(req, res, next);
 		}
 		if (suppliedApiKey !== undefined) {
+			auditLog(
+				AUDIT_CATEGORIES.AUTH_FAILURE,
+				'anonymous',
+				'validate_admin_api_key',
+				{ reason: 'invalid_api_key', path: stripQueryFromPath(req.originalUrl || req.url) },
+				'failure',
+				req,
+			);
 			return sendErrorFrom(res, 403, { error: 'Forbidden: Invalid API key' });
 		}
+		auditLog(
+			AUDIT_CATEGORIES.AUTH_FAILURE,
+			'anonymous',
+			'validate_admin_access',
+			{ reason: 'missing_api_key', path: stripQueryFromPath(req.originalUrl || req.url) },
+			'failure',
+			req,
+		);
 		return sendErrorFrom(res, 401, { error: 'Unauthorized: Missing API key' });
 	}
 	const expiredLegacyQueryKey = !isAdminApiKeyScoped()
@@ -264,7 +282,7 @@ async function validateAdminAccess(req, res, next) {
 
 	const suppliedApiKey = req.headers['x-api-key']
 		|| (isAdminApiKeyScoped() || expiredLegacyQueryKey ? undefined : req.query['api-key']);
-	if (suppliedApiKey !== undefined && isValidAdminApiKey(req)) {
+	if (suppliedApiKey !== undefined && isValidAdminApiKey(req, res)) {
 		if (!isAdminApiKeyScoped() && !expiredLegacyQueryKey && _isQueryApiKeyPresent(req)) {
 			warnQueryApiKeyDeprecationOnce(req);
 		}
@@ -291,16 +309,48 @@ async function validateAdminAccess(req, res, next) {
 			};
 			req.user = req.adminUser;
 			if (req.adminRole) return requestDeadline.guard(req, res, next);
+			auditLog(
+				AUDIT_CATEGORIES.AUTH_FAILURE,
+				req.adminUser?.email || req.adminUser?.uid || 'anonymous',
+				'verify_admin_role',
+				{ reason: 'admin_role_required', path: stripQueryFromPath(req.originalUrl || req.url) },
+				'failure',
+				req,
+			);
 			return sendErrorFrom(res, 403, { error: 'Forbidden', code: 'ADMIN_ROLE_REQUIRED' });
 		} catch (error) {
+			auditLog(
+				AUDIT_CATEGORIES.AUTH_FAILURE,
+				'anonymous',
+				'verify_firebase_token',
+				{ reason: 'invalid_token', path: stripQueryFromPath(req.originalUrl || req.url) },
+				'failure',
+				req,
+			);
 			return sendErrorFrom(res, 401, { error: 'Unauthorized', code: 'ADMIN_AUTH_INVALID' });
 		}
 	}
 
 	if (suppliedApiKey !== undefined) {
+		auditLog(
+			AUDIT_CATEGORIES.AUTH_FAILURE,
+			'anonymous',
+			'validate_admin_api_key',
+			{ reason: 'invalid_api_key', path: stripQueryFromPath(req.originalUrl || req.url) },
+			'failure',
+			req,
+		);
 		return sendErrorFrom(res, 403, { error: 'Forbidden: Invalid API key' });
 	}
 
+	auditLog(
+		AUDIT_CATEGORIES.AUTH_FAILURE,
+		'anonymous',
+		'validate_admin_access',
+		{ reason: 'missing_credentials', path: stripQueryFromPath(req.originalUrl || req.url) },
+		'failure',
+		req,
+	);
 	return sendErrorFrom(res, 401, { error: 'Unauthorized', code: 'ADMIN_AUTH_REQUIRED' });
 }
 
@@ -328,8 +378,24 @@ function validateBinanceTradingAccess(req, res, next) {
 		return requestDeadline.guard(req, res, next);
 	}
 	if (suppliedApiKey === undefined || suppliedApiKey === '') {
+		auditLog(
+			AUDIT_CATEGORIES.AUTH_FAILURE,
+			'anonymous',
+			'validate_binance_trading_api_key',
+			{ reason: 'missing_api_key', path: stripQueryFromPath(req.originalUrl || req.url) },
+			'failure',
+			req,
+		);
 		return sendErrorFrom(res, 401, { error: 'Unauthorized: Missing API key' });
 	}
+	auditLog(
+		AUDIT_CATEGORIES.AUTH_FAILURE,
+		'anonymous',
+		'validate_binance_trading_api_key',
+		{ reason: 'invalid_api_key', path: stripQueryFromPath(req.originalUrl || req.url) },
+		'failure',
+		req,
+	);
 	return sendErrorFrom(res, 403, { error: 'Forbidden: Invalid API key' });
 }
 
@@ -354,6 +420,15 @@ function requireAdminRole(requiredRole) {
 	};
 }
 
+function validateOutcomeChangesAccess(req, res, next) {
+	const outcomeChangesKey = String(process.env.OUTCOME_CHANGES_API_KEY || '').trim();
+	if (outcomeChangesKey && req.headers['x-api-key'] !== undefined && isValidOutcomeChangesApiKey(req)) {
+		req.outcomeChangesScope = 'read-only';
+		return requestDeadline.guard(req, res, next);
+	}
+	return validateAdminAccess(req, res, () => requireAdminRole(ADMIN_VIEWER)(req, res, next));
+}
+
 module.exports = {
 	ADMIN_OPERATOR,
 	ADMIN_VIEWER,
@@ -371,4 +446,5 @@ module.exports = {
 	resetAdminAuthReadinessForTesting,
 	validateAdminAccess,
 	validateBinanceTradingAccess,
+	validateOutcomeChangesAccess,
 };

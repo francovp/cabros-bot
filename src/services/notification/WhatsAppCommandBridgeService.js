@@ -122,13 +122,12 @@ class WhatsAppCommandBridgeService {
 				resolve();
 				return;
 			}
-			let timer;
 			const cancel = () => {
 				clearTimeout(timer);
 				this._sleepResolvers.delete(cancel);
 				resolve();
 			};
-			timer = setTimeout(() => {
+			const timer = setTimeout(() => {
 				this._sleepResolvers.delete(cancel);
 				resolve();
 			}, ms);
@@ -301,7 +300,7 @@ class WhatsAppCommandBridgeService {
 		return fetchSymbolPrice(context);
 	}
 
-_isStopRequested() {
+	_isStopRequested() {
 		return this.stopRequested === true;
 	}
 
@@ -491,7 +490,7 @@ _isStopRequested() {
  * code or a bounded classification, and `_sanitizeErrorText` only guards the
  * transport error text we did not author. Do not re-add the response body.
  */
-_sanitizeErrorText(text) {
+	_sanitizeErrorText(text) {
 		let sanitized = typeof text === 'string' ? text.trim() : '';
 		const apiKey = this.apiKey;
 		if (apiKey && sanitized.includes(apiKey)) {

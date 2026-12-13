@@ -25,6 +25,7 @@ describe('public OpenAPI documentation', () => {
 			type: 'apiKey',
 			in: 'header',
 			name: 'x-api-key',
+			description: expect.stringContaining('X-Cabros-Key-Slot'),
 		}));
 		expect(response.body.components.securitySchemes.AdminApiKeyHeader).toEqual(expect.objectContaining({
 			type: 'apiKey',
@@ -71,12 +72,18 @@ describe('public OpenAPI documentation', () => {
 	});
 
 	it('serves the API admin shell and external assets without an API key', async () => {
-		const page = await request(app).get('/admin');
+		const page = await request(app).get('/admin/');
 		const script = await request(app).get('/admin/admin.js');
 
 		expect(page.status).toBe(200);
+		expect(page.headers['content-type']).toMatch(/text\/html/);
 		expect(page.text).toContain('Cabros Bot Console');
-		expect(page.text).toContain('/admin/admin.js');
+		expect(page.text).toContain('./admin.js');
+		expect(page.text).toContain('./i18n.js');
+		expect(page.text).toContain('./admin-request.js');
+		expect(page.text).toContain('./admin.css');
+		expect(page.text).toContain('./vue.runtime.global.prod.js');
+		expect(page.text).toContain('./admin-components.js');
 		expect(page.text).not.toContain('https://www.gstatic.com/firebasejs/');
 		expect(page.text).not.toMatch(/admin\.(?:js|css)\?v=/);
 		expect(page.text).not.toContain(process.env.WEBHOOK_API_KEY);
@@ -85,14 +92,30 @@ describe('public OpenAPI documentation', () => {
 		expect(script.headers['cache-control']).toBe('no-cache');
 	});
 
+	it('serves static admin JS and CSS assets without API-key authentication', async () => {
+		for (const asset of ['admin-request.js', 'vue.runtime.global.prod.js', 'admin-components.js', 'i18n.js']) {
+			const assetRes = await request(app).get(`/admin/${asset}`);
+			expect(assetRes.status).toBe(200);
+			expect(assetRes.headers['content-type']).toMatch(/javascript/);
+		}
+
+		const cssRes = await request(app).get('/admin/admin.css');
+		expect(cssRes.status).toBe(200);
+		expect(cssRes.headers['content-type']).toMatch(/text\/css/);
+	});
+
 	it('allows only the pinned Firebase Auth browser origins in the admin CSP', async () => {
-		const page = await request(app).get('/admin');
+		const page = await request(app).get('/admin/');
 		const policy = page.headers['content-security-policy'];
 
 		expect(policy).toContain('script-src \'self\' https://www.gstatic.com');
 		expect(policy).toContain('https://identitytoolkit.googleapis.com');
 		expect(policy).toContain('https://securetoken.googleapis.com');
+		expect(policy).toContain('https://*.web.app');
+		expect(policy).toContain('https://*.firebaseapp.com');
+		expect(policy).toContain('https://openclaw.tail5e4271.ts.net');
 		expect(policy).not.toContain('script-src \'self\' https:;');
+		expect(policy).not.toContain('\'unsafe-eval\'');
 	});
 
 	it('keeps the admin client contract-driven without exposing the configured API key', async () => {
@@ -102,6 +125,15 @@ describe('public OpenAPI documentation', () => {
 		expect(client.text).toContain('fetchWithTimeout(`${prefix}/openapi.json`');
 		expect(client.text).toContain('CONTRACT_TIMEOUT_MS');
 		expect(client.text).not.toContain(process.env.WEBHOOK_API_KEY);
+	});
+
+	it('serves the public RUNBOOK.md without API-key authentication', async () => {
+		const response = await request(app).get('/RUNBOOK.md');
+
+		expect(response.status).toBe(200);
+		expect(response.headers['content-type']).toMatch(/text\/markdown/);
+		expect(response.text).toContain('# Cabros Bot Operator Runbook');
+		expect(response.text).not.toContain(process.env.WEBHOOK_API_KEY);
 	});
 
 	describe('hosting asset sync', () => {
@@ -161,7 +193,7 @@ describe('public OpenAPI documentation', () => {
 			expect(docsCssResponse.status).toBe(200);
 
 			// Admin console HTML, auth config, and static JS/CSS remain accessible
-			const adminResponse = await request(app).get('/admin');
+			const adminResponse = await request(app).get('/admin/');
 			expect(adminResponse.status).toBe(200);
 
 			const adminConfigResponse = await request(app).get('/admin/auth-config');
@@ -183,7 +215,7 @@ describe('public OpenAPI documentation', () => {
 				const docs = await request(app).get('/docs');
 				expect(docs.status).toBe(200);
 
-				const admin = await request(app).get('/admin');
+				const admin = await request(app).get('/admin/');
 				expect(admin.status).toBe(200);
 			}
 
@@ -200,4 +232,3 @@ describe('public OpenAPI documentation', () => {
 		});
 	});
 });
-

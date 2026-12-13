@@ -3,6 +3,7 @@
 const admin = require('firebase-admin');
 const { isFirestoreConfigured } = require('../storage/firestoreConfig');
 const alertStorageService = require('../storage/AlertStorageService');
+const sentryService = require('../monitoring/SentryService');
 const { parseEntryPriceSources } = require('../../lib/signalOutcomeEntryPriceSources');
 const { createManagedInterval } = require('../../lib/backgroundTimerRegistry');
 const {
@@ -14,11 +15,25 @@ const {
 const DEFAULT_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 const DEFAULT_LOAD_TIMEOUT_MS = 10 * 1000;
 const DEFAULT_MAX_AGE_MS = 60 * 60 * 1000;
+const DEFAULT_ALERT_FAILURE_THRESHOLD = 3;
+const DEFAULT_PAGE_COOLDOWN_MS = 60 * 60 * 1000;
 const MAX_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const MAX_LOAD_TIMEOUT_MS = 30 * 1000;
 const MAX_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_ALERT_FAILURE_THRESHOLD = 100;
+const MIN_PAGE_COOLDOWN_MS = 1000;
+const MAX_PAGE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 const PARAMETER_SCHEMA = Object.freeze({
+	ENABLE_ALERT_COALESCE: { type: 'boolean', defaultValue: false },
+	ALERT_COALESCE_WINDOW_MS: { type: 'number', defaultValue: 5000, integer: true, min: 1, max: 60000 },
+	PROMPT_FALLBACK_ON_DRIFT: { type: 'boolean', defaultValue: false },
+	NEWS_SYMBOLS_CRYPTO: { type: 'string', defaultValue: '', allowEmpty: true },
+	NEWS_SYMBOLS_STOCKS: { type: 'string', defaultValue: '', allowEmpty: true },
+	MARKET_SCANNER_DEFAULT_EXCHANGE: {
+		type: 'string', defaultValue: 'BINANCE', validate: (value) => value.length > 0,
+	},
+	MARKET_SCANNER_TIMEOUT_MS: { type: 'number', defaultValue: 90000, integer: true, min: 1000, max: 120000 },
 	NEWS_ALERT_THRESHOLD: { type: 'number', defaultValue: 0.7, min: 0, max: 1 },
 	NEWS_TIMEOUT_MS: { type: 'number', defaultValue: 30000, integer: true, min: 1000, max: 120000 },
 	NEWS_GEMINI_CONCURRENCY: { type: 'number', defaultValue: Infinity, integer: true, min: 1, max: 50 },
@@ -35,10 +50,13 @@ const PARAMETER_SCHEMA = Object.freeze({
 	TRADINGVIEW_MCP_BREAKER_COOLDOWN_MS: { type: 'number', defaultValue: 600000, integer: true, min: 1000, max: 86400000 },
 	TRADINGVIEW_MCP_PAGE_COOLDOWN_MS: { type: 'number', defaultValue: 3600000, integer: true, min: 1000, max: 86400000 },
 	TRADINGVIEW_MCP_CACHE_TTL_MS: { type: 'number', defaultValue: 90000, integer: true, min: 10000, max: 600000 },
+	CIRCUIT_BREAKER_THRESHOLD: { type: 'number', defaultValue: 5, integer: true, min: 1, max: 100 },
+	CIRCUIT_BREAKER_COOLDOWN_MS: { type: 'number', defaultValue: 60000, integer: true, min: 1000, max: 86400000 },
 	ENABLE_TRADINGVIEW_MCP_WARMUP: { type: 'boolean', defaultValue: true },
 	TRADINGVIEW_MCP_WARMUP_INTERVAL_MS: { type: 'number', defaultValue: 600000, integer: true, min: 60000, max: 3600000 },
 	TRADINGVIEW_MCP_WARMUP_TIMEOUT_MS: { type: 'number', defaultValue: 60000, integer: true, min: 5000, max: 120000 },
 	ENABLE_MESSAGE_FOOTER_METADATA: { type: 'boolean', defaultValue: true },
+	ENABLE_ENVIRONMENT_BANNER: { type: 'boolean', defaultValue: true },
 	GROUNDING_MAX_SOURCES: { type: 'number', defaultValue: 3, integer: true, min: 1, max: 20 },
 	GROUNDING_TIMEOUT_MS: { type: 'number', defaultValue: 30000, integer: true, min: 1, max: 120000 },
 	GROUNDING_MAX_LENGTH: { type: 'number', defaultValue: 2000, integer: true, min: 1, max: 10000 },
@@ -60,12 +78,21 @@ const PARAMETER_SCHEMA = Object.freeze({
 		validate: (value) => value.length <= 128 && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(value),
 	},
 	ALERT_GROUNDING_COALESCE_MS: { type: 'number', defaultValue: 0, integer: true, min: 0, max: 60000 },
+	// Opt-in secondary LLM alert enrichment toggle (GH-722).
+	// Note: Sentry controls (ENABLE_SENTRY, SENTRY_DSN, SENTRY_TRACES_SAMPLE_RATE,
+	// SENTRY_PROFILE_SESSION_SAMPLE_RATE) and ENABLE_CLOUDFLARE_AIG remain environment-only
+	// because they are secrets, startup initialization gates, or provider-routing status flags.
+	ENABLE_LLM_ALERT_ENRICHMENT: { type: 'boolean', defaultValue: false },
 	NEWS_CACHE_TTL_HOURS: { type: 'number', defaultValue: 6, min: 0, max: 720 },
 	NEWS_CACHE_MAX_ENTRIES: { type: 'number', defaultValue: 5000, integer: true, min: 1, max: 1000000 },
 	NEWS_DELIVERY_LOCK_MAX_ENTRIES: { type: 'number', defaultValue: 1000, integer: true, min: 1, max: 100000 },
 	URL_SHORTENER_CACHE_MAX_ENTRIES: { type: 'number', defaultValue: 1000, integer: true, min: 1, max: 100000 },
 	URL_SHORTENER_SERVICE_FAILURES_MAX_ENTRIES: { type: 'number', defaultValue: 32, integer: true, min: 1, max: 1024 },
 	BINANCE_FETCH_TIMEOUT_MS: { type: 'number', defaultValue: 5000, integer: true, min: 1, max: 60000 },
+	// Strategy research (TradingView MCP backtest / compare / walk-forward).
+	// Default false: these endpoints call paid upstream MCP tools.
+	ENABLE_STRATEGY_RESEARCH: { type: 'boolean', defaultValue: false },
+	STRATEGY_RESEARCH_CACHE_TTL_MS: { type: 'number', defaultValue: 300000, integer: true, min: 0, max: 86400000 },
 	BINANCE_BALANCE_CACHE_MS: { type: 'number', defaultValue: 3000, integer: true, min: 1000, max: 60000 },
 	TRADINGVIEW_MCP_DEFAULT_EXCHANGE: {
 		type: 'string',
@@ -80,6 +107,8 @@ const PARAMETER_SCHEMA = Object.freeze({
 	EXPANDED_ANALYSIS_ALERT_TIMEOUT_MS: { type: 'number', defaultValue: 60000, integer: true, min: 1, max: 120000 },
 	EXPANDED_ANALYSIS_ALERT_CONCURRENCY: { type: 'number', defaultValue: 3, integer: true, min: 1, max: 10 },
 	SYMBOL_ANALYSIS_MIN_RISK_REWARD_RATIO: { type: 'number', defaultValue: 1.5, min: 0.1, max: 10 },
+	SCANNER_ATR_MULTIPLIER: { type: 'number', defaultValue: 2, min: 0.1, max: 10 },
+	SCANNER_ACCOUNT_RISK_PCT: { type: 'number', defaultValue: 1, min: 0.01, max: 5 },
 	DISCORD_MAX_RETRIES: { type: 'number', defaultValue: 2, integer: true, min: 0, max: 10 },
 	DISCORD_FALLBACK_RETRY_DELAY_MS: { type: 'number', defaultValue: 500, integer: true, min: 1, max: 30000 },
 	DISCORD_MAX_RETRY_DELAY_MS: { type: 'number', defaultValue: 5000, integer: true, min: 1, max: 60000 },
@@ -100,6 +129,8 @@ const PARAMETER_SCHEMA = Object.freeze({
 	SIGNAL_OUTCOME_MAX_RETRY_ATTEMPTS: { type: 'number', defaultValue: 3, integer: true, min: 1, max: 20 },
 	SIGNAL_OUTCOME_MAX_RETRY_AGE_MS: { type: 'number', defaultValue: 604800000, integer: true, min: 60000, max: 2592000000 },
 	SIGNAL_OUTCOME_RETENTION_DAYS: { type: 'number', defaultValue: 365, integer: true, min: 1, max: 3650 },
+	SIGNAL_OUTCOME_ROLLUP_ENABLED: { type: 'boolean', defaultValue: true },
+	SIGNAL_OUTCOME_ROLLUP_TTL_DAYS: { type: 'number', defaultValue: 180, integer: true, min: 30, max: 365 },
 	SIGNAL_OUTCOME_ENTRY_PRICE_SOURCES: {
 		type: 'string',
 		defaultValue: '',
@@ -124,19 +155,36 @@ const PARAMETER_SCHEMA = Object.freeze({
 	NEWS_MONITOR_SCHEDULER_BATCH_LIMIT: { type: 'number', defaultValue: 50, integer: true, min: 1, max: 500 },
 	ALERT_SCHEDULER_INTERVAL_MS: { type: 'number', defaultValue: 60000, integer: true, min: 1000, max: 3600000 },
 	ALERT_SCHEDULER_BATCH_LIMIT: { type: 'number', defaultValue: 10, integer: true, min: 1, max: 100 },
+	CHAT_SUBSCRIPTION_SCHEDULER_INTERVAL_MS: { type: 'number', defaultValue: 60000, integer: true, min: 1000, max: 3600000 },
+	CHAT_SUBSCRIPTION_SCHEDULER_BATCH_LIMIT: { type: 'number', defaultValue: 25, integer: true, min: 1, max: 100 },
+	CHAT_SUBSCRIPTION_SCHEDULER_LEASE_MS: { type: 'number', defaultValue: 120000, integer: true, min: 10000, max: 600000 },
 	ENABLE_GEMINI_GROUNDING: { type: 'boolean', defaultValue: false },
 	ENABLE_TRADINGVIEW_MCP_ENRICHMENT: { type: 'boolean', defaultValue: false },
 	ENABLE_TRADINGVIEW_MCP_CACHE: { type: 'boolean', defaultValue: false },
+	MARKET_ANALYSIS_PROVIDER: { type: 'string', defaultValue: 'auto', allowedValues: ['auto', 'native', 'mcp'] },
 	ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION: { type: 'boolean', defaultValue: false },
 	ENABLE_MARKET_SCANNER: { type: 'boolean', defaultValue: false },
 	ENABLE_NEWS_MONITOR_PERSISTENT_DEDUP: { type: 'boolean', defaultValue: false },
 	ZERO_CHANNEL_ALERT_COOLDOWN_MS: { type: 'number', defaultValue: 300000, integer: true, min: 1000, max: 86400000 },
+	ADMIN_PAGE_DEDUP_TTL_MS: { type: 'number', defaultValue: 300000, integer: true, min: 0, max: 86400000 },
 	ENABLE_API_ONLY_MODE: { type: 'boolean', defaultValue: false },
 	ENABLE_ALERT_HTF_RENDER: { type: 'boolean', defaultValue: true },
 	ENABLE_SIGNAL_CLASS_MARKER: { type: 'boolean', defaultValue: true },
+	ENABLE_CHART_ATTACHMENTS: { type: 'boolean', defaultValue: false },
+	CHART_RENDER_TIMEOUT_MS: { type: 'number', defaultValue: 5000, integer: true, min: 100, max: 60000 },
+	CHART_CACHE_TTL_SECONDS: { type: 'number', defaultValue: 300, integer: true, min: 0, max: 86400 },
 	ENABLE_EQUITY_SESSION_TAG: { type: 'boolean', defaultValue: true },
 	ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION: { type: 'boolean', defaultValue: false },
 	ALERT_SIGNAL_COOLDOWN_BARS: { type: 'number', defaultValue: 1, integer: true, min: 1, max: 10 },
+	ENABLE_NEWS_NARRATIVE_CLUSTERING: { type: 'boolean', defaultValue: false },
+	NEWS_NARRATIVE_CLUSTER_WINDOW_MS: { type: 'number', defaultValue: 600000, integer: true, min: 60000, max: 3600000 },
+	ENABLE_HTTP_CONDITIONAL_GET: { type: 'boolean', defaultValue: true },
+	LLM_GLOBAL_MAX_CONCURRENT: { type: 'number', defaultValue: Number.POSITIVE_INFINITY, integer: true, min: 1, max: 50 },
+	LLM_GLOBAL_QUEUE_TIMEOUT_MS: { type: 'number', defaultValue: 0, integer: true, min: 0, max: 30000 },
+	GLOBAL_ALERT_BUDGET_PER_24H: { type: 'number', defaultValue: 500, integer: true, min: 0, max: 1000000 },
+	PRICE_CACHE_TTL_MS_CRYPTO: { type: 'number', defaultValue: 15000, integer: true, min: 1000, max: 600000 },
+	PRICE_CACHE_TTL_MS_EQUITY: { type: 'number', defaultValue: 60000, integer: true, min: 1000, max: 600000 },
+	PRICE_CACHE_MAX_ENTRIES_PER_BUCKET: { type: 'number', defaultValue: 256, integer: true, min: 1, max: 10000 },
 	ENABLE_MIN_ALERT_CONTEXT: { type: 'boolean', defaultValue: false },
 	MIN_ALERT_PROVISIONAL_STOP_PERCENT: { type: 'number', defaultValue: 2.5, min: 0.1, max: 20 },
 	MIN_ALERT_PROVISIONAL_TARGET_PERCENT: { type: 'number', defaultValue: 5.0, min: 0.1, max: 40 },
@@ -147,6 +195,12 @@ const PARAMETER_SCHEMA = Object.freeze({
 	REMOTE_CONFIG_REFRESH_JITTER_MS: { type: 'number', defaultValue: 5000, integer: true, min: 0, max: 30000 },
 	ENABLE_ALERT_DECISION_AUDIT: { type: 'boolean', defaultValue: false },
 	ENABLE_OUTCOME_INFORMED_DELIVERY: { type: 'boolean', defaultValue: false },
+	ENABLE_OUTCOME_SUPPRESSION: { type: 'boolean', defaultValue: false },
+	OUTCOME_SUPPRESSION_MIN_SAMPLE: { type: 'number', defaultValue: 10, integer: true, min: 1, max: 100 },
+	OUTCOME_SUPPRESSION_MAX_EXPECTANCY_R: { type: 'number', defaultValue: -0.25, min: -10, max: 0 },
+	// Non-secret runtime kill-switch for the outcomes leaderboard (/api/outcomes/leaderboard + /top).
+	// Still requires ENABLE_SIGNAL_OUTCOME_TRACKING=true on the deployment.
+	ENABLE_OUTCOMES_LEADERBOARD: { type: 'boolean', defaultValue: true },
 	OUTCOME_ANNOTATION_LOOKBACK_DAYS: { type: 'number', defaultValue: 30, integer: true, min: 1, max: 365 },
 	OUTCOME_ANNOTATION_MIN_SAMPLE: { type: 'number', defaultValue: 5, integer: true, min: 1, max: 100 },
 	OUTCOME_ANNOTATION_TIMEOUT_MS: { type: 'number', defaultValue: 2000, integer: true, min: 50, max: 10000 },
@@ -162,6 +216,10 @@ const PARAMETER_SCHEMA = Object.freeze({
 	USER_PRICE_ALERT_EVALUATION_INTERVAL_MS: { type: 'number', defaultValue: 60000, integer: true, min: 1000, max: 3600000 },
 	USER_PRICE_ALERT_EVALUATION_BATCH_LIMIT: { type: 'number', defaultValue: 50, integer: true, min: 1, max: 500 },
 	USER_PRICE_ALERT_MAX_PER_CHAT: { type: 'number', defaultValue: 20, integer: true, min: 1, max: 100 },
+	ENABLE_UT_BOT_ALERTS: { type: 'boolean', defaultValue: false },
+	UT_BOT_SYMBOLS: { type: 'string', defaultValue: '', allowEmpty: true },
+	UT_BOT_POLL_INTERVAL_MS: { type: 'number', defaultValue: 60000, integer: true, min: 15000, max: 3600000 },
+	UT_BOT_WARMUP_CANDLES: { type: 'number', defaultValue: 200, integer: true, min: 12, max: 1000 },
 	REQUEST_TIMEOUT_MS: { type: 'number', defaultValue: 30000, integer: true, min: 1000, max: 120000 },
 	ENABLE_BINANCE_ORDER_AUDIT: { type: 'boolean', defaultValue: false },
 	BINANCE_ORDER_AUDIT_RETENTION_DAYS: { type: 'number', defaultValue: 30, integer: true, min: 1, max: 365 },
@@ -189,7 +247,7 @@ const PARAMETER_SCHEMA = Object.freeze({
 	// notification destinations — must remain deployment-controlled.
 	WHATSAPP_TEMPLATE_PARAM_ORDER: { type: 'string', defaultValue: 'symbol,price,action,setup,timeframe,source' },
 	WHATSAPP_COMMAND_POLL_INTERVAL_MS: { type: 'number', defaultValue: 3000, integer: true, min: 500, max: 60000 },
-	// ENABLE_TEST_ALERT, TEST_ALERT_DAILY_LIMIT, ENABLE_ADMIN_SSE excluded:
+	// ENABLE_TEST_ALERT, TEST_ALERT_DAILY_LIMIT, PREMARKET_DAILY_LIMIT, ENABLE_ADMIN_SSE excluded:
 	// route-enablement gates and abuse rate-limiting controls must remain deployment-controlled.
 	ADMIN_SSE_MAX_CLIENT_CONNECTIONS: { type: 'number', defaultValue: 5, integer: true, min: 1, max: 20 },
 	ADMIN_SSE_MAX_TOTAL_CONNECTIONS: { type: 'number', defaultValue: 100, integer: true, min: 10, max: 1000 },
@@ -199,6 +257,47 @@ const PARAMETER_SCHEMA = Object.freeze({
 	TOKEN_COST_DAILY_BUDGET_USD: { type: 'number', defaultValue: 5.0, min: 0.01, max: 10000 },
 	TOKEN_COST_WARN_THRESHOLD_PCT: { type: 'number', defaultValue: 80, integer: true, min: 1, max: 100 },
 	ENABLE_MAINTENANCE_MODE: { type: 'boolean', defaultValue: false },
+	// Opt-in opposite-signal flip guard. Both are non-secret runtime tuning
+	// (issue #268 / CB-268), so they are Remote Config eligible.
+	ENABLE_ALERT_FLIP_GUARD: { type: 'boolean', defaultValue: false },
+	ALERT_FLIP_COOLDOWN_HOURS: { type: 'number', defaultValue: 24, integer: true, min: 1, max: 168 },
+	// Issue #745 — pre-flight cost estimation. Non-secret runtime tuning; the
+	// rate table is public pricing data and ships useInAppDefault in the
+	// Firebase template so publishing preserves env/default fallbacks.
+	ENABLE_DRY_RUN_COST: { type: 'boolean', defaultValue: true },
+	COST_ESTIMATION_OUTPUT_TOKENS_NEWS: { type: 'number', defaultValue: 400, integer: true, min: 10, max: 8000 },
+	COST_ESTIMATION_OUTPUT_TOKENS_ANALYSIS: { type: 'number', defaultValue: 800, integer: true, min: 10, max: 8000 },
+	COST_ESTIMATION_OUTPUT_TOKENS_SCANNER: { type: 'number', defaultValue: 600, integer: true, min: 10, max: 8000 },
+	COST_ESTIMATION_DAILY_QUOTA_TOKENS: { type: 'number', defaultValue: 1000000, integer: true, min: 1000, max: 100000000 },
+	LLM_COST_RATES_JSON: {
+		type: 'string',
+		defaultValue: '',
+		allowEmpty: true,
+		validate: (value) => {
+			if (value === '') {
+				return true;
+			}
+			try {
+				const parsed = JSON.parse(value);
+				if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+					return false;
+				}
+				for (const rate of Object.values(parsed)) {
+					if (!rate || typeof rate !== 'object') {
+						return false;
+					}
+					const input = Number(rate.input);
+					const output = Number(rate.output);
+					if (!Number.isFinite(input) || !Number.isFinite(output) || input < 0 || output < 0 || input > 1000 || output > 1000) {
+						return false;
+					}
+				}
+				return true;
+			} catch (error) {
+				return false;
+			}
+		},
+	},
 	// Issue #721 — Firestore storage gates. Each is resolved per call (the gate is
 	// checked before the cached `db` handle), so a remote value flips it at runtime
 	// rather than only at process start. Consumers must read `remote ?? env`, never
@@ -222,12 +321,16 @@ let templateVersion = null;
 let lastSuccessfulLoad = null;
 let lastErrorCategory = null;
 let refreshTimer = null;
+let expirationTimer = null;
 let refreshTimeout = null;
 let refreshStartPending = false;
 let refreshStartGeneration = 0;
 let refreshStartAbortController = null;
 let loadingPromise = null;
 let consecutiveFailures = 0;
+let lastFailureAlertSentAt = null;
+let lastSentryAlertSentAt = null;
+let hasActiveFailureAlert = false;
 const changeListeners = new Set();
 
 function addChangeListener(fn) {
@@ -246,6 +349,33 @@ function notifyChangeListeners(prevOverrides, nextOverrides, version) {
 		} catch (err) {
 			console.warn('[RemoteConfigService] Change listener failed:', err?.message);
 		}
+	}
+}
+
+function clearExpirationTimer() {
+	if (expirationTimer) {
+		clearTimeout(expirationTimer);
+		expirationTimer = null;
+	}
+}
+
+function scheduleExpirationTimer(delayMs) {
+	clearExpirationTimer();
+	if (!isEnabled()) {
+		return;
+	}
+	const timeout = typeof delayMs === 'number' ? delayMs : getMaxAgeMs();
+	if (timeout <= 0) {
+		applyRuntimeConfig();
+		return;
+	}
+	expirationTimer = setTimeout(() => {
+		expirationTimer = null;
+		applyRuntimeConfig();
+		maybeAlertStaleExpiration();
+	}, timeout + 1);
+	if (typeof expirationTimer.unref === 'function') {
+		expirationTimer.unref();
 	}
 }
 
@@ -294,6 +424,9 @@ function parseBoolean(value, fallback) {
 }
 
 function parseString(value, schema, fallback) {
+	if (value === '' && schema.allowEmpty) {
+		return '';
+	}
 	if (value === undefined || value === null || value === '') {
 		return fallback;
 	}
@@ -363,10 +496,10 @@ function buildDefaultConfig() {
 	}, {});
 }
 
-function getLoaderOption(name, fallback, max) {
+function getLoaderOption(name, fallback, max, min = 1) {
 	const raw = process.env[name];
 	const parsed = Number(raw);
-	if (!Number.isSafeInteger(parsed) || parsed < 1) {
+	if (!Number.isSafeInteger(parsed) || parsed < min) {
 		return fallback;
 	}
 	return Math.min(parsed, max);
@@ -384,6 +517,159 @@ function getMaxAgeMs() {
 	return getLoaderOption('FIREBASE_REMOTE_CONFIG_MAX_AGE_MS', DEFAULT_MAX_AGE_MS, MAX_MAX_AGE_MS);
 }
 
+function getAlertFailureThreshold() {
+	return getLoaderOption(
+		'FIREBASE_REMOTE_CONFIG_ALERT_FAILURE_THRESHOLD',
+		DEFAULT_ALERT_FAILURE_THRESHOLD,
+		MAX_ALERT_FAILURE_THRESHOLD,
+	);
+}
+
+function getPageCooldownMs() {
+	return getLoaderOption(
+		'FIREBASE_REMOTE_CONFIG_PAGE_COOLDOWN_MS',
+		DEFAULT_PAGE_COOLDOWN_MS,
+		MAX_PAGE_COOLDOWN_MS,
+		MIN_PAGE_COOLDOWN_MS,
+	);
+}
+
+function hasPublishedTemplate() {
+	return typeof lastSuccessfulLoad === 'string' && lastSuccessfulLoad.length > 0;
+}
+
+function dispatchOperatorPage(payload) {
+	try {
+		// Lazy-require to avoid circular startup dependency with NotificationManager/alert.js.
+		const bootstrap = require('../notification/NotificationManagerBootstrap');
+		const manager = typeof bootstrap?.getInitialized === 'function' ? bootstrap.getInitialized() : null;
+		if (!manager || typeof manager.sendAdminPage !== 'function') {
+			console.warn('[RemoteConfigService] NotificationManager not initialized; deferring operator page');
+			return false;
+		}
+		void Promise.resolve(manager.sendAdminPage(payload)).catch((err) => {
+			console.warn('[RemoteConfigService] Operator page dispatch failed:', err?.message);
+		});
+		return true;
+	} catch (err) {
+		console.warn('[RemoteConfigService] Operator page setup failed:', err?.message);
+		return false;
+	}
+}
+
+function reportExternalFailure({ category, attemptCount, message, extra }) {
+	try {
+		if (typeof sentryService?.captureExternalFailure === 'function') {
+			sentryService.captureExternalFailure({
+				channel: 'remote-config',
+				feature: 'firebase-remote-config',
+				external: {
+					provider: 'firebase-remote-config',
+					attemptCount,
+					durationMs: 0,
+					lastErrorCode: category,
+					lastErrorMessage: message,
+				},
+				extra,
+			});
+		}
+	} catch (err) {
+		console.warn('[RemoteConfigService] Sentry failure capture failed:', err?.message);
+	}
+}
+
+function maybeAlertDegraded({ pageType, category, sentryMessage, messageLines, maxAgeMs = getMaxAgeMs() }) {
+	const now = Date.now();
+	const cooldownMs = getPageCooldownMs();
+
+	if (lastSentryAlertSentAt === null || (now - lastSentryAlertSentAt) >= cooldownMs) {
+		lastSentryAlertSentAt = now;
+		reportExternalFailure({
+			category,
+			attemptCount: Math.max(1, consecutiveFailures),
+			message: sentryMessage,
+			extra: {
+				consecutiveFailures,
+				lastErrorCategory: category,
+				templatePublished: hasPublishedTemplate(),
+				lastSuccessfulLoad,
+				maxAgeMs,
+			},
+		});
+	}
+
+	if (lastFailureAlertSentAt !== null && (now - lastFailureAlertSentAt) < cooldownMs) {
+		return;
+	}
+	const dispatched = dispatchOperatorPage({
+		pageType,
+		dedupChecked: true,
+		message: messageLines.join('\n'),
+	});
+	if (dispatched) {
+		lastFailureAlertSentAt = now;
+		hasActiveFailureAlert = true;
+	}
+}
+
+function maybeAlertFailure() {
+	if (consecutiveFailures < getAlertFailureThreshold()) {
+		return;
+	}
+	const category = lastErrorCategory || 'load_failed';
+	maybeAlertDegraded({
+		pageType: 'remote-config-degraded',
+		category,
+		sentryMessage: `Remote Config load failed ${consecutiveFailures} consecutive time(s) (${category})`,
+		messageLines: [
+			'⚠️ Firebase Remote Config Load Alert',
+			`Consecutive failures: ${consecutiveFailures}`,
+			`Error category: ${category}`,
+			`Last successful load: ${lastSuccessfulLoad || 'never'}`,
+			'Failing open to environment/default configuration; remote overrides are inactive.',
+		],
+	});
+}
+
+function maybeAlertStaleExpiration() {
+	if (!isEnabled()) {
+		return;
+	}
+	const maxAgeMs = getMaxAgeMs();
+	console.warn('[RemoteConfigService] Cached Remote Config template expired; falling back to environment configuration');
+	maybeAlertDegraded({
+		pageType: 'remote-config-stale',
+		category: 'stale',
+		maxAgeMs,
+		sentryMessage: `Cached Remote Config template expired past maxAgeMs (${maxAgeMs}ms)`,
+		messageLines: [
+			'⚠️ Firebase Remote Config Stale Cache Alert',
+			`Cached template expired after maxAgeMs (${maxAgeMs}ms) without a successful refresh.`,
+			`Last successful load: ${lastSuccessfulLoad || 'unknown'}`,
+			`Consecutive failures: ${consecutiveFailures}`,
+			'Failing open to environment/default configuration; remote overrides are inactive.',
+		],
+	});
+}
+
+function maybeAlertRecovery() {
+	lastSentryAlertSentAt = null;
+	if (!hasActiveFailureAlert) {
+		return;
+	}
+	hasActiveFailureAlert = false;
+	lastFailureAlertSentAt = null;
+	dispatchOperatorPage({
+		pageType: 'remote-config-recovered',
+		dedupChecked: true,
+		message: [
+			'✅ Firebase Remote Config Recovered',
+			`Template loaded successfully (version: ${templateVersion || 'unknown'}).`,
+			`Source: ${getSource()}`,
+		].join('\n'),
+	});
+}
+
 function hasFreshRemoteConfig() {
 	return remoteLoadedAt !== null && Date.now() - remoteLoadedAt <= getMaxAgeMs();
 }
@@ -394,6 +680,24 @@ function getRuntimeConfig() {
 		Object.assign(config, remoteOverrides);
 	}
 	return config;
+}
+
+/**
+ * Apply runtime config to consumers that need it (e.g. LlmConcurrencyGate).
+ * Called after environment and remote config are reconciled.
+ */
+function applyRuntimeConfig() {
+	try {
+		// Lazy-require to avoid pulling the gate into remote-config tests.
+		const llmConcurrencyGate = require('../llm/LlmConcurrencyGate');
+		const config = getRuntimeConfig();
+		llmConcurrencyGate.configure({
+			maxConcurrent: config.LLM_GLOBAL_MAX_CONCURRENT,
+			queueTimeoutMs: config.LLM_GLOBAL_QUEUE_TIMEOUT_MS,
+		});
+	} catch (error) {
+		console.warn('[remoteConfig] failed to apply runtime config:', error.message);
+	}
 }
 
 /**
@@ -443,7 +747,7 @@ function getStatus() {
 	// Readiness requires a proven, successful, still-fresh template load. A
 	// feature that is merely `enabled` + `configured` has loaded nothing, so it
 	// must never be reported as serving remote values (issue #598).
-	const hasSuccessfulLoad = typeof lastSuccessfulLoad === 'string' && lastSuccessfulLoad.length > 0;
+	const hasSuccessfulLoad = hasPublishedTemplate();
 	const isReady = Boolean(enabled && configured && hasSuccessfulLoad && hasFreshRemoteConfig() && !stale);
 
 	let status;
@@ -496,14 +800,15 @@ function getRemoteValue(config, key, schema) {
 			return { present: false };
 		}
 		const raw = value.asString();
-		// A blank remote value carries no tuning, so it is an absent override
+		// Except for symbol lists that explicitly allow clearing their defaults,
+		// a blank remote value carries no tuning, so it is an absent override
 		// rather than a malformed one. The published template ships
 		// `SIGNAL_OUTCOME_ENTRY_PRICE_SOURCES` as an intentional empty string,
 		// which is that parameter's own schema default; reporting it as invalid
 		// would pin `lastErrorCategory: "invalid_value"` on every load and mask a
 		// genuinely malformed value. `buildDefaultConfig()` already supplies the
 		// default for any parameter the template leaves blank.
-		if (typeof raw === 'string' && raw.trim() === '') {
+		if (typeof raw === 'string' && raw.trim() === '' && !schema.allowEmpty) {
 			return { present: false };
 		}
 		const parsed = parseValue(raw, schema, undefined);
@@ -651,6 +956,9 @@ async function loadNow(options = {}) {
 			if (invalidValue) {
 				console.warn('[RemoteConfigService] Ignored invalid allow-listed value');
 			}
+			applyRuntimeConfig();
+			scheduleExpirationTimer(getMaxAgeMs());
+			maybeAlertRecovery();
 			notifyChangeListeners(prevOverrides, remoteOverrides, templateVersion);
 			return true;
 		} catch (error) {
@@ -660,6 +968,9 @@ async function loadNow(options = {}) {
 			lastErrorCategory = getErrorCategory(error);
 			consecutiveFailures += 1;
 			console.warn('[RemoteConfigService] Remote Config load failed:', lastErrorCategory);
+			clearExpirationTimer();
+			applyRuntimeConfig();
+			maybeAlertFailure();
 			notifyChangeListeners(prevOverrides, remoteOverrides, null);
 			return false;
 		} finally {
@@ -671,7 +982,11 @@ async function loadNow(options = {}) {
 }
 
 async function start() {
-	if (!isEnabled() || refreshTimer || refreshTimeout || refreshStartPending) {
+	if (!isEnabled()) {
+		applyRuntimeConfig();
+		return false;
+	}
+	if (refreshTimer || refreshTimeout || refreshStartPending) {
 		return false;
 	}
 
@@ -770,6 +1085,7 @@ function stop() {
 		refreshTimer.clear();
 		refreshTimer = null;
 	}
+	clearExpirationTimer();
 }
 
 function resetForTesting() {
@@ -781,11 +1097,16 @@ function resetForTesting() {
 	lastErrorCategory = null;
 	loadingPromise = null;
 	consecutiveFailures = 0;
+	lastFailureAlertSentAt = null;
+	lastSentryAlertSentAt = null;
+	hasActiveFailureAlert = false;
+	applyRuntimeConfig();
 }
 
 module.exports = {
 	PARAMETER_SCHEMA,
 	getRuntimeConfig,
+	applyRuntimeConfig,
 	getRemoteOverride,
 	getStatus,
 	loadNow,
@@ -801,6 +1122,12 @@ module.exports = {
 		lastSuccessfulLoad = new Date(loadedAt).toISOString();
 		lastErrorCategory = null;
 		consecutiveFailures = 0;
+		lastFailureAlertSentAt = null;
+		lastSentryAlertSentAt = null;
+		hasActiveFailureAlert = false;
+		applyRuntimeConfig();
+		const remainingMs = (loadedAt + getMaxAgeMs()) - Date.now();
+		scheduleExpirationTimer(remainingMs);
 		notifyChangeListeners(prevOverrides, remoteOverrides, templateVersion);
 	},
 };
