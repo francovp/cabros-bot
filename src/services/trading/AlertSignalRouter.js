@@ -395,6 +395,38 @@ async function resolveSellOrderQuantity({ symbol, intent, refresh = false, usePr
 }
 
 /**
+ * Project the sellable quantity after protective orders are cancelled and
+ * locked inventory becomes free, mirroring the full-position exit flow in
+ * the submission task. Returns null when projection is not applicable or the
+ * filter inputs needed for sizing are unavailable. Used by the policy gate
+ * so authorization covers the quantity that will actually be submitted
+ * (including all-locked positions), and by the pre-cancel recheck so a
+ * predictable post-unlock mismatch rejects before protection is cancelled.
+ */
+function projectUnlockedSellable(base) {
+	if (!base || typeof sellableQuantity !== 'function') return null;
+	const freeBal = toPositiveNumber(base.freeBalance) || 0;
+	const lockedBal = toPositiveNumber(base.lockedBalance) || 0;
+	const totalBal = freeBal + lockedBal;
+	if (lockedBal <= 0 || totalBal <= 0) return null;
+	if (!base.stepSize || (base.minNotionalApplies !== false && !base.minNotional)) return null;
+	try {
+		return sellableQuantity({
+			symbol: base.symbol,
+			freeBalance: String(totalBal),
+			stepSize: base.stepSize,
+			minQty: base.minQty,
+			maxQty: base.maxQty,
+			minNotional: base.minNotionalApplies === false ? null : base.minNotional,
+			price: toPositiveNumber(base.effectivePrice),
+			orderType: 'MARKET',
+		});
+	} catch {
+		return null;
+	}
+}
+
+/**
  * Stable fingerprint of the actual order intent. The gate compares the stored,
  * verified occurrence against this value so a replayed or edited signal can
  * never inherit authority from an earlier occurrence. The same value is used
@@ -617,16 +649,34 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 				order.quantity = sellResolution.quantity;
 			}
 		}
-		const sellEstimatedNotional = toPositiveNumber(sellResolution && sellResolution.estimatedNotional);
+		// Full-position exits cancel protective orders and unlock locked
+		// inventory before submitting. Authorize against that projected
+		// post-unlock quantity (not just the initial free balance) so the
+		// policy cap binds the final order and all-locked positions can exit.
+		// Capped partial exits never cancel protection and keep free sizing.
+		const projectedSellable = intent && intent.needsBalanceLookup && !intent.maxNotional
+			? projectUnlockedSellable(sellResolution)
+			: null;
+		if (projectedSellable && projectedSellable.sellable && projectedSellable.quantity) {
+			order.quantity = projectedSellable.quantity;
+		}
+		const sellEstimatedNotional = projectedSellable && projectedSellable.sellable
+			? (toPositiveNumber(projectedSellable.estimatedNotional)
+				?? toPositiveNumber(sellResolution && sellResolution.estimatedNotional))
+			: toPositiveNumber(sellResolution && sellResolution.estimatedNotional);
 		const actualNotional = sellEstimatedNotional !== null
 			? sellEstimatedNotional
 			: (Number.isFinite(order.quoteOrderQty)
 				? order.quoteOrderQty
 				: (Number.isFinite(intent.plan?.notionalQuote) ? intent.plan.notionalQuote : 0));
-		const sellFreeQty = toPositiveNumber(sellResolution && sellResolution.freeBalance);
 		const sellPrice = toPositiveNumber(sellResolution && sellResolution.effectivePrice);
-		const authorizedFreeInventoryQuote = sellFreeQty !== null && sellPrice !== null
-			? sellFreeQty * sellPrice
+		const sellLockedQty = toPositiveNumber(sellResolution && sellResolution.lockedBalance);
+		const sellFreeQty = toPositiveNumber(sellResolution && sellResolution.freeBalance);
+		const projectedInventoryQty = projectedSellable && projectedSellable.sellable
+			? ((sellFreeQty || 0) + (sellLockedQty || 0))
+			: sellFreeQty;
+		const authorizedFreeInventoryQuote = projectedInventoryQty !== null && sellPrice !== null
+			? projectedInventoryQty * sellPrice
 			: undefined;
 		// Fresh dispatch quote for drift comparison; the evidence price must
 		// never be compared against itself.
@@ -817,10 +867,21 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 
 					// The quantity is part of the policy-approved fingerprint. Abort before
 					// cancelling protection if refreshed balances change that intent.
-					if (executionGate.isGateEnabled() && preCheckSellable?.sellable
-						&& String(preCheckSellable.quantity) !== String(order.quantity)) {
-						await failLivePreSubmit('INPUTS_CHANGED');
-						return;
+					// For full-position exits the authorized quantity is the projected
+					// post-unlock quantity, so compare against that projection here:
+					// a predictable mismatch rejects while protection is still intact,
+					// instead of cancelling first and then refusing to submit.
+					if (executionGate.isGateEnabled()) {
+						const projectedPreCheck = !intent.maxNotional
+							? projectUnlockedSellable(preCheckSellable)
+							: null;
+						const candidateQty = projectedPreCheck && projectedPreCheck.sellable
+							? projectedPreCheck.quantity
+							: (preCheckSellable?.sellable ? preCheckSellable.quantity : null);
+						if (candidateQty !== null && String(candidateQty) !== String(order.quantity)) {
+							await failLivePreSubmit('INPUTS_CHANGED');
+							return;
+						}
 					}
 
 					const freeBal = toPositiveNumber(preCheckSellable?.freeBalance) || 0;

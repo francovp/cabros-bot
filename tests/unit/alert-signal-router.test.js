@@ -1680,6 +1680,113 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		expect(gate.getStatus('gate-sell-1')).toMatchObject({ verdict: 'would-submit', state: 'submitted' });
 	});
 
+	it('authorizes the projected post-unlock quantity for a full-position SELL', async () => {
+		enableGate();
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			...JSON.parse(process.env.AUTO_TRADE_POLICY_JSON),
+			sides: ['SELL'],
+			maxNotional: 150,
+		});
+		enableLiveAutoTrade();
+		const lockedShape = {
+			symbol: 'BTCUSDT', sellable: true, quantity: '0.001',
+			freeBalance: '0.001', lockedBalance: '0.001',
+			stepSize: '0.001', minQty: '0.001', minNotional: '5',
+			effectivePrice: '50000', estimatedNotional: '50', reason: null,
+		};
+		mockGetSellableQuantity
+			.mockResolvedValueOnce(lockedShape) // gate pre-resolution
+			.mockResolvedValueOnce(lockedShape) // submission pre-check
+			.mockResolvedValueOnce({ // post-cancel refresh: unlocked
+				...lockedShape, quantity: '0.002', freeBalance: '0.002', lockedBalance: '0', estimatedNotional: '100',
+			});
+		mockCancelOpenProtectiveOrders.mockResolvedValueOnce({ cancelled: 1, orders: [] });
+		mockPlaceOrder.mockResolvedValue({
+			success: true, dryRun: false, environment: 'testnet', order: { orderId: 902 },
+		});
+		const result = await routeAlertToOrder({
+			alert: buyAlert({
+				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
+			}),
+			parsed: buyParsed({ side: 'SELL' }),
+			signalId: 'gate-sell-unlock', requestId: 'r1',
+			...GATE_PARAMS,
+		});
+		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
+		await waitForBackgroundTasks();
+		expect(mockCancelOpenProtectiveOrders).toHaveBeenCalledTimes(1);
+		expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+		expect(gate.getStatus('gate-sell-unlock')).toMatchObject({ state: 'submitted' });
+	});
+
+	it('blocks before cancelling protection when projected post-unlock notional exceeds the policy cap', async () => {
+		enableGate();
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			...JSON.parse(process.env.AUTO_TRADE_POLICY_JSON),
+			sides: ['SELL'],
+			maxNotional: 50,
+		});
+		enableLiveAutoTrade();
+		mockGetSellableQuantity.mockResolvedValue({
+			symbol: 'BTCUSDT', sellable: true, quantity: '0.001',
+			freeBalance: '0.001', lockedBalance: '0.001',
+			stepSize: '0.001', minQty: '0.001', minNotional: '5',
+			effectivePrice: '50000', estimatedNotional: '50', reason: null,
+		});
+		const result = await routeAlertToOrder({
+			alert: buyAlert({
+				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
+			}),
+			parsed: buyParsed({ side: 'SELL' }),
+			signalId: 'gate-sell-unlock-cap', requestId: 'r1',
+			...GATE_PARAMS,
+		});
+		// Projected post-unlock notional is 100 > cap 50, even though the
+		// initial free-only notional (50) would fit.
+		expect(result.reason).toBe('NOTIONAL_EXCEEDS_CAP');
+		expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it('preserves a full-position exit when all inventory is protectively locked', async () => {
+		enableGate();
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			...JSON.parse(process.env.AUTO_TRADE_POLICY_JSON),
+			sides: ['SELL'],
+			maxNotional: 150,
+		});
+		enableLiveAutoTrade();
+		const allLocked = {
+			symbol: 'BTCUSDT', sellable: false, quantity: '0',
+			freeBalance: '0', lockedBalance: '0.002',
+			stepSize: '0.001', minQty: '0.001', minNotional: '5',
+			effectivePrice: '50000', estimatedNotional: '0', reason: 'ZERO_BALANCE',
+		};
+		mockGetSellableQuantity
+			.mockResolvedValueOnce(allLocked) // gate pre-resolution
+			.mockResolvedValueOnce(allLocked) // submission pre-check
+			.mockResolvedValueOnce({
+				...allLocked, sellable: true, quantity: '0.002',
+				freeBalance: '0.002', lockedBalance: '0', estimatedNotional: '100', reason: null,
+			});
+		mockCancelOpenProtectiveOrders.mockResolvedValueOnce({ cancelled: 1, orders: [] });
+		mockPlaceOrder.mockResolvedValue({
+			success: true, dryRun: false, environment: 'testnet', order: { orderId: 903 },
+		});
+		const result = await routeAlertToOrder({
+			alert: buyAlert({
+				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
+			}),
+			parsed: buyParsed({ side: 'SELL' }),
+			signalId: 'gate-sell-all-locked', requestId: 'r1',
+			...GATE_PARAMS,
+		});
+		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
+		await waitForBackgroundTasks();
+		expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+		expect(gate.getStatus('gate-sell-all-locked')).toMatchObject({ state: 'submitted' });
+	});
+
 	it('records a terminal rejected lifecycle when a gate-authorized SELL fails pre-submit', async () => {
 		enableGate();
 		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
