@@ -106,5 +106,11 @@ expect_any "POST /api/webhook/alert (invalid key)" "$(probe POST /api/webhook/al
 expect "POST /api/webhook/alert (valid key, invalid channel)" "$(probe POST /api/webhook/alert valid '{"text":"smoke","channels":["bogus"]}')" "400"
 expect "GET /api/jobs (gated on Workers)" "$(probe GET /api/jobs valid)" "503"
 
+SYMBOL_BODY="$(printf 'x-api-key: %s\n' "$WEBHOOK_API_KEY" | curl --silent --show-error --max-time "$TIMEOUT" -H @- -H 'Content-Type: application/json' -d '{"query":"BTC"}' "${BASE_URL}/api/symbols/resolve")" || fail "symbol resolution request failed"
+if ! printf '%s' "$SYMBOL_BODY" | grep -Eq '"totalEntries":[[:space:]]*[1-9][0-9]*'; then
+	fail "symbol alias table is empty or unavailable"
+fi
+echo "ok: symbol alias table is populated"
+
 echo "SMOKE_OK: all Workers checks passed (probed $BASE_URL)."
 echo "Record the exact deployed version ID from the wrangler deploy output alongside this result before cutover."

@@ -10,6 +10,7 @@ test('Workers smoke probes run with an empty header array on macOS Bash', () => 
 case "$*" in
   *" -D - "*) printf "x-cabros-deployment-target: cloudflare-workers\\r\\n" ;;
   *"/api/jobs"*) printf 503 ;;
+  *"/api/symbols/resolve"*) printf '{"totalEntries":18}' ;;
   *"bogus"*) printf 400 ;;
   *"smoke-invalid-key"*) printf 403 ;;
   *"/api/webhook/alert"*) printf 401 ;;

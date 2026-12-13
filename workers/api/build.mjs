@@ -38,6 +38,7 @@ function loadBundledPrompts() {
 	return prompts;
 }
 const bundledPrompts = loadBundledPrompts();
+const bundledAliases = readFileSync(path.join(here, '../../src/services/symbols/aliases.json'), 'utf8');
 
 // Request validators are precompiled at build time. `src/lib/requestValidator.js`
 // compiles AJV validators from the OpenAPI schemas at module load on Node;
@@ -170,6 +171,12 @@ const nativeStubPlugin = {
 				transformed = transformed.replace(
 					"fs.readFileSync(filePath, 'utf8')",
 					"(globalThis.__cabrosBundledPrompts?.[fileName] ?? fs.readFileSync(filePath, 'utf8'))",
+				);
+			}
+			if (args.path.endsWith('aliasResolver.js')) {
+				transformed = transformed.replace(
+					"fs.readFileSync(ALIASES_FILE, 'utf8')",
+					"(globalThis.__cabrosBundledAliases ?? fs.readFileSync(ALIASES_FILE, 'utf8'))",
 				);
 			}
 			if (transformed === contents) return undefined;
@@ -419,6 +426,7 @@ await build({
 	banner: {
 		js: [
 			`globalThis.__cabrosBundledPrompts = ${JSON.stringify(bundledPrompts)};`,
+			`globalThis.__cabrosBundledAliases = ${JSON.stringify(bundledAliases)};`,
 			"import { createRequire as __cabrosCreateRequire } from 'node:module';",
 			"import __cabrosHttp from 'node:http';",
 			"import __cabrosHttps from 'node:https';",
