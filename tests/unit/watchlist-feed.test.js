@@ -44,6 +44,12 @@ function createInMemoryFirestore() {
 		return collections.get(name);
 	};
 	let scannedDocs = 0;
+	const versions = new Map();
+	const versionFor = (name) => versions.get(name) || 0;
+	const bumpVersion = (name) => versions.set(name, versionFor(name) + 1);
+	let afterSignalsQueryHook = null;
+	let txCommitGate = null;
+	let txGateEnteredResolve = null;
 
 	function makeDoc(colName, id, data) {
 		return {
@@ -117,10 +123,79 @@ function createInMemoryFirestore() {
 				if (state.limitVal !== null) entries = entries.slice(0, state.limitVal);
 				scannedDocs += entries.length;
 				const docs = entries.map((e) => makeDoc(colName, e.id, e.data));
+				if (colName === 'watchlistSignals' && afterSignalsQueryHook) {
+					const hook = afterSignalsQueryHook;
+					afterSignalsQueryHook = null;
+					await hook();
+				}
 				return { empty: docs.length === 0, docs };
 			},
+			_isQuery: true,
+			_col: colName,
+			_state: state,
 		};
 		return query;
+	}
+
+	async function runTransaction(callback) {
+		for (let attempt = 0; attempt < 50; attempt += 1) {
+			const readVersions = new Map();
+			const writes = new Map();
+			const recordRead = (col) => {
+				if (!readVersions.has(col)) readVersions.set(col, versionFor(col));
+			};
+			const tx = {
+				get: async (refOrQuery) => {
+					if (refOrQuery && refOrQuery._isQuery) {
+						recordRead(refOrQuery._col);
+						return refOrQuery.get();
+					}
+					recordRead(refOrQuery._col);
+					return makeDoc(refOrQuery._col, refOrQuery.id, storeFor(refOrQuery._col).get(refOrQuery.id));
+				},
+				set: (ref, data, opts) => {
+					const key = `${ref._col}/${ref.id}`;
+					const prior = writes.get(key);
+					const base = prior ? prior.data : (opts && opts.merge ? storeFor(ref._col).get(ref.id) : undefined);
+					writes.set(key, { col: ref._col, id: ref.id, data: base ? { ...base, ...data } : { ...data } });
+				},
+				update: (ref, fields) => {
+					const key = `${ref._col}/${ref.id}`;
+					const prior = writes.get(key);
+					const base = prior ? prior.data : storeFor(ref._col).get(ref.id);
+					writes.set(key, { col: ref._col, id: ref.id, data: { ...(base || {}), ...fields } });
+				},
+				delete: (ref) => {
+					writes.set(`${ref._col}/${ref.id}`, { col: ref._col, id: ref.id, data: null });
+				},
+			};
+
+			const result = await callback(tx);
+			if (txCommitGate) {
+				const gate = txCommitGate;
+				txCommitGate = null;
+				if (txGateEnteredResolve) txGateEnteredResolve();
+
+				await gate;
+			}
+			let conflict = false;
+			for (const [col, version] of readVersions) {
+				if (versionFor(col) !== version) {
+					conflict = true;
+					break;
+				}
+			}
+			if (conflict) continue;
+			const touched = new Set();
+			for (const write of writes.values()) {
+				if (write.data === null) storeFor(write.col).delete(write.id);
+				else storeFor(write.col).set(write.id, { ...write.data });
+				touched.add(write.col);
+			}
+			for (const col of touched) bumpVersion(col);
+			return result;
+		}
+		throw new Error('transaction contention retry limit');
 	}
 
 	const db = {
@@ -135,6 +210,7 @@ function createInMemoryFirestore() {
 					} else {
 						colStore.set(id, { ...data });
 					}
+					bumpVersion(name);
 				},
 				create: async (data) => {
 					const colStore = storeFor(name);
@@ -166,15 +242,31 @@ function createInMemoryFirestore() {
 					colStore.set(ref.id, { ...(colStore.get(ref.id) || {}), ...fields });
 				}),
 				delete: (ref) => ops.push(async () => { storeFor(ref._col).delete(ref.id); }),
-				commit: async () => { for (const op of ops) await op(); },
+				commit: async () => {
+					for (const op of ops) await op();
+					bumpVersion('watchlistSignals');
+					bumpVersion('watchlistSignalEvents');
+					bumpVersion('watchlistFeedCounters');
+				},
 			};
 		},
+		runTransaction,
 	};
 	return {
 		db,
 		storeFor,
 		getScannedDocs: () => scannedDocs,
 		resetScannedDocs: () => { scannedDocs = 0; },
+		armAfterSignalsQueryHook: (fn) => { afterSignalsQueryHook = fn; },
+		armTxCommitGate: () => {
+			let release;
+			let enteredResolve;
+			const gate = new Promise((resolve) => { release = resolve; });
+			const entered = new Promise((resolve) => { enteredResolve = resolve; });
+			txCommitGate = gate;
+			txGateEnteredResolve = enteredResolve;
+			return { entered, release };
+		},
 	};
 }
 
@@ -456,11 +548,14 @@ describe('WatchlistFeedService (#1599)', () => {
 		const service = makeService(db);
 		await expect(service.listFeed({ cursor: 'not-a-cursor' })).rejects.toMatchObject({ code: 'INVALID_CURSOR' });
 
-		const oldCursor = encodeWatchlistFeedCursor({ publishedAtMs: T0 - 40 * 24 * 3600 * 1000, id: 'new:old' });
+		const oldCursor = encodeWatchlistFeedCursor({ seq: 7, publishedAtMs: T0 - 40 * 24 * 3600 * 1000, id: 'new:old' });
 		await expect(service.listFeed({ cursor: oldCursor })).rejects.toMatchObject({ code: 'CURSOR_EXPIRED' });
 		expect(parseWatchlistFeedCursor(oldCursor)).toEqual({
-			v: 1, publishedAtMs: T0 - 40 * 24 * 3600 * 1000, id: 'new:old',
+			v: 1, seq: 7, publishedAtMs: T0 - 40 * 24 * 3600 * 1000, id: 'new:old',
 		});
+		// A pre-seq cursor (no durable position) is invalid, not silently accepted.
+		const legacyCursor = Buffer.from(JSON.stringify({ v: 1, publishedAtMs: T0, id: 'new:old' }), 'utf8').toString('base64url');
+		expect(parseWatchlistFeedCursor(legacyCursor)).toBeNull();
 		expect(parseWatchlistFeedCursor('garbage')).toBeNull();
 	});
 
@@ -478,6 +573,157 @@ describe('WatchlistFeedService (#1599)', () => {
 		const service = makeService(db);
 		await expect(service.publishSignal(utSignal())).resolves.toMatchObject({ published: false, reason: 'disabled' });
 		expect(service.isEnabled()).toBe(false);
+	});
+
+	it('codex P1#1: a delayed publisher cannot land behind an issued cursor (durable commit order)', async () => {
+		const fake = createInMemoryFirestore();
+		const { db } = fake;
+		const gate = fake.armTxCommitGate();
+		const serviceA = makeService(db, T0);
+		const publishA = serviceA.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:delayed-a', observedAt: new Date(T0).toISOString(),
+		}));
+		await gate.entered;
+
+		// B publishes and fully commits while A is paused before commit.
+		const serviceB = makeService(db, T0 + 5000);
+		await serviceB.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:fast-b', symbol: 'ETHUSDT', observedAt: new Date(T0 + 5000).toISOString(),
+		}));
+		const afterB = await serviceB.listFeed({ symbols: ['ETHUSDT'] });
+		expect(afterB.events.map((e) => e.signalId)).toEqual(['webhook-alert:fast-b']);
+
+		gate.release();
+		const resultA = await publishA;
+		expect(resultA).toMatchObject({ published: true });
+
+		// Resuming from the cursor issued after B must still deliver A,
+		// because A committed after B in durable publication order.
+		const resumed = await serviceB.listFeed({ cursor: afterB.nextCursor, symbols: ['BTCUSDT', 'ETHUSDT'] });
+		expect(resumed.events.map((e) => e.signalId)).toEqual(['webhook-alert:delayed-a']);
+	});
+
+	it('codex P1#4: concurrent opposite publishes for one series serialize supersession', async () => {
+		const fake = createInMemoryFirestore();
+		const { db } = fake;
+		const service = makeService(db, T0);
+		const [buy, sell] = await Promise.all([
+			service.publishSignal(webhookSignal({ signalId: 'webhook-alert:race-buy', direction: 'buy' })),
+			service.publishSignal(webhookSignal({ signalId: 'webhook-alert:race-sell', direction: 'sell' })),
+		]);
+		expect(buy.published).toBe(true);
+		expect(sell.published).toBe(true);
+
+		// Exactly one occurrence stays active; the other is superseded, and
+		// the log holds new + superseded + new (never two actives).
+		const snapshot = await makeService(db, T0 + 1000).listFeed({ symbols: ['BTCUSDT'] });
+		expect(snapshot.events).toHaveLength(1);
+		const signalDocs = [...fake.storeFor('watchlistSignals').values()];
+		expect(signalDocs).toHaveLength(2);
+		expect(signalDocs.filter((d) => d.status === 'active')).toHaveLength(1);
+		expect(signalDocs.filter((d) => d.status === 'superseded')).toHaveLength(1);
+		const eventDocs = [...fake.storeFor('watchlistSignalEvents').values()];
+		expect(eventDocs.map((d) => d.kind).sort()).toEqual(['new', 'new', 'superseded']);
+	});
+
+	it('codex P1#4 (sequence): concurrent opposite publishes emit new, superseded, new in commit order', async () => {
+		const fake = createInMemoryFirestore();
+		const { db } = fake;
+		const gate = fake.armTxCommitGate();
+		const service = makeService(db, T0);
+		const buyPromise = service.publishSignal(webhookSignal({ signalId: 'webhook-alert:seq-buy', direction: 'buy' }));
+		await gate.entered;
+		await service.publishSignal(webhookSignal({ signalId: 'webhook-alert:seq-sell', direction: 'sell' }));
+		gate.release();
+		await buyPromise;
+
+		// Buy committed last (after retry), so it superseded sell.
+		const snapshot = await makeService(db, T0 + 1000).listFeed({ symbols: ['BTCUSDT'] });
+		expect(snapshot.events.map((e) => e.signalId)).toEqual(['webhook-alert:seq-buy']);
+	});
+
+	it('codex P1#2: snapshot watermark is captured before reading active signals', async () => {
+		const fake = createInMemoryFirestore();
+		const { db } = fake;
+		const service = makeService(db, T0);
+		await service.publishSignal(webhookSignal({ signalId: 'webhook-alert:before' }));
+
+		// Publish a new signal after the active-signal scan but before the
+		// response would be assembled. The first signals query inside
+		// listFeed is the expiry sweep's candidate scan; re-arm past it so
+		// the publish lands during the snapshot's active-signal read.
+		let hookCalls = 0;
+		const armHook = () => fake.armAfterSignalsQueryHook(async () => {
+			hookCalls += 1;
+			if (hookCalls === 1) {
+				armHook();
+				return;
+			}
+			await makeService(db, T0 + 5000).publishSignal(webhookSignal({
+				signalId: 'webhook-alert:during-snapshot',
+				symbol: 'ETHUSDT',
+				observedAt: new Date(T0 + 5000).toISOString(),
+			}));
+		});
+		armHook();
+
+		const snapshot = await makeService(db, T0 + 6000).listFeed({ symbols: ['BTCUSDT', 'ETHUSDT'] });
+		expect(snapshot.events.map((e) => e.signalId)).toEqual(['webhook-alert:before']);
+
+		// The during-snapshot signal must remain available on resume.
+		const resumed = await makeService(db, T0 + 7000).listFeed({
+			cursor: snapshot.nextCursor, symbols: ['BTCUSDT', 'ETHUSDT'],
+		});
+		expect(resumed.events.map((e) => e.signalId)).toEqual(['webhook-alert:during-snapshot']);
+	});
+
+	it('codex P1#3: a capped active-signal scan preserves continuation instead of checkpointing the head', async () => {
+		const fake = createInMemoryFirestore();
+		const { db, storeFor } = fake;
+		const signals = storeFor('watchlistSignals');
+		const events = storeFor('watchlistSignalEvents');
+		const baseSignal = {
+			source: 'webhook-alert',
+			strategy: 'webhook-signal',
+			venue: 'BINANCE',
+			timeframe: '4h',
+			direction: 'buy',
+			side: 'buy',
+			status: 'active',
+			observedAt: new Date(T0).toISOString(),
+			observedAtMs: T0,
+			publishedAtMs: T0,
+			expiresAt: new Date(T0 + 4 * 3600 * 1000).toISOString(),
+			expiresAtMs: T0 + 4 * 3600 * 1000,
+			retentionExpiresAtMs: T0 + 30 * 24 * 3600 * 1000,
+		};
+		// 1005 ETH actives fill the ten-page scan budget; one BTC sits beyond it.
+		for (let i = 0; i < 1005; i += 1) {
+			const id = `webhook-alert:eth-cap-${i}`;
+			const seq = i + 1;
+			signals.set(id, {
+				...baseSignal, signalId: id, symbol: 'ETHUSDT', seriesKey: `webhook-signal:binance:ETHUSDT:4h:${i % 7}`, seq,
+			});
+			events.set(`new:${id}`, {
+				...baseSignal, signalId: id, symbol: 'ETHUSDT', kind: 'new', eventId: `new:${id}`, seq, publishedAt: new Date(T0).toISOString(),
+			});
+		}
+		const btcId = 'webhook-alert:btc-beyond-cap';
+		signals.set(btcId, {
+			...baseSignal, signalId: btcId, symbol: 'BTCUSDT', seriesKey: 'webhook-signal:binance:BTCUSDT:4h', seq: 1006,
+		});
+		events.set(`new:${btcId}`, {
+			...baseSignal, signalId: btcId, symbol: 'BTCUSDT', kind: 'new', eventId: `new:${btcId}`, seq: 1006, publishedAt: new Date(T0).toISOString(),
+		});
+
+		const service = makeService(db, T0 + 1000);
+		const snapshot = await service.listFeed({ symbols: ['BTCUSDT'] });
+		expect(snapshot.events).toEqual([]);
+		expect(snapshot.hasMore).toBe(true);
+		expect(snapshot.nextCursor).toBeTruthy();
+
+		const resumed = await service.listFeed({ cursor: snapshot.nextCursor, symbols: ['BTCUSDT'] });
+		expect(resumed.events.map((e) => e.signalId)).toEqual([btcId]);
 	});
 
 	it('UT delivery to two destinations publishes exactly one feed event (independent of fan-out)', async () => {
@@ -550,10 +796,11 @@ describe('GET /api/watchlist/feed HTTP contract (#1599)', () => {
 	it('scoped key reads only its enforced symbols and is rejected elsewhere', async () => {
 		const { db } = createInMemoryFirestore();
 		getFirestoreSpy.mockReturnValue(db);
-		const service = makeService(db);
-		await service.publishSignal(webhookSignal());
-		await service.publishSignal(webhookSignal({ signalId: 'webhook-alert:eth-1', symbol: 'ETHUSDT' }));
-		await service.publishSignal(webhookSignal({ signalId: 'webhook-alert:sol-1', symbol: 'SOLUSDT' }));
+		const service = makeService(db, Date.now());
+		const nowIso = new Date().toISOString();
+		await service.publishSignal(webhookSignal({ observedAt: nowIso }));
+		await service.publishSignal(webhookSignal({ signalId: 'webhook-alert:eth-1', symbol: 'ETHUSDT', observedAt: nowIso }));
+		await service.publishSignal(webhookSignal({ signalId: 'webhook-alert:sol-1', symbol: 'SOLUSDT', observedAt: nowIso }));
 
 		const app = buildApp();
 		// No symbols param: server-enforced scope (BTC+ETH, not SOL).

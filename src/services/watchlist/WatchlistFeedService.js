@@ -15,6 +15,13 @@
  *     close converge on the same documents instead of duplicating events.
  *   - An opposite direction supersedes only an active occurrence with the
  *     same strategy, venue, symbol, and timeframe (`seriesKey`).
+ *   - Publication order is a durable monotonic `seq` allocated from the
+ *     `watchlistFeedCounters/publication` document inside the same Firestore
+ *     transaction that writes the signal, its supersessions, and the events
+ *     (Codex P1s on PR #1610): a delayed commit can never land behind an
+ *     already-issued cursor, and the supersession read + lifecycle writes
+ *     for a series are serialized atomically. Wall-clock `publishedAtMs`
+ *     is display/retention metadata only, never the ordering key.
  *
  * Failure model: publication is fail-open. It must never interrupt alert
  * delivery, so every failure is swallowed into a returned result and a
@@ -29,6 +36,8 @@ const { firestoreWriteMetricsService } = require('../storage/FirestoreWriteMetri
 
 const SIGNALS_COLLECTION = 'watchlistSignals';
 const EVENTS_COLLECTION = 'watchlistSignalEvents';
+const COUNTERS_COLLECTION = 'watchlistFeedCounters';
+const COUNTER_DOC_ID = 'publication';
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
@@ -80,11 +89,15 @@ function isValidFirestoreDocumentId(id) {
 	return true;
 }
 
-function encodeWatchlistFeedCursor({ publishedAtMs, id } = {}) {
-	if (!Number.isInteger(publishedAtMs) || publishedAtMs < 0 || !isValidFirestoreDocumentId(id)) {
+function encodeWatchlistFeedCursor({ seq, publishedAtMs, id } = {}) {
+	if (
+		!Number.isInteger(seq) || seq < 0
+		|| !Number.isInteger(publishedAtMs) || publishedAtMs < 0
+		|| !isValidFirestoreDocumentId(id)
+	) {
 		return null;
 	}
-	return Buffer.from(JSON.stringify({ v: 1, publishedAtMs, id }), 'utf8').toString('base64url');
+	return Buffer.from(JSON.stringify({ v: 1, seq, publishedAtMs, id }), 'utf8').toString('base64url');
 }
 
 function parseWatchlistFeedCursor(rawCursor) {
@@ -94,11 +107,13 @@ function parseWatchlistFeedCursor(rawCursor) {
 		if (
 			payload
 			&& payload.v === 1
+			&& Number.isInteger(payload.seq)
+			&& payload.seq >= 0
 			&& Number.isInteger(payload.publishedAtMs)
 			&& payload.publishedAtMs >= 0
 			&& isValidFirestoreDocumentId(payload.id)
 		) {
-			return { v: 1, publishedAtMs: payload.publishedAtMs, id: payload.id };
+			return { v: 1, seq: payload.seq, publishedAtMs: payload.publishedAtMs, id: payload.id };
 		}
 	} catch {
 		return null;
@@ -209,6 +224,7 @@ function formatEvent(docId, data = {}) {
 	if (priceSource) event.priceSource = priceSource;
 	const supersededBy = cleanString(data.supersededBySignalId);
 	if (supersededBy) event.supersededBySignalId = supersededBy;
+	if (Number.isInteger(data.seq) && data.seq >= 0) event.publicationSeq = data.seq;
 	return event;
 }
 
@@ -222,7 +238,7 @@ function retentionTimestamp(retentionExpiresAtMs) {
 	}
 }
 
-function eventFieldsFromSignal(signalData, kind, eventId, publishedAtMs, extra = {}) {
+function eventFieldsFromSignal(signalData, kind, eventId, publishedAtMs, seq, extra = {}) {
 	const fields = {
 		eventId,
 		signalId: signalData.signalId,
@@ -238,6 +254,7 @@ function eventFieldsFromSignal(signalData, kind, eventId, publishedAtMs, extra =
 		observedAt: signalData.observedAt,
 		observedAtMs: signalData.observedAtMs,
 		publishedAtMs,
+		seq,
 		publishedAt: new Date(publishedAtMs).toISOString(),
 		expiresAt: signalData.expiresAt,
 		expiresAtMs: signalData.expiresAtMs,
@@ -424,14 +441,93 @@ class WatchlistFeedService {
 				if (signalData[key] === undefined) delete signalData[key];
 			}
 
-			// Opposite-direction actives on the same series are superseded.
+			const opposite = side === 'buy' ? 'sell' : 'buy';
+			const countersRef = firestore.collection(COUNTERS_COLLECTION).doc(COUNTER_DOC_ID);
+
+			if (typeof firestore.runTransaction === 'function') {
+				// Atomic path (Codex P1 #1/#4): the counter read, duplicate check,
+				// supersession query, and every lifecycle write happen in one
+				// transaction, so publication order is durable commit order and a
+				// series can never gain two contradictory actives. The callback
+				// only allocates seqs from reads inside the transaction, which
+				// makes Firestore contention retries safe.
+				const outcome = await firestore.runTransaction(async (tx) => {
+					const counterSnap = await tx.get(countersRef);
+					const existingSnap = await tx.get(signals.doc(signalId));
+					if (existingSnap && existingSnap.exists) return { duplicate: true };
+					const seqBase = counterSnap && counterSnap.exists
+						? (Number(counterSnap.data().seq) || 0)
+						: 0;
+					const snap = await tx.get(signals
+						.where('seriesKey', '==', seriesKey)
+						.where('status', '==', 'active')
+						.orderBy('seq', 'desc')
+						.orderBy(documentIdOrderField(), 'desc')
+						.limit(20));
+					const supersededEntries = (snap && Array.isArray(snap.docs) ? snap.docs : [])
+						.map((doc) => ({ id: doc.id, data: doc.data() || {} }))
+						.filter((entry) => entry.data.side === opposite
+							&& Number.isFinite(entry.data.expiresAtMs)
+							&& entry.data.expiresAtMs > nowMs);
+					let seq = seqBase;
+					tx.set(countersRef, { seq: seqBase + 1 + supersededEntries.length, updatedAtMs: nowMs });
+					for (const entry of supersededEntries) {
+						seq += 1;
+						const supersededEvent = eventFieldsFromSignal(
+							entry.data,
+							'superseded',
+							`superseded:${entry.id}:${signalId}`,
+							nowMs,
+							seq,
+							{ supersededBySignalId: signalId },
+						);
+						tx.set(events.doc(supersededEvent.eventId), supersededEvent, { merge: false });
+						tx.set(signals.doc(entry.id), {
+							...entry.data,
+							status: 'superseded',
+							supersededBySignalId: signalId,
+							supersededAtMs: nowMs,
+							statusSeq: seq,
+						}, { merge: false });
+					}
+					seq += 1;
+					const newEvent = eventFieldsFromSignal(
+						signalData,
+						'new',
+						`new:${signalId}`,
+						nowMs,
+						seq,
+						{},
+					);
+					tx.set(events.doc(newEvent.eventId), newEvent, { merge: false });
+					tx.set(signals.doc(signalId), {
+						...signalData,
+						publishedAtMs: nowMs,
+						seq,
+					}, { merge: false });
+					return { published: true, eventId: newEvent.eventId };
+				});
+				if (outcome && outcome.duplicate) {
+					this.counters.duplicateCount += 1;
+					return { published: false, reason: 'duplicate', duplicate: true };
+				}
+				this.counters.publishedCount += 1;
+				this.lastPublishedAtMs = nowMs;
+				this.lastErrorCategory = null;
+				this._recordWriteSuccess();
+				return { published: true, eventId: outcome.eventId };
+			}
+
+			// Fallback for Firestore doubles without transactions: ms-based
+			// pseudo-seq preserves local ordering within one process but cannot
+			// serialize concurrent publishers. Production Firestore always has
+			// runTransaction and takes the atomic path above.
 			let superseded = [];
 			try {
-				const opposite = side === 'buy' ? 'sell' : 'buy';
 				const snap = await signals
 					.where('seriesKey', '==', seriesKey)
 					.where('status', '==', 'active')
-					.orderBy('publishedAtMs', 'desc')
+					.orderBy('seq', 'desc')
 					.orderBy(documentIdOrderField(), 'desc')
 					.limit(20)
 					.get();
@@ -465,11 +561,10 @@ class WatchlistFeedService {
 					'superseded',
 					`superseded:${entry.id}:${signalId}`,
 					atMs,
+					atMs,
 					{ supersededBySignalId: signalId },
 				);
-
 				await writeDoc(EVENTS_COLLECTION, supersededEvent.eventId, supersededEvent);
-
 				await writeDoc(SIGNALS_COLLECTION, entry.id, {
 					...entry.data,
 					status: 'superseded',
@@ -483,12 +578,14 @@ class WatchlistFeedService {
 				'new',
 				`new:${signalId}`,
 				newEventAtMs,
+				newEventAtMs,
 				{},
 			);
 			await writeDoc(EVENTS_COLLECTION, newEvent.eventId, newEvent);
 			await writeDoc(SIGNALS_COLLECTION, signalId, {
 				...signalData,
 				publishedAtMs: newEventAtMs,
+				seq: newEventAtMs,
 			});
 			if (batch) await batch.commit();
 
@@ -524,13 +621,42 @@ class WatchlistFeedService {
 			const docs = snap && Array.isArray(snap.docs) ? snap.docs : [];
 			if (docs.length === 0) return { expiredCount: 0 };
 
+			if (typeof firestore.runTransaction === 'function') {
+				const signalsCol = firestore.collection(SIGNALS_COLLECTION);
+				const eventsCol = firestore.collection(EVENTS_COLLECTION);
+				const expiredCount = await firestore.runTransaction(async (tx) => {
+					const counterRef = firestore.collection(COUNTERS_COLLECTION).doc(COUNTER_DOC_ID);
+					const counterSnap = await tx.get(counterRef);
+					let seq = counterSnap && counterSnap.exists ? (Number(counterSnap.data().seq) || 0) : 0;
+					const expiring = [];
+					for (const doc of docs) {
+
+						const snapDoc = await tx.get(signalsCol.doc(doc.id));
+						if (!snapDoc || !snapDoc.exists) continue;
+						const data = snapDoc.data() || {};
+						if (data.status !== 'active') continue;
+						seq += 1;
+						const event = eventFieldsFromSignal(data, 'expired', `expired:${doc.id}`, nowMs, seq, {});
+						tx.set(eventsCol.doc(event.eventId), event, { merge: false });
+						tx.set(signalsCol.doc(doc.id), {
+							...data, status: 'expired', expiredAtMs: nowMs, statusSeq: seq,
+						}, { merge: false });
+						expiring.push(doc.id);
+					}
+					if (expiring.length > 0) tx.set(counterRef, { seq, updatedAtMs: nowMs });
+					return expiring.length;
+				});
+				this._recordWriteSuccess();
+				return { expiredCount };
+			}
+
 			const batch = typeof firestore.batch === 'function' ? firestore.batch() : null;
 			let seq = 0;
 			for (const doc of docs) {
 				const data = doc.data() || {};
 				const atMs = nowMs + seq;
 				seq += 1;
-				const event = eventFieldsFromSignal(data, 'expired', `expired:${doc.id}`, atMs, {});
+				const event = eventFieldsFromSignal(data, 'expired', `expired:${doc.id}`, atMs, atMs, {});
 				if (batch) {
 					batch.set(firestore.collection(EVENTS_COLLECTION).doc(event.eventId), event, { merge: false });
 					batch.set(firestore.collection(SIGNALS_COLLECTION).doc(doc.id), {
@@ -555,47 +681,66 @@ class WatchlistFeedService {
 		}
 	}
 
-	async _listActiveSignals(firestore, symbols, limit) {
+	async _listActiveSignals(firestore, symbols, limit, maxSeq = 0) {
 		const matches = [];
 		let pageCursor = null;
+		let lastScanned = null;
+		let complete = false;
 		for (let page = 0; page < MAX_SCAN_PAGES && matches.length <= limit; page += 1) {
 			let query = firestore.collection(SIGNALS_COLLECTION)
 				.where('status', '==', 'active')
-				.orderBy('publishedAtMs', 'asc')
+				.orderBy('seq', 'asc')
 				.orderBy(documentIdOrderField(), 'asc')
 				.limit(SCAN_PAGE_SIZE);
-			if (pageCursor) query = query.startAfter(pageCursor.publishedAtMs, pageCursor.id);
+			if (pageCursor) query = query.startAfter(pageCursor.seq, pageCursor.id);
+
 
 			const snap = await query.get();
 			const docs = snap && Array.isArray(snap.docs) ? snap.docs : [];
-			if (docs.length === 0) break;
+			if (docs.length === 0) {
+				complete = true;
+				break;
+			}
 			const nowMs = this.deps.now();
 			for (const doc of docs) {
 				const data = doc.data() || {};
-				pageCursor = { publishedAtMs: data.publishedAtMs, id: doc.id };
+				pageCursor = { seq: data.seq, id: doc.id };
+				lastScanned = { seq: data.seq, publishedAtMs: data.publishedAtMs, id: doc.id };
+				// Published after the snapshot watermark: excluded here and
+				// delivered by resume from the watermark cursor (Codex P1 #2).
+				if (!Number.isInteger(data.seq) || data.seq > maxSeq) continue;
+				if (Number.isFinite(data.retentionExpiresAtMs) && data.retentionExpiresAtMs <= nowMs) continue;
 				if (!Number.isFinite(data.expiresAtMs) || data.expiresAtMs <= nowMs) continue;
 				if (symbols && !symbols.includes(data.symbol)) continue;
 				matches.push({ id: doc.id, data });
 				if (matches.length > limit) break;
 			}
-			if (docs.length < SCAN_PAGE_SIZE) break;
+			if (matches.length > limit) break;
+			if (docs.length < SCAN_PAGE_SIZE) {
+				complete = true;
+				break;
+			}
 		}
-		return matches;
+		return { matches, complete, lastScanned };
 	}
 
-	async _headCursor(firestore, retentionCutoffMs) {
+	async _headCursor(firestore) {
 		try {
+			const nowMs = this.deps.now();
 			const snap = await firestore.collection(EVENTS_COLLECTION)
-				.where('publishedAtMs', '>', retentionCutoffMs)
-				.orderBy('publishedAtMs', 'desc')
+				.where('seq', '>', 0)
+				.orderBy('seq', 'desc')
 				.orderBy(documentIdOrderField(), 'desc')
-				.limit(1)
+				.limit(5)
 				.get();
 			const docs = snap && Array.isArray(snap.docs) ? snap.docs : [];
-			if (docs.length === 0) return null;
-			const data = docs[0].data() || {};
-			if (!Number.isInteger(data.publishedAtMs)) return null;
-			return encodeWatchlistFeedCursor({ publishedAtMs: data.publishedAtMs, id: docs[0].id });
+			for (const doc of docs) {
+				const data = doc.data() || {};
+				if (!Number.isInteger(data.seq) || !Number.isInteger(data.publishedAtMs)) continue;
+				if (Number.isFinite(data.retentionExpiresAtMs) && data.retentionExpiresAtMs <= nowMs) continue;
+				return { seq: data.seq, publishedAtMs: data.publishedAtMs, id: doc.id };
+			}
+			return null;
 		} catch {
 			return null;
 		}
@@ -648,30 +793,46 @@ class WatchlistFeedService {
 		await this.sweepExpirations();
 
 		if (!parsedCursor) {
-			let actives;
+			// Capture the publication watermark BEFORE reading active signals
+			// (Codex P1 #2): anything committed after the watermark is excluded
+			// from this snapshot by seq filter and stays available on resume
+			// from the watermark cursor, instead of being skipped forever.
+			const watermark = await this._headCursor(firestore);
+			let scan;
 			try {
-				actives = await this._listActiveSignals(firestore, symbolFilter, normalizedLimit);
+				scan = await this._listActiveSignals(firestore, symbolFilter, normalizedLimit, watermark ? watermark.seq : 0);
 				this._recordReadSuccess();
 			} catch (cause) {
 				this._recordReadFailure('firestore_unavailable');
 				throw codedError('Watchlist feed persistence is unavailable', 'PERSISTENCE_UNAVAILABLE', { cause });
 			}
-			const hasMore = actives.length > normalizedLimit;
-			const pageSignals = hasMore ? actives.slice(0, normalizedLimit) : actives;
+			const { matches: actives, complete, lastScanned } = scan;
+			// A capped scan is never a complete snapshot (Codex P1 #3): report
+			// continuation positioned at the last scanned record so unscanned
+			// actives are delivered as `new` events on resume.
+			const hasMore = actives.length > normalizedLimit || !complete;
+			const pageSignals = actives.slice(0, normalizedLimit);
 			const events = pageSignals.map(({ id, data }) => formatEvent(`new:${id}`, {
 				...data,
 				eventId: `new:${id}`,
 				kind: 'new',
 			}));
 			let nextCursor = null;
-			if (hasMore) {
+			if (actives.length > normalizedLimit && pageSignals.length > 0) {
 				const last = pageSignals[pageSignals.length - 1];
 				nextCursor = encodeWatchlistFeedCursor({
+					seq: last.data.seq,
 					publishedAtMs: last.data.publishedAtMs,
 					id: `new:${last.id}`,
 				});
-			} else {
-				nextCursor = await this._headCursor(firestore, retentionCutoffMs);
+			} else if (!complete && lastScanned) {
+				nextCursor = encodeWatchlistFeedCursor({
+					seq: lastScanned.seq,
+					publishedAtMs: lastScanned.publishedAtMs,
+					id: `new:${lastScanned.id}`,
+				});
+			} else if (watermark) {
+				nextCursor = encodeWatchlistFeedCursor(watermark);
 			}
 			return {
 				events,
@@ -683,12 +844,13 @@ class WatchlistFeedService {
 			};
 		}
 
+
 		// Resume scan. The cursor advances over every record actually
 		// inspected (#1598): filtered-out records are behind the cursor,
 		// but the first matching lookahead record is never passed.
 		const matches = [];
 		const targetCount = normalizedLimit + 1;
-		let pageCursor = { publishedAtMs: parsedCursor.publishedAtMs, id: parsedCursor.id };
+		let pageCursor = { seq: parsedCursor.seq, id: parsedCursor.id };
 		let lastScanned = null;
 		let prevScanned = null;
 		let cursorBeforeLookahead = null;
@@ -702,11 +864,11 @@ class WatchlistFeedService {
 				throw abortErr;
 			}
 			let query = firestore.collection(EVENTS_COLLECTION)
-				.where('publishedAtMs', '>', retentionCutoffMs)
-				.orderBy('publishedAtMs', 'asc')
+				.where('seq', '>', 0)
+				.orderBy('seq', 'asc')
 				.orderBy(documentIdOrderField(), 'asc')
 				.limit(SCAN_PAGE_SIZE);
-			if (pageCursor) query = query.startAfter(pageCursor.publishedAtMs, pageCursor.id);
+			if (pageCursor) query = query.startAfter(pageCursor.seq, pageCursor.id);
 
 			let snap;
 			try {
@@ -725,7 +887,8 @@ class WatchlistFeedService {
 			for (const doc of docs) {
 				const data = doc.data() || {};
 				prevScanned = lastScanned;
-				lastScanned = { publishedAtMs: data.publishedAtMs, id: doc.id };
+				lastScanned = { seq: data.seq, publishedAtMs: data.publishedAtMs, id: doc.id };
+				if (Number.isFinite(data.retentionExpiresAtMs) && data.retentionExpiresAtMs <= nowMs) continue;
 				if (symbolFilter && !symbolFilter.includes(data.symbol)) continue;
 				matches.push(formatEvent(doc.id, data));
 				if (matches.length >= targetCount) {
@@ -773,4 +936,5 @@ module.exports = {
 	EVENTS_COLLECTION,
 	TIMEFRAME_TTL_MS,
 	MAX_SYMBOLS,
+	COUNTERS_COLLECTION,
 };

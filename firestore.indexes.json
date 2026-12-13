@@ -351,7 +351,7 @@
       "queryScope": "COLLECTION",
       "fields": [
         {
-          "fieldPath": "publishedAtMs",
+          "fieldPath": "seq",
           "order": "ASCENDING"
         },
         {
@@ -369,7 +369,7 @@
           "order": "ASCENDING"
         },
         {
-          "fieldPath": "publishedAtMs",
+          "fieldPath": "seq",
           "order": "ASCENDING"
         },
         {
@@ -409,7 +409,7 @@
           "order": "ASCENDING"
         },
         {
-          "fieldPath": "publishedAtMs",
+          "fieldPath": "seq",
           "order": "DESCENDING"
         }
       ]

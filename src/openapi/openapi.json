@@ -17323,6 +17323,11 @@
           },
           "supersededBySignalId": {
             "type": "string"
+          },
+          "publicationSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Durable commit-ordered publication position (monotonic across replicas). Resume cursors are positioned by this sequence, never by wall-clock time."
           }
         }
       },
