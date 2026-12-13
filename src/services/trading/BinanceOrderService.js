@@ -2853,6 +2853,17 @@ function createBinanceOrderService({
 			};
 		},
 
+		async getAveragePrice(symbol) {
+			const config = getConfig();
+			if (!config.enabled || !config.configured || !symbol) return null;
+			const normalizedSymbol = String(symbol).trim().toUpperCase();
+			if (!config.allowedSymbols.includes(normalizedSymbol)) return null;
+			const client = createClient(config);
+			const avg = await withTimeout(client.getAvgPrice({ symbol: normalizedSymbol }), config.timeoutMs);
+			const price = avg && avg.price !== undefined && avg.price !== null ? String(avg.price).trim() : '';
+			return price ? { symbol: normalizedSymbol, price } : null;
+		},
+
 		async getSymbolFilters(symbol) {
 			const config = getConfig();
 			if (!config.enabled || !config.configured || !symbol) return null;

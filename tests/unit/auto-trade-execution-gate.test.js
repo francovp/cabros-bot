@@ -340,6 +340,16 @@ describe('AutoTradeExecutionGate — scoped status by signal ID', () => {
 		expect(GATE.getStatus('sig-life').state).toBe('indeterminate');
 	});
 
+	it('preserves a submitted lifecycle when a retry re-evaluates', () => {
+		GATE.recordDecision('sig-retry', { verdict: 'would-submit', reason: 'ELIGIBLE', signalId: 'sig-retry' });
+		GATE.recordLifecycle('sig-retry', 'submitted', { orderId: '42' });
+		// Ordinary webhook retry: router re-evaluates before discovering the
+		// existing reservation. The confirmed submission must not downgrade
+		// to indeterminate.
+		GATE.recordDecision('sig-retry', { verdict: 'would-submit', reason: 'ELIGIBLE', signalId: 'sig-retry' });
+		expect(GATE.getStatus('sig-retry')).toMatchObject({ state: 'submitted' });
+	});
+
 	it('resolves occurrences only from the server-side registry', () => {
 		expect(GATE.getVerifiedOccurrence('sig-btc-001')).toBeNull();
 		const stored = GATE.recordVerifiedOccurrence({

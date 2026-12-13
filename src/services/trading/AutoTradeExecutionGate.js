@@ -464,16 +464,24 @@ function recordDecision(signalId, decision) {
 	prune(statuses);
 }
 
+// Lifecycle states backed by submission evidence. A later re-evaluation (for
+// example an ordinary webhook retry that finds the existing reservation)
+// must not downgrade these to indeterminate.
+const PRESERVED_LIFECYCLE_STATES = new Set(['reserved', 'submitted', 'partially_filled', 'filled']);
+
 function buildStatus(signalId, decision, state) {
 	const safe = toPublicDecision(decision) || {};
 	const previous = statuses.get(signalId);
+	const preservedState = previous && PRESERVED_LIFECYCLE_STATES.has(previous.state)
+		? previous.state
+		: null;
 	return {
 		signalId,
 		verdict: safe.verdict,
 		reason: safe.reason,
 		policyVersion: safe.policyVersion,
 		evidenceTime: safe.evidenceTime,
-		state: LIFECYCLE_STATES.includes(state) ? state : 'indeterminate',
+		state: preservedState || (LIFECYCLE_STATES.includes(state) ? state : 'indeterminate'),
 		recordedAt: previous && previous.recordedAt ? previous.recordedAt : new Date().toISOString(),
 		updatedAt: new Date().toISOString(),
 		...(previous && previous.details ? { details: { ...previous.details } } : {}),

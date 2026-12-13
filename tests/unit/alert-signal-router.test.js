@@ -4,6 +4,7 @@ jest.mock('binance', () => ({ MainClient: jest.fn() }));
 
 const mockPlaceOrder = jest.fn();
 const mockGetSellableQuantity = jest.fn();
+const mockGetAveragePrice = jest.fn();
 const mockCancelOpenProtectiveOrders = jest.fn();
 const mockReserveAutoTrade = jest.fn();
 const mockFinishAutoTrade = jest.fn();
@@ -24,6 +25,7 @@ jest.mock('../../src/services/trading/BinanceOrderService', () => {
 		binanceOrderService: {
 			placeOrder: (...args) => mockPlaceOrder(...args),
 			getSellableQuantity: (...args) => mockGetSellableQuantity(...args),
+			getAveragePrice: (...args) => mockGetAveragePrice(...args),
 			cancelOpenProtectiveOrders: (...args) => mockCancelOpenProtectiveOrders(...args),
 		},
 		getConfig: () => mockConfig,
@@ -112,6 +114,8 @@ beforeEach(() => {
 		stepSize: '0.001',
 		reason: null,
 	});
+	mockGetAveragePrice.mockReset();
+	mockGetAveragePrice.mockResolvedValue({ symbol: 'BTCUSDT', price: '50000' });
 	mockPlaceOrder.mockResolvedValue({
 		success: true,
 		dryRun: true,
@@ -1601,6 +1605,67 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
 		await waitForBackgroundTasks();
 		expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+	});
+
+	it('blocks live execution when the fresh dispatch quote drifted from the evidence price', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		// Evidence price is 50000 (buyAlert enrichment); fresh quote +4% exceeds
+		// the policy's 2% max drift even though enrichment is unchanged.
+		mockGetAveragePrice.mockResolvedValue({ symbol: 'BTCUSDT', price: '52000' });
+		const result = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			...GATE_PARAMS,
+		});
+		expect(result.reason).toBe('QUOTE_DRIFT_EXCEEDED');
+		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it('measures freshness from the original observation time, not dispatch time', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		const result = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			...GATE_PARAMS,
+			observedAt: new Date(Date.now() - 120000).toISOString(),
+		});
+		expect(result.reason).toBe('STALE_EVIDENCE');
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it('authorizes a SELL when sizing and inventory are resolved before evaluation', async () => {
+		enableGate();
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			...JSON.parse(process.env.AUTO_TRADE_POLICY_JSON),
+			sides: ['BUY', 'SELL'],
+			maxNotional: 1000,
+		});
+		enableLiveAutoTrade();
+		mockGetSellableQuantity.mockResolvedValueOnce({
+			symbol: 'BTCUSDT',
+			sellable: true,
+			quantity: '0.015',
+			freeBalance: '0.02',
+			effectivePrice: '50000',
+			estimatedNotional: '750',
+			reason: null,
+		});
+		mockPlaceOrder.mockResolvedValue({
+			success: true, dryRun: false, environment: 'testnet', order: { orderId: 901 },
+		});
+		const result = await routeAlertToOrder({
+			alert: buyAlert({
+				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
+			}),
+			parsed: buyParsed({ side: 'SELL' }),
+			signalId: 'gate-sell-1', requestId: 'r1',
+			...GATE_PARAMS,
+		});
+		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
+		await waitForBackgroundTasks();
+		expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+		expect(gate.getStatus('gate-sell-1')).toMatchObject({ verdict: 'would-submit', state: 'submitted' });
 	});
 
 	it('blocks live execution when the kill-switch is engaged between evaluation and dispatch', async () => {

@@ -425,7 +425,7 @@ function buildExecutionFingerprint({ parsed, order, binanceConfig, intent }) {
  * kill-switch). Missing evidence stays undefined so the gate returns `unknown`
  * (fail closed) rather than inferring it from alert text or caller assertions.
  */
-async function buildExecutionContext({ alert, parsed, order, binanceConfig, fingerprint, signalId, simulation = false }) {
+async function buildExecutionContext({ alert, parsed, order, binanceConfig, fingerprint, signalId, freshPrice, simulation = false }) {
 	const enriched = alert && typeof alert.enriched === 'object' && alert.enriched !== null
 		? alert.enriched
 		: {};
@@ -447,7 +447,10 @@ async function buildExecutionContext({ alert, parsed, order, binanceConfig, fing
 		// Bind the authorization to the same identity the durable reservation
 		// and idempotency key use; a mismatch is rejected by the gate.
 		expectedSignalId: signalId,
-		currentPrice: toPositiveNumber(enriched.current_price)
+		// Fresh dispatch quote when the gate fetched one; comparing the
+		// evidence price against itself would always report zero drift.
+		currentPrice: toPositiveNumber(freshPrice)
+			|| toPositiveNumber(enriched.current_price)
 			|| toPositiveNumber(enriched.price_data && enriched.price_data.current_price),
 		sentiment: typeof enriched.sentiment_score === 'number' ? enriched.sentiment_score : undefined,
 		// Actual environment only. The policy environment is applied inside
@@ -467,7 +470,7 @@ async function buildExecutionContext({ alert, parsed, order, binanceConfig, fing
  * occurrence is registered server-side keyed by signal ID and resolved back
  * by ID for evaluation.
  */
-function buildServerOccurrence({ alert, parsed, order, intent, signalId, executionOptIn, strategy, fingerprint, orderNotional }) {
+function buildServerOccurrence({ alert, parsed, order, intent, signalId, executionOptIn, strategy, fingerprint, orderNotional, observedAt, authorizedFreeInventoryQuote }) {
 	const enriched = alert && typeof alert.enriched === 'object' && alert.enriched !== null
 		? alert.enriched
 		: {};
@@ -481,12 +484,20 @@ function buildServerOccurrence({ alert, parsed, order, intent, signalId, executi
 		symbol: order && order.symbol,
 		side: order && order.side,
 		fingerprint,
-		observedAt: new Date().toISOString(),
+		// Evidence time is when the signal was observed at ingest (carried
+		// through from the handler), not when authorization happens to run:
+		// freshness must measure the age of the authorizing evidence.
+		observedAt: typeof observedAt === 'string' && observedAt ? observedAt : new Date().toISOString(),
 		evidencePrice: toPositiveNumber(enriched.current_price)
 			|| toPositiveNumber(enriched.price_data && enriched.price_data.current_price),
 		// The actual notional that will be submitted, so the policy cap binds
 		// the real order rather than a caller-declared amount.
 		quoteNotional: orderNotional,
+		// Free-inventory value in quote terms, resolved before evaluation for
+		// balance-lookup SELL intents so exits are not disabled by the gate.
+		...(Number.isFinite(authorizedFreeInventoryQuote) && authorizedFreeInventoryQuote > 0
+			? { authorizedFreeInventory: authorizedFreeInventoryQuote }
+			: {}),
 		...(intent && intent.needsBalanceLookup ? { short: false } : {}),
 	};
 }
@@ -508,7 +519,7 @@ function gateOutcome(reason, decision) {
  * Fail-open by contract: never throws, so the calling webhook alert handler can
  * keep delivering notifications regardless of trading state.
  */
-async function routeAlertToOrder({ alert, parsed, requestId, signalId, executionOptIn, strategy }) {
+async function routeAlertToOrder({ alert, parsed, requestId, signalId, executionOptIn, strategy, observedAt }) {
 	if (!isEnabled()) {
 		return { executed: false, reason: 'AUTO_TRADE_DISABLED' };
 	}
@@ -590,12 +601,51 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 	// effect.
 	const fingerprint = buildExecutionFingerprint({ parsed, order, binanceConfig, intent });
 	if (executionGate.isGateEnabled()) {
-		const actualNotional = Number.isFinite(order.quoteOrderQty)
-			? order.quoteOrderQty
-			: (Number.isFinite(intent.plan?.notionalQuote) ? intent.plan.notionalQuote : 0);
+		// Resolve balance-lookup SELL sizing before evaluation so the policy
+		// cap and inventory bound are checked against the real exit size
+		// instead of disabling every SELL behind the gate.
+		let sellResolution = null;
+		if (intent && intent.needsBalanceLookup) {
+			try {
+				sellResolution = await resolveSellOrderQuantity({
+					symbol, intent, refresh: true, useProviderPrice: true,
+				});
+			} catch (sellError) {
+				console.warn('[AlertSignalRouter] gate SELL pre-check balance lookup failed', {
+					symbol, side, requestId, code: sellError && sellError.code,
+				});
+			}
+			if (sellResolution && sellResolution.sellable && sellResolution.quantity) {
+				order.quantity = sellResolution.quantity;
+			}
+		}
+		const sellEstimatedNotional = toPositiveNumber(sellResolution && sellResolution.estimatedNotional);
+		const actualNotional = sellEstimatedNotional !== null
+			? sellEstimatedNotional
+			: (Number.isFinite(order.quoteOrderQty)
+				? order.quoteOrderQty
+				: (Number.isFinite(intent.plan?.notionalQuote) ? intent.plan.notionalQuote : 0));
+		const sellFreeQty = toPositiveNumber(sellResolution && sellResolution.freeBalance);
+		const sellPrice = toPositiveNumber(sellResolution && sellResolution.effectivePrice);
+		const authorizedFreeInventoryQuote = sellFreeQty !== null && sellPrice !== null
+			? sellFreeQty * sellPrice
+			: undefined;
+		// Fresh dispatch quote for drift comparison; the evidence price must
+		// never be compared against itself.
+		let freshPrice;
+		if (typeof binanceOrderService.getAveragePrice === 'function') {
+			try {
+				const quote = await binanceOrderService.getAveragePrice(symbol);
+				freshPrice = quote && quote.price !== undefined ? quote.price : undefined;
+			} catch (quoteError) {
+				console.warn('[AlertSignalRouter] gate fresh quote fetch failed', {
+					symbol, side, requestId, code: quoteError && quoteError.code,
+				});
+			}
+		}
 		const serverOccurrence = executionGate.recordVerifiedOccurrence(buildServerOccurrence({
 			alert, parsed, order, intent, signalId, executionOptIn, strategy, fingerprint,
-			orderNotional: actualNotional,
+			orderNotional: actualNotional, observedAt, authorizedFreeInventoryQuote,
 		}));
 		const resolvedOccurrence = serverOccurrence
 			&& typeof signalId === 'string'
@@ -611,7 +661,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 				...gateArgs,
 				context: await buildExecutionContext({
 					alert, parsed, order, binanceConfig,
-					fingerprint, signalId, simulation: true,
+					fingerprint, signalId, freshPrice, simulation: true,
 				}),
 			});
 			console.info('[AlertSignalRouter] execution policy simulation', {
@@ -629,7 +679,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			...gateArgs,
 			context: await buildExecutionContext({
 				alert, parsed, order, binanceConfig,
-				fingerprint, signalId,
+				fingerprint, signalId, freshPrice,
 			}),
 			nowMs: Date.now(),
 		});
