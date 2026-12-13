@@ -1622,6 +1622,18 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		expect(mockPlaceOrder).not.toHaveBeenCalled();
 	});
 
+	it('fails closed when the fresh dispatch quote is unavailable', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		mockGetAveragePrice.mockRejectedValue(new Error('quote unavailable'));
+		const result = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-no-quote', requestId: 'r1', ...GATE_PARAMS,
+		});
+		expect(result.reason).toBe('MISSING_REQUIRED_EVIDENCE');
+		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
 	it('measures freshness from the original observation time, not dispatch time', async () => {
 		enableGate();
 		enableLiveAutoTrade();

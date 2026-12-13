@@ -449,9 +449,7 @@ async function buildExecutionContext({ alert, parsed, order, binanceConfig, fing
 		expectedSignalId: signalId,
 		// Fresh dispatch quote when the gate fetched one; comparing the
 		// evidence price against itself would always report zero drift.
-		currentPrice: toPositiveNumber(freshPrice)
-			|| toPositiveNumber(enriched.current_price)
-			|| toPositiveNumber(enriched.price_data && enriched.price_data.current_price),
+		currentPrice: toPositiveNumber(freshPrice),
 		sentiment: typeof enriched.sentiment_score === 'number' ? enriched.sentiment_score : undefined,
 		// Actual environment only. The policy environment is applied inside
 		// the gate as an independent constraint and must never be overridden
