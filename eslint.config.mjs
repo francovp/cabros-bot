@@ -12,7 +12,7 @@ export default [
         languageOptions: { sourceType: "commonjs", globals: { ...globals.node } }
     },
     {
-        files: ["scripts/**/*.mjs", "docs/examples/outcome-changes-poller.mjs"],
+        files: ["scripts/**/*.mjs", "docs/examples/outcome-changes-poller.mjs", "docs/examples/watchlist-feed-poller.mjs"],
         languageOptions: { globals: { ...globals.nodeBuiltin } }
     },
     {

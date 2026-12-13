@@ -538,7 +538,11 @@ describe('GET /api/watchlist/feed HTTP contract (#1599)', () => {
 		process.env.WATCHLIST_FEED_API_KEY = 'watchlist-feed-readonly-key';
 		process.env.WATCHLIST_FEED_SYMBOLS = 'BTCUSDT,ETHUSDT';
 		process.env.ENABLE_WATCHLIST_FEED = 'true';
-		process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+		// Keep outcome tracking off: the webhook integration test below must
+		// not spawn real SignalOutcomeService background price fetches that
+		// outlive this suite (jest --detectOpenHandles would exit 1). Feed
+		// publication is independent of outcome tracking by design.
+		process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'false';
 	});
 
 	afterAll(() => { process.env = savedEnv; });
