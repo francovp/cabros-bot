@@ -119,7 +119,7 @@
 						"name": "200 Success",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"events\": [],\n  \"count\": 0,\n  \"hasMore\": false,\n  \"nextCursor\": null,\n  \"mode\": \"snapshot\",\n  \"retentionDays\": 30,\n  \"symbols\": [\n    \"BTCUSDT\",\n    \"ETHUSDT\"\n  ]\n}",
+						"body": "{\n  \"events\": [],\n  \"count\": 0,\n  \"hasMore\": false,\n  \"nextCursor\": \"eyJ2IjoxLCJzZXEiOjAsInB1Ymxpc2hlZEF0TXMiOjE3OTY4ODQ4MDAwMDAsImlkIjoid2F0Y2hsaXN0LWZlZWQ6Z2VuZXNpcyJ9\",\n  \"mode\": \"snapshot\",\n  \"retentionDays\": 30,\n  \"symbols\": [\n    \"BTCUSDT\",\n    \"ETHUSDT\"\n  ]\n}",
 						"header": [
 							{
 								"key": "X-Request-Id",

@@ -210,6 +210,18 @@ class UtBotAlertService {
 		this.lastRunAt = null;
 		this.lastRunCompletedAt = null;
 		this.botGetter = null;
+		this.backgroundPublishes = new Set();
+	}
+
+	// Watchlist publication is optional side work (issue #1599): it runs as
+	// tracked background work so a slow/stalled Firestore transaction can
+	// never delay notification delivery or later symbols in the sweep
+	// (Codex P1 on PR #1610). Shutdown drains the set when asked.
+	_trackBackgroundPublish(promise) {
+		const tracked = Promise.resolve(promise).catch(() => {});
+		this.backgroundPublishes.add(tracked);
+		tracked.finally(() => this.backgroundPublishes.delete(tracked));
+		return tracked;
 	}
 
 	setBotGetter(getter) {
@@ -362,24 +374,28 @@ class UtBotAlertService {
 			// Publish the confirmed close to the watchlist feed exactly once
 			// per signal, independent of how many destinations fan out below
 			// (issue #1599). Shadow signals are excluded by construction.
-			// Publication is fail-open: a feed outage never blocks delivery.
-			try {
-				await this.deps.publishWatchlistSignal({
-					signalId: signal.signalId,
-					source: 'ut-bot',
-					strategy: 'ut-bot',
-					venue: signal.venue,
-					symbol: signal.symbol,
-					timeframe: signal.timeframe,
-					direction: signal.direction,
-					observedAt: signal.candleCloseTime,
-					referencePrice: signal.close,
-					invalidationLevel: signal.stop,
-					levelProvenance: 'ut-bot-trailing-stop',
-				});
-			} catch (publishError) {
-				console.warn(`[UtBotAlertService] Watchlist feed publication failed for ${signal.signalId} (fail-open): ${publishError && publishError.message}`);
-			}
+			// Publication is tracked background work, never awaited here:
+			// catching a rejection would not protect delivery while the
+			// Firestore transaction is still pending (Codex P1 on PR #1610).
+			this._trackBackgroundPublish((async () => {
+				try {
+					await this.deps.publishWatchlistSignal({
+						signalId: signal.signalId,
+						source: 'ut-bot',
+						strategy: 'ut-bot',
+						venue: signal.venue,
+						symbol: signal.symbol,
+						timeframe: signal.timeframe,
+						direction: signal.direction,
+						observedAt: signal.candleCloseTime,
+						referencePrice: signal.close,
+						invalidationLevel: signal.stop,
+						levelProvenance: 'ut-bot-trailing-stop',
+					});
+				} catch (publishError) {
+					console.warn(`[UtBotAlertService] Watchlist feed publication failed for ${signal.signalId} (fail-open): ${publishError && publishError.message}`);
+				}
+			})());
 		}
 
 		if (this.getMode() !== 'delivery') {
@@ -473,11 +489,15 @@ class UtBotAlertService {
 				results.push({ symbol, status: 'error' });
 			}
 		}
-		try {
-			await this.deps.sweepWatchlistExpirations();
-		} catch {
-			// Expiry materialization is fail-open and never blocks the sweep.
-		}
+		// Expiry materialization is optional side work too: tracked in the
+		// background so a stalled sweep cannot hold up the poll cadence.
+		this._trackBackgroundPublish((async () => {
+			try {
+				await this.deps.sweepWatchlistExpirations();
+			} catch {
+				// Fail-open: never blocks the sweep.
+			}
+		})());
 		this.lastRunCompletedAt = new Date(this.deps.now()).toISOString();
 		return results;
 	}
@@ -514,12 +534,16 @@ class UtBotAlertService {
 		this.running = false;
 		clearTimeout(this.timer);
 		this.timer = null;
-		if (options.drain && this.activeRun) {
+		if (options.drain && (this.activeRun || this.backgroundPublishes.size > 0)) {
 			const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : 30000;
 			let t;
 			try {
+				const drainWork = Promise.allSettled([
+					...(this.activeRun ? [this.activeRun.catch(() => undefined)] : []),
+					...this.backgroundPublishes,
+				]);
 				await Promise.race([
-					this.activeRun.catch(() => undefined),
+					drainWork,
 					new Promise((resolve) => {
 						t = setTimeout(resolve, timeoutMs);
 						if (typeof t.unref === 'function') t.unref();

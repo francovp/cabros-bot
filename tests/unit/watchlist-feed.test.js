@@ -367,14 +367,23 @@ describe('WatchlistFeedService (#1599)', () => {
 		expect(resumed.nextCursor).toBe(page.nextCursor);
 	});
 
-	it('empty feed: snapshot is empty with a null cursor and resume stays empty', async () => {
+	it('empty feed: snapshot issues a resumable zero checkpoint instead of a null cursor (codex P2)', async () => {
 		const { db } = createInMemoryFirestore();
 		const service = makeService(db);
 		const page = await service.listFeed({ symbols: ['BTCUSDT'] });
 		expect(page.events).toEqual([]);
 		expect(page.count).toBe(0);
 		expect(page.hasMore).toBe(false);
-		expect(page.nextCursor).toBeNull();
+		expect(typeof page.nextCursor).toBe('string');
+		expect(parseWatchlistFeedCursor(page.nextCursor)).toMatchObject({ seq: 0 });
+
+		// A signal published after the empty snapshot is delivered on resume
+		// from the zero checkpoint (not lost between fresh snapshots).
+		await makeService(db, T0 + 1000).publishSignal(webhookSignal({
+			signalId: 'webhook-alert:after-empty', observedAt: new Date(T0 + 1000).toISOString(),
+		}));
+		const resumed = await makeService(db, T0 + 2000).listFeed({ cursor: page.nextCursor, symbols: ['BTCUSDT'] });
+		expect(resumed.events.map((e) => e.signalId)).toEqual(['webhook-alert:after-empty']);
 	});
 
 	it('does not publish shadow, dry-run, replay, or test traffic', async () => {
@@ -724,6 +733,123 @@ describe('WatchlistFeedService (#1599)', () => {
 
 		const resumed = await service.listFeed({ cursor: snapshot.nextCursor, symbols: ['BTCUSDT'] });
 		expect(resumed.events.map((e) => e.signalId)).toEqual([btcId]);
+	});
+
+	it('codex P1#5: capped snapshot continuation never advances past the watermark', async () => {
+		const fake = createInMemoryFirestore();
+		const { db, storeFor } = fake;
+		const signals = storeFor('watchlistSignals');
+		const events = storeFor('watchlistSignalEvents');
+		const baseSignal = {
+			source: 'webhook-alert', strategy: 'webhook-signal', venue: 'BINANCE', timeframe: '4h',
+			direction: 'buy', side: 'buy', status: 'active',
+			observedAt: new Date(T0).toISOString(), observedAtMs: T0, publishedAtMs: T0,
+			expiresAt: new Date(T0 + 4 * 3600 * 1000).toISOString(), expiresAtMs: T0 + 4 * 3600 * 1000,
+			retentionExpiresAtMs: T0 + 30 * 24 * 3600 * 1000,
+		};
+		// 999 ETH actives (seq 1..999) fill the scan up to the cap when the
+		// post-watermark BTC signal (seq 1000) lands as the 1000th document.
+		for (let i = 0; i < 999; i += 1) {
+			const id = `webhook-alert:eth-wm-${i}`;
+			signals.set(id, {
+				...baseSignal, signalId: id, symbol: 'ETHUSDT', seriesKey: `webhook-signal:binance:ETHUSDT:4h:${i % 7}`, seq: i + 1,
+			});
+			events.set(`new:${id}`, {
+				...baseSignal, signalId: id, symbol: 'ETHUSDT', kind: 'new', eventId: `new:${id}`, seq: i + 1, publishedAt: new Date(T0).toISOString(),
+			});
+		}
+		storeFor('watchlistFeedCounters').set('publication', { seq: 999, updatedAtMs: T0 });
+
+		// Publish BTC after the watermark is captured (skip the sweep query).
+		let hookCalls = 0;
+		const armHook = () => fake.armAfterSignalsQueryHook(async () => {
+			hookCalls += 1;
+			if (hookCalls === 1) {
+				armHook();
+				return;
+			}
+			await makeService(db, T0 + 5000).publishSignal(webhookSignal({
+				signalId: 'webhook-alert:btc-at-cap', observedAt: new Date(T0 + 5000).toISOString(),
+			}));
+		});
+		armHook();
+
+		const snapshot = await makeService(db, T0 + 6000).listFeed({ symbols: ['BTCUSDT'] });
+		expect(snapshot.events).toEqual([]);
+		expect(snapshot.hasMore).toBe(true);
+
+		const resumed = await makeService(db, T0 + 7000).listFeed({ cursor: snapshot.nextCursor, symbols: ['BTCUSDT'] });
+		expect(resumed.events.map((e) => e.signalId)).toEqual(['webhook-alert:btc-at-cap']);
+	});
+
+	it('codex P2#7: lifecycle events retain from their own publication time', async () => {
+		process.env.WATCHLIST_FEED_RETENTION_DAYS = '1';
+		const { db } = createInMemoryFirestore();
+		const day1 = makeService(db, T0);
+		await day1.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:daily', timeframe: '1D', observedAt: new Date(T0).toISOString(),
+		}));
+		const twoDaysLater = T0 + 2 * 24 * 3600 * 1000;
+		const later = makeService(db, twoDaysLater);
+		await later.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:unrelated', symbol: 'ETHUSDT', observedAt: new Date(twoDaysLater).toISOString(),
+		}));
+		// A reader checkpointed at the unrelated publication (seq 2). Its
+		// cursor is still inside the 1-day retention window 12h later,
+		// unlike a T0 cursor which would legitimately be CURSOR_EXPIRED.
+		const checkpoint = encodeWatchlistFeedCursor({
+			seq: 2, publishedAtMs: twoDaysLater, id: 'new:webhook-alert:unrelated',
+		});
+
+		// The sweep inside this resume expires the daily signal; its expired
+		// event is published now and must retain for a full day from its own
+		// publication, so a reader 12h later still receives the invalidation
+		// (copying the signal's T0+1d retention would filter it out).
+		const halfDayLater = twoDaysLater + 12 * 3600 * 1000;
+		const resumed = await makeService(db, halfDayLater).listFeed({
+			cursor: checkpoint, symbols: ['BTCUSDT', 'ETHUSDT'],
+		});
+		const expired = resumed.events.filter((e) => e.kind === 'expired');
+		expect(expired.map((e) => e.signalId)).toContain('webhook-alert:daily');
+	});
+
+	it('codex P1#6: a stalled watchlist publication does not delay UT delivery', async () => {
+		process.env.ENABLE_UT_BOT_ALERTS = 'true';
+		process.env.UT_BOT_SYMBOLS = 'BTCUSDT';
+		process.env.UT_BOT_MODE = 'delivery';
+		process.env.UT_BOT_TELEGRAM_CHAT_IDS = '-1001';
+		const FOUR_HOURS_MS = 4 * 3600 * 1000;
+		const now = FOUR_HOURS_MS * 1000 + 60000;
+		const lastClose = FOUR_HOURS_MS * 1000 - 1;
+		const closes = [100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 90];
+		const firstOpen = lastClose + 1 - closes.length * FOUR_HOURS_MS;
+		const rows = closes.map((c, i) => {
+			const openTime = firstOpen + i * FOUR_HOURS_MS;
+			return [openTime, String(c), String(c + 1), String(c - 1), String(c), '10', openTime + FOUR_HOURS_MS - 1];
+		});
+		const reserved = new Set();
+		let releasePublish;
+		const publishGate = new Promise((resolve) => { releasePublish = resolve; });
+		const service = new UtBotAlertService({
+			now: () => now,
+			fetchKlines: async () => rows,
+			reserve: async (id) => {
+				if (reserved.has(id)) return false;
+				reserved.add(id);
+				return true;
+			},
+			getNotificationManager: async () => ({}),
+			sendWithNotificationRouting: async () => [{ success: true }],
+			sleep: async () => undefined,
+			publishWatchlistSignal: () => publishGate,
+			sweepWatchlistExpirations: async () => ({ expiredCount: 0 }),
+		});
+		// runOnce must resolve (delivery included) while publication is stalled.
+		const results = await service.runOnce();
+		expect(results[0].status).toBe('signal');
+		expect(reserved.size).toBe(1);
+		releasePublish({ published: true });
+		await service.stopWorker({ drain: true, timeoutMs: 1000 });
 	});
 
 	it('UT delivery to two destinations publishes exactly one feed event (independent of fan-out)', async () => {

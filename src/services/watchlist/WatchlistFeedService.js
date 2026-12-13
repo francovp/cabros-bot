@@ -238,7 +238,7 @@ function retentionTimestamp(retentionExpiresAtMs) {
 	}
 }
 
-function eventFieldsFromSignal(signalData, kind, eventId, publishedAtMs, seq, extra = {}) {
+function eventFieldsFromSignal(signalData, kind, eventId, publishedAtMs, seq, extra = {}, retentionDays = 30) {
 	const fields = {
 		eventId,
 		signalId: signalData.signalId,
@@ -258,8 +258,11 @@ function eventFieldsFromSignal(signalData, kind, eventId, publishedAtMs, seq, ex
 		publishedAt: new Date(publishedAtMs).toISOString(),
 		expiresAt: signalData.expiresAt,
 		expiresAtMs: signalData.expiresAtMs,
-		retentionExpiresAtMs: signalData.retentionExpiresAtMs,
-		retentionExpiresAt: retentionTimestamp(signalData.retentionExpiresAtMs),
+		// Retention runs from this lifecycle event's own publication time,
+		// not the original signal's deadline (Codex P2 on PR #1610): an
+		// `expired` event for a long-lived signal must not be born expired.
+		retentionExpiresAtMs: publishedAtMs + (retentionDays * DAY_MS),
+		retentionExpiresAt: retentionTimestamp(publishedAtMs + (retentionDays * DAY_MS)),
 		...extra,
 	};
 	for (const field of ['referencePrice', 'invalidationLevel', 'targetLevel', 'levelProvenance', 'priceSource', 'informational']) {
@@ -498,6 +501,7 @@ class WatchlistFeedService {
 						nowMs,
 						seq,
 						{},
+						retentionDays,
 					);
 					tx.set(events.doc(newEvent.eventId), newEvent, { merge: false });
 					tx.set(signals.doc(signalId), {
@@ -563,6 +567,7 @@ class WatchlistFeedService {
 					atMs,
 					atMs,
 					{ supersededBySignalId: signalId },
+					retentionDays,
 				);
 				await writeDoc(EVENTS_COLLECTION, supersededEvent.eventId, supersededEvent);
 				await writeDoc(SIGNALS_COLLECTION, entry.id, {
@@ -580,6 +585,7 @@ class WatchlistFeedService {
 				newEventAtMs,
 				newEventAtMs,
 				{},
+				retentionDays,
 			);
 			await writeDoc(EVENTS_COLLECTION, newEvent.eventId, newEvent);
 			await writeDoc(SIGNALS_COLLECTION, signalId, {
@@ -610,6 +616,7 @@ class WatchlistFeedService {
 				return { expiredCount: 0, skipped: 'persistence_unavailable' };
 			}
 			const nowMs = this.deps.now();
+			const retentionDays = this.getRetentionDays();
 			const bounded = Number.isInteger(limit) ? Math.max(1, Math.min(limit, SWEEP_LIMIT)) : SWEEP_LIMIT;
 			const snap = await firestore.collection(SIGNALS_COLLECTION)
 				.where('status', '==', 'active')
@@ -636,7 +643,7 @@ class WatchlistFeedService {
 						const data = snapDoc.data() || {};
 						if (data.status !== 'active') continue;
 						seq += 1;
-						const event = eventFieldsFromSignal(data, 'expired', `expired:${doc.id}`, nowMs, seq, {});
+						const event = eventFieldsFromSignal(data, 'expired', `expired:${doc.id}`, nowMs, seq, {}, retentionDays);
 						tx.set(eventsCol.doc(event.eventId), event, { merge: false });
 						tx.set(signalsCol.doc(doc.id), {
 							...data, status: 'expired', expiredAtMs: nowMs, statusSeq: seq,
@@ -656,7 +663,7 @@ class WatchlistFeedService {
 				const data = doc.data() || {};
 				const atMs = nowMs + seq;
 				seq += 1;
-				const event = eventFieldsFromSignal(data, 'expired', `expired:${doc.id}`, atMs, atMs, {});
+				const event = eventFieldsFromSignal(data, 'expired', `expired:${doc.id}`, atMs, atMs, {}, retentionDays);
 				if (batch) {
 					batch.set(firestore.collection(EVENTS_COLLECTION).doc(event.eventId), event, { merge: false });
 					batch.set(firestore.collection(SIGNALS_COLLECTION).doc(doc.id), {
@@ -705,7 +712,12 @@ class WatchlistFeedService {
 			for (const doc of docs) {
 				const data = doc.data() || {};
 				pageCursor = { seq: data.seq, id: doc.id };
-				lastScanned = { seq: data.seq, publishedAtMs: data.publishedAtMs, id: doc.id };
+				// Continuation must never advance past the snapshot watermark
+				// (Codex P1 on PR #1610): paging still traverses post-watermark
+				// documents, but they stay ahead of the resume cursor.
+				if (Number.isInteger(data.seq) && data.seq <= maxSeq) {
+					lastScanned = { seq: data.seq, publishedAtMs: data.publishedAtMs, id: doc.id };
+				}
 				// Published after the snapshot watermark: excluded here and
 				// delivered by resume from the watermark cursor (Codex P1 #2).
 				if (!Number.isInteger(data.seq) || data.seq > maxSeq) continue;
@@ -740,7 +752,11 @@ class WatchlistFeedService {
 				if (Number.isFinite(data.retentionExpiresAtMs) && data.retentionExpiresAtMs <= nowMs) continue;
 				return { seq: data.seq, publishedAtMs: data.publishedAtMs, id: doc.id };
 			}
-			return null;
+			// Empty but readable feed: issue a valid zero-position checkpoint
+			// (Codex P2) so the first subscription can resume later publications
+			// instead of re-snapshotting forever. Its timestamp keeps the
+			// cursor inside the retention window from issuance.
+			return { seq: 0, publishedAtMs: nowMs, id: 'watchlist-feed:genesis' };
 		} catch {
 			return null;
 		}
