@@ -34,7 +34,7 @@
 import { httpServerHandler } from 'cloudflare:node';
 import { env } from 'cloudflare:workers';
 
-async function initializeWorker() {
+async function initializeWorker(context) {
 	// 1. Configuration first: the app and services read `process.env` at
 	//    load and per request, so secret/var bindings must be in place
 	//    before any application module is imported.
@@ -91,18 +91,18 @@ async function initializeWorker() {
 		console.warn(`[workers] Express error handler registration skipped: ${error.message}`);
 	}
 
-	// 5. Detached notification-service bootstrap: channel validation runs
-	//    against provider APIs and must not block Workers startup.
+	// 5. Keep provider validation alive after a fast first response without
+	//    blocking Workers startup.
 	//    Handlers lazily await the same initialization via
 	//    getOrInitialize.
-	void initializeNotificationServices(telegramBotClient)
+	context.waitUntil(initializeNotificationServices(telegramBotClient)
 		.then(() => {
 			bootstrapReadiness.markReady('notificationServices');
 		})
 		.catch((error) => {
 			console.warn(`[workers] Notification services initialization failed; handlers will retry lazily: ${error.message}`);
 			bootstrapReadiness.fail(error);
-		});
+		}));
 
 	// 6. Hand the Express server to the Workers Node HTTP adapter.
 	//    `httpServerHandler` must be created first: calling it registers
@@ -122,11 +122,11 @@ async function initializeWorker() {
 let workerReady = null;
 
 export default {
-	async fetch(request, context) {
+	async fetch(request, bindings, context) {
 		if (!workerReady) {
-			workerReady = initializeWorker();
+			workerReady = initializeWorker(context);
 		}
 		const handler = await workerReady;
-		return handler.fetch(request, context);
+		return handler.fetch(request, bindings, context);
 	},
 };
