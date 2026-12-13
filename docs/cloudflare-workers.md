@@ -93,7 +93,7 @@ The canonical in-code list is `PROCESS_OWNED_WORK` in
 - In-memory state (rate limits, idempotency cache, news dedup, metrics
   counters) is per-isolate. Do not rely on Workers-target memory for
   correctness across isolates.
-- The bundled Worker is ~3.9 MiB gzip (measured with
+- The bundled Worker is ~4.2 MiB gzip (measured with
   `wrangler deploy --dry-run`), which exceeds the Workers Free plan size
   limit; use the Workers Paid plan for deployment, or trim the bundle
   (e.g. lazy-loading rarely used route groups) before considering Free.
