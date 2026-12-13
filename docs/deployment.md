@@ -88,6 +88,21 @@ The application includes support for Render.com and Vercel deployments:
 - **Exactly one evaluator acts on a pending signal.** `SignalOutcomeService` claims the sweep with a Firestore lease in `signalOutcomeLocks`, so a web-role process and the dedicated worker cannot both re-price and re-write the same signal — which would double Binance / Gemini / Twelve Data quota spend. A losing replica skips with `reason: "lease-held"` and surfaces `leaseHeldSkipCount` and `lastRunLeaseHeld` under `dependencies.signalOutcomeWorker`, so an operator can see which process is winning. The lease is **fail-open**: if Firestore is unavailable or the lease write fails, the sweep proceeds as before rather than stopping outcome evaluation. Configure the duration with `SIGNAL_OUTCOME_EVALUATION_LEASE_MS` (`10000`-`600000`, default `120000`).
 - To move the sweep off the web service onto the paid worker, set the web service's `SIGNAL_OUTCOME_WORKER_ROLE=disabled` and the worker's to `worker` with tracking enabled there. Both may be configured at once; the lease keeps the sweep single-writer either way.
 
+### Cloudflare Workers (opt-in HTTP API target)
+
+An opt-in Cloudflare Workers deployment of the HTTP API lives in
+`workers/api/` (see [`docs/cloudflare-workers.md`](cloudflare-workers.md)
+for the supported feature matrix). It mounts the same Express app and
+`/api` router behind `httpServerHandler`, but it is HTTP-only: Telegram
+polling, schedulers, BullMQ consumers, the signal-outcome evaluator, and
+Firestore-backed routes keep their Render owners and are explicitly gated
+(`503 WORKERS_TARGET_UNAVAILABLE`) on Workers instead of silently
+degrading. The Render deployment above remains the default and is
+unchanged. Validate locally with `wrangler dev`, deploy an isolated
+preview first, run `workers/api/smoke.sh`, and record the exact deployed
+version ID before any cutover; rollback is pointing senders back at
+Render.
+
 ### Local Development
 
 ```bash
