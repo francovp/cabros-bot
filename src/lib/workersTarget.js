@@ -42,6 +42,16 @@ const WORKERS_GATED_ROUTE_PREFIXES = Object.freeze([
 	'/news-monitor/pause',
 	'/news-monitor/resume',
 	'/news-monitor/status',
+	// Added by master after the initial Workers gate list was written;
+	// audited route-by-route on merge (issue #1449 follow-up):
+	'/chat-subscriptions',
+	'/delivery-incidents',
+	'/enrollments',
+	'/portfolio',
+	'/research',
+	'/release-notes',
+	'/ops/snooze',
+	'/pretrade-check',
 ]);
 
 /**
@@ -93,6 +103,10 @@ const PROCESS_OWNED_WORK = Object.freeze([
 	{
 		capability: 'job-backlog-monitor',
 		owner: 'Render Node web service (index.js jobBacklogService.startMonitor)',
+	},
+	{
+		capability: 'chat-subscription-scheduler',
+		owner: 'Render Node web service (index.js ChatSubscriptionSchedulerService.startWorker)',
 	},
 ]);
 

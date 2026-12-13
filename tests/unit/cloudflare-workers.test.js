@@ -85,6 +85,16 @@ describe('workers deployment target gate', () => {
 			'/api/news-monitor/summary',
 			'/api/news-monitor/pause',
 			'/api/news-monitor/status',
+			'/api/chat-subscriptions',
+			'/api/chat-subscriptions/status',
+			'/api/delivery-incidents',
+			'/api/enrollments',
+			'/api/portfolio/snapshot',
+			'/api/research/backtest',
+			'/api/research/strategies',
+			'/api/release-notes',
+			'/api/ops/snooze',
+			'/api/pretrade-check',
 		];
 
 		for (const gatedPath of gatedPaths) {
@@ -117,6 +127,14 @@ describe('workers deployment target gate', () => {
 			'/api/symbols/aliases',
 			'/api/admin/test-alert',
 			'/api/selftest',
+			'/api/banner',
+			'/api/demo/alert',
+			'/api/demo/outcomes',
+			'/api/demo/scanner',
+			'/api/metrics',
+			'/api/operations/estimate',
+			'/api/premarket',
+			'/api/webhook/canary-alert',
 		];
 
 		for (const supportedPath of supportedPaths) {
@@ -181,6 +199,7 @@ describe('workers deployment target gate', () => {
 			'tradingview-mcp-warmup',
 			'user-price-alert-worker',
 			'job-backlog-monitor',
+			'chat-subscription-scheduler',
 		]));
 
 		for (const item of gate.PROCESS_OWNED_WORK) {
@@ -238,6 +257,11 @@ describe('workers entry point and configuration contract', () => {
 		// which ships .node addons that cannot load in Workers.
 		const buildScript = readRepoFile('workers/api/build.mjs');
 		expect(buildScript).toContain('@sentry/profiling-node');
+
+		// AJV validators are precompiled at build time because workerd
+		// forbids runtime code generation (`new Function`).
+		expect(buildScript).toContain('ajv/dist/standalone');
+		expect(buildScript).toContain('ajv/dist/2020');
 
 		// Secrets are provisioned with `wrangler secret put`, never committed:
 		// no assignment may carry a credential-shaped value.

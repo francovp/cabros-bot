@@ -29,6 +29,8 @@ started inside a Worker isolate.
 | `POST /api/webhook/expanded-analysis-alert`, `POST /api/webhook/market-scanner-alert`, `POST /api/webhook/volume-confirmation`, `POST /api/webhook/symbol-analysis` | TradingView MCP over HTTPS `fetch`. Endpoint deadlines still apply; note Workers request/CPU limits can abort long analyses earlier than on Render — treat `timeout` results as target limits, not provider outages. |
 | `POST/GET /api/news-monitor` | Request-scoped analysis and fail-open delivery. Deduplication is the in-memory cache only (per isolate); persistent Firestore dedup is not available on Workers, so duplicate suppression can differ between isolates. |
 | `POST /api/admin/test-alert`, `GET /api/selftest`, `POST /api/selftest/run`, `POST /api/symbols/resolve`, `GET /api/symbols/aliases` | Operator/diagnostic endpoints with unchanged auth; symbol resolution is a static in-memory table. |
+| `GET /api/banner`, `GET /api/metrics`, `POST /api/operations/estimate` | Pure request-scoped computations (environment banner, in-memory metrics with the per-isolate caveat, cost estimates). |
+| `GET /api/demo/*`, `POST /api/webhook/canary-alert`, `POST /api/premarket` | Synthetic/demo probes and the on-demand premarket brief are request-scoped (MCP/price fetch fail-open); demo/canary never persist real alerts by design. |
 
 ### Gated on Workers — `503 WORKERS_TARGET_UNAVAILABLE`, `retryable: false`
 
@@ -45,6 +47,11 @@ stops clients from retrying against the wrong deployment.
 | `/api/scanner-presets/**`, `/api/alert-subscribers/**`, `/api/preferences/**` | Firestore-backed configuration state. | Render Node service + Firestore |
 | `/api/admin/events` | Server-Sent Events is a long-lived stream. | Render Node service |
 | `/api/news-monitor/analyses`, `/api/news-monitor/summary`, `/api/news-monitor/pause`, `/api/news-monitor/resume`, `/api/news-monitor/status` | Firestore-backed analysis storage and pause state. | Render Node service + Firestore |
+| `/api/chat-subscriptions/**` | Subscriptions are executed by `ChatSubscriptionSchedulerService`; accepting one in an isolate would store it only in isolate memory where the scheduler can never see it. | Render Node web service (scheduler) |
+| `/api/delivery-incidents`, `/api/enrollments`, `/api/portfolio/snapshot`, `/api/pretrade-check` | Firestore-backed operator reads (incident timeline, chat enrollments, portfolio/outcome history); per-isolate memory would answer misleading empty results. | Render Node service + Firestore |
+| `/api/research/**` | Long-running multi-call MCP backtests/walk-forwards with Firestore result storage; exceeds reliable Workers request budgets. | Render Node service |
+| `/api/release-notes/**` | Reads the changelog from the local filesystem, which is not part of the Worker bundle. | Render Node service |
+| `/api/ops/snooze` | Mutates delivery-suppression state whose source of truth is the owning replica/process; an isolate-local snooze would not reliably suppress delivery. | Render Node service |
 
 ### Process-owned work — never started by the Worker
 
@@ -64,6 +71,7 @@ per Worker isolate:
 | TradingView MCP warmup | Render Node web service (`startWarmupScheduler`) |
 | User price alert worker | Render web/worker (`UserPriceAlertService.startWorker`) |
 | Job backlog monitor | Render Node web service (`jobBacklogService.startMonitor`) |
+| Chat subscription scheduler | Render Node web service (`ChatSubscriptionSchedulerService.startWorker`) |
 
 The canonical in-code list is `PROCESS_OWNED_WORK` in
 `src/lib/workersTarget.js`, covered by `tests/unit/cloudflare-workers.test.js`.

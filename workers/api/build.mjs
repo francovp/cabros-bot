@@ -15,8 +15,9 @@
  */
 
 import { build } from 'esbuild';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir as mkdirAsync } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,6 +38,77 @@ function loadBundledPrompts() {
 	return prompts;
 }
 const bundledPrompts = loadBundledPrompts();
+
+// Request validators are precompiled at build time. `src/lib/requestValidator.js`
+// compiles AJV validators from the OpenAPI schemas at module load on Node;
+// workerd forbids the resulting `new Function` code generation, so the
+// Workers bundle stubs `ajv/dist/2020` with a lookup over validators
+// generated here (AJV standalone code, keyed by the exact schema JSON the
+// runtime passes to `compile()`). Generation mirrors requestValidator's
+// setup (same AJV options, same registered component schemas, same
+// validated paths derived from its exported routeValidators) so inbound
+// validation behavior is identical; it is verified against live AJV
+// compilation in the PR evidence.
+const GENERATED_VALIDATORS_PATH = path.join(here, '../../src/lib/.generated/validators.cjs');
+
+function generateBundledValidators() {
+	// Resolve ajv the same way requestValidator.js does at runtime.
+	const repoRequire = createRequire(path.join(here, '../../src/lib/requestValidator.js'));
+	const Ajv2020 = repoRequire('ajv/dist/2020');
+	const addFormats = repoRequire('ajv-formats');
+	const standalone = repoRequire('ajv/dist/standalone').default;
+	const openApiSpec = repoRequire('../../src/openapi/openapi.json');
+	const { routeValidators } = repoRequire('../../src/lib/requestValidator.js');
+
+	const ajv = new Ajv2020({
+		allErrors: false,
+		coerceTypes: false,
+		strict: false,
+		code: { source: true },
+	});
+	addFormats(ajv);
+	for (const [name, schema] of Object.entries(openApiSpec.components?.schemas || {})) {
+		ajv.addSchema(schema, `#/components/schemas/${name}`);
+	}
+
+	function resolveRef(value) {
+		let resolved = value;
+		let depth = 0;
+		while (resolved && typeof resolved === 'object' && typeof resolved.$ref === 'string') {
+			if (!resolved.$ref.startsWith('#/')) throw new Error(`Workers build: non-local ref ${resolved.$ref}`);
+			if (depth++ >= 8) throw new Error('Workers build: OpenAPI reference chain too deep');
+			resolved = resolved.$ref.slice(2).split('/').map((part) => part.replace(/~1/g, '/').replace(/~0/g, '~'))
+				.reduce((current, key) => current && current[key], openApiSpec);
+			if (!resolved) throw new Error(`Workers build: unresolved ref ${value.$ref}`);
+		}
+		return resolved;
+	}
+
+	const schemasByJson = new Map();
+	for (const validatedPath of routeValidators.keys()) {
+		const pathItem = openApiSpec.paths[validatedPath];
+		const operation = pathItem?.post;
+		const parameters = routeValidators.get(validatedPath).parameters || [];
+		for (const parameter of parameters) {
+			schemasByJson.set(JSON.stringify(parameter.schema), parameter.schema);
+		}
+		const requestBody = operation?.requestBody ? resolveRef(operation.requestBody) : null;
+		for (const media of Object.values(requestBody?.content || {})) {
+			if (media?.schema) schemasByJson.set(JSON.stringify(media.schema), media.schema);
+		}
+	}
+
+	const parts = [];
+	for (const [schemaJson, schema] of schemasByJson.entries()) {
+		const compiled = ajv.compile(schema);
+		const code = standalone(ajv, compiled);
+		parts.push(`module.exports[${JSON.stringify(schemaJson)}] = (() => { const module = { exports: {} }; ${code} return module.exports; })();`);
+	}
+	return parts.join('\n');
+}
+
+await mkdirAsync(path.join(here, '../../src/lib/.generated'), { recursive: true });
+writeFileSync(GENERATED_VALIDATORS_PATH, generateBundledValidators());
 
 // `debug` is a transitive dependency (several versions under .pnpm), so
 // resolve its browser build from the pnpm store instead of a fixed path.
@@ -171,6 +243,16 @@ const nativeStubPlugin = {
 			path: 'depd-stub',
 			namespace: 'workers-stub',
 		}));
+		// AJV compiles validators with `new Function` at runtime, which
+		// workerd forbids. Validators for the OpenAPI request schemas are
+		// precompiled at build time (see generateBundledValidators above);
+		// this stub serves them by exact schema JSON and throws on any
+		// schema that was not precompiled, so validation can never
+		// silently degrade to accept-everything.
+		buildApi.onResolve({ filter: /^ajv\/dist\/2020$/ }, () => ({
+			path: 'ajv2020-stub',
+			namespace: 'workers-stub',
+		}));
 		buildApi.onResolve({ filter: /^@sentry\/profiling-node$/ }, () => ({
 			path: 'sentry-profiling-stub',
 			namespace: 'workers-stub',
@@ -180,6 +262,30 @@ const nativeStubPlugin = {
 			namespace: 'workers-stub',
 		}));
 		buildApi.onLoad({ filter: /.*/, namespace: 'workers-stub' }, (args) => {
+			if (args.path === 'ajv2020-stub') {
+				return {
+					resolveDir: path.dirname(GENERATED_VALIDATORS_PATH),
+					contents: [
+						`const __cabrosValidators = require(${JSON.stringify(GENERATED_VALIDATORS_PATH)});`,
+						'class Ajv2020Stub {',
+						'  constructor() { this.opts = { code: { source: true } }; this.schemas = {}; }',
+						'  addSchema() {}',
+						'  addFormat() {}',
+						'  addKeyword() {}',
+						'  getSchema() { return undefined; }',
+						'  compile(schema) {',
+						'    const key = JSON.stringify(schema);',
+						'    const validate = __cabrosValidators[key];',
+						'    if (!validate) throw new Error("Workers build: no precompiled AJV validator for schema " + key.slice(0, 120));',
+						'    return validate;',
+						'  }',
+						'}',
+						'module.exports = Ajv2020Stub;',
+						'module.exports.default = Ajv2020Stub;',
+					].join('\n'),
+					loader: 'js',
+				};
+			}
 			if (args.path === 'depd-stub') {
 				return {
 					contents: [
