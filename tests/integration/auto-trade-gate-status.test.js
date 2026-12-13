@@ -1,6 +1,6 @@
 'use strict';
 
-/* global describe, it, beforeAll, beforeEach, expect */
+/* global describe, it, beforeAll, beforeEach, afterAll, expect */
 
 const express = require('express');
 const request = require('supertest');
@@ -43,13 +43,27 @@ const { getRoutes } = require('../../src/routes');
 
 describe('GET /api/trading/auto-trade/status/:signalId (issue #1601)', () => {
 	let app;
+	let savedEnv;
 
 	beforeAll(() => {
-		process.env.WEBHOOK_API_KEY = 'test-key';
+		savedEnv = { ...process.env };
+		// Scoped admin credentials leaked by an earlier suite in this worker
+		// would make validateAdminAccess reject the legacy webhook key (403),
+		// so pin the exact auth environment this suite relies on.
+		delete process.env.ADMIN_API_KEY;
+		delete process.env.BINANCE_TRADING_API_KEY;
 		delete process.env.ENABLE_FIREBASE_ADMIN_AUTH;
+		process.env.WEBHOOK_API_KEY = 'test-key';
 		app = express();
 		app.use(express.json());
 		app.use('/api', getRoutes(() => null));
+	});
+
+	afterAll(() => {
+		for (const key of Object.keys(process.env)) {
+			if (!(key in savedEnv)) delete process.env[key];
+		}
+		Object.assign(process.env, savedEnv);
 	});
 
 	beforeEach(() => {
