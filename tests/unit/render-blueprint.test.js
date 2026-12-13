@@ -217,6 +217,28 @@ describe('Render signal outcome worker blueprint', () => {
 		expect(workerBlueprint).not.toContain('ENABLE_SYMBOL_ANALYSIS_STORAGE');
 	});
 
+	// Issue #708 enables Twelve Data equity outcomes in production. The four keys
+	// were declared only on the signal-outcome worker below, so the web service —
+	// the process that records signals, resolves entry prices in `recordSignal()`,
+	// and serves equity `/precio` lookups — kept the disabled default even with a
+	// key in its dashboard (the dangling-mirror shape from #1109). Previews stay
+	// off so a throwaway PR deploy cannot spend the production provider quota.
+	it('enables equity market data on the web service with previews off', () => {
+		const blueprint = fs.readFileSync(path.join(__dirname, '../../render.yaml'), 'utf8');
+		const webBlueprint = blueprint.slice(0, blueprint.indexOf('- type: worker'));
+
+		expect(webBlueprint).toContain(
+			'- key: ENABLE_EQUITY_MARKET_DATA\n    value: true\n    previewValue: false',
+		);
+		expect(webBlueprint).toContain('- key: EQUITY_MARKET_DATA_PROVIDER\n    value: twelve-data');
+		expect(webBlueprint).toContain('- key: TWELVE_DATA_BASE_URL\n    value: https://api.twelvedata.com');
+		expect(webBlueprint).toContain('- key: EQUITY_MARKET_DATA_TIMEOUT_MS\n    value: 5000');
+		// The key is an operator secret: declared for dashboard visibility only,
+		// never inlined into the blueprint.
+		expect(webBlueprint).toContain('- key: TWELVE_DATA_API_KEY\n    sync: false');
+		expect(webBlueprint).not.toMatch(/TWELVE_DATA_API_KEY\n\s+value:/);
+	});
+
 	it('declares the symbol analysis retention window so the TTL horizon is dashboard-visible', () => {
 		const blueprint = fs.readFileSync(path.join(__dirname, '../../render.yaml'), 'utf8');
 		const webBlueprint = blueprint.slice(0, blueprint.indexOf('- type: worker'));
