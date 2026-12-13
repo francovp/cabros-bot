@@ -104,15 +104,20 @@ function getRateLimitKey(req) {
 	return `ip:${baseIp}`;
 }
 
-// Periodic cleanup
-setInterval(() => {
+// Periodic cleanup. The handle may not expose `unref` in runtimes with
+// non-Node timer handles (e.g. Cloudflare Workers, issue #1449), so
+// guard it the same way backgroundTimerRegistry does.
+const cleanupTimer = setInterval(() => {
 	const now = Date.now();
 	for (const [key, data] of rateLimit.entries()) {
 		if (now > data.resetTime) {
 			rateLimit.delete(key);
 		}
 	}
-}, 60000).unref();
+}, 60000);
+if (typeof cleanupTimer.unref === 'function') {
+	cleanupTimer.unref();
+}
 
 function rateLimiter(req, res, next) {
 	if (

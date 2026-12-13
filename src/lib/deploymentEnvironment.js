@@ -54,7 +54,13 @@ function isProductionLikeEnvironment(env = process.env) {
 	return env.NODE_ENV === 'production'
 		|| env.RENDER === 'true'
 		|| env.VERCEL_ENV === 'production'
-		|| Boolean(env.RAILWAY_ENVIRONMENT_NAME);
+		|| Boolean(env.RAILWAY_ENVIRONMENT_NAME)
+		// A deployed Worker is a public production-like surface: without
+		// this, an omitted WEBHOOK_API_KEY secret binding would leave
+		// webhook auth fail-open instead of the fail-closed 503 (issue
+		// #1449 review). The variable is set only by the Workers entry
+		// point, so Node/Render behavior is unchanged.
+		|| env.CABROS_DEPLOYMENT_TARGET === 'cloudflare-workers';
 }
 
 function resolveDeploymentEnvironment(env = process.env) {

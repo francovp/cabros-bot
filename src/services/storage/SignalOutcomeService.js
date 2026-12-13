@@ -5180,7 +5180,10 @@ async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchan
 			id: parsedCursor.id,
 		}
 		: null;
-	let lastMatchedCursor = null;
+	// Cursor of the last document that was fully inspected and is safe to skip
+	// on the next poll. It advances past expired/filtered non-matches as well as
+	// returned matches, but never past the unreturned lookahead match.
+	let lastScannedCursor = null;
 	let scanBudgetExhausted = false;
 
 	for (let page = 0; page < MAX_CHANGE_SCAN_PAGES && matches.length < targetCount; page++) {
@@ -5228,26 +5231,41 @@ async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchan
 
 		for (const doc of snapshot.docs) {
 			const rawData = doc.data() || {};
+			const docCursorFields = extractTimestampCursorFields(rawData.recordedAt);
+			const markScanned = (id) => {
+				// Only advance when the document can be represented by an opaque
+				// cursor; an unencodable document leaves the last valid cursor intact.
+				if (docCursorFields) {
+					lastScannedCursor = { ...docCursorFields, id };
+					return;
+				}
+				const fallbackIso = toIsoTimestamp(rawData.recordedAt);
+				if (fallbackIso) {
+					lastScannedCursor = { recordedAt: fallbackIso, id };
+				}
+			};
+
 			if (isChangeRecordExpired(rawData, retentionDays)) {
+				markScanned(doc.id);
 				continue;
 			}
 			const formatted = formatOutcomeChangeDocument(doc);
 			if (exchangeFilter && String(formatted.exchange || '').toUpperCase() !== exchangeFilter) {
+				markScanned(doc.id);
 				continue;
 			}
 			if (symbolFilter && String(formatted.symbol || '').toUpperCase() !== symbolFilter) {
+				markScanned(doc.id);
 				continue;
 			}
+
 			matches.push(formatted);
-			if (matches.length <= normalizedLimit) {
-				const tsFields = extractTimestampCursorFields(rawData.recordedAt);
-				lastMatchedCursor = tsFields
-					? { ...tsFields, id: formatted.eventId }
-					: { recordedAt: formatted.recordedAt, id: formatted.eventId };
-			}
 			if (matches.length >= targetCount) {
+				// This match is lookahead for `hasMore` only. It was not returned,
+				// so the cursor must not move past it.
 				break;
 			}
+			markScanned(formatted.eventId || doc.id);
 		}
 
 		if (snapshot.docs.length < CHANGE_SCAN_PAGE_SIZE) {
@@ -5267,11 +5285,11 @@ async function listOutcomeChanges({ cursor, limit = DEFAULT_CHANGE_LIMIT, exchan
 
 	const hasMore = matches.length > normalizedLimit || scanBudgetExhausted;
 	const changes = matches.length > normalizedLimit ? matches.slice(0, normalizedLimit) : matches;
-	const nextCursor = scanBudgetExhausted && pageCursor
-		? encodeOutcomeChangeCursor(pageCursor)
-		: (lastMatchedCursor
-			? encodeOutcomeChangeCursor(lastMatchedCursor)
-			: (cursor ? String(cursor).trim() : null));
+	// An empty page may still advance nextCursor past non-matching records that
+	// were safely inspected during the scan. Consumers should persist nextCursor
+	// only after they have successfully processed the returned changes.
+	const nextCursor = encodeOutcomeChangeCursor(lastScannedCursor || {})
+		|| (cursor ? String(cursor).trim() : null);
 
 	return {
 		changes,

@@ -6,6 +6,44 @@ const express = require('express');
 const swaggerUiDist = require('swagger-ui-dist');
 const contract = require('./openapi.json');
 const { getAdminAuthConfig } = require('../lib/adminAuth');
+const {
+	isWorkersDeploymentTarget,
+	WORKERS_TARGET_UNAVAILABLE_CODE,
+} = require('../lib/workersTarget');
+const { sendError } = require('../lib/errorEnvelope');
+
+// Filesystem-backed assets (Swagger UI bundle, admin console) cannot be
+// served via sendFile/express.static from the Workers runtime: the files
+// are not part of the Worker bundle. On that target they are explicitly
+// gated instead of failing with a low-level ENOENT; the JSON contract
+// (/openapi.json, /admin/auth-config) stays available. The check is
+// evaluated per request so the Node target is unchanged. Implemented as
+// one router-level middleware (registered first in getOpenApiDocsRouter)
+// rather than per-route arguments, so the existing route registrations —
+// and their long-standing CodeQL rate-limiting attribution — are not
+// churned by the Workers gate.
+const WORKERS_JSON_DOCS_PATHS = new Set(['/openapi.json', '/admin/auth-config']);
+
+function rejectWorkersFileAsset(req, res, next) {
+	if (!isWorkersDeploymentTarget()) {
+		return next();
+	}
+	const pathname = String((req && (req.path || req.url)) || '').split('?')[0].toLowerCase();
+	// Only this router's file-backed surfaces are gated. The router is
+	// mounted at the app root before the /api routes, so paths outside
+	// /docs and /admin must fall through untouched.
+	const isFileAssetPath = pathname === '/docs' || pathname.startsWith('/docs/')
+		|| pathname === '/admin' || pathname.startsWith('/admin/');
+	if (!isFileAssetPath || WORKERS_JSON_DOCS_PATHS.has(pathname)) {
+		return next();
+	}
+	return sendError(res, 503, {
+		code: WORKERS_TARGET_UNAVAILABLE_CODE,
+		error: 'Static docs/admin assets are not available on the Cloudflare Workers deployment target; use /openapi.json or the Render Node service (see docs/cloudflare-workers.md).',
+		retryable: false,
+		requestId: req.requestId,
+	});
+}
 
 const docsHtmlPath = path.join(__dirname, 'index.html');
 const initializerPath = path.join(__dirname, 'swagger-initializer.js');
@@ -21,6 +59,8 @@ try {
 
 function getOpenApiDocsRouter() {
 	const router = express.Router();
+
+	router.use(rejectWorkersFileAsset);
 
 	router.get('/openapi.json', (req, res) => {
 		res.set('Cache-Control', 'no-cache');
