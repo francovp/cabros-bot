@@ -112,6 +112,15 @@ function positiveFiniteOrNull(value) {
 	return Number.isFinite(num) && num > 0 ? num : null;
 }
 
+// Number(null) is 0 and Number('') is 0, so missing evidence must be
+// rejected before numeric conversion or it is fabricated as a real zero.
+function finiteNumberOrNull(value) {
+	if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null;
+	if (typeof value === 'string' && value.trim() === '') return null;
+	const num = Number(value);
+	return Number.isFinite(num) ? num : null;
+}
+
 function parseTimestampMs(value, field) {
 	if (value === undefined || value === null) return null;
 	const ms = new Date(value).getTime();
@@ -405,17 +414,17 @@ function normalizeHistory(raw, requestedHorizon) {
 	if (returnedHorizon !== requestedHorizon) {
 		return {
 			...base,
-			sampleSize: Number.isFinite(Number(raw.sampleSize)) ? Number(raw.sampleSize) : null,
+			sampleSize: finiteNumberOrNull(raw.sampleSize),
 			status: 'incompatible_horizon',
 		};
 	}
-	const sampleSize = Number(raw.sampleSize);
-	if (!Number.isFinite(sampleSize) || sampleSize < 0) return base;
+	const sampleSize = finiteNumberOrNull(raw.sampleSize);
+	if (sampleSize === null || sampleSize < 0) return base;
 	if (sampleSize < MIN_SUPPORTED_HISTORY_SAMPLE) {
 		return { ...base, sampleSize, status: 'sparse' };
 	}
-	const expectancyR = Number(raw.expectancyR);
-	if (!Number.isFinite(expectancyR)) return { ...base, sampleSize, status: 'unavailable' };
+	const expectancyR = finiteNumberOrNull(raw.expectancyR);
+	if (expectancyR === null) return { ...base, sampleSize, status: 'unavailable' };
 	return { ...base, sampleSize, expectancyR: round4(expectancyR), supported: true, status: 'supported' };
 }
 
@@ -629,6 +638,12 @@ function computeDecisionRevision(signal, item) {
 	const priceBandPercent = percentChange === null
 		? null
 		: Math.round(percentChange / PRICE_MOVE_BAND_PERCENT) * PRICE_MOVE_BAND_PERCENT + 0;
+	// Direction must come from the quantized band: hashing the raw
+	// direction would churn the revision when insignificant quote noise
+	// oscillates across the reference price inside the same band.
+	const movementDirection = priceBandPercent === null
+		? 'unknown'
+		: priceBandPercent > 0 ? 'up' : priceBandPercent < 0 ? 'down' : 'unchanged';
 	const account = item.account;
 	const accountBucket = account.status !== 'available'
 		? account.status
@@ -647,7 +662,7 @@ function computeDecisionRevision(signal, item) {
 		decision: item.decision,
 		blockingCodes: item.reasons.filter((r) => r.blocking).map((r) => r.code),
 		priceBandPercent,
-		movementDirection: item.priceMovement.direction,
+		movementDirection,
 		triggerPrice: item.levels.trigger.price,
 		invalidationLevel: item.levels.invalidation.price,
 		targetLevel: item.levels.target.price,
@@ -728,9 +743,14 @@ function createDefaultProviders(deps = {}) {
 		const win = summary && summary.windows ? summary.windows[horizon] : null;
 		const bySide = win && win.bySide ? win.bySide[side] : null;
 		if (!bySide) return { sampleSize: 0, expectancyR: null, horizon };
+		// Support counts only R-bearing observations: expectancyR averages
+		// rMultiple-bearing outcomes (expectancySampleCount), so total
+		// evaluated outcomes would overstate the supporting sample.
+		const rBearingCount = finiteNumberOrNull(bySide.expectancySampleCount);
+		const totalSignals = finiteNumberOrNull(bySide.totalSignals);
 		return {
-			sampleSize: Number.isFinite(Number(bySide.totalSignals)) ? Number(bySide.totalSignals) : 0,
-			expectancyR: bySide.expectancyR ?? null,
+			sampleSize: rBearingCount !== null ? rBearingCount : (totalSignals ?? 0),
+			expectancyR: finiteNumberOrNull(bySide.expectancyR),
 			horizon,
 		};
 	}

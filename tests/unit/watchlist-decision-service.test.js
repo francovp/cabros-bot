@@ -247,6 +247,39 @@ describe('watchlist decision service', () => {
 		expect(codes(result.decisions[0])).toContain('INCOMPATIBLE_HORIZON');
 	});
 
+	it('preserves null expectancy as unavailable instead of fabricating zero (Codex P2)', async () => {
+		for (const historyResult of [
+			{ sampleSize: 40, expectancyR: null, horizon: '1D' },
+			{ sampleSize: 40, horizon: '1D' },
+		]) {
+			const service = createWatchlistDecisionService(okProviders({
+				historyProvider: jest.fn(async () => historyResult),
+			}));
+			const result = await service.explainDecisions({ signals: [buySignal()] }, { nowMs: NOW_MS });
+			const [item] = result.decisions;
+			expect(item.history.status).toBe('unavailable');
+			expect(item.history.expectancyR).toBeNull();
+			expect(item.history.supported).toBe(false);
+			expect(codes(item)).toContain('HISTORY_UNAVAILABLE');
+			expect(item.decision).toBe('entry-review');
+		}
+	});
+
+	it('bases support on R-bearing observations, not total evaluated outcomes (Codex P2)', async () => {
+		// 40 evaluated outcomes but only 1 R-bearing observation: the single
+		// negative R value must stay sparse evidence, never supported wait.
+		const service = createWatchlistDecisionService(okProviders({
+			historyProvider: jest.fn(async () => ({ sampleSize: 1, expectancyR: -0.5, horizon: '1D' })),
+		}));
+		const result = await service.explainDecisions({ signals: [buySignal()] }, { nowMs: NOW_MS });
+		const [item] = result.decisions;
+		expect(item.history.sampleSize).toBe(1);
+		expect(item.history.status).toBe('sparse');
+		expect(item.history.expectancyR).toBeNull();
+		expect(item.decision).toBe('entry-review');
+		expect(blockingCodes(item)).not.toContain('NEGATIVE_EXPECTANCY');
+	});
+
 	it('flags expired, stale, invalidated and target-reached setups as wait', async () => {
 		const cases = [
 			[buySignal({ expiresAt: '2026-09-01T11:30:00.000Z' }), 'EXPIRED'],
@@ -351,6 +384,24 @@ describe('watchlist decision service', () => {
 		expect(moved.decisions[0].decisionRevision).not.toBe(first.decisions[0].decisionRevision);
 	});
 
+	it('quantizes movement direction in the revision across the reference price (Codex P2)', async () => {
+		const build = (price) => createWatchlistDecisionService(okProviders({
+			quoteProvider: jest.fn(async () => ({ price, observedAt: NOW_ISO, source: 'binance' })),
+		}));
+		const below = await build(99.99).explainDecisions(
+			{ signals: [buySignal()] },
+			{ nowMs: NOW_MS },
+		);
+		const above = await build(100.01).explainDecisions(
+			{ signals: [buySignal()] },
+			{ nowMs: NOW_MS },
+		);
+		expect(below.decisions[0].priceMovement.direction).toBe('down');
+		expect(above.decisions[0].priceMovement.direction).toBe('up');
+		expect(below.decisions[0].decision).toBe(above.decisions[0].decision);
+		expect(above.decisions[0].decisionRevision).toBe(below.decisions[0].decisionRevision);
+	});
+
 	it('orders exit-review before entry-review before wait, then expectancy', async () => {
 		const providers = {
 			quoteProvider: jest.fn(async ({ symbol }) => ({
@@ -452,8 +503,8 @@ describe('default watchlist providers', () => {
 			windows: {
 				'1D': {
 					bySide: {
-						BUY: { totalSignals: 40, expectancyR: 0.35 },
-						SELL: { totalSignals: 12, expectancyR: -0.1 },
+						BUY: { totalSignals: 40, expectancySampleCount: 9, expectancyR: 0.35 },
+						SELL: { totalSignals: 12, expectancySampleCount: 12, expectancyR: -0.1 },
 					},
 				},
 			},
@@ -462,6 +513,11 @@ describe('default watchlist providers', () => {
 		await expect(providers.historyProvider({
 			symbol: 'BTCUSDT', exchange: 'BINANCE', setupType: 'breakout', side: 'SELL', horizon: '1D',
 		})).resolves.toEqual({ sampleSize: 12, expectancyR: -0.1, horizon: '1D' });
+		// Support counts R-bearing observations only: 40 evaluated outcomes
+		// with 9 expectancy samples must report 9, not 40 (Codex P2).
+		await expect(providers.historyProvider({
+			symbol: 'BTCUSDT', exchange: 'BINANCE', setupType: 'breakout', side: 'BUY', horizon: '1D',
+		})).resolves.toEqual({ sampleSize: 9, expectancyR: 0.35, horizon: '1D' });
 		expect(summarizeOutcomes).toHaveBeenCalledWith(expect.objectContaining({
 			symbol: 'BTCUSDT', exchange: 'BINANCE', setupType: 'breakout', window: '1D',
 		}));

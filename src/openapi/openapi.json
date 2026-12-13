@@ -32853,7 +32853,7 @@
             "type": "integer",
             "minimum": 0,
             "nullable": true,
-            "description": "Matching evaluated historical samples for symbol/exchange/setup/side at this horizon."
+            "description": "Matching R-bearing historical observations supporting expectancyR for symbol/exchange/setup/side at this horizon (expectancySampleCount, not total evaluated outcomes)."
           },
           "expectancyR": {
             "type": "number",
