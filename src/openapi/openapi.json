@@ -4379,7 +4379,7 @@
           "Signal outcomes"
         ],
         "summary": "List incremental terminal signal outcome changes",
-        "description": "Bounded, read-only chronological feed of terminal signal outcome window transitions (1h, 4h, 1D, 1W) for evaluated and unavailable results. Supports opaque cursor resumption across equal timestamps and optional exchange/symbol filters. Accepts the dedicated read-only OUTCOME_CHANGES_API_KEY in x-api-key or admin.viewer credentials.",
+        "description": "Bounded, read-only chronological feed of terminal signal outcome window transitions (1h, 4h, 1D, 1W) for evaluated and unavailable results. Supports opaque cursor resumption across equal timestamps and optional exchange/symbol filters. An empty page may still advance nextCursor past non-matching records that were safely inspected by the scan; the cursor never passes the first matching event that was not returned (the hasMore lookahead), which is delivered on the next poll. Consumers should persist nextCursor after successfully processing each page, including empty pages, so a restart resumes from the last inspected record. Accepts the dedicated read-only OUTCOME_CHANGES_API_KEY in x-api-key or admin.viewer credentials.",
         "operationId": "listOutcomeChanges",
         "parameters": [
           {
@@ -4494,7 +4494,8 @@
                     },
                     "nextCursor": {
                       "type": "string",
-                      "nullable": true
+                      "nullable": true,
+                      "description": "Opaque cursor for the next poll. May advance even when `changes` is empty, because the scan advances past inspected non-matching records. Save it only after the page has been processed successfully; pass it back as `cursor` to resume."
                     },
                     "retentionDays": {
                       "type": "integer"

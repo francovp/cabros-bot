@@ -1,0 +1,5 @@
+# Local `wrangler dev` secrets — copy to `.dev.vars` (git-ignored) and fill
+# with throwaway values. Never commit real credentials here.
+WEBHOOK_API_KEY=local-dev-key
+BOT_TOKEN=
+TELEGRAM_CHAT_ID=

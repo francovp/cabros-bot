@@ -42,6 +42,7 @@ function createInMemoryChangesFirestore(initialDocs = []) {
 		['signalOutcomeChanges', new Map()],
 		['tradingSignalOutcomes', new Map()],
 	]);
+	const queryJournal = [];
 	const store = collections.get('signalOutcomeChanges');
 	for (const item of initialDocs) {
 		store.set(item.id, { ...item.data });
@@ -131,6 +132,12 @@ function createInMemoryChangesFirestore(initialDocs = []) {
 						entries = entries.slice(0, state.limitVal);
 					}
 					const docs = entries.map((e) => makeDocSnapshot(colStore, e.id, e.data));
+					if (name === 'signalOutcomeChanges') {
+						queryJournal.push({
+							after: state.after ? { ...state.after } : null,
+							docIds: docs.map((d) => d.id),
+						});
+					}
 					return { empty: docs.length === 0, docs };
 				},
 			});
@@ -166,7 +173,7 @@ function createInMemoryChangesFirestore(initialDocs = []) {
 			};
 		},
 	};
-	return { db, store, outcomesStore: collections.get('tradingSignalOutcomes') };
+	return { db, store, outcomesStore: collections.get('tradingSignalOutcomes'), queryJournal };
 }
 
 describe('GET /api/outcomes/changes & incremental outcome change persistence', () => {
@@ -422,6 +429,103 @@ describe('GET /api/outcomes/changes & incremental outcome change persistence', (
 
 			expect(res.status).toBe(503);
 			expect(res.body.code).toBe('PERSISTENCE_UNAVAILABLE');
+		});
+	});
+
+	describe('filtered empty tails and lookahead at the page boundary', () => {
+		function makeEvent(id, symbol, recordedMs) {
+			return {
+				id,
+				data: {
+					eventId: id,
+					outcomeId: id.split(':')[0],
+					exchange: 'BINANCE',
+					symbol,
+					horizon: '1h',
+					state: 'evaluated',
+					recordedAt: createTimestamp(new Date(recordedMs).toISOString()),
+					expiresAt: createTimestamp(new Date(recordedMs + (40 * 24 * 60 * 60 * 1000)).toISOString()),
+					price: 100,
+					return: 1,
+				},
+			};
+		}
+
+		test('repeat polls do not reread a traversed non-matching tail, and a new matching event still arrives', async () => {
+			const baseMs = Date.now() - 5000;
+			const docs = [makeEvent('btc-1:1h', 'BTCUSDT', baseMs)];
+			for (let i = 0; i < 98; i++) {
+				docs.push(makeEvent(`eth-${String(i).padStart(3, '0')}:1h`, 'ETHUSDT', baseMs + ((i + 1) * 1000)));
+			}
+			const { db, store, queryJournal } = createInMemoryChangesFirestore(docs);
+			getFirestore.mockReturnValue(db);
+
+			const first = await signalOutcomeService.listOutcomeChanges({ limit: 50, symbol: 'BTCUSDT' });
+			expect(first.changes.map((c) => c.eventId)).toEqual(['btc-1:1h']);
+			expect(first.hasMore).toBe(false);
+			// The opaque cursor must advance past all 98 scanned ETH non-matches,
+			// not stop at the last returned BTC event.
+			const firstCursor = parseOutcomeChangeCursor(first.nextCursor);
+			expect(firstCursor).toMatchObject({ id: 'eth-097:1h' });
+			expect(queryJournal[0].docIds).toHaveLength(99);
+
+			// Two repeat polls with the saved cursor must not reread the traversed tail.
+			const beforeRepeat = queryJournal.length;
+			const repeat1 = await signalOutcomeService.listOutcomeChanges({
+				limit: 50, symbol: 'BTCUSDT', cursor: first.nextCursor,
+			});
+			expect(repeat1.changes).toEqual([]);
+			expect(repeat1.hasMore).toBe(false);
+			expect(repeat1.nextCursor).toBe(first.nextCursor);
+			expect(queryJournal.slice(beforeRepeat)).toHaveLength(1);
+			expect(queryJournal[beforeRepeat].docIds).toEqual([]);
+
+			const repeat2 = await signalOutcomeService.listOutcomeChanges({
+				limit: 50, symbol: 'BTCUSDT', cursor: repeat1.nextCursor,
+			});
+			expect(repeat2.changes).toEqual([]);
+			expect(repeat2.nextCursor).toBe(first.nextCursor);
+			expect(queryJournal[queryJournal.length - 1].docIds).toEqual([]);
+
+			// A newly appended matching event is still delivered on the next poll.
+			const newMatch = makeEvent('btc-2:1h', 'BTCUSDT', baseMs + (200 * 1000));
+			store.set(newMatch.id, { ...newMatch.data });
+			const afterAppend = await signalOutcomeService.listOutcomeChanges({
+				limit: 50, symbol: 'BTCUSDT', cursor: repeat2.nextCursor,
+			});
+			expect(afterAppend.changes.map((c) => c.eventId)).toEqual(['btc-2:1h']);
+			expect(queryJournal[queryJournal.length - 1].docIds).toEqual(['btc-2:1h']);
+		});
+
+		test('lookahead match at a page boundary is not passed by the cursor and still arrives on the next poll', async () => {
+			const baseMs = Date.now() - 5000;
+			// A full 100-document page: one BTC match followed by 99 ETH non-matches.
+			const docs = [makeEvent('btc-1:1h', 'BTCUSDT', baseMs)];
+			for (let i = 0; i < 99; i++) {
+				docs.push(makeEvent(`eth-${String(i).padStart(3, '0')}:1h`, 'ETHUSDT', baseMs + ((i + 1) * 1000)));
+			}
+			// The (limit+1)th match — the lookahead — lives on the next page.
+			const lookahead = makeEvent('btc-2:1h', 'BTCUSDT', baseMs + (100 * 1000));
+			const { db, queryJournal } = createInMemoryChangesFirestore([...docs, lookahead]);
+			getFirestore.mockReturnValue(db);
+
+			const first = await signalOutcomeService.listOutcomeChanges({ limit: 1, symbol: 'BTCUSDT' });
+			expect(first.changes.map((c) => c.eventId)).toEqual(['btc-1:1h']);
+			expect(first.hasMore).toBe(true);
+			// The cursor must stop at the last safely inspected non-match of page 1,
+			// before the unreturned BTC lookahead match on page 2.
+			const firstCursor = parseOutcomeChangeCursor(first.nextCursor);
+			expect(firstCursor).toMatchObject({ id: 'eth-098:1h' });
+			expect(queryJournal).toHaveLength(2);
+
+			const beforeSecond = queryJournal.length;
+			const second = await signalOutcomeService.listOutcomeChanges({
+				limit: 1, symbol: 'BTCUSDT', cursor: first.nextCursor,
+			});
+			expect(second.changes.map((c) => c.eventId)).toEqual(['btc-2:1h']);
+			expect(queryJournal.slice(beforeSecond)).toHaveLength(1);
+			// Only the lookahead is reread — not the 99 traversed non-matches.
+			expect(queryJournal[beforeSecond].docIds).toEqual(['btc-2:1h']);
 		});
 	});
 

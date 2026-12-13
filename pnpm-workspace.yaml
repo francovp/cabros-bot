@@ -40,7 +40,9 @@ allowBuilds:
 #   telegraf>@tootallnate/once  incorrect control-flow scoping
 #
 # Dev tooling only:
-#   '@babel/plugin-transform-modules-systemjs', '@grpc/grpc-js',
+#   '@apidevtools/json-schema-ref-parser>js-yaml' (its 4.2.0 pin predates the
+#   4.3.2 merge-key/omap CPU fixes), '@babel/plugin-transform-modules-systemjs',
+#   '@grpc/grpc-js',
 #   '@modelcontextprotocol/sdk', '@opentelemetry/core', ajv, basic-ftp,
 #   brace-expansion, browserslist, cross-spawn (GHSA-ghv9-86vm-4v8m), fast-uri,
 #   firebase-tools>{ajv,body-parser,chokidar,js-yaml,morgan}, flatted, hono, tar,
@@ -100,6 +102,7 @@ allowBuilds:
 # Residual and accepted: sprintf-js GHSA-hp3w-g68c-fv3c (moderate), reached only
 # through jest's coverage reporter. No patched release exists (1.1.3 is latest).
 overrides:
+  '@apidevtools/json-schema-ref-parser>js-yaml': ^4.3.2
   '@babel/plugin-transform-modules-systemjs': ^7.29.4
   '@fastify/busboy': ^3.2.2
   '@google/genai>ws': ^8.23.0
