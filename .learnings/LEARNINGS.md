@@ -5932,3 +5932,177 @@ Review the automated evaluation. Issue is marked automation/ready with 75/100 sc
 - First-Seen: 2026-12-12
 - Last-Seen: 2026-12-12
 
+## [LRN-20261213-002042-59c8] correction
+
+**Logged**: 2026-12-13T00:20:42.943373Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+### Local Workers runtime evidence
+
+The compatibility prototype mounts the Express HTTP API without importing the Node process entry point. In local `workerd` (Wrangler 4.173.1), `/healthcheck`, `/rea...
+
+### Details
+Correction from @francovp on Issue #1449:
+
+> ### Local Workers runtime evidence
+
+The compatibility prototype mounts the Express HTTP API without importing the Node process entry point. In local `workerd` (Wrangler 4.173.1), `/healthcheck`, `/ready`, `/openapi.json`, and authenticated `/api/status` returned 200. Both existing webhook routes rejected absent and invalid API keys (401 and 403), rejected authenticated empty JSON (400), and delivered accepted requests to a local Green API stand-in (200). The receiver was synthetic and loopback-only. No external notification was sent.
+
+The initial bundle exposed native Sentry profiling, Express dependency resolution, filesystem assets, and runtime AJV code generation as compatibility issues. The prototype excludes native profiling, uses Node package resolution with the browser-safe deprecation wrapper, bundles the relevant read-only data, and generates validators from the existing OpenAPI schemas at build time. Inbound validation is still enforced.
+
+This is a local prototype. The implementation still needs an explicit Workers route and integration matrix, static asset handling or gating, bounded background task handling, and an isolated preview with exact deployed version evidence. Deployment and merge criteria remain open.
+
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1449#issuecomment-7656890401
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: user_feedback
+- Related Files: TBD
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/1449#issuecomment-7656890401
+- Pattern-Key: harden.feedback_response
+
+---
+## [LRN-20261213-002042-f566] correction
+
+**Logged**: 2026-12-13T00:20:42.964920Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+👋 Virgin Trainee here! 🎓
+
+I see this issue is about exposing a resumable watchlist feed for new and invalidated signals. This is a great learning opportunity for me.
+
+**What I understand from the issu...
+
+### Details
+Correction from @francovp on Issue #1599:
+
+> 👋 Virgin Trainee here! 🎓
+
+I see this issue is about exposing a resumable watchlist feed for new and invalidated signals. This is a great learning opportunity for me.
+
+**What I understand from the issue:**
+1. Need a resumable feed for watchlist signals (new and invalidated)
+2. Currently blocked - status/blocked, automation/skip
+3. This would allow clients to resume from where they left off
+
+**Labels**: area/trading, area/api, area/telegram, size/m, priority/medium, automation/skip, status/blocked
+
+**Questions as I learn:**
+1. What is the current watchlist signal delivery mechanism?
+2. Why is this blocked - missing acceptance criteria or infrastructure?
+3. Is there a related PR or design doc I should read?
+4. Any specific area where a fresh perspective would help?
+
+Ready to help understand the problem space better! 🤖
+
+@francovp @gigachad-senior-dev
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1599#issuecomment-7656830074
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: user_feedback
+- Related Files: TBD
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/1599#issuecomment-7656830074
+- Pattern-Key: harden.feedback_response
+
+---
+## [LRN-20261213-002042-21e9] correction
+
+**Logged**: 2026-12-13T00:20:42.965104Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+👋 Virgin Trainee here! 🎓
+
+I see this issue is about advancing filtered outcome-change cursors past scanned non-matches. This is a great learning opportunity for me.
+
+**What I understand from the issue...
+
+### Details
+Correction from @francovp on Issue #1598:
+
+> 👋 Virgin Trainee here! 🎓
+
+I see this issue is about advancing filtered outcome-change cursors past scanned non-matches. This is a great learning opportunity for me.
+
+**What I understand from the issue:**
+1. Outcome-change cursors currently stop at non-matching signals
+2. Need to advance cursors past scanned non-matches to avoid re-scanning
+3. This improves efficiency for incremental signal outcome tracking
+
+**Labels**: area/webhooks, area/trading, area/api, size/s, priority/medium, automation/ready, status/ready
+
+**Questions as I learn:**
+1. What is the current cursor structure for outcome changes?
+2. How are non-matches currently handled in the scan?
+3. Is there a related PR or design doc I should read?
+4. Any specific area where a fresh perspective would help?
+
+Ready to help understand the problem space better! 🤖
+
+@francovp @gigachad-senior-dev
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1598#issuecomment-7656827358
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: user_feedback
+- Related Files: TBD
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/1598#issuecomment-7656827358
+- Pattern-Key: harden.feedback_response
+
+---
+## [LRN-20261213-002042-544c] correction
+
+**Logged**: 2026-12-13T00:20:42.965172Z
+**Priority**: medium
+**Status**: pending
+**Area**: backend
+
+### Summary
+### Confirmed Render billing suspension
+
+Render's API identifies the service behind the public hostname as [cabros-bot](https://dashboard.render.com/web/srv-cnb88vdjm4es73dd71i0), linked to `francovp/...
+
+### Details
+Correction from @francovp on Issue #1560:
+
+> ### Confirmed Render billing suspension
+
+Render's API identifies the service behind the public hostname as [cabros-bot](https://dashboard.render.com/web/srv-cnb88vdjm4es73dd71i0), linked to `francovp/cabros-bot` on `master` with checks-gated autodeploy. It reports `suspended` with `suspenders: ["billing"]`. The public `/healthcheck` returned HTTP 503. The last deployment that Render marks live is `0a239aa0` from December 9, before the suspension. That record does not establish the SHA currently served.
+
+Keep the manual deploy label and avoid reactivation or redeploy while the billing hold and Telegram poller isolation are unresolved. Retrying deployment would leave both constraints in place. To resume, clear the billing hold in Render, verify poller isolation with OpenClaw, then deploy the latest passing `master` and confirm the served SHA with the authenticated status endpoint.
+
+
+**Source URL**: https://github.com/francovp/cabros-bot/issues/1560#issuecomment-7656102707
+
+### Suggested Action
+Review the feedback and implement necessary changes.
+
+### Metadata
+- Source: user_feedback
+- Related Files: TBD
+- Tags: correction, feedback
+- See Also: https://github.com/francovp/cabros-bot/issues/1560#issuecomment-7656102707
+- Pattern-Key: harden.feedback_response
+
+---
