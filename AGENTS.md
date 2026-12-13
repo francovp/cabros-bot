@@ -2335,6 +2335,20 @@ A Playground request can end **without an HTTP response at all**, and each way i
 
 No new environment variable, endpoint, Remote Config key, OpenAPI schema, or Postman variant was added: this is a browser-console rendering fix over existing responses.
 
+## Resumable Watchlist Feed (Issue #1599)
+
+`GET /api/watchlist/feed` exposes new, superseded, and expired signal occurrences for bounded watchlist polling by scheduled readers (Dot/Navi). Publication lives in `src/services/watchlist/WatchlistFeedService.js` and writes two collections: `watchlistSignals` (one document per occurrence with lifecycle status) and `watchlistSignalEvents` (the durable publication-ordered log). Sources are confirmed native UT Bot closes in delivery mode (shadow UT signals are excluded; UT Long/UT Short remain informational and never reach the order pipeline) and accepted, normalized directional webhook signals from `POST /api/webhook/alert`. Dry-run, replay, test/canary, and repeat-suppressed traffic never publishes, and each occurrence is published exactly once independent of notification fan-out (deterministic event ids `new:<signalId>`, `superseded:<signalId>:<bySignalId>`, `expired:<signalId>`), so two replicas confirming the same close converge instead of duplicating.
+
+Invariants to preserve:
+
+- **Supersession is series-scoped.** An opposite close supersedes only an active occurrence with the same strategy, venue, symbol, and timeframe (`seriesKey`); a webhook SELL never supersedes a UT Long.
+- **Fresh means active-only.** No cursor (or `reset=true`) returns a snapshot of active signals; a cursor resumes in durable publication order (`publishedAtMs` + document id, ties included), and the cursor advances over filtered records actually inspected (the #1598 lesson) without ever passing the first unreturned lookahead match. Empty resume pages keep the incoming cursor; cursors older than `WATCHLIST_FEED_RETENTION_DAYS` return `410 CURSOR_EXPIRED` and the client resets.
+- **Publication is fail-open.** A feed outage logs a sanitized category and returns `published: false`; it must never block or alter alert delivery. Reads never dispatch orders or notifications (the only read-side write is the bounded lazy expiry sweep).
+- **Scoped access stays isolated.** `WATCHLIST_FEED_API_KEY` (header-only, env-only secret) is accepted only on this route, enforced server-side against `WATCHLIST_FEED_SYMBOLS` (env-only scope), and rejected everywhere else — including routes that accept `OUTCOME_CHANGES_API_KEY`, and vice versa. `ENABLE_WATCHLIST_FEED` and `WATCHLIST_FEED_RETENTION_DAYS` are Remote Config eligible; the key and the symbol scope are not.
+- **Retention is a deployment prerequisite.** Events/signals carry a `retentionExpiresAt` timestamp; run `ops/configure-operational-collection-retention.sh` once per project and deploy `firestore.indexes.json` (`pnpm run deploy:firestore:indexes`) or reads fail until the composites are `READY`.
+
+**Polling example**: `docs/examples/watchlist-feed-poller.mjs` checkpoints after processing and stays silent on unchanged polls. **Coverage**: `tests/unit/watchlist-feed.test.js` (snapshot/resume, ties, filtered advancement, supersession scope, expiry, duplicate publication across replicas, excluded traffic, empty pages, scoped-key isolation).
+
 ## Admin Console Deep Links and Filter State (Issue #1294)
 
 The `/admin` console keeps its active view and its report filters in the URL, so an operator can paste a link to a colleague, and Back/Forward move between views without reloading the page.

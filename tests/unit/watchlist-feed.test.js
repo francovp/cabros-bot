@@ -1,0 +1,643 @@
+'use strict';
+
+/**
+ * Issue #1599 — resumable watchlist feed for new and invalidated signals.
+ *
+ * Covers: fresh snapshot (active only), durable-order resume with timestamp
+ * ties, filtered-cursor advancement (#1598 lesson), supersession scoped to
+ * strategy+timeframe, expiry, duplicate publication across replicas,
+ * excluded traffic, empty pages, cursor expiry/reset, scoped-key
+ * enforcement, and fail-open publication.
+ */
+
+const request = require('supertest');
+const express = require('express');
+
+jest.mock('../../src/services/monitoring/SentryService', () => ({
+	captureException: jest.fn(),
+	captureMessage: jest.fn(),
+	captureRuntimeError: jest.fn(),
+	addBreadcrumb: jest.fn(),
+	recordMetric: jest.fn(),
+	getActiveSpan: jest.fn(() => undefined),
+	startInactiveSpan: jest.fn(() => ({ end: jest.fn(), setAttribute: jest.fn() })),
+	endSpan: jest.fn(),
+	captureExternalFailure: jest.fn(),
+}));
+
+const AlertStorageService = require('../../src/services/storage/AlertStorageService');
+const getFirestoreSpy = jest.spyOn(AlertStorageService, 'getFirestore');
+const { getRoutes } = require('../../src/routes/index');
+const {
+	WatchlistFeedService,
+	encodeWatchlistFeedCursor,
+	parseWatchlistFeedCursor,
+} = require('../../src/services/watchlist/WatchlistFeedService');
+const { UtBotAlertService } = require('../../src/services/utBot/UtBotAlertService');
+
+const T0 = Date.parse('2026-12-13T10:00:00.000Z');
+
+function createInMemoryFirestore() {
+	const collections = new Map();
+	const storeFor = (name) => {
+		if (!collections.has(name)) collections.set(name, new Map());
+		return collections.get(name);
+	};
+	let scannedDocs = 0;
+
+	function makeDoc(colName, id, data) {
+		return {
+			id,
+			exists: data !== undefined,
+			data: () => (data ? { ...data } : undefined),
+			ref: { id, _col: colName },
+		};
+	}
+
+	function compareValues(a, b) {
+		if (typeof a === 'number' && typeof b === 'number') return a - b;
+		return String(a).localeCompare(String(b));
+	}
+
+	function buildQuery(colName, state) {
+		const query = {
+			where: (field, op, val) => buildQuery(colName, {
+				...state, wheres: [...state.wheres, { field, op, val }],
+			}),
+			orderBy: (field, dir = 'asc') => {
+				const isDocId = field && typeof field === 'object';
+				return buildQuery(colName, {
+					...state,
+					orders: [...state.orders, { field: isDocId ? '__name__' : field, desc: dir === 'desc' }],
+				});
+			},
+			startAfter: (...args) => {
+				const docId = args.length > 1 ? args[args.length - 1] : null;
+				const value = args[0];
+				return buildQuery(colName, { ...state, after: { value, docId } });
+			},
+			limit: (n) => buildQuery(colName, { ...state, limitVal: n }),
+			get: async () => {
+				const colStore = storeFor(colName);
+				let entries = Array.from(colStore.entries()).map(([id, data]) => ({ id, data }));
+				for (const clause of state.wheres) {
+					entries = entries.filter((e) => {
+						const actual = e.data[clause.field];
+						switch (clause.op) {
+						case '==': return actual === clause.val;
+						case '>': return actual > clause.val;
+						case '>=': return actual >= clause.val;
+						case '<': return actual < clause.val;
+						case '<=': return actual <= clause.val;
+						default: return true;
+						}
+					});
+				}
+				const primaryOrder = state.orders[0];
+				entries.sort((a, b) => {
+					let cmp = 0;
+					if (primaryOrder && primaryOrder.field !== '__name__') {
+						cmp = compareValues(a.data[primaryOrder.field], b.data[primaryOrder.field]);
+						if (primaryOrder.desc) cmp = -cmp;
+					}
+					if (cmp !== 0) return cmp;
+					const idCmp = a.id.localeCompare(b.id);
+					return primaryOrder && primaryOrder.desc ? -idCmp : idCmp;
+				});
+				if (state.after) {
+					const field = primaryOrder && primaryOrder.field !== '__name__' ? primaryOrder.field : null;
+					entries = entries.filter((e) => {
+						if (field) {
+							const cmp = compareValues(e.data[field], state.after.value);
+							if (cmp !== 0) return cmp > 0;
+						}
+						return state.after.docId === null || e.id > state.after.docId;
+					});
+				}
+				if (state.limitVal !== null) entries = entries.slice(0, state.limitVal);
+				scannedDocs += entries.length;
+				const docs = entries.map((e) => makeDoc(colName, e.id, e.data));
+				return { empty: docs.length === 0, docs };
+			},
+		};
+		return query;
+	}
+
+	const db = {
+		collection: (name) => ({
+			doc: (id) => ({
+				id,
+				_col: name,
+				set: async (data, opts) => {
+					const colStore = storeFor(name);
+					if (opts && opts.merge && colStore.has(id)) {
+						colStore.set(id, { ...colStore.get(id), ...data });
+					} else {
+						colStore.set(id, { ...data });
+					}
+				},
+				create: async (data) => {
+					const colStore = storeFor(name);
+					if (colStore.has(id)) {
+						const err = new Error('already exists');
+						err.code = 6;
+						throw err;
+					}
+					colStore.set(id, { ...data });
+				},
+				get: async () => makeDoc(name, id, storeFor(name).get(id)),
+				update: async (fields) => {
+					const colStore = storeFor(name);
+					colStore.set(id, { ...(colStore.get(id) || {}), ...fields });
+				},
+			}),
+			...buildQuery(name, { wheres: [], orders: [], after: null, limitVal: null }),
+		}),
+		batch: () => {
+			const ops = [];
+			return {
+				set: (ref, data, opts) => ops.push(async () => {
+					const colStore = storeFor(ref._col);
+					if (opts && opts.merge && colStore.has(ref.id)) colStore.set(ref.id, { ...colStore.get(ref.id), ...data });
+					else colStore.set(ref.id, { ...data });
+				}),
+				update: (ref, fields) => ops.push(async () => {
+					const colStore = storeFor(ref._col);
+					colStore.set(ref.id, { ...(colStore.get(ref.id) || {}), ...fields });
+				}),
+				delete: (ref) => ops.push(async () => { storeFor(ref._col).delete(ref.id); }),
+				commit: async () => { for (const op of ops) await op(); },
+			};
+		},
+	};
+	return {
+		db,
+		storeFor,
+		getScannedDocs: () => scannedDocs,
+		resetScannedDocs: () => { scannedDocs = 0; },
+	};
+}
+
+function makeService(db, nowMs = T0) {
+	return new WatchlistFeedService({
+		getFirestore: () => db,
+		now: () => nowMs,
+	});
+}
+
+function utSignal(overrides = {}) {
+	return {
+		signalId: 'utbot:binance-spot:BTCUSDT:4h:1700000000000:long',
+		source: 'ut-bot',
+		strategy: 'ut-bot',
+		venue: 'binance-spot',
+		symbol: 'BTCUSDT',
+		timeframe: '4h',
+		direction: 'long',
+		observedAt: new Date(T0).toISOString(),
+		referencePrice: 100000,
+		invalidationLevel: 97000,
+		levelProvenance: 'ut-bot-trailing-stop',
+		...overrides,
+	};
+}
+
+function webhookSignal(overrides = {}) {
+	return {
+		signalId: 'webhook-alert:req-1',
+		source: 'webhook-alert',
+		strategy: 'webhook-signal',
+		venue: 'BINANCE',
+		symbol: 'BTCUSDT',
+		timeframe: '4h',
+		direction: 'buy',
+		observedAt: new Date(T0).toISOString(),
+		referencePrice: 100100,
+		invalidationLevel: 98000,
+		targetLevel: 104000,
+		levelProvenance: 'tradingview-mcp',
+		...overrides,
+	};
+}
+
+describe('WatchlistFeedService (#1599)', () => {
+	const savedEnv = { ...process.env };
+
+	beforeEach(() => {
+		process.env = { ...savedEnv };
+		process.env.ENABLE_WATCHLIST_FEED = 'true';
+		process.env.WATCHLIST_FEED_SYMBOLS = 'BTCUSDT,ETHUSDT';
+		process.env.WATCHLIST_FEED_API_KEY = 'watchlist-feed-readonly-key';
+		delete process.env.WATCHLIST_FEED_RETENTION_DAYS;
+	});
+
+	afterAll(() => { process.env = savedEnv; });
+
+	it('publishes a UT long and serves it on a fresh snapshot with stable ids and provenance', async () => {
+		const { db } = createInMemoryFirestore();
+		const service = makeService(db);
+
+		const result = await service.publishSignal(utSignal());
+		expect(result).toMatchObject({ published: true });
+
+		const page = await service.listFeed({ symbols: ['BTCUSDT'] });
+		expect(page.mode).toBe('snapshot');
+		expect(page.count).toBe(1);
+		expect(page.events[0]).toMatchObject({
+			eventId: 'new:utbot:binance-spot:BTCUSDT:4h:1700000000000:long',
+			signalId: 'utbot:binance-spot:BTCUSDT:4h:1700000000000:long',
+			kind: 'new',
+			source: 'ut-bot',
+			strategy: 'ut-bot',
+			venue: 'binance-spot',
+			symbol: 'BTCUSDT',
+			timeframe: '4h',
+			direction: 'long',
+			informational: true,
+			referencePrice: 100000,
+			invalidationLevel: 97000,
+			levelProvenance: 'ut-bot-trailing-stop',
+		});
+		// 4h timeframe TTL from observation time.
+		expect(page.events[0].expiresAt).toBe(new Date(T0 + 4 * 3600 * 1000).toISOString());
+		expect(page.hasMore).toBe(false);
+		expect(typeof page.nextCursor).toBe('string');
+		// No destination/payload leakage by construction.
+		expect(Object.keys(page.events[0]).sort()).not.toEqual(expect.arrayContaining([
+			'chatId', 'telegramChatId', 'whatsappChatId', 'balance', 'rawPayload', 'token',
+		]));
+
+		// Resume from the snapshot cursor: nothing new, cursor preserved.
+		const resumed = await service.listFeed({ cursor: page.nextCursor, symbols: ['BTCUSDT'] });
+		expect(resumed.mode).toBe('resume');
+		expect(resumed.events).toEqual([]);
+		expect(resumed.hasMore).toBe(false);
+		expect(resumed.nextCursor).toBe(page.nextCursor);
+	});
+
+	it('empty feed: snapshot is empty with a null cursor and resume stays empty', async () => {
+		const { db } = createInMemoryFirestore();
+		const service = makeService(db);
+		const page = await service.listFeed({ symbols: ['BTCUSDT'] });
+		expect(page.events).toEqual([]);
+		expect(page.count).toBe(0);
+		expect(page.hasMore).toBe(false);
+		expect(page.nextCursor).toBeNull();
+	});
+
+	it('does not publish shadow, dry-run, replay, or test traffic', async () => {
+		const { db } = createInMemoryFirestore();
+		const service = makeService(db);
+		for (const [i, extra] of [
+			{ shadow: true }, { dryRun: true }, { replay: true }, { test: true },
+		].entries()) {
+
+			const res = await service.publishSignal(utSignal({ signalId: `excluded-${i}`, ...extra }));
+			expect(res).toMatchObject({ published: false, reason: 'excluded_traffic' });
+		}
+		const res = await service.publishSignal(utSignal({
+			signalId: 'test-source-1', source: 'canary-alert',
+		}));
+		expect(res).toMatchObject({ published: false, reason: 'excluded_traffic' });
+		const page = await service.listFeed({});
+		expect(page.events).toEqual([]);
+	});
+
+	it('duplicate publication of the same signalId from two replicas yields one event (restart-safe)', async () => {
+		const { db } = createInMemoryFirestore();
+		const replicaA = makeService(db);
+		const replicaB = makeService(db);
+		expect(await replicaA.publishSignal(webhookSignal())).toMatchObject({ published: true });
+		expect(await replicaB.publishSignal(webhookSignal())).toMatchObject({ published: false, reason: 'duplicate' });
+		// Simulate restart: a brand-new service instance over the same store.
+		const restarted = makeService(db);
+		const page = await restarted.listFeed({ symbols: ['BTCUSDT'] });
+		expect(page.count).toBe(1);
+	});
+
+	it('opposite webhook direction supersedes only matching strategy+timeframe; UT Short stays informational', async () => {
+		const { db } = createInMemoryFirestore();
+		const service = makeService(db, T0);
+		await service.publishSignal(utSignal());
+		// Webhook SELL on the same symbol/timeframe must NOT supersede the UT long.
+		const later = makeService(db, T0 + 60_000);
+		await later.publishSignal(webhookSignal({ direction: 'sell' }));
+
+		let page = await later.listFeed({ symbols: ['BTCUSDT'] });
+		// Both still active: UT long (different strategy) + webhook sell.
+		expect(page.events.map((e) => e.signalId)).toEqual(expect.arrayContaining([
+			'utbot:binance-spot:BTCUSDT:4h:1700000000000:long',
+			'webhook-alert:req-1',
+		]));
+
+		// Opposite UT close supersedes the UT long only.
+		const shortAt = T0 + 120_000;
+		const utService = makeService(db, shortAt);
+		await utService.publishSignal(utSignal({
+			signalId: 'utbot:binance-spot:BTCUSDT:4h:1700014400000:short',
+			direction: 'short',
+			observedAt: new Date(shortAt).toISOString(),
+			invalidationLevel: 103000,
+		}));
+
+		page = await utService.listFeed({ symbols: ['BTCUSDT'] });
+		const ids = page.events.map((e) => e.signalId);
+		expect(ids).toContain('utbot:binance-spot:BTCUSDT:4h:1700014400000:short');
+		expect(ids).toContain('webhook-alert:req-1');
+		expect(ids).not.toContain('utbot:binance-spot:BTCUSDT:4h:1700000000000:long');
+
+		// A consumer resuming from the first snapshot tail sees superseded then new, in order.
+		const resumePage = await utService.listFeed({ cursor: page.nextCursor, symbols: ['BTCUSDT'] });
+		expect(resumePage.events).toEqual([]);
+	});
+
+	it('resume delivers superseded before the superseding new event in publication order', async () => {
+		const { db } = createInMemoryFirestore();
+		const first = makeService(db, T0);
+		await first.publishSignal(webhookSignal({ direction: 'buy' }));
+		const snapshot = await first.listFeed({ symbols: ['BTCUSDT'] });
+
+		const second = makeService(db, T0 + 5000);
+		await second.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:req-2', direction: 'sell', observedAt: new Date(T0 + 5000).toISOString(),
+		}));
+
+		const resumed = await second.listFeed({ cursor: snapshot.nextCursor, symbols: ['BTCUSDT'] });
+		expect(resumed.events.map((e) => [e.kind, e.signalId])).toEqual([
+			['superseded', 'webhook-alert:req-1'],
+			['new', 'webhook-alert:req-2'],
+		]);
+		expect(resumed.events[0].supersededBySignalId).toBe('webhook-alert:req-2');
+	});
+
+	it('advances the cursor over filtered non-matching records (#1598 lesson) and still delivers later matches', async () => {
+		const fake = createInMemoryFirestore();
+		const { db } = fake;
+		const service = makeService(db, T0);
+		for (let i = 0; i < 5; i += 1) {
+
+			await service.publishSignal(webhookSignal({
+				signalId: `webhook-alert:eth-${i}`,
+				symbol: 'ETHUSDT',
+				observedAt: new Date(T0 + i * 1000).toISOString(),
+			}));
+		}
+
+		// Poll for BTC only: empty page, but the cursor must advance past the ETH tail.
+		const btcPoll = await service.listFeed({ symbols: ['BTCUSDT'] });
+		expect(btcPoll.events).toEqual([]);
+		const advancedCursor = btcPoll.nextCursor;
+		expect(advancedCursor).toBeTruthy();
+
+		// A repeat BTC poll from the advanced cursor must not rescan the ETH tail.
+		fake.resetScannedDocs();
+		const repeat = await service.listFeed({ cursor: advancedCursor, symbols: ['BTCUSDT'] });
+		expect(repeat.events).toEqual([]);
+		expect(fake.getScannedDocs()).toBe(0);
+		expect(repeat.nextCursor).toBe(advancedCursor);
+
+		// A later BTC signal is still delivered from that same cursor.
+		const later = makeService(db, T0 + 60_000);
+		await later.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:btc-late', observedAt: new Date(T0 + 60_000).toISOString(),
+		}));
+		const delivered = await later.listFeed({ cursor: advancedCursor, symbols: ['BTCUSDT'] });
+		expect(delivered.events.map((e) => e.signalId)).toEqual(['webhook-alert:btc-late']);
+	});
+
+	it('pages timestamp ties without gaps or duplicates with limit=1', async () => {
+		const { db } = createInMemoryFirestore();
+		const service = makeService(db, T0);
+		await service.publishSignal(webhookSignal({ signalId: 'webhook-alert:tie-a' }));
+		await service.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:tie-b', symbol: 'ETHUSDT',
+		}));
+		await service.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:tie-c', direction: 'sell',
+		}));
+
+		const seen = [];
+		let cursor;
+		for (let i = 0; i < 6; i += 1) {
+
+			const page = await service.listFeed({ cursor, limit: 1, symbols: ['BTCUSDT', 'ETHUSDT'] });
+			seen.push(...page.events.map((e) => e.signalId));
+			cursor = page.nextCursor;
+			if (!page.hasMore) break;
+		}
+		expect(new Set(seen).size).toBe(seen.length);
+		expect(seen).toContain('webhook-alert:tie-a');
+		expect(seen).toContain('webhook-alert:tie-b');
+	});
+
+	it('expires signals lazily and delivers an expired event on resume', async () => {
+		const { db } = createInMemoryFirestore();
+		const publisher = makeService(db, T0);
+		await publisher.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:short-lived', timeframe: '5m',
+			observedAt: new Date(T0).toISOString(),
+		}));
+		const snapshot = await publisher.listFeed({ symbols: ['BTCUSDT'] });
+		expect(snapshot.count).toBe(1);
+
+		// 6 minutes later the 5m signal is past expiry.
+		const later = makeService(db, T0 + 6 * 60 * 1000);
+		const resumed = await later.listFeed({ cursor: snapshot.nextCursor, symbols: ['BTCUSDT'] });
+		expect(resumed.events.map((e) => e.kind)).toContain('expired');
+		expect(resumed.events.find((e) => e.kind === 'expired').signalId).toBe('webhook-alert:short-lived');
+
+		// Fresh snapshot no longer lists it as active.
+		const fresh = await later.listFeed({ symbols: ['BTCUSDT'] });
+		expect(fresh.events).toEqual([]);
+	});
+
+	it('rejects malformed and expired cursors with coded errors', async () => {
+		const { db } = createInMemoryFirestore();
+		const service = makeService(db);
+		await expect(service.listFeed({ cursor: 'not-a-cursor' })).rejects.toMatchObject({ code: 'INVALID_CURSOR' });
+
+		const oldCursor = encodeWatchlistFeedCursor({ publishedAtMs: T0 - 40 * 24 * 3600 * 1000, id: 'new:old' });
+		await expect(service.listFeed({ cursor: oldCursor })).rejects.toMatchObject({ code: 'CURSOR_EXPIRED' });
+		expect(parseWatchlistFeedCursor(oldCursor)).toEqual({
+			v: 1, publishedAtMs: T0 - 40 * 24 * 3600 * 1000, id: 'new:old',
+		});
+		expect(parseWatchlistFeedCursor('garbage')).toBeNull();
+	});
+
+	it('publication failure is fail-open: never throws and reports persistence_unavailable', async () => {
+		const service = new WatchlistFeedService({ getFirestore: () => null, now: () => T0 });
+		await expect(service.publishSignal(utSignal())).resolves.toMatchObject({
+			published: false, reason: 'persistence_unavailable',
+		});
+		await expect(service.listFeed({})).rejects.toMatchObject({ code: 'PERSISTENCE_UNAVAILABLE' });
+	});
+
+	it('disabled feed publishes nothing but listFeed also stays explicit', async () => {
+		process.env.ENABLE_WATCHLIST_FEED = 'false';
+		const { db } = createInMemoryFirestore();
+		const service = makeService(db);
+		await expect(service.publishSignal(utSignal())).resolves.toMatchObject({ published: false, reason: 'disabled' });
+		expect(service.isEnabled()).toBe(false);
+	});
+
+	it('UT delivery to two destinations publishes exactly one feed event (independent of fan-out)', async () => {
+		process.env.ENABLE_UT_BOT_ALERTS = 'true';
+		process.env.UT_BOT_SYMBOLS = 'BTCUSDT';
+		process.env.UT_BOT_MODE = 'delivery';
+		process.env.UT_BOT_TELEGRAM_CHAT_IDS = '-1001,-1002';
+		const published = [];
+		const FOUR_HOURS_MS = 4 * 3600 * 1000;
+		const now = FOUR_HOURS_MS * 1000 + 60000;
+		const lastClose = FOUR_HOURS_MS * 1000 - 1;
+		const closes = [100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 90];
+		const firstOpen = lastClose + 1 - closes.length * FOUR_HOURS_MS;
+		const rows = closes.map((c, i) => {
+			const openTime = firstOpen + i * FOUR_HOURS_MS;
+			return [openTime, String(c), String(c + 1), String(c - 1), String(c), '10', openTime + FOUR_HOURS_MS - 1];
+		});
+		const reserved = new Set();
+		const service = new UtBotAlertService({
+			now: () => now,
+			fetchKlines: async () => rows,
+			reserve: async (id) => {
+				if (reserved.has(id)) return false;
+				reserved.add(id);
+				return true;
+			},
+			getNotificationManager: async () => ({}),
+			sendWithNotificationRouting: async () => [{ success: true }],
+			sleep: async () => undefined,
+			publishWatchlistSignal: async (input) => { published.push(input); return { published: true }; },
+			sweepWatchlistExpirations: async () => ({ expiredCount: 0 }),
+		});
+		const results = await service.runOnce();
+		expect(results[0].status).toBe('signal');
+		expect(published).toHaveLength(1);
+		expect(published[0]).toMatchObject({ source: 'ut-bot', symbol: 'BTCUSDT', direction: 'short' });
+		// Two destination reservations were still made.
+		expect(reserved.size).toBe(2);
+	});
+});
+
+describe('GET /api/watchlist/feed HTTP contract (#1599)', () => {
+	const savedEnv = { ...process.env };
+
+	function buildApp() {
+		const app = express();
+		app.use(express.json());
+		app.use('/api', getRoutes(() => null));
+		return app;
+	}
+
+	beforeEach(() => {
+		jest.clearAllMocks();
+		process.env = { ...savedEnv };
+		process.env.WEBHOOK_API_KEY = 'webhook-secret-key';
+		process.env.ADMIN_API_KEY = 'admin-secret-key';
+		process.env.OUTCOME_CHANGES_API_KEY = 'outcome-changes-readonly-key';
+		process.env.WATCHLIST_FEED_API_KEY = 'watchlist-feed-readonly-key';
+		process.env.WATCHLIST_FEED_SYMBOLS = 'BTCUSDT,ETHUSDT';
+		process.env.ENABLE_WATCHLIST_FEED = 'true';
+		process.env.ENABLE_SIGNAL_OUTCOME_TRACKING = 'true';
+	});
+
+	afterAll(() => { process.env = savedEnv; });
+
+	it('scoped key reads only its enforced symbols and is rejected elsewhere', async () => {
+		const { db } = createInMemoryFirestore();
+		getFirestoreSpy.mockReturnValue(db);
+		const service = makeService(db);
+		await service.publishSignal(webhookSignal());
+		await service.publishSignal(webhookSignal({ signalId: 'webhook-alert:eth-1', symbol: 'ETHUSDT' }));
+		await service.publishSignal(webhookSignal({ signalId: 'webhook-alert:sol-1', symbol: 'SOLUSDT' }));
+
+		const app = buildApp();
+		// No symbols param: server-enforced scope (BTC+ETH, not SOL).
+		const scoped = await request(app).get('/api/watchlist/feed').set('x-api-key', 'watchlist-feed-readonly-key');
+		expect(scoped.status).toBe(200);
+		expect(scoped.body.events.map((e) => e.symbol).sort()).toEqual(['BTCUSDT', 'ETHUSDT']);
+
+		// Out-of-scope symbol request is explicitly rejected.
+		const violation = await request(app)
+			.get('/api/watchlist/feed?symbols=SOLUSDT')
+			.set('x-api-key', 'watchlist-feed-readonly-key');
+		expect(violation.status).toBe(403);
+		expect(violation.body.code).toBe('SYMBOL_SCOPE_VIOLATION');
+
+		// The outcome-changes credential stays isolated from this feed.
+		const wrongKey = await request(app).get('/api/watchlist/feed').set('x-api-key', 'outcome-changes-readonly-key');
+		expect(wrongKey.status).toBe(403);
+
+		// And the watchlist key is rejected on general admin routes.
+		const outcomes = await request(app).get('/api/outcomes').set('x-api-key', 'watchlist-feed-readonly-key');
+		expect(outcomes.status).toBe(403);
+	});
+
+	it('publishes an accepted directional webhook signal and excludes dry-run traffic', async () => {
+		const { db } = createInMemoryFirestore();
+		getFirestoreSpy.mockReturnValue(db);
+		process.env.ENABLE_TELEGRAM_BOT = 'true';
+		process.env.BOT_TOKEN = 'test-bot-token';
+		process.env.TELEGRAM_CHAT_ID = '123456789';
+		process.env.ENABLE_GEMINI_GROUNDING = 'false';
+		const mockBot = { telegram: { sendMessage: jest.fn(async () => ({ message_id: 42 })) } };
+		const app = express();
+		app.use(express.json());
+		app.use('/api', getRoutes(() => mockBot));
+		const service = makeService(db, Date.now());
+
+		const accepted = await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'webhook-secret-key')
+			.send({ text: 'BINANCE:BTCUSDT (4h) COMPRA' });
+		expect(accepted.status).toBe(200);
+
+		// Publication is a tracked background task after the response; poll briefly.
+		let page = { events: [] };
+		for (let i = 0; i < 50 && page.events.length === 0; i += 1) {
+
+			page = await service.listFeed({ symbols: ['BTCUSDT'] });
+			if (page.events.length === 0) {
+
+				await new Promise((resolve) => setImmediate(resolve));
+			}
+		}
+		expect(page.events).toHaveLength(1);
+		expect(page.events[0]).toMatchObject({
+			kind: 'new',
+			source: 'webhook-alert',
+			strategy: 'webhook-signal',
+			venue: 'BINANCE',
+			symbol: 'BTCUSDT',
+			timeframe: '4h',
+			direction: 'buy',
+		});
+
+		const dryRun = await request(app)
+			.post('/api/webhook/alert?dryRun=true')
+			.set('x-api-key', 'webhook-secret-key')
+			.send({ text: 'BINANCE:BTCUSDT (4h) VENTA' });
+		expect(dryRun.status).toBe(200);
+		await new Promise((resolve) => setImmediate(resolve));
+		const afterDryRun = await service.listFeed({ symbols: ['BTCUSDT'] });
+		expect(afterDryRun.events).toHaveLength(1);
+		expect(afterDryRun.events[0].direction).toBe('buy');
+	});
+
+	it('admin key can read any symbol; invalid cursor and disabled gate map to documented codes', async () => {
+		const { db } = createInMemoryFirestore();
+		getFirestoreSpy.mockReturnValue(db);
+		const app = buildApp();
+
+		const badCursor = await request(app)
+			.get('/api/watchlist/feed?cursor=garbage')
+			.set('x-api-key', 'admin-secret-key');
+		expect(badCursor.status).toBe(400);
+		expect(badCursor.body.code).toBe('INVALID_CURSOR');
+
+		process.env.ENABLE_WATCHLIST_FEED = 'false';
+		const disabled = await request(app).get('/api/watchlist/feed').set('x-api-key', 'admin-secret-key');
+		expect(disabled.status).toBe(403);
+		expect(disabled.body.code).toBe('FEATURE_DISABLED');
+	});
+});

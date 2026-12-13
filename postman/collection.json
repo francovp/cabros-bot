@@ -26,6 +26,11 @@
 			"type": "string"
 		},
 		{
+			"key": "watchlistFeedApiKey",
+			"value": "your-watchlist-feed-api-key-here",
+			"type": "string"
+		},
+		{
 			"key": "webhookTimestamp",
 			"value": "1700000000000",
 			"type": "string"

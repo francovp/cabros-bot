@@ -158,6 +158,16 @@ function defaultSendWithNotificationRouting(...args) {
 	return require('../notification/requestRouting').sendWithNotificationRouting(...args);
 }
 
+function defaultPublishWatchlistSignal(input) {
+	// Lazy require: publication is an independent side effect of a confirmed
+	// close (issue #1599) and must never break UT delivery when it fails.
+	return require('../watchlist/WatchlistFeedService').watchlistFeedService.publishSignal(input);
+}
+
+function defaultSweepWatchlistExpirations() {
+	return require('../watchlist/WatchlistFeedService').watchlistFeedService.sweepExpirations();
+}
+
 function normalizeKlines(rows) {
 	if (!Array.isArray(rows)) return { error: 'malformed' };
 	const candles = [];
@@ -185,6 +195,8 @@ class UtBotAlertService {
 			reserve: deps.reserve || defaultReserve(),
 			getNotificationManager: deps.getNotificationManager || defaultGetNotificationManager,
 			sendWithNotificationRouting: deps.sendWithNotificationRouting || defaultSendWithNotificationRouting,
+			publishWatchlistSignal: deps.publishWatchlistSignal || defaultPublishWatchlistSignal,
+			sweepWatchlistExpirations: deps.sweepWatchlistExpirations || defaultSweepWatchlistExpirations,
 			sleep: deps.sleep || ((ms) => new Promise((resolve) => {
 				const t = setTimeout(resolve, ms);
 				if (typeof t.unref === 'function') t.unref();
@@ -346,6 +358,30 @@ class UtBotAlertService {
 		this.counters.signals += 1;
 		state.lastSignal = { ...signal, detectedAt: new Date(now).toISOString() };
 
+		if (this.getMode() === 'delivery') {
+			// Publish the confirmed close to the watchlist feed exactly once
+			// per signal, independent of how many destinations fan out below
+			// (issue #1599). Shadow signals are excluded by construction.
+			// Publication is fail-open: a feed outage never blocks delivery.
+			try {
+				await this.deps.publishWatchlistSignal({
+					signalId: signal.signalId,
+					source: 'ut-bot',
+					strategy: 'ut-bot',
+					venue: signal.venue,
+					symbol: signal.symbol,
+					timeframe: signal.timeframe,
+					direction: signal.direction,
+					observedAt: signal.candleCloseTime,
+					referencePrice: signal.close,
+					invalidationLevel: signal.stop,
+					levelProvenance: 'ut-bot-trailing-stop',
+				});
+			} catch (publishError) {
+				console.warn(`[UtBotAlertService] Watchlist feed publication failed for ${signal.signalId} (fail-open): ${publishError && publishError.message}`);
+			}
+		}
+
 		if (this.getMode() !== 'delivery') {
 			this.counters.shadowSignals += 1;
 			console.log(`[UtBotAlertService] Shadow signal ${signal.signalId}`);
@@ -436,6 +472,11 @@ class UtBotAlertService {
 				console.error(`[UtBotAlertService] Unexpected error for ${symbol}: ${error && error.message}`);
 				results.push({ symbol, status: 'error' });
 			}
+		}
+		try {
+			await this.deps.sweepWatchlistExpirations();
+		} catch {
+			// Expiry materialization is fail-open and never blocks the sweep.
 		}
 		this.lastRunCompletedAt = new Date(this.deps.now()).toISOString();
 		return results;

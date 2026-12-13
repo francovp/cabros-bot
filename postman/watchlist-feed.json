@@ -1,0 +1,322 @@
+[
+	{
+		"name": "Watchlist Feed",
+		"item": [
+			{
+				"name": "GET Watchlist Feed (snapshot)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+								"pm.test('Watchlist feed envelope', function () {",
+								"  const body = pm.response.json();",
+								"  if (!Array.isArray(body.events) || !Number.isInteger(body.count) || typeof body.hasMore !== 'boolean' || (body.mode !== 'snapshot' && body.mode !== 'resume')) {",
+								"    throw new Error('Invalid watchlist feed payload');",
+								"  }",
+								"});",
+								"pm.test('echoes or generates X-Request-Id header', function () {",
+								"  pm.response.to.have.header('X-Request-Id');",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{watchlistFeedApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Fresh subscription: returns active signals only for the server-enforced WATCHLIST_FEED_SYMBOLS scope (#1599). Save nextCursor after processing, then poll with cursor to resume in publication order; unchanged polls return events: [] and stay silent on the consumer side.",
+					"url": {
+						"raw": "{{baseUrl}}/api/watchlist/feed?limit=50&symbols=BTCUSDT,ETHUSDT",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"watchlist",
+							"feed"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "50"
+							},
+							{
+								"key": "symbols",
+								"value": "BTCUSDT,ETHUSDT"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Snapshot",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"events\": [\n    {\n      \"eventId\": \"new:utbot:binance-spot:BTCUSDT:4h:1700000000000:long\",\n      \"signalId\": \"utbot:binance-spot:BTCUSDT:4h:1700000000000:long\",\n      \"kind\": \"new\",\n      \"source\": \"ut-bot\",\n      \"strategy\": \"ut-bot\",\n      \"venue\": \"binance-spot\",\n      \"symbol\": \"BTCUSDT\",\n      \"timeframe\": \"4h\",\n      \"direction\": \"long\",\n      \"observedAt\": \"2026-12-13T08:00:00.000Z\",\n      \"publishedAt\": \"2026-12-13T08:00:01.000Z\",\n      \"expiresAt\": \"2026-12-13T12:00:00.000Z\",\n      \"informational\": true,\n      \"referencePrice\": 100000,\n      \"invalidationLevel\": 97000,\n      \"levelProvenance\": \"ut-bot-trailing-stop\"\n    }\n  ],\n  \"count\": 1,\n  \"hasMore\": false,\n  \"nextCursor\": \"eyJ2IjoxLCJwdWJsaXNoZWRBdE1zIjoxNzk2ODk2MDAxMDAwLCJpZCI6Im5ldzp1dGJvdCJ9\",\n  \"mode\": \"snapshot\",\n  \"retentionDays\": 30,\n  \"symbols\": [\n    \"BTCUSDT\",\n    \"ETHUSDT\"\n  ]\n}"
+					},
+					{
+						"name": "403 Symbol Scope Violation",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Requested symbols are outside the watchlist feed scope.\",\n  \"code\": \"SYMBOL_SCOPE_VIOLATION\",\n  \"requestId\": \"req-watchlist-1\",\n  \"retryable\": false\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Watchlist Feed (request ID echo)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('echoes supplied X-Request-Id header', function () {",
+								"  pm.response.to.have.header('X-Request-Id', 'gh1599-test-001');",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{watchlistFeedApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1599-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"description": "Lists the watchlist feed with X-Request-Id correlation header.",
+					"url": {
+						"raw": "{{baseUrl}}/api/watchlist/feed",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"watchlist",
+							"feed"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Success",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"events\": [],\n  \"count\": 0,\n  \"hasMore\": false,\n  \"nextCursor\": null,\n  \"mode\": \"snapshot\",\n  \"retentionDays\": 30,\n  \"symbols\": [\n    \"BTCUSDT\",\n    \"ETHUSDT\"\n  ]\n}",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1599-test-001"
+							}
+						]
+					}
+				]
+			},
+			{
+				"name": "GET Watchlist Feed (resume empty page)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 200', function () { pm.response.to.have.status(200); });",
+								"pm.test('Empty resume page keeps cursor', function () {",
+								"  const body = pm.response.json();",
+								"  if (body.mode !== 'resume' || body.count !== 0 || body.hasMore !== false) { throw new Error('Expected empty resume page'); }",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{watchlistFeedApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Resume poll with a previously saved cursor. An unchanged poll returns an empty page (consumer stays silent) and the same nextCursor.",
+					"url": {
+						"raw": "{{baseUrl}}/api/watchlist/feed?cursor=eyJ2IjoxLCJwdWJsaXNoZWRBdE1zIjoxNzk2ODk2MDAxMDAwLCJpZCI6Im5ldzp1dGJvdCJ9&limit=50",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"watchlist",
+							"feed"
+						],
+						"query": [
+							{
+								"key": "cursor",
+								"value": "eyJ2IjoxLCJwdWJsaXNoZWRBdE1zIjoxNzk2ODk2MDAxMDAwLCJpZCI6Im5ldzp1dGJvdCJ9"
+							},
+							{
+								"key": "limit",
+								"value": "50"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Empty Resume",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"events\": [],\n  \"count\": 0,\n  \"hasMore\": false,\n  \"nextCursor\": \"eyJ2IjoxLCJwdWJsaXNoZWRBdE1zIjoxNzk2ODk2MDAxMDAwLCJpZCI6Im5ldzp1dGJvdCJ9\",\n  \"mode\": \"resume\",\n  \"retentionDays\": 30,\n  \"symbols\": [\n    \"BTCUSDT\",\n    \"ETHUSDT\"\n  ]\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Watchlist Feed (400 Invalid Cursor)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 400', function () { pm.response.to.have.status(400); });",
+								"pm.test('Standard error envelope', function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== 'INVALID_CURSOR' || typeof body.error !== 'string' || !body.requestId || body.retryable !== false) {",
+								"    throw new Error('Invalid error envelope');",
+								"  }",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{watchlistFeedApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative variant: a malformed cursor returns 400 INVALID_CURSOR.",
+					"url": {
+						"raw": "{{baseUrl}}/api/watchlist/feed?cursor=garbage",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"watchlist",
+							"feed"
+						],
+						"query": [
+							{
+								"key": "cursor",
+								"value": "garbage"
+							}
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "GET Watchlist Feed (410 Expired Cursor)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 410', function () { pm.response.to.have.status(410); });",
+								"pm.test('Standard error envelope', function () {",
+								"  const body = pm.response.json();",
+								"  if (body.success !== false || body.code !== 'CURSOR_EXPIRED' || typeof body.error !== 'string' || !body.requestId || body.retryable !== false) {",
+								"    throw new Error('Invalid error envelope');",
+								"  }",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{watchlistFeedApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Negative variant: a cursor older than WATCHLIST_FEED_RETENTION_DAYS returns 410 CURSOR_EXPIRED; reset with reset=true or by omitting the cursor.",
+					"url": {
+						"raw": "{{baseUrl}}/api/watchlist/feed?cursor=eyJ2IjoxLCJwdWJsaXNoZWRBdE1zIjowLCJpZCI6Im5ldzpvbGQifQ",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"watchlist",
+							"feed"
+						],
+						"query": [
+							{
+								"key": "cursor",
+								"value": "eyJ2IjoxLCJwdWJsaXNoZWRBdE1zIjowLCJpZCI6Im5ldzpvbGQifQ"
+							}
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "GET Watchlist Feed (401 Unauthorized)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('HTTP 401', function () { pm.response.to.have.status(401); });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [],
+					"description": "Negative variant: missing credentials return 401.",
+					"url": {
+						"raw": "{{baseUrl}}/api/watchlist/feed",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"watchlist",
+							"feed"
+						],
+						"query": []
+					}
+				},
+				"response": []
+			}
+		]
+	}
+]
