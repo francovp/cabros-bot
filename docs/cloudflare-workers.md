@@ -123,7 +123,10 @@ the configuration surface the existing services already read.
 
 Required bindings depend on the channels you enable: `WEBHOOK_API_KEY` for
 protected routes (always set it — protected writes must reject missing or
-invalid keys), `BOT_TOKEN` + `TELEGRAM_CHAT_ID` for Telegram delivery,
+invalid keys, and the Workers target counts as production-like, so an
+omitted `WEBHOOK_API_KEY` binding fails closed with
+`503 WEBHOOK_API_KEY_UNSET` rather than leaving webhooks open),
+`BOT_TOKEN` + `TELEGRAM_CHAT_ID` for Telegram delivery,
 `WHATSAPP_API_URL`/`WHATSAPP_API_KEY`/`WHATSAPP_CHAT_ID` for WhatsApp, and
 `DISCORD_WEBHOOK_URL` for Discord. Keep `ENABLE_TELEGRAM_BOT`,
 `ENABLE_WHATSAPP_ALERTS`, and `ENABLE_DISCORD_ALERTS` aligned with the

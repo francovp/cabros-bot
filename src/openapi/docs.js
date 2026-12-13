@@ -27,8 +27,13 @@ function rejectWorkersFileAsset(req, res, next) {
 	if (!isWorkersDeploymentTarget()) {
 		return next();
 	}
-	const pathname = String((req && (req.path || req.url)) || '').split('?')[0];
-	if (WORKERS_JSON_DOCS_PATHS.has(pathname)) {
+	const pathname = String((req && (req.path || req.url)) || '').split('?')[0].toLowerCase();
+	// Only this router's file-backed surfaces are gated. The router is
+	// mounted at the app root before the /api routes, so paths outside
+	// /docs and /admin must fall through untouched.
+	const isFileAssetPath = pathname === '/docs' || pathname.startsWith('/docs/')
+		|| pathname === '/admin' || pathname.startsWith('/admin/');
+	if (!isFileAssetPath || WORKERS_JSON_DOCS_PATHS.has(pathname)) {
 		return next();
 	}
 	return sendError(res, 503, {

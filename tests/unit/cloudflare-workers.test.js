@@ -128,6 +128,31 @@ describe('workers deployment target gate', () => {
 		}
 	});
 
+	it('gates mixed-case paths because Express routing is case-insensitive', async () => {
+		const request = require('supertest');
+		const express = require('express');
+		const gate = loadGateModule();
+
+		process.env.CABROS_DEPLOYMENT_TARGET = 'cloudflare-workers';
+		const app = express();
+		const router = express.Router();
+		router.get('/jobs', (req, res) => res.status(200).json({ ok: true }));
+		router.get('/status', (req, res) => res.status(200).json({ ok: true }));
+		app.use('/api', gate.workersRouteGate, router);
+
+		const gated = await request(app).get('/api/JOBS');
+		expect(gated.status).toBe(503);
+		expect(gated.body.code).toBe('WORKERS_TARGET_UNAVAILABLE');
+
+		const gatedTrading = await request(app).get('/Api/TrAdInG/binance/orders');
+		// No trading route is mounted in this probe app; the gate must
+		// still answer 503 rather than falling through to a 404.
+		expect(gatedTrading.status).toBe(503);
+
+		const supported = await request(app).get('/API/STATUS');
+		expect(supported.status).toBe(200);
+	});
+
 	it('never gates on the Node/Render target', () => {
 		delete process.env.CABROS_DEPLOYMENT_TARGET;
 		const gate = loadGateModule();
@@ -241,6 +266,49 @@ describe('workers entry point and configuration contract', () => {
 	});
 });
 
+describe('production auth semantics on the Workers target', () => {
+	const originalTarget = process.env.CABROS_DEPLOYMENT_TARGET;
+	const originalWebhookKey = process.env.WEBHOOK_API_KEY;
+	const originalNodeEnv = process.env.NODE_ENV;
+
+	afterEach(() => {
+		if (originalTarget === undefined) delete process.env.CABROS_DEPLOYMENT_TARGET;
+		else process.env.CABROS_DEPLOYMENT_TARGET = originalTarget;
+		if (originalWebhookKey === undefined) delete process.env.WEBHOOK_API_KEY;
+		else process.env.WEBHOOK_API_KEY = originalWebhookKey;
+		if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+		else process.env.NODE_ENV = originalNodeEnv;
+		jest.resetModules();
+	});
+
+	it('treats the Workers target as production-like', () => {
+		const { isProductionLikeEnvironment } = require('../../src/lib/deploymentEnvironment');
+		expect(isProductionLikeEnvironment({})).toBe(false);
+		expect(isProductionLikeEnvironment({ CABROS_DEPLOYMENT_TARGET: 'cloudflare-workers' })).toBe(true);
+		expect(isProductionLikeEnvironment({ CABROS_DEPLOYMENT_TARGET: 'node' })).toBe(false);
+	});
+
+	it('fails closed with 503 when WEBHOOK_API_KEY is absent on the Workers target', async () => {
+		const request = require('supertest');
+		const express = require('express');
+
+		process.env.CABROS_DEPLOYMENT_TARGET = 'cloudflare-workers';
+		delete process.env.WEBHOOK_API_KEY;
+		// validateApiKey only fails closed outside dev/test; a deployed
+		// Worker does not set NODE_ENV=test, so exercise that semantics.
+		process.env.NODE_ENV = 'production';
+		jest.resetModules();
+		const { validateApiKey } = require('../../src/lib/auth');
+
+		const app = express();
+		app.post('/webhook/alert', validateApiKey, (req, res) => res.json({ ok: true }));
+
+		const res = await request(app).post('/webhook/alert').send({ text: 'x' });
+		expect(res.status).toBe(503);
+		expect(res.body.code).toBe('WEBHOOK_API_KEY_UNSET');
+	});
+});
+
 describe('openapi docs router on the Workers target', () => {
 	const originalTarget = process.env.CABROS_DEPLOYMENT_TARGET;
 
@@ -267,6 +335,9 @@ describe('openapi docs router on the Workers target', () => {
 		const openapiRes = await request(app).get('/openapi.json');
 		expect(openapiRes.status).toBe(200);
 
+		const openapiMixedCaseRes = await request(app).get('/OPENAPI.JSON');
+		expect(openapiMixedCaseRes.status).toBe(200);
+
 		const docsRes = await request(app).get('/docs');
 		expect(docsRes.status).toBe(503);
 		expect(docsRes.body.code).toBe('WORKERS_TARGET_UNAVAILABLE');
@@ -274,5 +345,26 @@ describe('openapi docs router on the Workers target', () => {
 		delete process.env.CABROS_DEPLOYMENT_TARGET;
 		const nodeDocsRes = await request(app).get('/docs');
 		expect(nodeDocsRes.status).toBe(200);
+	});
+
+	it('does not intercept non-docs routes when composed with the /api router', async () => {
+		const request = require('supertest');
+		const express = require('express');
+
+		process.env.CABROS_DEPLOYMENT_TARGET = 'cloudflare-workers';
+		jest.resetModules();
+		const { getOpenApiDocsRouter } = require('../../src/openapi/docs');
+
+		// Mirror app.js composition: docs router at the root, API after it.
+		const app = express();
+		app.use(getOpenApiDocsRouter());
+		app.get('/api/status', (req, res) => res.json({ ok: true }));
+		app.get('/api/jobs', (req, res) => res.json({ ok: true }));
+
+		const statusRes = await request(app).get('/api/status');
+		expect(statusRes.status).toBe(200);
+
+		const jobsRes = await request(app).get('/api/JOBS');
+		expect(jobsRes.status).toBe(200);
 	});
 });

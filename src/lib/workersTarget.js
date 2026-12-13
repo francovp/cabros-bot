@@ -108,8 +108,12 @@ function resolveApiRelativePath(req) {
 		const rawUrl = (req && (req.originalUrl || req.url)) || '';
 		pathname = String(rawUrl).split('?')[0];
 	}
-	// Normalize mount-relative (`/jobs`) and full (`/api/jobs`) forms, and
-	// drop a trailing slash so `/api/jobs/` gates like `/api/jobs`.
+	// Express routing is case-insensitive, so the gate must compare
+	// case-insensitively too — otherwise `/api/JOBS` would reach the jobs
+	// handler that `/api/jobs` correctly gates. Normalize mount-relative
+	// (`/jobs`) and full (`/api/jobs`) forms, and drop a trailing slash so
+	// `/api/jobs/` gates like `/api/jobs`.
+	pathname = pathname.toLowerCase();
 	if (pathname === '/api') {
 		pathname = '';
 	} else if (pathname.startsWith('/api/')) {
