@@ -57,11 +57,11 @@ probe() {
 	local out
 	if [[ "$auth" == "valid" ]]; then
 		out="$(printf 'x-api-key: %s\n' "$WEBHOOK_API_KEY" | curl --silent --show-error --max-time "$TIMEOUT" \
-			-X "$method" "${header_arg[@]}" ${data:+-d "$data"} -H 'Content-Type: application/json' \
+			-X "$method" ${header_arg[@]+"${header_arg[@]}"} ${data:+-d "$data"} -H 'Content-Type: application/json' \
 			-o /dev/null -w '%{http_code}' "${BASE_URL}${path}" 2>/dev/null)" || true
 	else
 		out="$(curl --silent --show-error --max-time "$TIMEOUT" \
-			-X "$method" "${header_arg[@]}" ${data:+-d "$data"} -H 'Content-Type: application/json' \
+			-X "$method" ${header_arg[@]+"${header_arg[@]}"} ${data:+-d "$data"} -H 'Content-Type: application/json' \
 			-o /dev/null -w '%{http_code}' "${BASE_URL}${path}" 2>/dev/null)" || true
 	fi
 	echo "${out:-000}"
