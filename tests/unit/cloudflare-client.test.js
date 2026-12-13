@@ -97,7 +97,7 @@ describe('CloudflareAiClient', () => {
 			client.apiKey = undefined;
 
 			await expect(client.chatCompletion('system', 'user')).rejects.toThrow(
-				'CloudflareAiClient configuration incomplete'
+				'CloudflareAiClient configuration incomplete',
 			);
 		});
 	});

@@ -84,11 +84,13 @@ class FakeElement {
 	// is the only proxy for "the form did not navigate" here: the fake cannot perform
 	// a native GET, and an unhandled submit is exactly how a password would reach the
 	// URL.
-	async dispatch(type) {
+	async dispatch(type, extra = {}) {
 		const event = {
 			type,
+			target: this,
 			defaultPrevented: false,
 			preventDefault() { this.defaultPrevented = true; },
+			...extra,
 		};
 		for (const listener of this.listeners[type] || []) await listener(event);
 		return event;
@@ -207,9 +209,10 @@ class FakeAbortController {
 	}
 }
 
-const response = (body, status = 200) => ({
+const response = (body, status = 200, headers = {}) => ({
 	ok: status >= 200 && status < 300,
 	status,
+	headers: { get: (name) => headers[name.toLowerCase()] ?? null },
 	json: async () => body,
 	text: async () => JSON.stringify(body),
 });
@@ -275,7 +278,7 @@ const createControllableStream = () => {
 	};
 };
 
-function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', firebase, location = {} }) {
+function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', firebase, location = {}, environmentBanner = null }) {
 	const body = new FakeElement('body');
 	const elementsById = {};
 	[
@@ -294,6 +297,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		['clear-key', 'button', { type: 'button' }],
 		['connection-form', 'form', {}],
 		['view', 'section', {}],
+		['environment-banner', 'section', { hidden: true }],
 		['view-status', 'p', { role: 'status' }],
 		['sse-status', 'div', { role: 'status' }],
 		['sse-label', 'span', {}],
@@ -309,7 +313,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		elementsById[id] = node;
 		body.append(node);
 	});
-	['overview', 'status', 'diagnostics', 'alerts', 'outcomes', 'presets', 'subscribers', 'jobs', 'orders', 'analysis', 'newsMonitor', 'trading', 'playground'].forEach((view) => {
+	['overview', 'status', 'diagnostics', 'alerts', 'analytics', 'feedback', 'outcomes', 'presets', 'subscribers', 'jobs', 'orders', 'analysis', 'symbolAnalysis', 'newsMonitor', 'whatChanged', 'trading', 'playground'].forEach((view) => {
 		const button = new FakeElement('button');
 		button.dataset.view = view;
 		body.append(button);
@@ -379,6 +383,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		URL,
 		URLSearchParams,
 		fetch: jest.fn(async (url, options) => {
+			if (url.endsWith('/api/banner')) return response(environmentBanner);
 			if (url === '/admin/auth-config' && !firebase) return response({ enabled: false, configured: false });
 			return fetchImpl(url, options);
 		}),
@@ -421,8 +426,12 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 	[
 		'i18n.js',
 		'admin-charts.js',
+		'admin-analytics.js',
+		'admin-feedback.js',
 		'admin-diagnostics.js',
 		'admin-newsmonitor.js',
+		'admin-release-notes.js',
+		'admin-symbolanalysis.js',
 		'admin.js',
 	].forEach((relative) => {
 		vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/admin', relative), 'utf8'), context);
@@ -464,6 +473,303 @@ async function selectView(browser, name) {
 }
 
 describe('admin browser client', () => {
+	it('opens the alert analytics view with a shared reporting window', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		expect(view.textContent).toContain('Analytics');
+		expect(find(view, (node) => node.name === 'from')).toBeDefined();
+		expect(find(view, (node) => node.name === 'to')).toBeDefined();
+		expect(findButton(view, 'Last 24h')).toBeDefined();
+	});
+
+	it('queries analytics with the selected shared window and invalidates old results', async () => {
+		const calls = [];
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			calls.push(url);
+			if (url === '/openapi.json') return response(contract);
+			return response({ summary: { totalAlerts: 0, window: { from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z' } } });
+		} });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		form.elements.from.value = '2026-11-01T00:00';
+		form.elements.to.value = '2026-11-02T00:00';
+		await form.dispatch('submit');
+		await flush();
+		const query = new URL(calls.find((url) => url.startsWith('/api/alerts/summary?')), 'http://localhost').searchParams;
+		expect(query.get('from')).toBe(new Date('2026-11-01T00:00').toISOString());
+		expect(query.get('to')).toBe(new Date('2026-11-02T00:00').toISOString());
+		expect(query.get('interval')).toBe('hour');
+		expect(view.textContent).toContain('No alerts in this window');
+		expect(view.textContent).toContain('2026-11-01');
+		await form.elements.from.dispatch('input');
+		expect(view.textContent).not.toContain('No alerts in this window');
+		expect(view.textContent).toContain('Filters changed');
+	});
+
+	it('applies the three analytics presets and rejects an inverted window', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		for (const [label, hours] of [['Last 24h', 24], ['Last 7d', 168], ['Last 30d', 720]]) {
+			await findButton(view, label).dispatch('click');
+			expect(new Date(form.elements.to.value) - new Date(form.elements.from.value)).toBe(hours * 3600000);
+		}
+		form.elements.from.value = '2026-11-02T00:00';
+		form.elements.to.value = '2026-11-01T00:00';
+		await form.dispatch('submit');
+		expect(view.textContent).toContain('From must be before To');
+	});
+
+	it('refreshes the analytics panels when a preset changes', async () => {
+		const calls = [];
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			if (url.startsWith('/api/alerts/summary?')) calls.push(url);
+			return response({ summary: { totalAlerts: 0 } });
+		} });
+		await flush();
+		await selectView(browser, 'analytics');
+		await findButton(browser.elementsById.view, 'Last 7d').dispatch('click');
+		await flush();
+		expect(calls).toHaveLength(1);
+		expect(new URL(calls[0], 'http://localhost').searchParams.get('interval')).toBe('day');
+		expect(browser.location.search).toContain('analytics.filters.from=');
+		expect(browser.elementsById.view.textContent).toContain('No alerts in this window');
+	});
+
+	it('rejects a shared window longer than the export limit', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		form.elements.from.value = '2026-01-01T00:00';
+		form.elements.to.value = '2026-02-02T00:00';
+		await form.dispatch('submit');
+		expect(view.textContent).toContain('31 days');
+	});
+
+	it('renders alert buckets, delivery series, metrics and coverage from one response', async () => {
+		const summary = {
+			totalAlerts: 3,
+			window: { from: '2026-11-01T00:00:00Z', to: '2026-11-02T00:00:00Z' },
+			buckets: [{ bucketStart: '2026-11-01T00:00:00Z', total: 3, success: 2, failure: 1 }],
+			delivery: { totalSuccess: 2, totalFailure: 1, byChannel: { telegram: { total: 3, success: 2, failure: 1 } } },
+			enrichment: { enrichedAlerts: 2, plainAlerts: 1, tokenUsage: { totalTokens: 120, totalCost: 0.02 }, riskMetadataCoverage: { denominator: 2, fields: { stopLoss: { populated: 1, percentage: 50 } } } },
+		};
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : { summary }) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		await find(view, (node) => node.tagName === 'FORM').dispatch('submit');
+		await flush();
+		expect(view.textContent).toContain('Total alerts');
+		expect(view.textContent).toContain('120');
+		expect(view.textContent).toContain('2026-11-01T00:00:00Z');
+		expect(view.textContent).toContain('Telegram');
+		expect(view.textContent).toContain('Stop Loss');
+		expect(view.textContent).toContain('50%');
+		expect(findAll(view, (node) => node.tagName === 'SVG')).toHaveLength(3);
+	});
+
+	it('exports with the same analytics window and filters', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			return { ...response({}), blob: async () => new Blob(['{}'], { type: 'application/jsonl' }) };
+		} });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		form.elements.from.value = '2026-11-01T00:00';
+		form.elements.to.value = '2026-11-02T00:00';
+		form.elements.source.value = 'webhook';
+		await findButton(view, 'Export alerts').dispatch('click');
+		await flush();
+		const call = browser.context.fetch.mock.calls.find(([url]) => url.startsWith('/api/alerts/export?'));
+		const query = new URL(call[0], 'http://localhost').searchParams;
+		expect(query.get('from')).toBe(new Date('2026-11-01T00:00').toISOString());
+		expect(query.get('source')).toBe('webhook');
+	});
+
+	it('does not render an analytics response after the window changes', async () => {
+		let resolveSummary;
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			if (url.startsWith('/api/alerts/summary?')) return new Promise((resolve) => { resolveSummary = resolve; });
+			return response({});
+		} });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		const pending = form.dispatch('submit');
+		await flush();
+		expect(view.textContent).toContain('Loading analytics');
+		await form.elements.from.dispatch('input');
+		resolveSummary(response({ summary: { totalAlerts: 0 } }));
+		await pending;
+		expect(view.textContent).toContain('Filters changed');
+		expect(view.textContent).not.toContain('No alerts in this window');
+	});
+
+	it('coalesces rapid filter changes while an analytics request is in flight', async () => {
+		let resolveFirst;
+		const requests = [];
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			if (!url.startsWith('/api/alerts/summary?')) return response({});
+			requests.push(url);
+			if (requests.length === 1) return new Promise((resolve) => { resolveFirst = resolve; });
+			return response({ summary: { totalAlerts: 0 } });
+		} });
+		await flush();
+		await selectView(browser, 'analytics');
+		const form = find(browser.elementsById.view, (node) => node.tagName === 'FORM');
+		const first = form.dispatch('submit');
+		await flush();
+		form.elements.source.value = 'first';
+		await form.elements.source.dispatch('change');
+		form.elements.source.value = 'latest';
+		await form.elements.source.dispatch('change');
+		expect(requests).toHaveLength(1);
+		resolveFirst(response({ summary: { totalAlerts: 0 } }));
+		await first;
+		await flush();
+		expect(requests).toHaveLength(2);
+		expect(new URL(requests[1], 'http://localhost').searchParams.get('source')).toBe('latest');
+	});
+
+	it('shows a sanitized analytics request failure with HTTP status', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			if (url.startsWith('/api/alerts/summary?')) return response({ error: 'test-key denied' }, 503);
+			return response({});
+		} });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		await find(view, (node) => node.tagName === 'FORM').dispatch('submit');
+		expect(view.textContent).toContain('HTTP 503');
+		expect(view.textContent).not.toContain('test-key');
+		expect(view.textContent).not.toContain('Loading analytics');
+	});
+
+	it('keeps request details for a successful response without a summary', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		await find(view, (node) => node.tagName === 'FORM').dispatch('submit');
+		expect(view.textContent).toContain('GET /api/alerts/summary');
+		expect(view.textContent).toContain('HTTP 200');
+		expect(view.textContent).toContain('did not contain an analytics summary');
+	});
+
+	it('warns when the analytics summary reaches its scan limit', async () => {
+		const summary = { totalAlerts: 2, window: { limit: 2 }, buckets: [], delivery: {}, enrichment: {} };
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : { summary }) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		await find(view, (node) => node.tagName === 'FORM').dispatch('submit');
+		expect(view.textContent).toContain('may be incomplete');
+	});
+
+	it('marks estimated cost partial when model pricing is unknown', async () => {
+		const summary = { totalAlerts: 1, buckets: [], delivery: {}, enrichment: { tokenUsage: { totalCost: 0, pricing: { unknownModelPricing: true } } } };
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : { summary }) });
+		await flush();
+		await selectView(browser, 'analytics');
+		const view = browser.elementsById.view;
+		await find(view, (node) => node.tagName === 'FORM').dispatch('submit');
+		expect(view.textContent).toContain('partial');
+	});
+
+	it('loads preview configuration and contract from the mounted backend prefix', async () => {
+		const browser = createBrowser({
+			location: { pathname: '/preview/admin/' },
+			fetchImpl: async (url) => response(url.endsWith('/openapi.json') ? contract : {}),
+		});
+		await flush();
+		const urls = browser.context.fetch.mock.calls.map(([url]) => url);
+		expect(urls).toContain('/preview/admin/auth-config');
+		expect(urls).toContain('/preview/openapi.json');
+	});
+
+	it('does not treat a protocol-relative path as a backend origin', async () => {
+		const browser = createBrowser({ location: { pathname: '//example.com/admin/' } });
+		await flush();
+		expect(browser.context.fetch.mock.calls.map(([url]) => url)).toContain('/openapi.json');
+	});
+
+	it('renders an alert preview without dispatching a live test send', async () => {
+		const browser = createBrowser({
+			storedKey: 'test-key',
+			fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {
+				ok: true, dryRun: true, persisted: false,
+				formatted: { telegram: { text: 'BTC\\.USDT' } },
+			}),
+		});
+		await flush();
+		await selectView(browser, 'alerts');
+		const form = findForm(browser.elementsById.view, 'Alert preview');
+		expect(form).toBeDefined();
+		expect(findAll(form, (node) => node.name === 'telegram')[0].type).toBe('checkbox');
+		form.elements.text.value = 'BTC.USDT';
+		await form.dispatch('submit');
+		await flush();
+		const calls = browser.context.fetch.mock.calls.filter(([url]) => url === '/api/admin/test-alert');
+		expect(calls).toHaveLength(1);
+		expect(JSON.parse(calls[0][1].body)).toEqual(expect.objectContaining({ text: 'BTC.USDT', dryRun: true, testMode: true }));
+		expect(form.textContent).toContain('BTC\\.USDT');
+	});
+
+	it('reports a failed test send even when the endpoint returns HTTP 200', async () => {
+		const browser = createBrowser({
+			storedKey: 'test-key',
+			fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {
+				ok: false, dryRun: false, results: [{ channel: 'telegram', success: false, error: { code: 'DELIVERY_FAILED' } }],
+			}),
+		});
+		await flush();
+		await selectView(browser, 'alerts');
+		const form = findForm(browser.elementsById.view, 'Alert preview');
+		form.elements.text.value = 'Test message';
+		form.elements.telegramChatId.value = '123456789';
+		await findButton(form, 'Send test').dispatch('click');
+		await flush();
+		expect(form.textContent).toContain('Test alert delivery failed');
+		expect(form.textContent).toContain('DELIVERY_FAILED');
+		expect(form.textContent).not.toContain('Test alert dispatched');
+	});
+
+	it('requires an explicit test destination before sending', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		await flush();
+		await selectView(browser, 'alerts');
+		const form = findForm(browser.elementsById.view, 'Alert preview');
+		form.elements.text.value = 'Test message';
+		await findButton(form, 'Send test').dispatch('click');
+		await flush();
+		expect(form.textContent).toContain('Telegram test chat ID is required');
+		expect(browser.context.fetch.mock.calls.filter(([url]) => url === '/api/admin/test-alert')).toHaveLength(0);
+	});
+
+	it('renders the Alerts view when browser storage is blocked', async () => {
+		const browser = createBrowser({ fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		Object.defineProperty(browser.context.window, 'localStorage', { get() { throw new Error('Storage blocked'); } });
+		await flush();
+		await selectView(browser, 'alerts');
+		expect(findForm(browser.elementsById.view, 'Alert preview')).toBeDefined();
+	});
+
 	it('uses visual controls instead of editable JSON throughout the console', async () => {
 		const browser = createBrowser({ fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
 		await flush();
@@ -1151,6 +1457,55 @@ describe('admin browser client', () => {
 		expect(view.textContent).toContain('Alert path failed2');
 		expect(view.textContent).toContain('Alert path applied rate (%)60');
 		expect(view.textContent).toContain('Alert path failure rate (%)40');
+	});
+
+	it('renders enrichment.confluence.* counters distinctly from alertPath in tradingViewMcp dependency details', async () => {
+		const status = {
+			service: { name: 'cabros-bot', environment: 'production' },
+			featureFlags: {},
+			dependencies: {
+				tradingViewMcp: {
+					status: 'ready',
+					enrichment: {
+						alertPath: {
+							windowMs: 86400000, totalCount: 5, appliedCount: 3, failedCount: 2,
+							appliedRate24h: 60, failureRate24h: 40,
+						},
+						confluence: {
+							enabled: true,
+							attemptedCount: 4,
+							appliedCount: 3,
+							failedCount: 1,
+							budgetExhaustedCount: 2,
+							lastAppliedAt: '2026-10-12T09:00:00.000Z',
+							lastFailureCategory: 'timeout',
+						},
+					},
+				},
+			},
+		};
+		const browser = createBrowser({
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/status') return response(status);
+				return response({});
+			},
+		});
+		await flush();
+		browser.elementsById['api-key'].value = 'test-key';
+		await selectView(browser, 'status');
+		await flush();
+
+		const view = browser.elementsById.view;
+		expect(view.textContent).toContain('Alert path total5');
+		expect(view.textContent).toContain('Alert path applied3');
+		expect(view.textContent).toContain('Confluence enabledtrue');
+		expect(view.textContent).toContain('Confluence attempted4');
+		expect(view.textContent).toContain('Confluence applied3');
+		expect(view.textContent).toContain('Confluence failed1');
+		expect(view.textContent).toContain('Confluence budget exhausted2');
+		expect(view.textContent).toContain('Confluence last applied');
+		expect(view.textContent).toContain('Confluence last failure categorytimeout');
 	});
 
 	it('renders the signal outcome sweep lease counters in dependency details', async () => {
@@ -2116,8 +2471,9 @@ describe('admin browser client', () => {
 		const exportForm = findForm(browser.elementsById.view, 'GET /api/alerts/export');
 		expect(summaryForm).toBeDefined();
 		expect(exportForm).toBeDefined();
-		expect(exportForm.elements.from.required).toBe(true);
-		expect(exportForm.elements.to.required).toBe(true);
+		expect(summaryForm.elements.from.required).toBe(true);
+		expect(summaryForm.elements.to.required).toBe(true);
+		expect(exportForm.elements.from).toBeUndefined();
 		expect(exportForm.elements.includeText.checked).toBe(false);
 	});
 
@@ -2203,8 +2559,9 @@ describe('admin browser client', () => {
 
 		browser.elementsById['api-key'].value = 'session-secret';
 		const exportForm = findForm(browser.elementsById.view, 'GET /api/alerts/export');
-		exportForm.elements.from.value = '2026-08-01T00:00:00Z';
-		exportForm.elements.to.value = '2026-08-02T00:00:00Z';
+		const shared = findForm(browser.elementsById.view, 'GET /api/alerts/summary');
+		shared.elements.from.value = '2026-08-01T00:00:00Z';
+		shared.elements.to.value = '2026-08-02T00:00:00Z';
 		exportForm.elements.format.value = format;
 		await exportForm.dispatch('submit');
 		await flush();
@@ -2242,7 +2599,8 @@ describe('admin browser client', () => {
 		await selectView(browser, 'alerts');
 
 		const exportForm = findForm(browser.elementsById.view, 'GET /api/alerts/export');
-		exportForm.elements.from.value = '';
+		const summaryForm = findForm(browser.elementsById.view, 'GET /api/alerts/summary');
+		summaryForm.elements.from.value = '';
 		await exportForm.dispatch('submit');
 		await flush();
 		expect(requests).toHaveLength(0);
@@ -2250,7 +2608,6 @@ describe('admin browser client', () => {
 		expect(exportOutput.className).toContain('response-error');
 		expect(exportOutput.textContent).toContain('From and To are required');
 
-		const summaryForm = findForm(browser.elementsById.view, 'GET /api/alerts/summary');
 		await summaryForm.dispatch('submit');
 		await flush();
 		expect(requests).toHaveLength(1);
@@ -4263,6 +4620,8 @@ describe('admin browser client', () => {
 		const browser = createBrowser({
 			fetchImpl: async (url) => {
 				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts/summary')) return response({ summary: { delivery: { totalFailure: 0, byChannel: {} } } });
+				if (url.startsWith('/api/jobs')) return response({ jobs: [] });
 				if (url === '/api/status') {
 					statusCalls += 1;
 					if (statusCalls === 1) return response(status);
@@ -4279,6 +4638,7 @@ describe('admin browser client', () => {
 		const copyButton = findButton(browser.elementsById.view, 'Copy details');
 		expect(copyButton).toBeDefined();
 		expect(copyButton.hidden).toBe(false);
+		expect(browser.elementsById.view.textContent).toContain('All configured services and delivery channels operating normally');
 
 		const refreshButton = findButton(browser.elementsById.view, 'Refresh dashboard');
 		await refreshButton.dispatch('click');
@@ -4286,6 +4646,8 @@ describe('admin browser client', () => {
 
 		expect(statusCalls).toBe(2);
 		expect(copyButton.hidden).toBe(true);
+		expect(browser.elementsById.view.textContent).not.toContain('All configured services and delivery channels operating normally');
+		expect(browser.elementsById.view.textContent).toContain('Dashboard data unavailable');
 	});
 
 	it('sends job actions confirmed during an in-flight auto-refresh', async () => {
@@ -8440,7 +8802,7 @@ describe('structured analysis forms', () => {
 			expect(alertSummaryQuery(restored)).toEqual(originalQuery);
 		});
 
-		it('keeps the summary and export filter sets independent', async () => {
+		it('shares the summary filter set with export', async () => {
 			const browser = createBrowser({ fetchImpl: openApi });
 			await flush();
 			await selectView(browser, 'alerts');
@@ -8450,10 +8812,26 @@ describe('structured analysis forms', () => {
 			await summary.form.dispatch('submit');
 			await flush();
 
-			const exportFields = alertFilterFields(browser, '/api/alerts/export');
-			expect(exportFields.limit.value).not.toBe('11');
+			const exportForm = findForm(browser.elementsById.view, '/api/alerts/export');
+			expect(exportForm.elements.limit).toBeUndefined();
+			expect(exportForm.textContent).toContain('shared filters');
 			expect(browser.location.search).toContain('alerts.summary.limit=11');
 			expect(browser.location.search).not.toContain('alerts.export.limit=11');
+		});
+
+		it('restores old export links into the shared report filters', async () => {
+			const browser = createBrowser({ fetchImpl: openApi, location: { search: '?view=alerts&alerts.export.limit=23' } });
+			await flush();
+			expect(alertFilterFields(browser, '/api/alerts/summary').limit.value).toBe('23');
+		});
+
+		it('preserves the explicit export filters when old summary and export links disagree', async () => {
+			const browser = createBrowser({
+				fetchImpl: openApi,
+				location: { search: '?view=alerts&alerts.summary.from=2026-08-01T00%3A00&alerts.export.from=2026-09-01T00%3A00' },
+			});
+			await flush();
+			expect(alertFilterFields(browser, '/api/alerts/summary').from.value).toBe('2026-09-01T00:00');
 		});
 
 		it('round-trips outcomes symbol and status filters', async () => {
@@ -10027,5 +10405,1117 @@ describe('structured analysis forms', () => {
 			// Clamped to free balance of 0.04 from 0.05 position
 			expect(qtyInput.value).toBe('0.04');
 		});
+	});
+
+	it('renders a unified operational dashboard combining status, delivery health, active work, recent alerts, and issue warnings', async () => {
+		const status = {
+			service: { name: 'cabros-bot', version: '0.1.0', environment: 'production', commit: 'abc12345' },
+			featureFlags: { telegramBot: true, signalOutcomeTracking: true, marketScanner: false },
+			deliveryChannels: {
+				telegram: { enabled: true, status: 'ready' },
+				whatsapp: { enabled: false, status: 'disabled' },
+			},
+			dependencies: {
+				telegram: { enabled: true, configured: true, ready: true, status: 'ready' },
+				tradingViewMcp: { enabled: true, configured: false, ready: false, status: 'misconfigured' },
+				signalOutcomeWorker: { enabled: true, configured: true, ready: true, status: 'ready' },
+			},
+		};
+		const summary = {
+			success: true,
+			summary: {
+				totalAlerts: 15,
+				delivery: {
+					totalSuccess: 12,
+					totalFailure: 3,
+					byChannel: {
+						telegram: { total: 10, success: 9, failure: 1 },
+						whatsapp: { total: 5, success: 3, failure: 2 },
+					},
+				},
+			},
+		};
+		const jobs = {
+			success: true,
+			jobs: [
+				{ jobId: 'job-101', status: 'processing', type: 'analysis' },
+				{ jobId: 'job-102', status: 'completed', type: 'scanner' },
+				{ jobId: 'job-103', status: 'failed', type: 'analysis' },
+			],
+		};
+		const outcomes = {
+			success: true,
+			outcomes: [
+				{ id: 'out-1', symbol: 'BINANCE:BTCUSDT', outcomeEvaluated: false, outcomes: { '1h': { status: 'pending' } } },
+				{ id: 'out-2', symbol: 'BINANCE:ETHUSDT', outcomeEvaluated: true, outcomes: { '1h': { status: 'evaluated' } } },
+			],
+		};
+		const alerts = {
+			alerts: [
+				{
+					id: 'alt-01',
+					enriched: true,
+					receivedAt: '2026-08-30T12:00:00.000Z',
+					deliveryResults: [{ channel: 'telegram', success: true }],
+				},
+			],
+		};
+
+		const browser = createBrowser({
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/status') return response(status);
+				if (url.startsWith('/api/alerts/summary')) return response(summary);
+				if (url.startsWith('/api/jobs')) return response(jobs);
+				if (url.startsWith('/api/outcomes')) return response(outcomes);
+				if (url.startsWith('/api/alerts')) return response(alerts);
+				return response({});
+			},
+		});
+		await flush();
+		browser.elementsById['api-key'].value = 'test-key';
+		await selectView(browser, 'overview');
+		await flush();
+
+		const viewText = browser.elementsById.view.textContent;
+		// System Health
+		expect(viewText).toContain('Operational overview');
+		expect(viewText).toContain('cabros-bot');
+		expect(viewText).toContain('2 enabled');
+		// Issues / Warnings Panel
+		expect(viewText).toContain('TradingView MCP');
+		expect(viewText).toContain('Delivery alerts had 3 failures');
+		expect(viewText).toContain('1 background job failed');
+		// Delivery Health Panel
+		expect(viewText).toContain('Delivery health');
+		expect(viewText).toContain('15');
+		expect(viewText).toContain('12');
+		expect(viewText).toContain('80%');
+		expect(viewText).toContain('Telegram');
+		// Active Work Panel
+		expect(viewText).toContain('Active work');
+		expect(viewText).toContain('Counts reflect the latest 20 jobs and outcomes');
+		expect(viewText).toContain('In-flight jobs1');
+		expect(viewText).toContain('Pending outcomes1');
+		expect(viewText).toContain('1 evaluated signals');
+		expect(viewText).toContain('job-101 · analysis');
+		expect(viewText).toContain('pendingBINANCE:BTCUSDT');
+		expect(viewText).toContain('BINANCE:BTCUSDT');
+		// Recent Alerts Panel
+		expect(viewText).toContain('Recent alerts');
+		expect(viewText).toContain('Enriched');
+		expect(viewText).toContain('alt-01');
+		expect(viewText).toContain(new Date('2026-08-30T12:00:00.000Z').toLocaleString());
+	});
+
+	it('auto-refreshes operational dashboard on configured interval and detaches cleanly', async () => {
+		let statusCalls = 0;
+		const browser = createBrowser({
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/status') {
+					statusCalls++;
+					return response({ service: { name: 'cabros-bot' } });
+				}
+				return response({});
+			},
+		});
+		await flush();
+		browser.elementsById['api-key'].value = 'test-key';
+		await selectView(browser, 'overview');
+		await flush();
+
+		expect(statusCalls).toBe(1);
+		expect([...browser.timerDelays.values()]).toContain(30000);
+
+		// Fire auto-refresh timer
+		for (const fireTimer of browser.timers.values()) fireTimer();
+		await flush();
+		expect(statusCalls).toBe(2);
+
+		// Switch view to detach
+		await selectView(browser, 'status');
+		await flush();
+		expect(browser.timers.size).toBe(0);
+	});
+
+	it('retries operational dashboard polling after a transient status failure', async () => {
+		let statusCalls = 0;
+		const browser = createBrowser({
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/status') {
+					statusCalls += 1;
+					return statusCalls === 2
+						? response({ error: 'temporary failure' }, 503)
+						: response({ service: { name: 'cabros-bot' }, dependencies: {} });
+				}
+				return response({});
+			},
+		});
+		await flush();
+		browser.elementsById['api-key'].value = 'test-key';
+		await selectView(browser, 'overview');
+		await flush();
+		for (const fireTimer of [...browser.timers.values()]) fireTimer();
+		await flush();
+		expect(statusCalls).toBe(2);
+		expect([...browser.timerDelays.values()]).toContain(30000);
+		for (const fireTimer of [...browser.timers.values()]) fireTimer();
+		await flush();
+		expect(statusCalls).toBe(3);
+	});
+
+	it('budgets supplementary dashboard polling and backs off after a 429', async () => {
+		let now = 1000000;
+		const calls = [];
+		let summaryStatus = 200;
+		const browser = createBrowser({
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				calls.push(url);
+				if (url === '/api/status') return response({ service: { name: 'cabros-bot' } });
+				if (url.startsWith('/api/alerts/summary')) return response({ summary: { delivery: {} } }, summaryStatus, { 'retry-after': '120' });
+				if (url.startsWith('/api/jobs')) return response({ jobs: [] });
+				if (url.startsWith('/api/outcomes')) return response({ outcomes: [] });
+				return response({ alerts: [] });
+			},
+		});
+		browser.context.Date = class extends Date { static now() { return now; } };
+		await flush();
+		browser.elementsById['api-key'].value = 'test-key';
+		await selectView(browser, 'overview');
+		await flush();
+		for (let i = 0; i < 3; i++) {
+			now += 30000;
+			for (const fireTimer of [...browser.timers.values()]) fireTimer();
+			await flush();
+		}
+		expect(calls.filter((url) => url.startsWith('/api/alerts/summary'))).toHaveLength(2);
+		summaryStatus = 429;
+		now += 30000;
+		for (const fireTimer of [...browser.timers.values()]) fireTimer();
+		await flush();
+		expect(calls.filter((url) => url.startsWith('/api/alerts/summary'))).toHaveLength(3);
+		for (let i = 0; i < 3; i++) {
+			now += 30000;
+			for (const fireTimer of [...browser.timers.values()]) fireTimer();
+			await flush();
+		}
+		expect(calls.filter((url) => url.startsWith('/api/alerts/summary'))).toHaveLength(3);
+	});
+
+	it('marks outcome metrics unavailable instead of claiming an empty queue', async () => {
+		const browser = createBrowser({
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/status') return response({ service: { name: 'cabros-bot' }, featureFlags: { signalOutcomeTracking: true } });
+				if (url.startsWith('/api/alerts/summary')) return response({ summary: { delivery: { totalFailure: 0 } } });
+				if (url.startsWith('/api/jobs')) return response({ jobs: [] });
+				if (url.startsWith('/api/outcomes')) return response({ error: 'unavailable' }, 503);
+				return response({ alerts: [] });
+			},
+		});
+		await flush();
+		browser.elementsById['api-key'].value = 'test-key';
+		await selectView(browser, 'overview');
+		await flush();
+		const viewText = browser.elementsById.view.textContent;
+		expect(viewText).toContain('Outcome metrics unavailable');
+		expect(viewText).not.toContain('No in-flight background jobs or pending outcome evaluations');
+		expect(viewText).not.toContain('All configured services and delivery channels operating normally');
+	});
+
+	it('renders healthy state when all dependencies are ready and 0 failures occur', async () => {
+		const status = {
+			service: { name: 'cabros-bot', version: '0.1.0' },
+			dependencies: {
+				telegram: { enabled: true, ready: true, status: 'ready' },
+				persistentWriteHealth: { window: { durationMs: 60000 }, byDomain: {} },
+			},
+		};
+		const summary = {
+			success: true,
+			summary: {
+				totalAlerts: 5,
+				delivery: { totalSuccess: 5, totalFailure: 0, byChannel: { telegram: { total: 5, success: 5, failure: 0 } } },
+			},
+		};
+		const browser = createBrowser({
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/status') return response(status);
+				if (url.startsWith('/api/alerts/summary')) return response(summary);
+				if (url.startsWith('/api/jobs')) return response({ jobs: [] });
+				return response({});
+			},
+		});
+		await flush();
+		browser.elementsById['api-key'].value = 'test-key';
+		await selectView(browser, 'overview');
+		await flush();
+
+		const viewText = browser.elementsById.view.textContent;
+		expect(viewText).toContain('All configured services and delivery channels operating normally');
+		expect(viewText).not.toContain('Persistent Write Health: Unknown');
+	});
+
+	it('renders fail-open graceful fallbacks when supplementary data endpoints fail or are disabled', async () => {
+		const status = {
+			service: { name: 'cabros-bot', version: '0.1.0' },
+			featureFlags: { telegramBot: true },
+			deliveryChannels: { telegram: { enabled: true, status: 'ready' } },
+			dependencies: { telegram: { enabled: true, ready: true, status: 'ready' } },
+		};
+		const browser = createBrowser({
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/status') return response(status);
+				if (url.startsWith('/api/alerts/summary')) return response({ error: 'Service Unavailable' }, 503);
+				if (url.startsWith('/api/jobs')) return response({ error: 'Feature disabled' }, 403);
+				if (url.startsWith('/api/outcomes')) return response({ error: 'Feature disabled' }, 403);
+				if (url.startsWith('/api/alerts')) return response({ error: 'Feature disabled' }, 403);
+				return response({});
+			},
+		});
+		await flush();
+		browser.elementsById['api-key'].value = 'test-key';
+		await selectView(browser, 'overview');
+		await flush();
+
+		const viewText = browser.elementsById.view.textContent;
+		expect(viewText).toContain('Operational overview');
+		expect(viewText).toContain('No recent delivery metrics reported or alert storage disabled');
+		expect(viewText).toContain('Delivery metrics unavailable');
+		expect(viewText).not.toContain('All configured services and delivery channels operating normally');
+		expect(viewText).toContain('Job metrics unavailable');
+		expect(viewText).toContain('No recent alerts stored or alert storage disabled');
+	});
+
+	it('renders available jobs independently of outcome tracking status', async () => {
+		const browser = createBrowser({
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/status') return response({ service: { name: 'cabros-bot' }, featureFlags: { signalOutcomeTracking: false } });
+				if (url.startsWith('/api/alerts/summary')) return response({ summary: { delivery: { totalFailure: 0 } } });
+				if (url.startsWith('/api/jobs')) return response({ jobs: [{ jobId: 'job-123', status: 'processing', type: 'analysis' }] });
+				if (url.startsWith('/api/outcomes')) return response({ error: 'disabled' }, 403);
+				return response({ alerts: [] });
+			},
+		});
+		await flush();
+		browser.elementsById['api-key'].value = 'test-key';
+		await selectView(browser, 'overview');
+		await flush();
+		const viewText = browser.elementsById.view.textContent;
+		expect(viewText).toContain('Active background jobs (1)');
+		expect(viewText).toContain('job-123');
+		expect(viewText).toContain('Outcome tracking disabled');
+		expect(viewText).not.toContain('Outcome metrics unavailable');
+		expect(viewText).not.toContain('retry after dependencies recover');
+	});
+
+	it('warns when news monitor is paused instead of declaring healthy', async () => {
+		const status = {
+			service: { name: 'cabros-bot', version: '0.1.0' },
+			featureFlags: { newsMonitor: true, newsMonitorPaused: true },
+			dependencies: {
+				telegram: { enabled: true, ready: true, status: 'ready' },
+				newsMonitor: { enabled: true, paused: true },
+			},
+		};
+		const browser = createBrowser({
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/status') return response(status);
+				if (url.startsWith('/api/alerts/summary')) return response({ summary: { delivery: { totalFailure: 0 } } });
+				if (url.startsWith('/api/jobs')) return response({ jobs: [] });
+				return response({ alerts: [] });
+			},
+		});
+		await flush();
+		browser.elementsById['api-key'].value = 'test-key';
+		await selectView(browser, 'overview');
+		await flush();
+		const viewText = browser.elementsById.view.textContent;
+		expect(viewText).toContain('News monitor paused');
+		expect(viewText).not.toContain('All configured services and delivery channels operating normally');
+	});
+});
+
+
+describe('admin environment banner', () => {
+	it('renders custom staging metadata and copies the selected API base without a query string', async () => {
+		const browser = createBrowser({
+			location: { search: '?backend=https%3A%2F%2Fopenclaw.tail5e4271.ts.net' },
+			environmentBanner: { environment: 'staging-eu', commit: null, name: 'bot' },
+			fetchImpl: async (url) => url.endsWith('/api/banner')
+				? response({ environment: 'staging-eu', commit: null, name: 'bot' })
+				: response({}),
+		});
+		await flush();
+		const host = browser.elementsById['environment-banner'];
+		expect(host.hidden).toBe(false);
+		expect(host.textContent).toContain('staging-eu');
+		expect(host.textContent).not.toContain('null');
+		const writeText = jest.fn().mockResolvedValue(undefined);
+		browser.context.navigator = { clipboard: { writeText } };
+		const button = find(host, (node) => node.tagName === 'BUTTON');
+		await button.dispatch('click');
+		expect(writeText).toHaveBeenCalledWith('https://openclaw.tail5e4271.ts.net');
+	});
+});
+
+describe('admin What changed view', () => {
+	it('loads GET /api/release-notes, groups entries by day, and supports filter chips and 100-entry snapshot expansion', async () => {
+		const requests = [];
+		const entries50 = Array.from({ length: 50 }, (_, index) => ({
+			type: ['feat', 'fix', 'perf'][index % 3],
+			scope: 'core',
+			summary: `Summary item ${index + 1}`,
+			breaking: index === 0,
+			pr: 1500 - index,
+			author: 'alice',
+			mergedAt: index < 25 ? '2026-11-29T10:00:00Z' : '2026-11-28T10:00:00Z',
+			shortSha: `sha${index}`,
+			issues: [846],
+		}));
+		const entries80 = [
+			...entries50,
+			...Array.from({ length: 30 }, (_, index) => ({
+				type: 'fix',
+				scope: 'legacy',
+				summary: `Older item ${index + 51}`,
+				breaking: false,
+				pr: 1400 - index,
+				author: 'bob',
+				mergedAt: '2026-11-27T10:00:00Z',
+				shortSha: `old${index}`,
+				issues: [],
+			})),
+		];
+
+		const browser = createBrowser({
+			storedKey: 'release-notes-key',
+			fetchImpl: async (url) => {
+				requests.push(url);
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/release-notes?')) {
+					return response({
+						success: true,
+						summary: {
+							version: '1.4.0',
+							generatedAt: '2026-11-29T12:00:00Z',
+							entries: entries50,
+						},
+					});
+				}
+				if (url === '/api/release-notes/1.4.0') {
+					return response({
+						success: true,
+						snapshot: {
+							version: '1.4.0',
+							generatedAt: '2026-11-29T12:00:00Z',
+							entries: entries80,
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'whatChanged');
+		await flush();
+
+		expect(requests.some((u) => u.startsWith('/api/release-notes?limit=50'))).toBe(true);
+		expect(requests).toContain('/api/release-notes/1.4.0');
+
+		const view = browser.elementsById.view;
+		const reportHost = find(view, (node) => node.className === 'release-notes-host');
+		expect(reportHost.textContent).toContain('1.4.0');
+		expect(reportHost.textContent).toContain('2026-11-29');
+		expect(reportHost.textContent).toContain('2026-11-27');
+		expect(reportHost.textContent).toContain('Older item 80');
+
+		// Clicking breaking chip filters to breaking entries without sending type=breaking (which would 400).
+		const breakingChip = find(view, (node) => node.dataset?.releaseChip === 'breaking');
+		await breakingChip.dispatch('click');
+		await flush();
+		expect(breakingChip.getAttribute('aria-pressed')).toBe('true');
+		expect(reportHost.textContent).toContain('Summary item 1');
+		expect(reportHost.textContent).not.toContain('Older item 80');
+		expect(requests.some((u) => u.includes('type=breaking'))).toBe(false);
+
+		// Clicking feat chip sends type=feat when breaking is toggled off.
+		await breakingChip.dispatch('click');
+		await flush();
+		const featChip = find(view, (node) => node.dataset?.releaseChip === 'feat');
+		await featChip.dispatch('click');
+		await flush();
+		expect(requests.some((u) => u.includes('type=feat'))).toBe(true);
+	});
+
+	it('supports #/what-changed hash routing and renders empty state when changelog is missing', async () => {
+		const browser = createBrowser({
+			storedKey: 'release-notes-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/release-notes')) {
+					return response({
+						success: true,
+						summary: {
+							version: '0.0.0',
+							entries: [],
+							reason: 'changelog_not_generated',
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await browser.dispatchHashChange('#/what-changed');
+		await flush();
+
+		const navBtn = find(browser.body, (node) => node.dataset?.view === 'whatChanged');
+		expect(navBtn.attributes['aria-current']).toBe('page');
+		expect(browser.elementsById.view.textContent).toContain('build:changelog');
+	});
+
+	it('localizes What changed view labels into Spanish when lang=es', async () => {
+		const browser = createBrowser({
+			storedKey: 'release-notes-key',
+			location: {
+				pathname: '/admin',
+				search: '?lang=es',
+				hash: '',
+			},
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/release-notes')) {
+					return response({
+						success: true,
+						summary: {
+							version: '1.4.0',
+							entries: [],
+							reason: 'changelog_not_generated',
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'whatChanged');
+		await flush();
+
+		const text = browser.elementsById.view.textContent;
+		expect(text).toContain('Notas de versión');
+		expect(text).toContain('Novedades');
+		expect(text).toContain('Desde');
+		expect(text).toContain('Ventana');
+		expect(text).toContain('100 entradas');
+		expect(text).toContain('Aplicar');
+	});
+});
+
+describe('admin feedback analytics view', () => {
+	it('constructs query with window defaults and optional source filter', async () => {
+		const calls = [];
+		const browser = createBrowser({
+			storedKey: 'feedback-key',
+			fetchImpl: async (url) => {
+				calls.push(url);
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts/feedback/summary')) {
+					return response({
+						success: true,
+						feedback: {
+							total: 4,
+							up: 3,
+							down: 1,
+							ratio: 0.75,
+							bySource: { scanner: 4 },
+							bySymbol: { BTCUSDT: 4 },
+							byExchange: { BINANCE: 4 },
+							source: 'firestore',
+							window: { from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z', limit: 500 },
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'feedback');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		expect(form).toBeDefined();
+		expect(form.elements.from.value).not.toBe('');
+		expect(form.elements.to.value).not.toBe('');
+
+		form.elements.from.value = '2026-11-01T00:00';
+		form.elements.to.value = '2026-11-02T00:00';
+		form.elements.source.value = 'scanner';
+		await form.dispatch('submit');
+		await flush();
+
+		const requestUrl = calls.find((url) => url.startsWith('/api/alerts/feedback/summary?'));
+		expect(requestUrl).toBeDefined();
+		const query = new URL(requestUrl, 'http://localhost').searchParams;
+		expect(query.get('from')).toBe(new Date('2026-11-01T00:00').toISOString());
+		expect(query.get('to')).toBe(new Date('2026-11-02T00:00').toISOString());
+		expect(query.get('source')).toBe('scanner');
+		expect(view.textContent).toContain('Filtered to source');
+		expect(view.textContent).toContain('scanner');
+	});
+
+	it('maps KPIs and sorts bySource, bySymbol, and byExchange descending by count', async () => {
+		const browser = createBrowser({
+			storedKey: 'feedback-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts/feedback/summary')) {
+					return response({
+						success: true,
+						feedback: {
+							total: 10,
+							up: 7,
+							down: 3,
+							ratio: 0.7,
+							bySource: { news: 2, 'webhook-alert': 5, scanner: 3 },
+							bySymbol: { ETHUSDT: 2, BTCUSDT: 6, SOLUSDT: 2 },
+							byExchange: { BYBIT: 3, BINANCE: 7 },
+							source: 'firestore',
+							window: { from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z', limit: 500 },
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'feedback');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		await form.dispatch('submit');
+		await flush();
+
+		const cards = findAll(view, (node) => node.className === 'metric-card');
+		expect(cards.length).toBe(4);
+		expect(cards[0].textContent).toContain('10');
+		expect(cards[1].textContent).toContain('7');
+		expect(cards[2].textContent).toContain('3');
+		expect(cards[3].textContent).toContain('0.7');
+		expect(view.textContent).toContain('Verdict split');
+
+		const tables = findAll(view, (node) => node.tagName === 'TABLE' && node.className === 'data-table');
+		expect(tables.length).toBe(3);
+		const sourceRows = findAll(tables[0], (node) => node.tagName === 'TR').slice(1);
+		expect(sourceRows[0].textContent).toContain('Webhook Alert');
+		expect(sourceRows[0].textContent).toContain('50.0%');
+		expect(sourceRows[1].textContent).toContain('Scanner');
+		expect(sourceRows[2].textContent).toContain('News');
+
+		const symbolRows = findAll(tables[1], (node) => node.tagName === 'TR').slice(1);
+		expect(symbolRows[0].textContent).toContain('BTCUSDT');
+		expect(symbolRows[0].textContent).toContain('60.0%');
+
+		const exchangeRows = findAll(tables[2], (node) => node.tagName === 'TR').slice(1);
+		expect(exchangeRows[0].textContent).toContain('BINANCE');
+		expect(exchangeRows[0].textContent).toContain('70.0%');
+	});
+
+	it('renders 0 rather than NaN and shows distinct empty state when total is 0', async () => {
+		const browser = createBrowser({
+			storedKey: 'feedback-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts/feedback/summary')) {
+					return response({
+						success: true,
+						feedback: {
+							total: 0,
+							up: 0,
+							down: 0,
+							ratio: 0,
+							bySource: {},
+							bySymbol: {},
+							byExchange: {},
+							source: 'memory',
+							window: { from: '2026-11-01T00:00:00.000Z', to: '2026-11-02T00:00:00.000Z', limit: 500 },
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'feedback');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		await form.dispatch('submit');
+		await flush();
+
+		const cards = findAll(view, (node) => node.className === 'metric-card');
+		expect(cards.length).toBe(4);
+		expect(cards[3].textContent).toContain('0');
+		expect(cards[3].textContent).not.toContain('NaN');
+		expect(cards[3].textContent).not.toContain('—');
+		const empty = find(view, (node) => node.className === 'empty-state');
+		expect(empty).toBeDefined();
+		expect(empty.textContent).toContain('No trader feedback has been recorded in this window');
+	});
+
+	it('renders distinct error state without empty state when request fails', async () => {
+		const browser = createBrowser({
+			storedKey: 'feedback-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts/feedback/summary')) {
+					return response({ error: 'Backend failure' }, { status: 500, ok: false });
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'feedback');
+		const view = browser.elementsById.view;
+		const form = find(view, (node) => node.tagName === 'FORM');
+		await form.dispatch('submit');
+		await flush();
+
+		const errorBlock = find(view, (node) => typeof node.className === 'string' && node.className.includes('response-error'));
+		expect(errorBlock).toBeDefined();
+		expect(find(view, (node) => node.className === 'empty-state')).toBeUndefined();
+	});
+});
+
+describe('admin table responsiveness, sorting, and keyboard accessibility (issue #1293)', () => {
+	const assertWrappedTables = (root) => {
+		const tables = findAll(root, (node) => node.tagName === 'TABLE' && String(node.className || '').split(/\s+/).includes('data-table'));
+		expect(tables.length).toBeGreaterThan(0);
+		for (const table of tables) {
+			const wrapper = table.parentNode;
+			expect(wrapper).toBeDefined();
+			expect(wrapper.className).toBe('table-scroll');
+			expect(wrapper.getAttribute('tabindex')).toBe('0');
+			expect(wrapper.getAttribute('role')).toBe('region');
+			expect(String(wrapper.getAttribute('aria-label') || '').trim().length).toBeGreaterThan(0);
+		}
+		return tables;
+	};
+
+	it('wraps Performance by window in .table-scroll and sorts numeric columns numerically without server round trips', async () => {
+		let outcomesCalls = 0;
+		const browser = createBrowser({
+			storedKey: 'sort-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/outcomes/summary')) {
+					outcomesCalls += 1;
+					return response({
+						success: true,
+						summary: {
+							totalSignals: 17,
+							evaluatedCount: 17,
+							windows: {
+								'24h': { evaluatedCount: 10, hitRatePercent: 9.5, targetHitRatePercent: 20, stopHitRatePercent: 80, expectancyR: -0.2, averageReturnPercent: -1.5, averageMfePercent: 2.1, averageMaePercent: 3.4 },
+								'1h': { evaluatedCount: 2, hitRatePercent: 100, targetHitRatePercent: 100, stopHitRatePercent: 0, expectancyR: 1.5, averageReturnPercent: 4.2, averageMfePercent: 5.0, averageMaePercent: 0.5 },
+								'4h': { evaluatedCount: 5, hitRatePercent: 40, targetHitRatePercent: 40, stopHitRatePercent: 60, expectancyR: 0.1, averageReturnPercent: 0.8, averageMfePercent: 3.0, averageMaePercent: 1.2 },
+							},
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'outcomes');
+		const view = browser.elementsById.view;
+		const summaryForm = findAll(view, (node) => node.tagName === 'FORM')
+			.find((form) => form.textContent.includes('Load outcomes summary'));
+		await summaryForm.dispatch('submit');
+		await flush();
+
+		const callsBeforeSort = outcomesCalls;
+		const [table] = assertWrappedTables(view);
+		const headers = findAll(table, (node) => node.tagName === 'TH');
+		expect(headers.length).toBe(9);
+		headers.forEach((th) => {
+			expect(th.getAttribute('aria-sort')).toBe('none');
+		});
+
+		const evaluatedBtn = find(headers[1], (node) => node.tagName === 'BUTTON');
+		expect(evaluatedBtn).toBeDefined();
+		await evaluatedBtn.dispatch('click');
+
+		expect(headers[1].getAttribute('aria-sort')).toBe('ascending');
+		expect(headers[0].getAttribute('aria-sort')).toBe('none');
+		let rows = findAll(find(table, (n) => n.tagName === 'TBODY'), (n) => n.tagName === 'TR');
+		expect(rows.map((r) => r.children[0].textContent)).toEqual(['1h', '4h', '24h']);
+
+		await evaluatedBtn.dispatch('click');
+		expect(headers[1].getAttribute('aria-sort')).toBe('descending');
+		rows = findAll(find(table, (n) => n.tagName === 'TBODY'), (n) => n.tagName === 'TR');
+		expect(rows.map((r) => r.children[0].textContent)).toEqual(['24h', '4h', '1h']);
+
+		const hitRateBtn = find(headers[2], (node) => node.tagName === 'BUTTON');
+		await hitRateBtn.dispatch('click');
+		expect(headers[2].getAttribute('aria-sort')).toBe('ascending');
+		expect(headers[1].getAttribute('aria-sort')).toBe('none');
+		rows = findAll(find(table, (n) => n.tagName === 'TBODY'), (n) => n.tagName === 'TR');
+		expect(rows.map((r) => r.children[0].textContent)).toEqual(['24h', '4h', '1h']);
+		expect(outcomesCalls).toBe(callsBeforeSort);
+	});
+
+	it('wraps and sorts alert summary channel and coverage tables numerically', async () => {
+		const browser = createBrowser({
+			storedKey: 'alerts-sort-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts/summary')) {
+					return response({
+						success: true,
+						summary: {
+							totalAlerts: 15,
+							window: { from: '2026-11-01T00:00:00Z', to: '2026-11-02T00:00:00Z' },
+							delivery: {
+								totalSuccess: 13,
+								totalFailure: 2,
+								byChannel: {
+									telegram: { total: 10, success: 9, failure: 1 },
+									whatsapp: { total: 2, success: 2, failure: 0 },
+									discord: { total: 3, success: 2, failure: 1 },
+								},
+							},
+							enrichment: {
+								enrichedAlerts: 12,
+								plainAlerts: 3,
+								tokenUsage: { totalTokens: 1000, totalCost: 0.01 },
+								riskMetadataCoverage: {
+									denominator: 12,
+									fields: {
+										stopLoss: { populated: 10, percentage: 83.3 },
+										entryPrice: { populated: 2, percentage: 16.7 },
+										takeProfit: { populated: 9, percentage: 75 },
+									},
+								},
+							},
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'alerts');
+		const view = browser.elementsById.view;
+		const analyticsForm = findAll(view, (node) => node.tagName === 'FORM')
+			.find((form) => form.textContent.includes('Load alert analytics'));
+		await analyticsForm.dispatch('submit');
+		await flush();
+
+		const tables = assertWrappedTables(view);
+		const channelTable = tables.find((t) => t.textContent.includes('Channel'));
+		const coverageTable = tables.find((t) => t.textContent.includes('Coverage'));
+		expect(channelTable).toBeDefined();
+		expect(coverageTable).toBeDefined();
+
+		const channelHeaders = findAll(channelTable, (n) => n.tagName === 'TH');
+		await find(channelHeaders[1], (n) => n.tagName === 'BUTTON').dispatch('click');
+		const channelRows = findAll(find(channelTable, (n) => n.tagName === 'TBODY'), (n) => n.tagName === 'TR');
+		expect(channelRows.map((r) => r.children[1].textContent)).toEqual(['2', '3', '10']);
+
+		const covHeaders = findAll(coverageTable, (n) => n.tagName === 'TH');
+		await find(covHeaders[1], (n) => n.tagName === 'BUTTON').dispatch('click');
+		const covRows = findAll(find(coverageTable, (n) => n.tagName === 'TBODY'), (n) => n.tagName === 'TR');
+		expect(covRows.map((r) => r.children[1].textContent)).toEqual(['2 / 12', '9 / 12', '10 / 12']);
+	});
+
+	it('wraps and sorts feedback breakdown tables numerically', async () => {
+		const browser = createBrowser({
+			storedKey: 'fb-sort-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts/feedback/summary')) {
+					return response({
+						success: true,
+						feedback: {
+							total: 15,
+							up: 10,
+							down: 5,
+							ratio: 0.667,
+							bySource: { scanner: 10, webhook: 2, manual: 3 },
+							bySymbol: { BTCUSDT: 10, ETHUSDT: 2, SOLUSDT: 3 },
+							byExchange: { BINANCE: 12, BYBIT: 3 },
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'feedback');
+		const view = browser.elementsById.view;
+		await find(view, (n) => n.tagName === 'FORM').dispatch('submit');
+		await flush();
+
+		const tables = assertWrappedTables(view);
+		expect(tables.length).toBeGreaterThanOrEqual(3);
+		for (const table of tables) {
+			const headers = findAll(table, (n) => n.tagName === 'TH');
+			const countBtn = find(headers[1], (n) => n.tagName === 'BUTTON');
+			expect(countBtn).toBeDefined();
+			await countBtn.dispatch('click');
+			const rows = findAll(find(table, (n) => n.tagName === 'TBODY'), (n) => n.tagName === 'TR');
+			const counts = rows.map((r) => Number(r.children[1].textContent));
+			const sorted = [...counts].sort((a, b) => a - b);
+			expect(counts).toEqual(sorted);
+		}
+	});
+
+	it('makes alert cards focusable with Enter toggle and exposes disclosure state via aria-expanded and aria-controls', async () => {
+		const browser = createBrowser({
+			storedKey: 'alert-a11y-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/alerts?')) {
+					return response({
+						success: true,
+						alerts: [
+							{ id: 'alert-a11y-1', source: 'webhook', text: 'BUY BTCUSDT', enriched: false, deliveryResults: [] },
+						],
+						pagination: { hasMore: false },
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'alerts');
+		const view = browser.elementsById.view;
+		const listForm = findAll(view, (n) => n.tagName === 'FORM')
+			.find((form) => form.textContent.includes('Load alerts'));
+		await listForm.dispatch('submit');
+		await flush();
+
+		const card = find(view, (n) => String(n.className || '').includes('alert-card'));
+		expect(card).toBeDefined();
+		expect(card.tabIndex).toBe(0);
+
+		const toggleBtn = findButton(card, 'Show detail');
+		expect(toggleBtn).toBeDefined();
+		expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+		const controlsId = toggleBtn.getAttribute('aria-controls');
+		expect(String(controlsId || '').length).toBeGreaterThan(0);
+
+		const detailRegion = find(card, (n) => n.id === controlsId);
+		expect(detailRegion).toBeDefined();
+		expect(detailRegion.getAttribute('role')).toBe('region');
+		expect(detailRegion.hidden).toBe(true);
+
+		await card.dispatch('keydown', { key: 'Enter', target: card });
+		expect(detailRegion.hidden).toBe(false);
+		expect(toggleBtn.textContent).toBe('Hide detail');
+		expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+
+		await card.dispatch('keydown', { key: 'Enter', target: toggleBtn });
+		expect(detailRegion.hidden).toBe(false);
+
+		await card.dispatch('keydown', { key: 'Enter', target: card });
+		expect(detailRegion.hidden).toBe(true);
+		expect(toggleBtn.textContent).toBe('Show detail');
+		expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+	});
+});
+
+describe('admin symbol analysis history and summary view', () => {
+	it('renders summary KPI cards, history table inside .table-scroll, status badges, expiresAt, and expandable details', async () => {
+		const calls = [];
+		const browser = createBrowser({
+			storedKey: 'sa-key',
+			fetchImpl: async (url) => {
+				calls.push(url);
+				if (url === '/openapi.json') return response(contract);
+				if (url.startsWith('/api/symbol-analyses/summary')) {
+					return response({
+						success: true,
+						summary: {
+							totalAnalyses: 5,
+							byAction: { BUY: 3, SELL: 1, NO_TRADE: 1 },
+							bySymbol: { BTCUSDT: { count: 5 } },
+						},
+					});
+				}
+				if (url.startsWith('/api/symbol-analyses')) {
+					return response({
+						success: true,
+						analyses: [
+							{
+								id: 'sa-1',
+								symbol: 'BTCUSDT',
+								exchange: 'BINANCE',
+								asset: 'BTC',
+								timeframe: '4h',
+								action: 'BUY',
+								price: 95000,
+								rsi: 61.5,
+								analysisStatus: 'complete',
+								recordedAt: '2026-12-09T10:00:00.000Z',
+								expiresAt: '2020-01-01T00:00:00.000Z',
+								processingTimeMs: 420,
+								decision: { action: 'BUY', confidence: 0.82 },
+								indicators: { rsi: 61.5, ema20: 94100 },
+								risk: { stopLoss: 93000 },
+								analysis: 'Bullish breakout above resistance.',
+							},
+							{
+								id: 'sa-2',
+								symbol: 'ETHUSDT',
+								exchange: 'BINANCE',
+								asset: 'ETH',
+								timeframe: '1h',
+								action: 'NO_TRADE',
+								price: 3500,
+								rsi: 49,
+								analysisStatus: 'failed',
+								recordedAt: '2026-12-09T09:00:00.000Z',
+								expiresAt: '2099-01-01T00:00:00.000Z',
+								processingTimeMs: 110,
+								decision: { action: 'NO_TRADE' },
+								indicators: {},
+								risk: {},
+								analysis: 'Provider timeout.',
+							},
+						],
+						nextCursor: 'sa-2',
+					});
+				}
+				return response({});
+			},
+		});
+
+		await selectView(browser, 'symbolAnalysis');
+		const view = browser.elementsById.view;
+		const forms = findAll(view, (n) => n.tagName === 'FORM');
+		const summaryForm = forms.find((f) => f.textContent.includes('Load summary'));
+		const listForm = forms.find((f) => f.textContent.includes('Load analyses'));
+		expect(summaryForm).toBeDefined();
+		expect(listForm).toBeDefined();
+
+		await summaryForm.dispatch('submit');
+		await flush();
+		expect(calls.some((u) => u.startsWith('/api/symbol-analyses/summary'))).toBe(true);
+		const cards = findAll(summaryForm, (n) => String(n.className || '').includes('metric-card'));
+		expect(cards.map((c) => c.textContent)).toEqual(
+			expect.arrayContaining([
+				expect.stringContaining('Total analyses'),
+				expect.stringContaining('5'),
+				expect.stringContaining('BUY'),
+				expect.stringContaining('3'),
+			]),
+		);
+
+		await listForm.dispatch('submit');
+		await flush();
+		const scroller = find(listForm, (n) => String(n.className || '').includes('table-scroll'));
+		expect(scroller).toBeDefined();
+		expect(scroller.getAttribute('role')).toBe('region');
+
+		const badges = findAll(scroller, (n) => String(n.className || '').includes('status-badge'));
+		expect(badges.some((b) => b.textContent === 'complete' && b.className.includes('status-ready'))).toBe(true);
+		expect(badges.some((b) => b.textContent === 'failed' && b.className.includes('status-misconfigured'))).toBe(true);
+		expect(badges.some((b) => b.textContent === 'Expired')).toBe(true);
+
+		const detailRow = find(scroller, (n) => String(n.className || '').includes('symbol-analysis-detail-row'));
+		expect(detailRow.hidden).toBe(true);
+		const toggleBtn = findButton(scroller, 'Show detail');
+		expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
+
+		await toggleBtn.dispatch('click');
+		expect(detailRow.hidden).toBe(false);
+		expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+		expect(toggleBtn.textContent).toBe('Hide detail');
+		expect(detailRow.textContent).toContain('Bullish breakout above resistance.');
+		expect(detailRow.textContent).toContain('94100');
+		expect(detailRow.textContent).toContain('93000');
+	});
+
+	it('preserves filters across cursor paging and clears cursor when a filter changes', async () => {
+		const calls = [];
+		const browser = createBrowser({
+			storedKey: 'sa-key',
+			fetchImpl: async (url) => {
+				calls.push(url);
+				if (url === '/openapi.json') return response(contract);
+				return response({
+					success: true,
+					analyses: [
+						{
+							id: 'sa-1',
+							symbol: 'BTCUSDT',
+							exchange: 'BINANCE',
+							timeframe: '4h',
+							action: 'BUY',
+							analysisStatus: 'complete',
+							recordedAt: '2026-12-09T10:00:00.000Z',
+						},
+					],
+					nextCursor: 'cursor-page-2',
+				});
+			},
+		});
+
+		await selectView(browser, 'symbolAnalysis');
+		const listForm = findAll(browser.elementsById.view, (n) => n.tagName === 'FORM')
+			.find((f) => f.textContent.includes('Load analyses'));
+		const symbolField = find(listForm, (n) => n.tagName === 'INPUT' && n.name === 'symbol');
+		const exchangeField = find(listForm, (n) => n.tagName === 'INPUT' && n.name === 'exchange');
+		const beforeField = find(listForm, (n) => n.tagName === 'INPUT' && n.name === 'before');
+
+		symbolField.value = 'btcusdt';
+		exchangeField.value = 'binance';
+		await symbolField.dispatch('input');
+		await listForm.dispatch('submit');
+		await flush();
+
+		const nextBtn = findButton(listForm, 'Next page');
+		expect(nextBtn.disabled).toBe(false);
+		await nextBtn.dispatch('click');
+		await flush();
+
+		expect(beforeField.value).toBe('cursor-page-2');
+		expect(browser.historyCalls.at(-1).url).toContain('before=cursor-page-2');
+		const saCalls = calls.filter((u) => u.startsWith('/api/symbol-analyses'));
+		expect(saCalls[1]).toContain('symbol=BINANCE%3ABTCUSDT');
+		expect(saCalls[1]).toContain('before=cursor-page-2');
+
+		symbolField.value = 'ETHUSDT';
+		await symbolField.dispatch('input');
+		expect(beforeField.value).toBe('');
+		expect(nextBtn.disabled).toBe(true);
+	});
+
+	it('renders an empty state distinct from error state when no analyses are returned', async () => {
+		const browser = createBrowser({
+			storedKey: 'sa-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				return response({ success: true, analyses: [], nextCursor: null });
+			},
+		});
+
+		await selectView(browser, 'symbolAnalysis');
+		const listForm = findAll(browser.elementsById.view, (n) => n.tagName === 'FORM')
+			.find((f) => f.textContent.includes('Load analyses'));
+		await listForm.dispatch('submit');
+		await flush();
+
+		const empty = find(listForm, (n) => String(n.className || '').includes('empty-state'));
+		expect(empty).toBeDefined();
+		expect(empty.textContent).toContain('No analyses were recorded in this window.');
+		const output = find(listForm, (n) => String(n.className || '').includes('response-block'));
+		expect(output.className).not.toContain('error');
 	});
 });

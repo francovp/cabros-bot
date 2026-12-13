@@ -741,9 +741,9 @@ class JobRepository {
 					lastDoc = nextDoc;
 					lastDocId = nextDoc.id;
 				}
-				} catch (error) {
-					if (error.name === 'AbortError') throw error;
-					console.warn('[JobRepository] Failed to list jobs from Firestore:', error.message);
+			} catch (error) {
+				if (error.name === 'AbortError') throw error;
+				console.warn('[JobRepository] Failed to list jobs from Firestore:', error.message);
 			}
 		}
 
@@ -798,7 +798,7 @@ class JobRepository {
 
 		if (firestore) {
 			try {
-				let query = firestore.collection(COLLECTION_NAME);
+				const query = firestore.collection(COLLECTION_NAME);
 				// The page cap only bounds one sweep. Carry the last scanned document
 				// across probes so a backlog sitting past the cap is not invisible
 				// forever: the next sweep resumes after it, and once the suffix is
@@ -808,7 +808,7 @@ class JobRepository {
 				let lastDoc = this._backlogScanCursor;
 				let lastDocId = this._backlogScanCursorId;
 				const scanEpoch = this._backlogScanEpoch;
-				let rotatedFromCursor = Boolean(lastDoc);
+				const rotatedFromCursor = Boolean(lastDoc);
 				let durableQueuedCount = 0;
 				let oldestCreatedAt = null;
 				let truncated = false;

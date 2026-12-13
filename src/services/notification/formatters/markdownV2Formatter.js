@@ -32,6 +32,7 @@ const SPECIAL_CHARS = [
 
 const { formatHtfAlignment } = require('./htfAlignmentFormatter');
 const { formatSignalClassMarker } = require('./signalClassMarker');
+const { tradePlanPresentation, buildCompactTradePlanAlert } = require('./tradePlanPresentation');
 
 /**
  * Normalize backslashes to avoid double-escaping
@@ -62,6 +63,30 @@ function smartEscapeMarkdownV2(text) {
 	return text;
 }
 
+function findPotentialInvalidLines(text = '') {
+	const reserved = new Set(SPECIAL_CHARS.filter((char) => char !== '\\'));
+	return String(text).split('\n').flatMap((line, index) => {
+		let escaped = false;
+		let punctuation = false;
+		let underscores = 0;
+		let asterisks = 0;
+		for (const char of line) {
+			if (escaped) {
+				escaped = false;
+				continue;
+			}
+			if (char === '\\') {
+				escaped = true;
+				continue;
+			}
+			if (reserved.has(char)) punctuation = true;
+			if (char === '_') underscores += 1;
+			if (char === '*') asterisks += 1;
+		}
+		return punctuation || underscores % 2 || asterisks % 2 ? [index + 1] : [];
+	});
+}
+
 function formatTokenUsageMarkdown(tokenUsage) {
 	if (!tokenUsage) return '';
 	const input = Number(tokenUsage.inputTokens) || 0;
@@ -74,24 +99,12 @@ function formatTokenUsageMarkdown(tokenUsage) {
 	return smartEscapeMarkdownV2(normalizeBackslashes(line));
 }
 
-function formatRiskValue(value) {
-	if (typeof value === 'number' && Number.isFinite(value)) {
-		return String(value);
-	}
-
-	if (typeof value === 'string' && value.trim()) {
-		return value.trim();
-	}
-
-	return '';
-}
-
 /**
  * Escape a raw data value (e.g. setup_type from the LLM) for Telegram MarkdownV2.
  * Unlike smartEscapeMarkdownV2, this also escapes underscores because raw values
  * like `mean_reversion` or `trend_continuation` must not trigger Telegram italic
  * parsing when used in plain text contexts.
- * @param {string} value - Raw string from LLM output (already normalised by formatRiskValue)
+ * @param {string} value - Raw string from LLM output
  * @returns {string} Fully escaped value safe for MarkdownV2 delivery
  */
 function escapeRiskFieldValue(value) {
@@ -170,19 +183,63 @@ class MarkdownV2Formatter {
 			original_text = '',
 			sentiment = 'NEUTRAL',
 			sentiment_score = 0,
-			insights = [],
 			technical_levels = { supports: [], resistances: [] },
-			invalidation_level,
-			target_level,
-			setup_type,
-			risk_reward_ratio,
-			current_price,
-			price_data,
 			sources = [],
 			truncated = false,
 			extraText = '',
 			tokenUsage,
 		} = enriched;
+
+		const compact = buildCompactTradePlanAlert(enriched, options);
+		if (compact.isStructured) {
+			const escapeCompactLine = line => escapeRiskFieldValue(String(line));
+			const coreLines = [
+				`*${escapeCompactLine(compact.header)}*`,
+				...compact.planLines.map(escapeCompactLine),
+			];
+			const sessionVal = options.session || enriched.session;
+			if (sessionVal) {
+				const { formatSessionLine } = require('../../storage/EquitySessionService');
+				const sessionLine = formatSessionLine(sessionVal, { markdownV2: true });
+				if (sessionLine) coreLines.push(sessionLine);
+			}
+			coreLines.push(...compact.evidenceLines.map(escapeCompactLine));
+			coreLines.push(escapeCompactLine(compact.sentimentLine));
+
+			let message = coreLines.join('\n');
+			if (compact.outcomeLine) {
+				message += `\n${escapeCompactLine(compact.outcomeLine)}`;
+			}
+			if (compact.flipLine) {
+				message += `\n${escapeCompactLine(compact.flipLine)}`;
+			}
+			if (truncated) {
+				message += '\n_\\(Mensaje truncado por longitud\\)_';
+			}
+
+			if (Array.isArray(sources) && sources.length > 0) {
+				const formattedSources = sources
+					.map(({ title = '', url = '' }) => {
+						const unescapedTitle = title.replace(/\\([_*[\]~`>#{=|\.}])/g, '$1');
+						const escapedTitleForLink = smartEscapeMarkdownV2(normalizeBackslashes(unescapedTitle));
+						return `[${escapedTitleForLink}](${url})`;
+					})
+					.join(' / ');
+				message += `\n\n*Sources*\n${formattedSources}`;
+			}
+
+			if (options.includeDiagnostics === true) {
+				if (extraText) {
+					message += `\n\n${extraText}`;
+				}
+				const tokenLine = formatTokenUsageMarkdown(tokenUsage);
+				if (tokenLine) {
+					message += `\n\n_${tokenLine}_`;
+				}
+			}
+
+			return message;
+		}
 
 		// Use smart escape for content
 		const escapedText = smartEscapeMarkdownV2(normalizeBackslashes(original_text));
@@ -201,10 +258,12 @@ class MarkdownV2Formatter {
 		}
 
 
+		const plan = tradePlanPresentation(enriched);
+
 		// Insights
-		if (insights.length > 0) {
+		if (plan.insights.length > 0) {
 			message += '\n\n*Key Insights*';
-			insights.forEach(insight => {
+			plan.insights.forEach(insight => {
 				message += `\n• ${smartEscapeMarkdownV2(normalizeBackslashes(insight))}`;
 			});
 		}
@@ -217,6 +276,9 @@ class MarkdownV2Formatter {
 		const htfLine = formatHtfAlignment(enriched);
 		if (htfLine) {
 			message += `\n${smartEscapeMarkdownV2(htfLine)}`;
+		}
+		if (typeof enriched.flipWarning === 'string' && enriched.flipWarning.trim()) {
+			message += `\n${smartEscapeMarkdownV2(enriched.flipWarning.trim())}`;
 		}
 
 		const sessionVal = options.session || enriched.session;
@@ -244,22 +306,10 @@ class MarkdownV2Formatter {
 			}
 		}
 
-		const entryPrice = current_price ?? (price_data && price_data.current_price);
-
-		const riskParameters = [
-			['Setup', setup_type],
-			['Entry', entryPrice],
-			['Invalidation', invalidation_level],
-			['Target', target_level],
-			['Risk/Reward', risk_reward_ratio],
-		]
-			.map(([label, value]) => [label, formatRiskValue(value)])
-			.filter(([, value]) => value);
-
-		if (riskParameters.length > 0) {
+		if (plan.fields.length > 0) {
 			message += '\n\n*Risk Parameters*';
-			riskParameters.forEach(([label, value]) => {
-				message += `\n${label}: ${escapeRiskFieldValue(value)}`;
+			plan.fields.forEach(([label, value]) => {
+				message += `\n${escapeRiskFieldValue(label)}: ${escapeRiskFieldValue(value)}`;
 			});
 		}
 
@@ -275,14 +325,16 @@ class MarkdownV2Formatter {
 			message += `\n\n*Sources*\n${formattedSources}`;
 		}
 
-		// Model metadata footer
-		if (extraText) {
-			message += `\n\n${extraText}`;
-		}
+		// Model metadata footer (opt-in diagnostics only)
+		if (options.includeDiagnostics === true) {
+			if (extraText) {
+				message += `\n\n${extraText}`;
+			}
 
-		const tokenLine = formatTokenUsageMarkdown(tokenUsage);
-		if (tokenLine) {
-			message += `\n\n_${tokenLine}_`;
+			const tokenLine = formatTokenUsageMarkdown(tokenUsage);
+			if (tokenLine) {
+				message += `\n\n_${tokenLine}_`;
+			}
 		}
 
 		return message;
@@ -397,7 +449,9 @@ MarkdownV2Formatter.smartEscapeMarkdownV2 = smartEscapeMarkdownV2;
 MarkdownV2Formatter.formatSignalClassMarker = (signalClass, options = {}) => formatSignalClassMarker(signalClass, { markdownV2: true, ...options });
 
 module.exports = MarkdownV2Formatter;
+module.exports.normalizeBackslashes = normalizeBackslashes;
 module.exports.smartEscapeMarkdownV2 = smartEscapeMarkdownV2;
+module.exports.findPotentialInvalidLines = findPotentialInvalidLines;
 module.exports.escapeRiskFieldValue = escapeRiskFieldValue;
 module.exports.formatSignalClassMarker = (signalClass, options = {}) => formatSignalClassMarker(signalClass, { markdownV2: true, ...options });
 

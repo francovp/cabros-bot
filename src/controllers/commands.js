@@ -1,4 +1,11 @@
-const { fetchSymbolPrice } = require('./commands/handlers/core/fetchPriceCryptoSymbol');
+const {
+	fetchSymbolPrice,
+	fetchSymbolsPrices,
+	parseSymbolList,
+	MAX_BATCH_SYMBOLS,
+} = require('./commands/handlers/core/fetchPriceCryptoSymbol');
+const { watchlistCommand } = require('./commands/handlers/watchlist');
+const { createStartCommand } = require('./commands/handlers/start/startCommand');
 const { userPriceAlertCmd } = require('./commands/handlers/core/userPriceAlertHandler');
 const { reactionsSymbol } = require('./commands/handlers/reactionsSymbol');
 const { jobService } = require('../services/jobs/JobService');
@@ -6,12 +13,27 @@ const { getNewsMonitor } = require('./webhooks/handlers/newsMonitor/newsMonitor'
 const { tradingViewMcpService } = require('../services/tradingview/TradingViewMcpService');
 const signalOutcomeService = require('../services/storage/SignalOutcomeService');
 const alertStorageService = require('../services/storage/AlertStorageService');
+const alertAcknowledgementService = require('../services/storage/AlertAcknowledgementService');
 const sentryService = require('../services/monitoring/SentryService');
 const { getTelegramCommandMenu } = require('../lib/telegramCommandMenu');
+const pretradeCheck = require('./pretradeCheck/pretradeCheck');
+const {
+	premarketBriefService,
+	parseSymbolsInput: parsePremarketSymbolsInput,
+	formatPremarketMessages,
+} = require('../services/premarket/PremarketBriefService');
+const {
+	normalizeLeaderboardOptions,
+	DEFAULT_LEADERBOARD_WINDOW,
+} = require('../services/storage/outcomesLeaderboard');
 const { resolveSymbolQuery } = require('../services/symbols/aliasResolver');
 const { isChatAuthorized } = require('../lib/telegramCommandAuth');
 const { chatPreferenceService } = require('../services/preferences/ChatPreferenceService');
-const { smartEscapeMarkdownV2 } = require('../services/notification/formatters/markdownV2Formatter');
+const {
+	normalizeBackslashes,
+	smartEscapeMarkdownV2,
+	escapeRiskFieldValue,
+} = require('../services/notification/formatters/markdownV2Formatter');
 const { getBuildInfo, formatVersionMessage } = require('../lib/deploymentEnvironment');
 const {
 	isMaintenanceModeEnabled,
@@ -61,11 +83,13 @@ async function getTradingViewReadinessWarning() {
 }
 
 const DEFAULT_TELEGRAM_COMMAND_RATE_LIMITS = Object.freeze({
+	start: { max: 5, windowMs: 60_000 },
 	precio: { max: 10, windowMs: 60_000 },
 	analisis: { max: 3, windowMs: 3_600_000 },
 	scanner: { max: 3, windowMs: 3_600_000 },
 	noticias: { max: 3, windowMs: 3_600_000 },
 	preferencias: { max: 20, windowMs: 60_000 },
+	watchlist: { max: 20, windowMs: 60_000 },
 	filtro: { max: 20, windowMs: 60_000 },
 	silencio: { max: 20, windowMs: 60_000 },
 	umbral: { max: 20, windowMs: 60_000 },
@@ -73,7 +97,11 @@ const DEFAULT_TELEGRAM_COMMAND_RATE_LIMITS = Object.freeze({
 	alerta: { max: 10, windowMs: 60_000 },
 	history: { max: 10, windowMs: 60_000 },
 	reactions: { max: 10, windowMs: 60_000 },
+	top: { max: 10, windowMs: 60_000 },
 	version: { max: 10, windowMs: 60_000 },
+	subscribe: { max: 10, windowMs: 60_000 },
+	subscriptions: { max: 20, windowMs: 60_000 },
+	unsubscribe: { max: 20, windowMs: 60_000 },
 });
 const TELEGRAM_COMMAND_ALIASES = Object.freeze({
 	analysis: 'analisis',
@@ -86,6 +114,7 @@ const TELEGRAM_COMMAND_ALIASES = Object.freeze({
 	alert: 'alerta',
 	alertas: 'history',
 	reacciones: 'reactions',
+	suscripciones: 'subscriptions',
 });
 const MAX_TELEGRAM_COMMAND_RATE_LIMIT = 1_000;
 const MAX_TELEGRAM_COMMAND_WINDOW_MS = 86_400_000;
@@ -166,6 +195,81 @@ async function telegramCommandRateLimiter(context, next) {
 }
 
 telegramCommandRateLimiter.reset = () => telegramCommandRateLimitBuckets.clear();
+const TELEGRAM_MAX_MESSAGE_LENGTH = 4096;
+const BATCH_PRICE_TRUNCATION_NOTICE = '\n\n_\\(Respuesta truncada por límite de Telegram\\)_';
+
+function escapeBatchPriceText(value) {
+	return escapeRiskFieldValue(normalizeBackslashes(String(value || '')));
+}
+
+function sliceSafeEscapedMarkdownV2(escapedText, maxLength) {
+	if (maxLength <= 0) return '';
+	if (escapedText.length <= maxLength) return escapedText;
+	let end = maxLength;
+	let trailingBackslashes = 0;
+	for (let i = end - 1; i >= 0 && escapedText[i] === '\\'; i--) {
+		trailingBackslashes += 1;
+	}
+	if (trailingBackslashes % 2 === 1) {
+		end -= 1;
+	}
+	return escapedText.slice(0, end);
+}
+
+function formatBatchEntryLines(rawText) {
+	return String(rawText || '')
+		.split('\n')
+		.map((line, index) => (index === 0 ? `• ${escapeBatchPriceText(line)}` : `  ${escapeBatchPriceText(line)}`))
+		.join('\n');
+}
+
+function formatBatchPriceReply(results, maxLength = TELEGRAM_MAX_MESSAGE_LENGTH) {
+	const header = '*📊 Precios*';
+	if (maxLength < header.length) {
+		return '';
+	}
+	const entries = results.map((r) => {
+		if (r.success && r.message) {
+			return formatBatchEntryLines(r.message);
+		}
+		return formatBatchEntryLines(`${r.symbol}: ${r.error || 'no disponible'}`);
+	});
+
+	const fullText = [header, ...entries].join('\n');
+	if (fullText.length <= maxLength) {
+		return fullText;
+	}
+
+	if (header.length + BATCH_PRICE_TRUNCATION_NOTICE.length > maxLength) {
+		return header;
+	}
+
+	const budget = maxLength - BATCH_PRICE_TRUNCATION_NOTICE.length;
+	let current = header;
+	let includedCount = 0;
+	for (const entry of entries) {
+		const candidate = `${current}\n${entry}`;
+		if (candidate.length <= budget) {
+			current = candidate;
+			includedCount += 1;
+			continue;
+		}
+		if (includedCount === 0 && current.length + 3 < budget) {
+			const availableForFirst = budget - current.length - 3; // "\n• " = 3 chars
+			const rawFirst = results[0]?.success && results[0]?.message
+				? String(results[0].message)
+				: `${results[0]?.symbol || ''}: ${results[0]?.error || 'no disponible'}`;
+			const escapedFirst = escapeBatchPriceText(rawFirst.replace(/\n+/g, ' '));
+			const sliced = sliceSafeEscapedMarkdownV2(escapedFirst, availableForFirst);
+			if (sliced.length > 0) {
+				current = `${current}\n• ${sliced}`;
+			}
+		}
+		break;
+	}
+	return `${current}${BATCH_PRICE_TRUNCATION_NOTICE}`;
+}
+
 const getPrice = async (context) => {
 	if (isMaintenanceModeEnabled()) {
 		await sendMaintenanceReply(context);
@@ -174,7 +278,8 @@ const getPrice = async (context) => {
 	const chatId = getChatId(context);
 	const text = (context.message && context.message.text) || '';
 	const messageSplited = text.trim().split(/\s+/);
-	const symbol = messageSplited[1] || '';
+	const rawArg = messageSplited.slice(1).join(' ');
+	const symbols = parseSymbolList(rawArg);
 	const commandSpan = sentryService.startInactiveSpan({
 		name: 'telegram.command.precio',
 		op: 'bot.command',
@@ -182,17 +287,34 @@ const getPrice = async (context) => {
 		attributes: {
 			'telegram.command': '/precio',
 			'telegram.chat_id': chatId ? String(chatId) : 'unknown',
-			'query.symbol': symbol || 'missing',
+			'query.symbol': rawArg || 'missing',
+			'query.batch_size': symbols.length,
 		},
 	});
 
 	try {
-		const result = await fetchSymbolPrice(context, { parentSpan: commandSpan });
-		if (result && result.message) {
-			await context.reply(result.message);
-		} else if (result && result.symbol && result.price !== undefined) {
-			await context.reply(`Precio de ${result.symbol} es ${result.price}`);
+		if (symbols.length === 0) {
+			const error = new Error('Por favor indica un símbolo. Ejemplo: /precio BTCUSDT o /precio NVDA');
+			error.userMessage = 'Por favor indica un símbolo. Ejemplo: /precio BTCUSDT o /precio NVDA';
+			error.isUserFriendly = true;
+			throw error;
 		}
+
+		if (symbols.length === 1) {
+			const result = await fetchSymbolPrice(context, {
+				parentSpan: commandSpan,
+				rawSymbol: symbols[0],
+			});
+			if (result && result.message) {
+				await context.reply(result.message);
+			} else if (result && result.symbol && result.price !== undefined) {
+				await context.reply(`Precio de ${result.symbol} es ${result.price}`);
+			}
+			return;
+		}
+
+		const results = await fetchSymbolsPrices(symbols, { parentSpan: commandSpan });
+		await context.reply(formatBatchPriceReply(results), { parse_mode: 'MarkdownV2' });
 	} catch (error) {
 		console.error(error);
 		if (!error.isUserFriendly) {
@@ -202,13 +324,14 @@ const getPrice = async (context) => {
 				extra: {
 					command: 'getPrice',
 					chatId,
-					symbol,
+					symbol: rawArg,
+					batchSize: symbols.length,
 				},
 			});
 		}
 		try {
-			const replyText = error.userMessage || (symbol
-				? `No pude obtener el precio de ${symbol}. Verifica el símbolo e intenta de nuevo.`
+			const replyText = error.userMessage || (rawArg
+				? `No pude obtener el precio de ${rawArg}. Verifica el símbolo e intenta de nuevo.`
 				: 'Por favor indica un símbolo. Ejemplo: /precio BTCUSDT o /precio NVDA');
 			await context.reply(replyText);
 		} catch (replyError) {
@@ -293,7 +416,7 @@ const createTradingViewJobCommand = (type, command, buildPayload) => async (cont
 				await withTimeout(
 					(signal) => sendReadinessWarning(context, readinessWarning, signal),
 					getWarningReplyTimeoutMs(),
-					'Timeout sending MCP readiness warning'
+					'Timeout sending MCP readiness warning',
 				);
 			} catch (replyError) {
 				// A failed or timed-out warning reply must never block job creation.
@@ -722,6 +845,9 @@ const OUTCOME_SYMBOL_PATTERN = /^[A-Z0-9._-]{1,30}$/;
 // the handler open indefinitely behind a large Firestore scan.
 const OUTCOMES_COMMAND_TIMEOUT_MS = 8000;
 
+const PRETRADE_COMMAND_TIMEOUT_MS = 6000;
+const PRETRADE_COMMAND_HIT_RATE_LIMIT = 100;
+
 function escapeOutcomeText(value) {
 	return String(value).replace(/([_*[\]()~`>#+\-=|{}.!\\])/g, '\\$1');
 }
@@ -750,6 +876,60 @@ const outcomesCommand = async (context) => {
 			await context.reply(
 				'El seguimiento de resultados de señales está desactivado — pide a un operador que active ENABLE_SIGNAL_OUTCOME_TRACKING',
 			);
+			return;
+		}
+
+		if (rawSymbol.toLowerCase() === 'trend' || rawSymbol.toLowerCase() === 'tendencia') {
+			let days = 7;
+			const requestedDays = parseInt(args.positionals[1] || args.options.days, 10);
+			if (!isNaN(requestedDays) && requestedDays > 0) {
+				days = Math.min(Math.max(requestedDays, 1), 180);
+			}
+			const toDate = new Date().toISOString().slice(0, 10);
+			const fromDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+			const trendResult = await withTimeout(
+				(signal) => signalOutcomeService.getOutcomesTrend({
+					window: '1D',
+					bucket: 'all',
+					from: fromDate,
+					to: toDate,
+					signal,
+				}),
+				OUTCOMES_COMMAND_TIMEOUT_MS,
+				'outcome trend read timed out',
+			);
+			const trend = Array.isArray(trendResult && trendResult.trend) ? trendResult.trend : [];
+			if (trend.length === 0) {
+				await context.reply(
+					'Sin snapshots diarios de resultados todavía \\(los snapshots se generan para cohortes maduras\\)',
+					{ parse_mode: 'MarkdownV2' },
+				);
+				return;
+			}
+			const header = `*📈 Tendencia de resultados \\(últimos ${days} días, ventana 1D\\)*\n\n`;
+			const chunks = [];
+			let currentChunk = header;
+
+			for (const point of trend) {
+				const rate = point.hitRatePercent !== null ? `${escapeOutcomeText(point.hitRatePercent.toFixed(1))}%` : 'n/d';
+				const mfe = point.avgMfe !== null ? `${escapeOutcomeText(`${point.avgMfe >= 0 ? '+' : ''}${point.avgMfe.toFixed(1)}%`)}` : 'n/d';
+				const mae = point.avgMae !== null ? `${escapeOutcomeText(`${point.avgMae.toFixed(1)}%`)}` : 'n/d';
+				const line = `• *${escapeOutcomeText(point.date)}*: ${rate} acierto \\(${point.wins}/${point.sampleSize}\\) \\| MFE: ${mfe} \\| MAE: ${mae}\n`;
+
+				if (currentChunk.length + line.length > 4000) {
+					chunks.push(currentChunk.trimEnd());
+					currentChunk = line;
+				} else {
+					currentChunk += line;
+				}
+			}
+			if (currentChunk.trim()) {
+				chunks.push(currentChunk.trimEnd());
+			}
+
+			for (const chunk of chunks) {
+				await context.reply(chunk, { parse_mode: 'MarkdownV2' });
+			}
 			return;
 		}
 
@@ -783,7 +963,28 @@ const outcomesCommand = async (context) => {
 			);
 			return;
 		}
-		await context.reply(formatOutcomesMessage(parsed.symbol, outcomes), { parse_mode: 'MarkdownV2' });
+		let ackFooter = null;
+		try {
+			if (alertAcknowledgementService.isEnabled()) {
+				const ackSummary = await withTimeout(
+					() => alertAcknowledgementService.summarizeAcknowledgements({
+						symbol: parsed.symbol,
+						exchange: parsed.exchange,
+					}),
+					OUTCOMES_COMMAND_TIMEOUT_MS,
+					'acknowledgement summary timed out',
+				);
+				if (ackSummary && ackSummary.total > 0) {
+					ackFooter = {
+						took: ackSummary.breakdown ? (ackSummary.breakdown.took_trade || 0) : 0,
+						total: ackSummary.total,
+					};
+				}
+			}
+		} catch (_) {
+			ackFooter = null;
+		}
+		await context.reply(formatOutcomesMessage(parsed.symbol, outcomes, ackFooter), { parse_mode: 'MarkdownV2' });
 	} catch (error) {
 		console.error('[commands] /outcomes failed:', error.message);
 		const isExpectedError = Boolean(
@@ -837,6 +1038,352 @@ function parseOutcomeSymbol(rawSymbol) {
 	return { symbol: symbolPart, exchange: undefined };
 }
 
+const TOP_COMMAND_DEFAULT_LIMIT = 5;
+const TOP_COMMAND_MAX_LIMIT = 10;
+
+/**
+ * Parse positional and `key=value` options for `/top` reusing `parseCommandArgs`.
+ * @param {Object|string} contextOrText
+ * @returns {Object}
+ */
+function parseTopCommandArgs(contextOrText) {
+	const context = typeof contextOrText === 'string'
+		? { message: { text: contextOrText } }
+		: (contextOrText || {});
+	const { positionals, options } = parseCommandArgs(context);
+
+	const rawOptions = {
+		groupBy: undefined,
+		window: DEFAULT_LEADERBOARD_WINDOW,
+		minTrades: 10,
+		sort: 'expectancy',
+		order: 'desc',
+		limit: TOP_COMMAND_DEFAULT_LIMIT,
+	};
+
+	const optionAliases = {
+		groupby: 'groupBy',
+		group: 'groupBy',
+		by: 'groupBy',
+		window: 'window',
+		w: 'window',
+		mintrades: 'minTrades',
+		min: 'minTrades',
+		limit: 'limit',
+		n: 'limit',
+		sort: 'sort',
+		order: 'order',
+	};
+
+	for (const [rawKey, val] of Object.entries(options)) {
+		const mapped = optionAliases[rawKey.trim().toLowerCase()];
+		if (!mapped) {
+			throw new Error(`Opción no reconocida: ${rawKey}`);
+		}
+		rawOptions[mapped] = val;
+	}
+
+	for (const token of positionals) {
+		if (/^(1h|4h|1d|1w)$/i.test(token)) {
+			rawOptions.window = token;
+		} else if (!rawOptions.groupBy) {
+			rawOptions.groupBy = token;
+		} else {
+			throw new Error(`Argumento inesperado: ${token}`);
+		}
+	}
+
+	const normalized = normalizeLeaderboardOptions(rawOptions);
+	if (normalized.limit > TOP_COMMAND_MAX_LIMIT) {
+		throw new Error(`limit máximo para /top es ${TOP_COMMAND_MAX_LIMIT}`);
+	}
+	return normalized;
+}
+
+/**
+ * Format leaderboard API payload as MarkdownV2 for Telegram `/top`.
+ * @param {Object} payload
+ * @returns {string}
+ */
+function formatTopLeaderboardMessage(payload) {
+	const groupLabel = Array.isArray(payload?.groupBy) && payload.groupBy.length > 0
+		? payload.groupBy.join(' + ')
+		: 'setupType';
+	const windowLabel = payload?.window || DEFAULT_LEADERBOARD_WINDOW;
+	const minTradesLabel = payload?.minTradesApplied ?? 10;
+	const entries = Array.isArray(payload?.ranked) ? payload.ranked : [];
+
+	const lines = [
+		`*🏆 Top Outcomes \\(${escapeOutcomeText(windowLabel)}\\)*`,
+		`_Grupo: ${escapeOutcomeText(groupLabel)} · minTrades\\=${escapeOutcomeText(minTradesLabel)} · sort\\=${escapeOutcomeText(payload?.sort || 'expectancy')}_`,
+	];
+
+	if (entries.length === 0) {
+		const excluded = Number(payload?.excludedBelowThreshold) || 0;
+		lines.push(
+			`Sin cohortes con al menos ${escapeOutcomeText(minTradesLabel)} trades evaluados en ${escapeOutcomeText(windowLabel)}\\.`,
+		);
+		if (excluded > 0) {
+			lines.push(`⚠️ ${escapeOutcomeText(excluded)} cohortes bajo el mínimo fueron excluidas del ranking\\.`);
+		}
+		if (payload?.coverage?.truncatedByScanLimit) {
+			lines.push('ℹ️ Muestra acotada al límite de 1000 señales del rango\\.');
+		}
+		return lines.join('\n');
+	}
+
+	lines.push('');
+	for (const entry of entries) {
+		const badge = entry.isStatisticallyReliable ? '✅' : '⚠️';
+		const hitText = `${(Number(entry.hitRate || 0) * 100).toFixed(1)}%`;
+		const rText = typeof entry.expectancyR === 'number' && Number.isFinite(entry.expectancyR)
+			? `${entry.expectancyR >= 0 ? '+' : ''}${entry.expectancyR.toFixed(2)}R`
+			: 'n/d';
+		let ciText;
+		if (entry.expectancyRCI95 && typeof entry.expectancyRCI95.lower === 'number' && typeof entry.expectancyRCI95.upper === 'number') {
+			ciText = `[${entry.expectancyRCI95.lower.toFixed(2)}, ${entry.expectancyRCI95.upper.toFixed(2)}]R`;
+		} else if (entry.hitRateCI95) {
+			ciText = `Wilson [${(entry.hitRateCI95.lower * 100).toFixed(0)}%, ${(entry.hitRateCI95.upper * 100).toFixed(0)}%]`;
+		} else {
+			ciText = 'n/d';
+		}
+
+		lines.push(
+			`\`#${entry.rank}\` ${badge} *${escapeOutcomeText(entry.key)}* · \`n=${entry.trades}\` · hit ${escapeOutcomeText(hitText)} · ${escapeOutcomeText(rText)} · CI ${escapeOutcomeText(ciText)}`,
+		);
+	}
+
+	const excludedCount = Number(payload?.excludedBelowThreshold) || 0;
+	if (excludedCount > 0) {
+		lines.push('');
+		lines.push(`⚠️ ${escapeOutcomeText(excludedCount)} cohortes bajo \`minTrades=${escapeOutcomeText(minTradesLabel)}\` excluidas`);
+	}
+	if (payload?.coverage?.truncatedByScanLimit) {
+		lines.push('ℹ️ Muestra acotada al límite de 1000 señales del rango\\.');
+	}
+
+	return lines.join('\n');
+}
+
+/**
+ * Telegram `/top` handler returning ranked setup performance with statistical guards.
+ * @param {Object} context
+ * @returns {Promise<void>}
+ */
+const topCommand = async (context) => {
+	if (isMaintenanceModeEnabled()) {
+		await sendMaintenanceReply(context);
+		return;
+	}
+
+	const span = sentryService.startInactiveSpan({
+		name: 'telegram.command.top',
+		op: 'telegram.command',
+	});
+
+	try {
+		const isEnabled = signalOutcomeService.isEnabled()
+			&& (typeof signalOutcomeService.isLeaderboardEnabled !== 'function' || signalOutcomeService.isLeaderboardEnabled());
+		if (!isEnabled) {
+			await context.reply(
+				'El seguimiento de resultados de señales está desactivado — pide a un operador que active ENABLE_SIGNAL_OUTCOME_TRACKING',
+			);
+			return;
+		}
+
+		let parsed;
+		try {
+			parsed = parseTopCommandArgs(context);
+		} catch (validationError) {
+			await context.reply(
+				'Uso: `/top [setupType|symbol|exchange|side|promptSource] [window=1D] [minTrades=10] [limit=5]` \\(máx `limit=10`\\)',
+				{ parse_mode: 'MarkdownV2' },
+			);
+			return;
+		}
+
+		const payload = await withTimeout(
+			(signal) => signalOutcomeService.getOutcomesLeaderboard({
+				groupBy: parsed.groupBy,
+				window: parsed.window,
+				minTrades: parsed.minTrades,
+				sort: parsed.sort,
+				order: parsed.order,
+				limit: parsed.limit,
+				signal,
+			}),
+			OUTCOMES_COMMAND_TIMEOUT_MS,
+			'Top leaderboard query timed out',
+		);
+
+		await context.reply(formatTopLeaderboardMessage(payload), { parse_mode: 'MarkdownV2' });
+	} catch (error) {
+		console.error('Error executing /top command:', error);
+		const isStorageUnavailable = Boolean(error && error.code === signalOutcomeService.STORAGE_UNAVAILABLE_CODE);
+		const isTimeoutOrAbort = Boolean(error && (error.name === 'TimeoutError' || error.name === 'AbortError' || error.code === 'TIMEOUT'));
+		if (!isStorageUnavailable && !isTimeoutOrAbort) {
+			sentryService.captureRuntimeError({
+				channel: 'telegram',
+				error,
+				feature: 'telegram-commands',
+				extra: {
+					command: 'topCommand',
+					chatId: context?.chat?.id,
+				},
+			});
+		}
+		try {
+			if (isStorageUnavailable) {
+				await context.reply('El almacenamiento de resultados no está disponible en este momento. Intenta nuevamente más tarde.');
+			} else {
+				await context.reply('No pude consultar el leaderboard de resultados ahora mismo. Intenta nuevamente más tarde.');
+			}
+		} catch {
+			// Best effort notification on failure
+		}
+	} finally {
+		sentryService.endSpan(span);
+	}
+};
+
+const pretradeCheckCommand = async (context) => {
+	if (isMaintenanceModeEnabled()) {
+		await sendMaintenanceReply(context);
+		return;
+	}
+	const chatId = getChatId(context);
+	const args = parseCommandArgs(context);
+	const rawSymbol = (args.positionals[0] || '').trim();
+	const commandSpan = sentryService.startInactiveSpan({
+		name: 'telegram.command.check',
+		op: 'bot.command',
+		forceTransaction: true,
+		attributes: {
+			'telegram.command': '/check',
+			'telegram.chat_id': chatId ? String(chatId) : 'unknown',
+			'query.symbol': rawSymbol || 'missing',
+		},
+	});
+
+	try {
+		const parsed = pretradeCheck.parseSymbol(rawSymbol);
+		if (!parsed) {
+			await context.reply(
+				'Uso: `/check <simbolo>` — por ejemplo `/check BTCUSDT` o `/check BINANCE:BTCUSDT`',
+				{ parse_mode: 'MarkdownV2' },
+			);
+			return;
+		}
+
+		const payload = await withTimeout(
+			(signal) => pretradeCheck.composePretradeCheck({
+				parsedSymbol: parsed,
+				limit: PRETRADE_COMMAND_HIT_RATE_LIMIT,
+				requestId: 'tg-check',
+				signal,
+			}),
+			PRETRADE_COMMAND_TIMEOUT_MS,
+			'pre-trade check timed out',
+		);
+		await context.reply(pretradeCheck.formatPretradeCheckMessage(payload), { parse_mode: 'MarkdownV2' });
+	} catch (error) {
+		console.error('[commands] /check failed:', error.message);
+		const isExpectedError = Boolean(
+			error.isUserFriendly
+			|| error.name === 'AbortError'
+			|| error.name === 'TimeoutError'
+			|| error.code === 'TIMEOUT',
+		);
+		if (!isExpectedError) {
+			sentryService.captureRuntimeError({
+				channel: 'telegram',
+				error,
+				extra: {
+					command: 'check',
+					chatId,
+					symbol: rawSymbol,
+				},
+			});
+		}
+		try {
+			await context.reply('No pude generar el pre-trade check ahora mismo. Intenta nuevamente más tarde.');
+		} catch (replyError) {
+			console.error('Failed to send /check error reply:', replyError);
+		}
+	} finally {
+		sentryService.endSpan(commandSpan);
+	}
+};
+
+const premarketCommand = async (context) => {
+	if (isMaintenanceModeEnabled()) {
+		await sendMaintenanceReply(context);
+		return;
+	}
+	const chatId = getChatId(context);
+	const args = parseCommandArgs(context);
+	const fresh = args.options.fresh === 'true' || args.options.fresh === true;
+	const rawSymbols = args.positionals.length > 0 ? args.positionals : (args.options.symbols || '');
+	const parsedSymbols = parsePremarketSymbolsInput(rawSymbols);
+
+	const commandSpan = sentryService.startInactiveSpan({
+		name: 'telegram.command.premarket',
+		op: 'bot.command',
+		forceTransaction: true,
+		attributes: {
+			'telegram.command': '/premarket',
+			'telegram.chat_id': chatId ? String(chatId) : 'unknown',
+			'query.symbol_count': parsedSymbols.length,
+		},
+	});
+
+	try {
+		if (parsedSymbols.length === 0) {
+			await context.reply(
+				'Uso: `/premarket <simbolos>` — por ejemplo `/premarket NVDA,BINANCE:BTCUSDT,XAUUSD` \\(alias: `/premercado`\\)',
+				{ parse_mode: 'MarkdownV2' },
+			);
+			return;
+		}
+
+		const quota = premarketBriefService.checkAndConsumeQuota(chatId);
+		if (!quota.allowed) {
+			const retryMinutes = Math.max(1, Math.ceil((quota.retryAfterSeconds || 60) / 60));
+			await context.reply(
+				`⚠️ *Daily limit reached* \\(${quota.used}/${quota.limit} briefs en 24h\\)\\. Intenta nuevamente en \\~${retryMinutes} min\\.`,
+				{ parse_mode: 'MarkdownV2' },
+			);
+			return;
+		}
+
+		const brief = await premarketBriefService.generateBrief({
+			symbols: parsedSymbols.map((s) => s.requested),
+			fresh,
+		});
+		const messages = formatPremarketMessages(brief);
+		for (const msg of messages) {
+			await context.reply(msg, { parse_mode: 'MarkdownV2' });
+		}
+	} catch (error) {
+		console.error('[commands] /premarket failed:', error.message);
+		sentryService.captureRuntimeError({
+			channel: 'telegram',
+			error,
+			extra: {
+				command: 'premarket',
+				chatId,
+			},
+		});
+		try {
+			await context.reply('No pude generar el brief pre-market ahora mismo. Intenta nuevamente más tarde.');
+		} catch (replyError) {
+			console.error('Failed to send /premarket error reply:', replyError);
+		}
+	} finally {
+		sentryService.endSpan(commandSpan);
+	}
+};
+
 async function withTimeout(asyncFn, timeoutMs, message) {
 	const ac = new AbortController();
 	let timer;
@@ -858,11 +1405,15 @@ async function withTimeout(asyncFn, timeoutMs, message) {
 	}
 }
 
-function formatOutcomesMessage(symbol, outcomes) {
+function formatOutcomesMessage(symbol, outcomes, ackFooter = null) {
 	const lines = [
 		`*📊 Rendimiento reciente — ${escapeOutcomeText(symbol)}*`,
 		'',
 	];
+	if (ackFooter && typeof ackFooter.took === 'number' && typeof ackFooter.total === 'number' && ackFooter.total > 0) {
+		lines.push(`✅ Tú tomaste ${ackFooter.took} de ${ackFooter.total} señales con acknowledgment para ${escapeOutcomeText(symbol)}`);
+		lines.push('');
+	}
 	const configuredLabels = typeof signalOutcomeService.getOutcomeWindowLabels === 'function'
 		? signalOutcomeService.getOutcomeWindowLabels()
 		: {};
@@ -1140,6 +1691,7 @@ function buildHelpMessage() {
 		'*🤖 Comandos disponibles en Cabros Bot*',
 		'',
 		'• `/precio <simbolo>` — Consulta el precio en Binance o Twelve Data \\(ej: `/precio BTCUSDT`, `/precio NVDA`\\)',
+		'  _Hasta 10 símbolos separados por coma o espacio: `/precio BTCUSDT,ETHUSDT,NVDA` o `/precio BTCUSDT ETHUSDT`_',
 		'• `/alerta <simbolo> <operador> <precio>` — Configura o gestiona alertas de precio \\(alias: `/alert`\\)',
 		'  _Opciones: `/alerta BTCUSDT < 60000`, `/alerta list`, `/alerta cancel <id>`_',
 		'• `/cryptobot id` — Muestra el Chat ID actual de Telegram',
@@ -1148,18 +1700,122 @@ function buildHelpMessage() {
 		'  _Opciones: `timeframe=1D`, `mtf=true`, `timeoutMs=300000`_',
 		'• `/scanner` — Escaneo de mercado en TradingView \\(top gainers, losers, breakouts\\)',
 		'  _Opciones: `scans=top_gainers,top_losers`, `exchange=BINANCE`, `timeframe=4h`, `limit=10`_',
+		'• `/subscribe <scanner|analysis> ...` — Programa reportes recurrentes para este chat',
+		'  _Gestiona con `/subscriptions` \\(`/suscripciones`\\) y `/unsubscribe <id|--all>`_ ',
 		'• `/noticias` — Monitor y análisis de noticias con IA \\(alias: `/news`\\)',
 		'  _Opciones: `crypto=BTCUSDT,ETHUSDT`, `stocks=NVDA`_',
 		'• `/outcomes <simbolo>` — Rendimiento reciente de señales evaluadas \\(alias: `/rendimiento`\\)',
 		'  _Ej: `/outcomes BINANCE:BTCUSDT`_',
+		'• `/top [eje] [window=1D]` — Ranking de setups por expectancy y hit rate',
+		'  _Ej: `/top setupType window=1D minTrades=10 limit=5`_',
+		'• `/check <simbolo>` — Pre\\-trade check \\(precio \\+ hit\\-rate\\) \\(alias: `/pretrade`, `/setup`\\)',
+		'  _Ej: `/check BINANCE:BTCUSDT` o `/check NVDA`_',
+		'• `/premarket <simbolos>` — Brief pre\\-market \\(precio, niveles, HTF, noticias\\) \\(alias: `/premercado`\\)',
+		'  _Ej: `/premarket NVDA,BINANCE:BTCUSDT,XAUUSD`_',
 		'• `/preferencias` — Preferencias de alertas para este chat \\(símbolos, silencio, umbral, categorías\\)',
+		'• `/watchlist` — Gestiona símbolos de interés para este chat',
 		'  _Comandos rápidos: `/filtro`, `/silencio`, `/umbral`, `/categorias`_',
 		'• `/jobs [jobId]` — Lista jobs recientes o muestra su estado \\(alias: `/trabajos`\\)',
+		'• `/demo <alert|outcomes|scanner>` — Vista previa sintética \\(requiere `ENABLE_DEMO_MODE=true`\\)',
 		'• `/history [simbolo] [limit]` — Consulta alertas recientes \\(alias: `/alertas`; admite `status=failed|partial|delivered`\\)',
 		'• `/version` — Confirma la versión, commit y uptime del bot',
 		'• `/help` / `/start` — Muestra este mensaje de ayuda',
 	].join('\n');
 }
+
+const DEMO_COMMAND_SUBCOMMANDS = new Set(['alert', 'outcomes', 'scanner']);
+
+const demoCmd = async (context) => {
+	const chatId = getChatId(context);
+	const { positionals, options } = parseCommandArgs(context);
+	const subcommand = (positionals[0] || 'alert').toLowerCase();
+	const commandSpan = sentryService.startInactiveSpan({
+		name: 'telegram.command.demo',
+		op: 'bot.command',
+		forceTransaction: true,
+		attributes: {
+			'telegram.command': '/demo',
+			'telegram.chat_id': chatId ? String(chatId) : 'unknown',
+			'demo.subcommand': subcommand,
+		},
+	});
+
+	try {
+		const { isDemoEnabled } = require('./demo');
+		if (!isDemoEnabled()) {
+			await context.reply('Demo deshabilitado. Configura `ENABLE_DEMO_MODE=true` para habilitarlo.', { parse_mode: 'MarkdownV2' });
+			return;
+		}
+
+		if (!DEMO_COMMAND_SUBCOMMANDS.has(subcommand)) {
+			await context.reply('Subcomando inválido. Usa `/demo alert`, `/demo outcomes`, o `/demo scanner`.', { parse_mode: 'MarkdownV2' });
+			return;
+		}
+
+		const symbolOption = typeof options.symbol === 'string' ? options.symbol : '';
+		const exchangeOption = typeof options.exchange === 'string' ? options.exchange : '';
+		const header = '🧪 *DEMO* · datos sintéticos, no operar';
+
+		if (subcommand === 'alert') {
+			const text = typeof options.text === 'string' && options.text.length > 0
+				? options.text
+				: 'Sample demo alert desde Cabros Bot.';
+			const reply = [
+				header,
+				'',
+				text,
+				'',
+				'_Origen_: `demo` · _canal_: `telegram`',
+			].join('\n');
+			await context.reply(reply, { parse_mode: 'MarkdownV2' });
+			return;
+		}
+
+		if (subcommand === 'outcomes') {
+			const symbol = symbolOption || 'BINANCE:BTCUSDT';
+			const reply = [
+				header,
+				'',
+				`Simbolo: \`${symbol}\``,
+				'Hit rate (sintético): 50%',
+				'MFE medio: +2.5% / MAE medio: -1.8%',
+				'',
+				'_Datos sintéticos_, no se derivan de ninguna consulta histórica._',
+			].join('\n');
+			await context.reply(reply, { parse_mode: 'MarkdownV2' });
+			return;
+		}
+
+		// scanner
+		const exchange = exchangeOption || 'BINANCE';
+		const reply = [
+			header,
+			'',
+			`Exchange: \`${exchange}\``,
+			'• BINANCE:BTCUSDT · +1.42%',
+			'• BINANCE:ETHUSDT · -0.83%',
+			'• BINANCE:SOLUSDT · +3.21%',
+			'',
+			'_Lista sintética_, no consulta TradingView MCP._',
+		].join('\n');
+		await context.reply(reply, { parse_mode: 'MarkdownV2' });
+	} catch (error) {
+		console.error('[Demo] command failed:', error.message);
+		sentryService.captureRuntimeError({
+			channel: 'telegram',
+			error,
+			feature: 'demo',
+			extra: { chatId, subcommand },
+		});
+		try {
+			await context.reply('No pude generar la vista demo. Revisa los logs.', { parse_mode: 'MarkdownV2' });
+		} catch (replyError) {
+			console.error('[Demo] failed to send error reply:', replyError);
+		}
+	} finally {
+		sentryService.endSpan(commandSpan);
+	}
+};
 
 const RESOLVE_COMMAND_MAX_RESULTS = 3;
 
@@ -1280,6 +1936,8 @@ const helpCmd = async (context) => {
 	}
 };
 
+const startCmd = createStartCommand({ captureRuntimeError: sentryService.captureRuntimeError.bind(sentryService) });
+
 function getChatId(context) {
 	return context.update && context.update.message && context.update.message.chat && context.update.message.chat.id;
 }
@@ -1370,12 +2028,84 @@ async function replyValidationError(context, error) {
 	await context.reply(`Comando inválido: ${suffix}`);
 }
 
+const {
+	handleSubscribeCommand,
+	handleListSubscriptionsCommand,
+	handleUnsubscribeCommand,
+} = require('./commands/handlers/core/chatSubscriptionCommands');
+
 const reactionsCommand = async (context) => {
 	if (isMaintenanceModeEnabled()) {
 		await sendMaintenanceReply(context);
 		return;
 	}
 	return reactionsSymbol(context);
+};
+
+const DIGEST_COMMAND_RATE_LIMIT_MS = 5 * 60 * 1000;
+const digestCommandBuckets = new Map();
+
+const digestCmd = async (context) => {
+	if (isMaintenanceModeEnabled()) {
+		await sendMaintenanceReply(context);
+		return;
+	}
+	const chatId = getChatId(context);
+	const { dailyDigestService, previousUtcDay } = require('../services/digest');
+	const args = parseCommandArgs(context);
+	const dryRun = args.positionals.includes('--dry-run') || args.options.dryRun === 'true' || args.options.dryRun === true;
+	const commandSpan = sentryService.startInactiveSpan({
+		name: 'telegram.command.digest',
+		op: 'bot.command',
+		forceTransaction: true,
+		attributes: {
+			'telegram.command': '/digest',
+			'telegram.chat_id': chatId ? String(chatId) : 'unknown',
+			'telegram.dry_run': Boolean(dryRun),
+		},
+	});
+	try {
+		if (!dailyDigestService.isEnabled()) {
+			await context.reply('El digest diario está desactivado — pide a un operador que active ENABLE_DAILY_DIGEST');
+			return;
+		}
+		if (chatId === undefined || chatId === null) {
+			await context.reply('No pude identificar el chat de origen.');
+			return;
+		}
+		const now = Date.now();
+		const key = String(chatId);
+		const recent = (digestCommandBuckets.get(key) || []).filter((ts) => now - ts < DIGEST_COMMAND_RATE_LIMIT_MS);
+		if (recent.length >= 1) {
+			const retryAfterSec = Math.max(1, Math.ceil((recent[0] + DIGEST_COMMAND_RATE_LIMIT_MS - now) / 1000));
+			await context.reply(`demasiadas solicitudes para /digest. Intenta nuevamente en ${retryAfterSec} s.`);
+			return;
+		}
+		recent.push(now);
+		digestCommandBuckets.set(key, recent);
+		const day = previousUtcDay(new Date());
+		const result = await dailyDigestService.runDigestForDay(day, { dryRun, chatId: String(chatId) });
+		if (dryRun) {
+			await context.reply(result.text, { parse_mode: 'MarkdownV2' });
+			return { ...result, chatId: String(chatId) };
+		}
+		if (result.sent) {
+			await context.reply(`Digest ${result.dateStr} enviado.`);
+		} else {
+			await context.reply(`Digest no enviado (${result.reason || 'sin resultado'}).`);
+		}
+		return { ...result, chatId: String(chatId) };
+	} catch (error) {
+		console.error('[commands] /digest failed:', error.message);
+		sentryService.captureRuntimeError({ channel: 'telegram', error, extra: { command: 'digest', chatId } });
+		try {
+			await context.reply('No pude generar el digest ahora mismo. Intenta nuevamente más tarde.');
+		} catch {
+			// Reporting the original failure must remain fail-open.
+		}
+	} finally {
+		sentryService.endSpan(commandSpan);
+	}
 };
 
 const versionCmd = async (context, env = process.env) => {
@@ -1423,6 +2153,7 @@ const versionCmd = async (context, env = process.env) => {
 };
 
 module.exports = {
+	watchlistCommand,
 	getPrice,
 	userPriceAlertCmd,
 	cryptoBotCmd,
@@ -1432,7 +2163,14 @@ module.exports = {
 	alertHistoryCommand,
 	newsMonitorCmd,
 	helpCmd,
+	demoCmd,
+	startCmd,
 	outcomesCommand,
+	topCommand,
+	parseTopCommandArgs,
+	formatTopLeaderboardMessage,
+	pretradeCheckCommand,
+	premarketCommand,
 	resolveCmd,
 	reactionsCommand,
 	reactionsSymbol,
@@ -1447,6 +2185,9 @@ module.exports = {
 	buildHelpMessage,
 	getTelegramCommandMenu,
 	parseCommandArgs,
+	handleSubscribeCommand,
+	handleListSubscriptionsCommand,
+	handleUnsubscribeCommand,
 	getTradingViewReadinessWarning,
 	formatReadinessErrorLabel,
 	sendReadinessWarning,
@@ -1454,4 +2195,6 @@ module.exports = {
 	telegramMaintenanceMode,
 	setWarningReplyTimeoutMsForTest,
 	resolveJobRouting,
+	digestCmd,
+	digestCommandBuckets,
 };

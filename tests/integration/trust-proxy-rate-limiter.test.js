@@ -48,7 +48,7 @@ describe('Trust Proxy and Rate Limiter Integration', () => {
 				.set('X-Forwarded-For', clientA);
 			expect(resA.status).toBe(429);
 			expect(resA.headers['retry-after']).toMatch(/^\d+$/);
-		expect(resA.body).toEqual(expect.objectContaining({
+			expect(resA.body).toEqual(expect.objectContaining({
 				success: false,
 				retryable: true,
 				requestId: expect.any(String),

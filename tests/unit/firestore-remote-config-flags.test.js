@@ -120,7 +120,9 @@ describe('Issue #721 — Firestore storage flags in Remote Config', () => {
 			// the storage gates specifically must not carry one.
 			const { parameters } = loadTemplate();
 			const renderYaml = fs.readFileSync(path.join(__dirname, '../../render.yaml'), 'utf8');
-			FIRESTORE_FLAG_KEYS.filter((key) => renderYaml.includes(`- key: ${key}\n    value: true`))
+			FIRESTORE_FLAG_KEYS.filter((key) =>
+				new RegExp(`- key: ${key}\\s+value: ['"]?true['"]?`).test(renderYaml),
+			)
 				.forEach((key) => {
 					expect(parameters[key].defaultValue).not.toHaveProperty('value');
 				});
@@ -349,6 +351,13 @@ describe('Issue #721 — Firestore storage flags in Remote Config', () => {
 
 		it('canInitializeFirestore honors the environment companion gate with RC off', () => {
 			process.env.ENABLE_FIRESTORE_SCANNER_PRESETS = 'true';
+			const storage = require('../../src/services/storage/AlertStorageService');
+			expect(storage.canInitializeFirestore()).toBe(true);
+		});
+
+		it('canInitializeFirestore returns true when only ENABLE_CHAT_SUBSCRIPTION_SCHEDULER=true', () => {
+			process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'false';
+			process.env.ENABLE_CHAT_SUBSCRIPTION_SCHEDULER = 'true';
 			const storage = require('../../src/services/storage/AlertStorageService');
 			expect(storage.canInitializeFirestore()).toBe(true);
 		});

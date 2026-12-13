@@ -13,6 +13,8 @@ const { notificationRedriveService } = require('./src/services/notification/Noti
 const { newsMonitorSchedulerService } = require('./src/services/newsMonitorScheduler');
 const { alertSchedulerService } = require('./src/services/scheduler');
 const { userPriceAlertService } = require('./src/services/alerts/UserPriceAlertService');
+const { utBotAlertService } = require('./src/services/utBot/UtBotAlertService');
+const { chatSubscriptionSchedulerService } = require('./src/services/chatSubscriptions/ChatSubscriptionSchedulerService');
 const sentryService = require('./src/services/monitoring/SentryService');
 const { stopAllBackgroundTimers } = require('./src/lib/backgroundTimerRegistry');
 const remoteConfigService = require('./src/services/remoteConfig/RemoteConfigService');
@@ -62,6 +64,9 @@ async function main() {
 		throw error;
 	}
 
+	if (typeof remoteConfigService.applyRuntimeConfig === 'function') {
+		remoteConfigService.applyRuntimeConfig();
+	}
 	const bot = buildNotificationBot();
 	let runtime = null;
 	let stopping = false;
@@ -80,6 +85,8 @@ async function main() {
 				await newsMonitorSchedulerService.stopWorker({ drain: true, timeoutMs: shutdownTimeoutMs });
 				await alertSchedulerService.stopWorker({ drain: true, timeoutMs: shutdownTimeoutMs });
 				await userPriceAlertService.stopWorker({ drain: true, timeoutMs: shutdownTimeoutMs });
+				await utBotAlertService.stopWorker({ drain: true, timeoutMs: shutdownTimeoutMs });
+				await chatSubscriptionSchedulerService.stopWorker({ drain: true, timeoutMs: shutdownTimeoutMs });
 			}
 			if (runtime && typeof runtime.stop === 'function') {
 				await runtime.stop();
@@ -132,6 +139,12 @@ async function main() {
 	alertSchedulerService.startWorker({ source: 'worker' });
 	userPriceAlertService.setBotGetter(() => bot);
 	userPriceAlertService.startWorker({ source: 'worker' });
+	utBotAlertService.setBotGetter(() => bot);
+	utBotAlertService.startWorker({ source: 'worker' });
+	chatSubscriptionSchedulerService.botGetter = () => bot;
+	void chatSubscriptionSchedulerService.startWorker({ source: 'worker' }).catch((error) => {
+		console.warn('[worker] Chat subscription scheduler failed to start:', error.message);
+	});
 	backgroundWorkersStarted = true;
 	if (runtime && runtime.ready) {
 		try {

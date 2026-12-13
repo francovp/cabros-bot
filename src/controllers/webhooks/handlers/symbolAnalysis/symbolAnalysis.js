@@ -2,6 +2,7 @@
 
 const { sendErrorFrom } = require('../../../../lib/errorEnvelope');
 const { tradingViewMcpService } = require('../../../../services/tradingview/TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../../../../services/marketData/NativeMarketAnalysisService');
 const { hasConfluenceEvidence } = require('../../../../services/tradingview/confluenceEvidence');
 const { resolveRequestId } = require('../../../../lib/requestDeadline');
 const {
@@ -59,23 +60,47 @@ function postSymbolAnalysis() {
 			deadline = createDeadline(getTimeoutMs(), req.requestDeadlineSignal);
 
 			const input = parsed.symbols[0];
-			const analysis = await tradingViewMcpService.analyzeSymbolIdentifier({
-				...input,
-				timeframe: parsed.timeframe,
-				analysisMode: parsed.analysisMode,
-				signal: deadline.signal,
-			});
+			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+			const analysis = useNative
+				? {
+					...(parsed.analysisMode === 'combined'
+						? await nativeMarketAnalysisService.analyzeCombined({
+							...input,
+							timeframe: parsed.timeframe,
+							signal: deadline.signal,
+						})
+						: await nativeMarketAnalysisService.analyzeSymbol({
+							...input,
+							timeframe: parsed.timeframe,
+							signal: deadline.signal,
+						})),
+					requested_symbol: input.raw,
+					requested_exchange: input.exchange,
+					requested_timeframe: parsed.timeframe,
+				}
+				: await tradingViewMcpService.analyzeSymbolIdentifier({
+					...input,
+					timeframe: parsed.timeframe,
+					analysisMode: parsed.analysisMode,
+					signal: deadline.signal,
+				});
 
 			let multiTimeframe = null;
 			let multiAgent = null;
 			let analysisStatus = 'complete';
 			if (parsed.includeMultiTimeframe) {
 				try {
-					multiTimeframe = await tradingViewMcpService.callMultiTimeframeAnalysis({
-						symbol: input.symbol,
-						exchange: input.exchange,
-						signal: deadline.signal,
-					});
+					multiTimeframe = useNative
+						? await nativeMarketAnalysisService.analyzeMultiTimeframe({
+							symbol: input.symbol,
+							exchange: input.exchange,
+							signal: deadline.signal,
+						})
+						: await tradingViewMcpService.callMultiTimeframeAnalysis({
+							symbol: input.symbol,
+							exchange: input.exchange,
+							signal: deadline.signal,
+						});
 				} catch (error) {
 					if (deadline.signal.aborted || error?.name === 'AbortError') throw error;
 					analysisStatus = 'partial';

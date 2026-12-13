@@ -2,18 +2,29 @@
 
 jest.mock('../../src/services/storage/SignalOutcomeService', () => ({
 	isEnabled: jest.fn(),
+	isLeaderboardEnabled: jest.fn(() => true),
 	listOutcomes: jest.fn(),
 	summarizeOutcomes: jest.fn(),
+	getOutcomesLeaderboard: jest.fn(),
+	getOutcomesCooccurrence: jest.fn(),
+	getOutcomesTrend: jest.fn(),
 	getOutcomeById: jest.fn(),
 	exportOutcomes: jest.fn(),
 	STORAGE_UNAVAILABLE_CODE: 'STORAGE_UNAVAILABLE',
 	INVALID_CURSOR_MESSAGE: 'Invalid before cursor. Use an ISO-8601 timestamp or the nextBefore cursor from a previous response.',
 }));
 
+jest.mock('../../src/services/storage/AlertAcknowledgementService', () => ({
+	isEnabled: jest.fn(),
+	summarizeAcknowledgements: jest.fn(),
+}));
+
 const request = require('supertest');
+const { assertWithinBudget } = require('../helpers/perfBudget');
 const app = require('../../app');
 const { getRoutes } = require('../../src/routes');
 const signalOutcomeService = require('../../src/services/storage/SignalOutcomeService');
+const alertAcknowledgementService = require('../../src/services/storage/AlertAcknowledgementService');
 const { encodeAlertPaginationCursor } = require('../../src/services/storage/alertPaginationCursor');
 
 describe('Signal Outcomes API Integration Tests', () => {
@@ -39,9 +50,12 @@ describe('Signal Outcomes API Integration Tests', () => {
 	});
 
 	it('returns 401 when GET /api/outcomes lacks a valid api key', async () => {
+		const start = process.hrtime.bigint();
 		const res = await request(app)
 			.get('/api/outcomes')
 			.expect(401);
+		const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
+		assertWithinBudget('/api/outcomes', durationMs);
 
 		expect(res.body.error).toContain('Unauthorized');
 	});
@@ -275,9 +289,12 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 	describe('GET /api/outcomes/summary', () => {
 		it('returns 401 when request lacks a valid api key', async () => {
+			const start = process.hrtime.bigint();
 			const res = await request(app)
 				.get('/api/outcomes/summary')
 				.expect(401);
+			const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
+			assertWithinBudget('/api/outcomes/summary', durationMs);
 
 			expect(res.body.error).toContain('Unauthorized');
 		});
@@ -500,6 +517,156 @@ describe('Signal Outcomes API Integration Tests', () => {
 				.expect(200);
 
 			expect(res.body.success).toBe(true);
+		});
+
+		it('returns 400 INVALID_REQUEST when groupBy is unsupported', async () => {
+			const res = await request(app)
+				.get('/api/outcomes/summary?groupBy=symbol')
+				.set('x-api-key', 'test-key')
+				.expect(400);
+
+			expect(res.body).toMatchObject({
+				code: 'INVALID_REQUEST',
+			});
+			expect(res.body.error).toContain('groupBy');
+		});
+
+		it('returns 400 INVALID_REQUEST when more than two groupBy axes are supplied', async () => {
+			const res = await request(app)
+				.get('/api/outcomes/summary?groupBy=setupType&groupBy=timeframe&groupBy=exchange')
+				.set('x-api-key', 'test-key')
+				.expect(400);
+
+			expect(res.body).toMatchObject({
+				code: 'INVALID_REQUEST',
+			});
+		});
+
+		it('returns 400 INVALID_REQUEST for invalid compare values', async () => {
+			const res = await request(app)
+				.get('/api/outcomes/summary?compare=last30d')
+				.set('x-api-key', 'test-key')
+				.expect(400);
+
+			expect(res.body).toMatchObject({
+				code: 'INVALID_REQUEST',
+			});
+			expect(res.body.error).toContain('compare');
+		});
+
+		it('returns 400 INVALID_REQUEST when compare is combined with from/to', async () => {
+			const res = await request(app)
+				.get('/api/outcomes/summary?compare=last7d&from=2026-08-20T00:00:00.000Z')
+				.set('x-api-key', 'test-key')
+				.expect(400);
+
+			expect(res.body).toMatchObject({
+				code: 'INVALID_REQUEST',
+			});
+			expect(res.body.error).toContain('from/to');
+		});
+
+		it('passes normalized groupBy and compare to the service and returns buckets', async () => {
+			const mockSummary = {
+				available: true,
+				totalSignalsReceived: 50,
+				totalSignalsEvaluated: 45,
+				coveragePercent: 90,
+				exchangeBreakdown: {},
+				providerBreakdown: {},
+				entryPriceSourceBreakdown: {},
+				eligibilityBreakdown: {},
+				windows: {},
+				drawdownProxy: {
+					averageMaxAdverseExcursionPercent: 0,
+					absoluteMaxAdverseExcursionPercent: 0,
+				},
+				falsePositiveCandidatesCount: 0,
+				falsePositiveCandidates: [],
+				latencyCostMetadata: {
+					averageProcessingTimeMs: 100,
+					tokenUsage: { inputTokens: 0, outputTokens: 0, totalCost: 0 },
+				},
+				buckets: [
+					{
+						groupKey: { setupType: 'breakout' },
+						count: 30,
+						evaluatedCount: 28,
+						coveragePercent: 93.33,
+						confidence: 'low',
+						targetHitRatePercent: 70,
+						stopHitRatePercent: 20,
+						expectancyR: 1.2,
+						hitRatePercent: 60,
+						targetEligibleWindows: 25,
+						stopEligibleWindows: 25,
+						populationNote: null,
+					},
+				],
+				comparisonWindow: {
+					current: { from: '2026-08-27T00:00:00.000Z', to: '2026-09-03T00:00:00.000Z', durationMs: 604800000 },
+					baseline: { from: '2026-08-20T00:00:00.000Z', to: '2026-08-27T00:00:00.000Z', durationMs: 604800000 },
+				},
+			};
+			signalOutcomeService.summarizeOutcomes.mockResolvedValue(mockSummary);
+
+			const res = await request(app)
+				.get('/api/outcomes/summary?groupBy=setupType&compare=last7d')
+				.set('x-api-key', 'test-key')
+				.expect(200);
+
+			expect(signalOutcomeService.summarizeOutcomes).toHaveBeenCalledWith(expect.objectContaining({
+				groupBy: ['setupType'],
+				compare: 'last7d',
+			}));
+			expect(res.body.success).toBe(true);
+			expect(res.body.summary.buckets).toHaveLength(1);
+			expect(res.body.summary.comparisonWindow).toBeDefined();
+		});
+
+		it('includes acknowledgementBreakdown when includeAcknowledgments=true', async () => {
+			signalOutcomeService.summarizeOutcomes.mockResolvedValue({ totalSignalsReceived: 5 });
+			alertAcknowledgementService.isEnabled.mockReturnValue(true);
+			alertAcknowledgementService.summarizeAcknowledgements.mockResolvedValue({
+				total: 3,
+				breakdown: { took_trade: 2, skipped: 1, no_trade_no_signal: 0, snoozed: 0 },
+				bySymbol: { BTCUSDT: 3 },
+				byExchange: { BINANCE: 3 },
+				storage: 'firestore',
+				window: { from: null, to: null, limit: 1000 },
+			});
+
+			const res = await request(app)
+				.get('/api/outcomes/summary?includeAcknowledgments=true')
+				.set('x-api-key', 'test-key')
+				.expect(200);
+
+			expect(res.body.summary.acknowledgementBreakdown.total).toBe(3);
+			expect(res.body.summary.acknowledgementBreakdown.breakdown.took_trade).toBe(2);
+		});
+
+		it('omits acknowledgementBreakdown when includeAcknowledgments is absent', async () => {
+			signalOutcomeService.summarizeOutcomes.mockResolvedValue({ totalSignalsReceived: 5 });
+			alertAcknowledgementService.isEnabled.mockReturnValue(true);
+
+			const res = await request(app)
+				.get('/api/outcomes/summary')
+				.set('x-api-key', 'test-key')
+				.expect(200);
+
+			expect(res.body.summary.acknowledgementBreakdown).toBeUndefined();
+			expect(alertAcknowledgementService.summarizeAcknowledgements).not.toHaveBeenCalled();
+		});
+
+		it('returns 400 when includeAcknowledgments has an invalid value', async () => {
+			signalOutcomeService.summarizeOutcomes.mockResolvedValue({ totalSignalsReceived: 5 });
+
+			const res = await request(app)
+				.get('/api/outcomes/summary?includeAcknowledgments=yes')
+				.set('x-api-key', 'test-key')
+				.expect(400);
+
+			expect(res.body.code).toBe('INVALID_REQUEST');
 		});
 	});
 
@@ -777,11 +944,338 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 			expect(res.headers['content-type']).toContain('text/csv');
 			expect(res.text).toContain('id,receivedAt,source,symbol,exchange,side,price,setupType,score,outcomes');
-			expect(res.text).toContain("'=outcome-1");
-			expect(res.text).toContain("'\t@received-at");
-			expect(res.text).toContain("'-BTCUSDT");
-			expect(res.text).toContain("'@BINANCE");
-			expect(res.text).toContain("'=SUM(1,1)");
+			expect(res.text).toContain('\'=outcome-1');
+			expect(res.text).toContain('\'\t@received-at');
+			expect(res.text).toContain('\'-BTCUSDT');
+			expect(res.text).toContain('\'@BINANCE');
+			expect(res.text).toContain('\'=SUM(1,1)');
+		});
+	});
+
+	describe('GET /api/outcomes/trend', () => {
+		it('returns 401 when API key is missing', async () => {
+			await request(app)
+				.get('/api/outcomes/trend')
+				.expect(401);
+		});
+
+		it('returns 403 when outcome tracking is disabled', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(false);
+
+			const res = await request(app)
+				.get('/api/outcomes/trend?window=1D')
+				.set('x-api-key', 'test-key')
+				.expect(403);
+
+			expect(res.body.code).toBe('FEATURE_DISABLED');
+		});
+
+		it('returns 400 when window is unsupported', async () => {
+			const res = await request(app)
+				.get('/api/outcomes/trend?window=5m')
+				.set('x-api-key', 'test-key')
+				.expect(400);
+
+			expect(res.body.code).toBe('INVALID_REQUEST');
+		});
+
+		it('returns 200 with daily trend points when valid', async () => {
+			signalOutcomeService.getOutcomesTrend.mockResolvedValue({
+				success: true,
+				window: '1D',
+				bucket: 'all',
+				from: '2026-08-01',
+				to: '2026-08-20',
+				totalDays: 2,
+				trend: [
+					{
+						date: '2026-08-19',
+						window: '1D',
+						bucket: 'all',
+						sampleSize: 12,
+						wins: 8,
+						losses: 4,
+						hitRatePercent: 66.67,
+						avgMfe: 2.45,
+						avgMae: -0.85,
+						finalized: true,
+					},
+					{
+						date: '2026-08-20',
+						window: '1D',
+						bucket: 'all',
+						sampleSize: 10,
+						wins: 7,
+						losses: 3,
+						hitRatePercent: 70.0,
+						avgMfe: 2.8,
+						avgMae: -0.65,
+						finalized: true,
+					},
+				],
+			});
+
+			const res = await request(app)
+				.get('/api/outcomes/trend?window=1D&bucket=all&from=2026-08-01&to=2026-08-20')
+				.set('x-api-key', 'test-key')
+				.expect(200);
+
+			expect(res.body.success).toBe(true);
+			expect(res.body.totalDays).toBe(2);
+			expect(res.body.trend).toHaveLength(2);
+			expect(res.body.trend[0].date).toBe('2026-08-19');
+			expect(res.body.trend[1].hitRatePercent).toBe(70.0);
+			expect(signalOutcomeService.getOutcomesTrend).toHaveBeenCalledWith(
+				expect.objectContaining({
+					window: '1D',
+					bucket: 'all',
+					from: '2026-08-01T00:00:00.000Z',
+					to: '2026-08-20T00:00:00.000Z',
+				}),
+			);
+		});
+
+		it('returns 503 when Firestore is unavailable', async () => {
+			const error = new Error('Firestore is unavailable');
+			error.code = 'STORAGE_UNAVAILABLE';
+			signalOutcomeService.getOutcomesTrend.mockRejectedValue(error);
+
+			const res = await request(app)
+				.get('/api/outcomes/trend?window=1D')
+				.set('x-api-key', 'test-key')
+				.expect(503);
+
+			expect(res.body.code).toBe('STORAGE_UNAVAILABLE');
+		});
+	});
+
+	describe('GET /api/outcomes/leaderboard', () => {
+		it('returns 401 when unauthenticated', async () => {
+			const res = await request(app)
+				.get('/api/outcomes/leaderboard')
+				.expect(401);
+			expect(res.body.error).toContain('Unauthorized');
+		});
+
+		it('returns 403 when feature is disabled or Remote Config disables leaderboard', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(false);
+			const res1 = await request(app)
+				.get('/api/outcomes/leaderboard')
+				.set('x-api-key', 'test-key')
+				.expect(403);
+			expect(res1.body.code).toBe('FEATURE_DISABLED');
+
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.isLeaderboardEnabled.mockReturnValueOnce(false);
+			const res2 = await request(app)
+				.get('/api/outcomes/leaderboard')
+				.set('x-api-key', 'test-key')
+				.expect(403);
+			expect(res2.body.code).toBe('FEATURE_DISABLED');
+			expect(signalOutcomeService.getOutcomeById).not.toHaveBeenCalled();
+		});
+
+		it('returns 400 on invalid query bounds', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.isLeaderboardEnabled.mockReturnValue(true);
+
+			const res = await request(app)
+				.get('/api/outcomes/leaderboard?sort=bad&minTrades=1001')
+				.set('x-api-key', 'test-key')
+				.expect(400);
+			expect(res.body.code).toBe('INVALID_REQUEST');
+		});
+
+		it('returns 200 with ranked leaderboard and echoes X-Request-Id', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.isLeaderboardEnabled.mockReturnValue(true);
+			signalOutcomeService.getOutcomesLeaderboard.mockResolvedValue({
+				success: true,
+				groupBy: ['setupType'],
+				window: '1D',
+				from: '2026-08-21T00:00:00.000Z',
+				to: '2026-08-28T00:00:00.000Z',
+				minTradesApplied: 10,
+				sort: 'expectancy',
+				order: 'desc',
+				limit: 20,
+				ranked: [
+					{
+						rank: 1,
+						key: 'pullback',
+						components: { setupType: 'pullback' },
+						trades: 42,
+						wins: 28,
+						losses: 12,
+						breakeven: 2,
+						hitRate: 0.6667,
+						hitRateCI95: { lower: 0.5155, upper: 0.7899 },
+						expectancyR: 0.42,
+						expectancyRCI95: { lower: 0.12, upper: 0.72 },
+						averageMAEPercent: -1.8,
+						averageMFEPercent: 3.1,
+						averageReturnPercent: 1.6,
+						firstHitBreakdown: { target: 28, stop: 12, neither: 2 },
+						isStatisticallyReliable: true,
+						reliabilityNote: 'n=42 >= 30; normal 95% CI excludes zero (net-positive).',
+					},
+				],
+				excludedBelowThreshold: 1,
+				unreliableCohorts: [
+					{ key: 'scalp', components: { setupType: 'scalp' }, trades: 4, reason: 'below minTrades=10' },
+				],
+				coverage: {
+					scannedDocs: 47,
+					docsWithEvaluatedWindow: 46,
+					docsWithoutEvaluatedWindow: 1,
+					totalCohorts: 2,
+					unreliableCohortsCount: 1,
+					maxScanDocs: 1000,
+					truncatedByScanLimit: false,
+				},
+				warnings: [],
+				requestId: 'lb-int-req-1',
+			});
+
+			const res = await request(app)
+				.get('/api/outcomes/leaderboard?groupBy=setupType&window=1D&minTrades=10')
+				.set('x-api-key', 'test-key')
+				.set('X-Request-Id', 'lb-int-req-1')
+				.expect(200);
+
+			expect(res.headers['x-request-id']).toBe('lb-int-req-1');
+			expect(res.body.success).toBe(true);
+			expect(res.body.ranked).toHaveLength(1);
+			expect(res.body.unreliableCohorts).toHaveLength(1);
+		});
+
+		it('returns 503 when Firestore is unavailable', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.isLeaderboardEnabled.mockReturnValue(true);
+			const error = new Error('Firestore is unavailable');
+			error.code = 'STORAGE_UNAVAILABLE';
+			signalOutcomeService.getOutcomesLeaderboard.mockRejectedValue(error);
+
+			const res = await request(app)
+				.get('/api/outcomes/leaderboard')
+				.set('x-api-key', 'test-key')
+				.expect(503);
+			expect(res.body.code).toBe('STORAGE_UNAVAILABLE');
+		});
+	});
+
+	describe('GET /api/outcomes/cooccurrence', () => {
+		it('returns 401 when unauthenticated', async () => {
+			const res = await request(app)
+				.get('/api/outcomes/cooccurrence')
+				.expect(401);
+			expect(res.body.error).toContain('Unauthorized');
+		});
+
+		it('returns 403 when signal outcome tracking is disabled', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(false);
+			const res = await request(app)
+				.get('/api/outcomes/cooccurrence')
+				.set('x-api-key', 'test-key')
+				.expect(403);
+			expect(res.body.code).toBe('FEATURE_DISABLED');
+			expect(signalOutcomeService.getOutcomesCooccurrence).not.toHaveBeenCalled();
+		});
+
+		it('returns 400 on invalid query parameters', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+
+			for (const query of [
+				'minSamples=0',
+				'bucketMinutes=61',
+				'limit=51',
+				'limit=1e1',
+				'window=2D',
+				'enriched=maybe',
+				'from=2026-11-10T00:00:00.000Z&to=2026-11-01T00:00:00.000Z',
+			]) {
+				const res = await request(app)
+					.get(`/api/outcomes/cooccurrence?${query}`)
+					.set('x-api-key', 'test-key')
+					.expect(400);
+				expect(res.body.code).toBe('INVALID_REQUEST');
+			}
+			expect(signalOutcomeService.getOutcomesCooccurrence).not.toHaveBeenCalled();
+		});
+
+		it('returns 200 with co-occurrence pairs and echoes X-Request-Id', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			signalOutcomeService.getOutcomesCooccurrence.mockResolvedValue({
+				success: true,
+				window: '1D',
+				bucketMinutes: 5,
+				from: '2026-10-29T12:00:00.000Z',
+				to: '2026-11-28T12:00:00.000Z',
+				minSamplesApplied: 20,
+				overallHitRate: 0.54,
+				cooccurrence: [
+					{
+						sourceA: 'market-scanner',
+						sourceB: 'webhook-alert',
+						pair: 'market-scanner + webhook-alert',
+						alignedCount: 18,
+						contradictedCount: 4,
+						sampleCount: 22,
+						agreementRate: 0.8182,
+						alignedEvaluatedCount: 18,
+						contradictedEvaluatedCount: 4,
+						hitRateWhenAligned: 0.7222,
+						hitRateWhenContradicted: 0.25,
+						overallHitRate: 0.54,
+						lift: 1.3374,
+					},
+				],
+				excludedBelowThreshold: 1,
+				pagination: {
+					limit: 10,
+					offset: 0,
+					totalPairs: 1,
+					returnedPairs: 1,
+					hasMore: false,
+					nextOffset: null,
+				},
+				coverage: {
+					scannedDocs: 48,
+					filteredDocs: 48,
+					docsParticipatingInBuckets: 44,
+					bucketsEvaluated: 24,
+					multiSourceBuckets: 22,
+					overallEvaluated: 48,
+					maxScanDocs: 1000,
+					truncatedByScanLimit: false,
+				},
+				warnings: [],
+				requestId: 'cooc-int-req-1',
+			});
+
+			const res = await request(app)
+				.get('/api/outcomes/cooccurrence?from=2026-10-29T12:00:00.000Z&to=2026-11-28T12:00:00.000Z&minSamples=20')
+				.set('x-api-key', 'test-key')
+				.set('X-Request-Id', 'cooc-int-req-1')
+				.expect(200);
+
+			expect(res.headers['x-request-id']).toBe('cooc-int-req-1');
+			expect(res.body.success).toBe(true);
+			expect(res.body.cooccurrence).toHaveLength(1);
+			expect(res.body.cooccurrence[0].lift).toBe(1.3374);
+		});
+
+		it('returns 503 when Firestore is unavailable', async () => {
+			signalOutcomeService.isEnabled.mockReturnValue(true);
+			const error = new Error('Firestore is unavailable');
+			error.code = 'STORAGE_UNAVAILABLE';
+			signalOutcomeService.getOutcomesCooccurrence.mockRejectedValue(error);
+
+			const res = await request(app)
+				.get('/api/outcomes/cooccurrence')
+				.set('x-api-key', 'test-key')
+				.expect(503);
+			expect(res.body.code).toBe('STORAGE_UNAVAILABLE');
 		});
 	});
 });

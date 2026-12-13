@@ -43,6 +43,8 @@ const ENDPOINT_LIMITS = new Map([
 	['/api/webhook/symbol-analysis', { tier: 'heavy', max: 5 }],
 	['/api/news-monitor', { tier: 'heavy', max: 5 }],
 	['/api/watchlist/decisions', { tier: 'heavy', max: 5 }],
+	['/api/premarket', { tier: 'heavy', max: 5 }],
+	['/api/operations/estimate', { tier: 'standard', max: 30 }],
 	['/api/trading/binance/orders', { tier: 'trading', max: 10 }],
 	['/api/trading/binance/orders/preview', { tier: 'trading', max: 10 }],
 	['/api/webhook/volume-confirmation', { tier: 'standard', max: 30 }],
@@ -229,16 +231,16 @@ function consumeBucket(bucketKey, windowMs, now) {
 	return data;
 }
 
-rateLimiter.enableTestMode = function () {
+rateLimiter.enableTestMode = function() {
 	testModeEnabled = true;
 };
 
-rateLimiter.disableTestMode = function () {
+rateLimiter.disableTestMode = function() {
 	testModeEnabled = false;
 	rateLimit.clear();
 };
 
-rateLimiter.reset = function () {
+rateLimiter.reset = function() {
 	rateLimit.clear();
 	keyHashCache.clear();
 };

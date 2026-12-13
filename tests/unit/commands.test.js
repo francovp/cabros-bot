@@ -20,6 +20,7 @@ jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({
 		getScannerErrorCategoryCounts: jest.fn(() => ({})),
 		getToolMetrics: jest.fn(() => ({})),
 		getVolumeConfirmationStatus: jest.fn(() => ({ status: 'ready' })),
+		getStrategyResearchStatus: jest.fn(() => ({ status: 'disabled' })),
 	},
 }));
 
@@ -28,6 +29,14 @@ jest.mock('../../src/services/monitoring/SentryService', () => ({
 	endSpan: jest.fn(),
 	captureRuntimeError: jest.fn(),
 	isProfilingEnabled: jest.fn(() => false),
+	getRuntimeDiagnostics: jest.fn(() => ({
+		initialized: false,
+		environment: null,
+		release: null,
+		tracesSampleRate: null,
+		tracingEnabled: false,
+		dsnRouting: { configured: false, host: null, projectId: null },
+	})),
 }));
 
 jest.mock('../../src/services/storage/SignalOutcomeService', () => ({
@@ -94,7 +103,7 @@ describe('Telegram /version command (issue #754)', () => {
 			await versionCmd(ctx, env);
 
 			expect(consoleInfoSpy).toHaveBeenCalledWith(
-				expect.stringContaining('command=version chatId=987654')
+				expect.stringContaining('command=version chatId=987654'),
 			);
 
 			expect(ctx.reply).toHaveBeenCalledTimes(1);
@@ -118,7 +127,7 @@ describe('Telegram /version command (issue #754)', () => {
 			await versionCmd(ctx, env);
 
 			expect(consoleInfoSpy).toHaveBeenCalledWith(
-				expect.stringContaining('command=version chatId=112233')
+				expect.stringContaining('command=version chatId=112233'),
 			);
 
 			expect(ctx.reply).toHaveBeenCalledTimes(1);
@@ -142,7 +151,7 @@ describe('Telegram /version command (issue #754)', () => {
 			await versionCmd(ctx, env);
 
 			expect(consoleInfoSpy).toHaveBeenCalledWith(
-				expect.stringContaining('command=version chatId=445566')
+				expect.stringContaining('command=version chatId=445566'),
 			);
 
 			expect(ctx.reply).toHaveBeenCalledTimes(1);
@@ -162,7 +171,7 @@ describe('Telegram /version command (issue #754)', () => {
 			await versionCmd(ctx, env);
 
 			expect(consoleInfoSpy).toHaveBeenCalledWith(
-				expect.stringContaining('command=version chatId=778899')
+				expect.stringContaining('command=version chatId=778899'),
 			);
 
 			expect(ctx.reply).toHaveBeenCalledTimes(1);
@@ -251,7 +260,7 @@ describe('Telegram /version command (issue #754)', () => {
 				expect.objectContaining({
 					channel: 'telegram',
 					extra: expect.objectContaining({ command: 'versionCmd', chatId: 123 }),
-				})
+				}),
 			);
 			expect(ctx.reply).toHaveBeenCalledTimes(2);
 			expect(ctx.reply).toHaveBeenLastCalledWith('cabros-bot (version unavailable)');

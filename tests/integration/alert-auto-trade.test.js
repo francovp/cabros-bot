@@ -75,6 +75,7 @@ describe('Alert auto-trade endpoint wiring', () => {
 			// Auto-trade stays opt-in and dry-run by default in these tests.
 			ENABLE_AUTO_TRADE: 'false',
 			AUTO_TRADE_DRY_RUN: 'true',
+			AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT: 'false',
 		});
 
 		// resetAllMocks would also drop the Binance client mock; clear the

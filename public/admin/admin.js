@@ -38,6 +38,10 @@ const VIEWS = {
 			method: 'POST', path: '/api/news-monitor', label: 'News monitor',
 			renderSuccess: (data) => newsMonitorResults(data),
 		},
+		{
+			method: 'POST', path: '/api/operations/estimate', label: 'Cost estimate (dryRun=cost)',
+			renderSuccess: (data) => costEstimateResult(data),
+		},
 	],
 };
 
@@ -105,6 +109,12 @@ const SELFTEST_RUN_DEFINITION = {
 	requiredRole: 'admin.operator',
 	confirm: 'Run the self-test now? It makes real outbound checks against external providers.',
 };
+const RELEASE_NOTES_DEFINITION = {
+	method: 'GET', path: '/api/release-notes', label: 'Load release notes', requiredRole: 'admin.viewer',
+};
+const RELEASE_NOTES_VERSION_DEFINITION = {
+	method: 'GET', path: '/api/release-notes/{version}', label: 'Load release notes snapshot', requiredRole: 'admin.viewer',
+};
 const STATUS_LABELS = {
 	ready: 'Ready',
 	disabled: 'Disabled',
@@ -137,13 +147,17 @@ const VIEW_TITLES = {
 	diagnostics: 'Diagnostics',
 	trading: 'Trading',
 	alerts: 'Alerts',
+	analytics: 'Analytics',
+	feedback: 'Feedback',
 	outcomes: 'Outcomes',
 	presets: 'Presets',
 	subscribers: 'Subscribers',
 	jobs: 'Jobs',
 	orders: 'Orders',
 	analysis: 'Analysis',
+	symbolAnalysis: 'Symbol analysis',
 	newsMonitor: 'News monitor',
+	whatChanged: 'What changed',
 	playground: 'Playground',
 };
 const CONSOLE_TITLE_BASE = 'Cabros Bot Console';
@@ -160,11 +174,15 @@ const FILTER_SCOPE_VIEWS = Object.freeze({
 	'alerts.list': 'alerts',
 	'alerts.summary': 'alerts',
 	'alerts.export': 'alerts',
+	'analytics.filters': 'analytics',
+	'feedback.filters': 'feedback',
 	'outcomes.list': 'outcomes',
 	'outcomes.summary': 'outcomes',
 	'outcomes.calibration': 'outcomes',
 	'newsMonitor.summary': 'newsMonitor',
 	'newsMonitor.analyses': 'newsMonitor',
+	'symbolAnalysis.summary': 'symbolAnalysis',
+	'symbolAnalysis.list': 'symbolAnalysis',
 });
 
 const DEFAULT_BACKEND_ORIGIN = 'https://openclaw.tail5e4271.ts.net';
@@ -194,6 +212,9 @@ const getApiBaseUrl = () => {
 		if (typeof window !== 'undefined' && window.location && (window.location.hostname.endsWith('web.app') || window.location.hostname.endsWith('firebaseapp.com'))) {
 			return DEFAULT_BACKEND_ORIGIN;
 		}
+		const pathname = typeof window !== 'undefined' && window.location && window.location.pathname;
+		const mount = typeof pathname === 'string' && pathname.match(/^(.*)\/admin(?:\/|$)/);
+		if (mount && mount[1] && !mount[1].startsWith('//')) return mount[1];
 	} catch (_) {
 		// Fallback safely
 	}
@@ -262,6 +283,13 @@ const parseConsoleHash = (rawHash) => {
 		}
 		return {
 			view: 'trading',
+			raw: rawHash,
+		};
+	}
+
+	if (/^release[-_]?notes$/i.test(trimmed)) {
+		return {
+			view: 'whatChanged',
 			raw: rawHash,
 		};
 	}
@@ -1187,8 +1215,8 @@ const addField = (form, labelText, name, options = {}) => {
 	const label = element('label', { text: translatedText });
 	const input = element(options.tag || 'input');
 	input.name = name;
-	Object.entries(options).forEach(([key, value]) => {
-		if (key !== 'tag') input[key] = value;
+	Object.entries(options).forEach(([option, value]) => {
+		if (option !== 'tag') input[option] = value;
 	});
 	label.append(input);
 	form.append(label);
@@ -1346,6 +1374,13 @@ const statusDetailFields = [
 	['enrichment.alertPath.failedCount', 'Alert path failed'],
 	['enrichment.alertPath.appliedRate24h', 'Alert path applied rate (%)'],
 	['enrichment.alertPath.failureRate24h', 'Alert path failure rate (%)'],
+	['enrichment.confluence.enabled', 'Confluence enabled'],
+	['enrichment.confluence.attemptedCount', 'Confluence attempted'],
+	['enrichment.confluence.appliedCount', 'Confluence applied'],
+	['enrichment.confluence.failedCount', 'Confluence failed'],
+	['enrichment.confluence.budgetExhaustedCount', 'Confluence budget exhausted'],
+	['enrichment.confluence.lastAppliedAt', 'Confluence last applied', true],
+	['enrichment.confluence.lastFailureCategory', 'Confluence last failure category'],
 	['leaseMs', 'Lease (ms)'],
 	['lastRunLeaseHeld', 'Last run lease held'],
 	['leaseHeldSkipCount', 'Lease-held skips'],
@@ -1420,28 +1455,88 @@ const createMeter = (fraction, labelText) => {
 // heading (an `h3`, an `h4`, or a panel title) — repeating that text on screen would be noise,
 // while the caption still names the table for a screen reader and satisfies axe's table-name
 // rule. `role="region"` plus `tabindex="0"` is what lets a keyboard user pan the box at all.
-const createResultTable = (caption, headers, records, className = 'data-table') => {
+const isMissingSortValue = (value) => value === null || value === undefined || value === '' || value === '—' || (typeof value === 'number' && !Number.isFinite(value));
+
+const compareSortValues = (left, right, direction) => {
+	const leftMissing = isMissingSortValue(left);
+	const rightMissing = isMissingSortValue(right);
+	if (leftMissing && rightMissing) return 0;
+	if (leftMissing) return 1;
+	if (rightMissing) return -1;
+	let result;
+	if (typeof left === 'number' && typeof right === 'number') {
+		result = left - right;
+	} else {
+		result = String(left).localeCompare(String(right), undefined, { sensitivity: 'base' });
+	}
+	return direction === 'descending' ? -result : result;
+};
+
+const createResultTable = (caption, headers, records, className = 'data-table', { sortable = false } = {}) => {
 	const table = element('table', { className });
 	table.append(element('caption', { className: 'visually-hidden', text: caption }));
 
+	const tbody = element('tbody');
+	const renderRows = (rowsToRender) => {
+		const built = rowsToRender.map((record) => {
+			const row = element('tr');
+			headers.forEach(([, read]) => {
+				const value = read(record);
+				const cell = element('td');
+				if (value !== null && value !== undefined && typeof value === 'object') cell.append(value);
+				else cell.textContent = value === null || value === undefined ? '—' : String(value);
+				row.append(cell);
+			});
+			return row;
+		});
+		tbody.replaceChildren(...built);
+	};
+
 	const head = element('tr');
-	headers.forEach(([label]) => head.append(element('th', { text: label, attributes: { scope: 'col' } })));
+	const headerCells = [];
+	const sortState = { index: -1, direction: 'none' };
+	const sourceRecords = Array.from(records);
+
+	headers.forEach(([label, read, sortValue], colIndex) => {
+		const th = element('th', { attributes: { scope: 'col' } });
+		if (sortable) {
+			th.setAttribute('aria-sort', 'none');
+			const button = element('button', { className: 'table-sort-button', text: label });
+			button.type = 'button';
+			button.addEventListener('click', () => {
+				const nextDirection = sortState.index === colIndex && sortState.direction === 'ascending'
+					? 'descending'
+					: 'ascending';
+				sortState.index = colIndex;
+				sortState.direction = nextDirection;
+				headerCells.forEach((cell, idx) => {
+					cell.setAttribute('aria-sort', idx === colIndex ? nextDirection : 'none');
+				});
+				const indexed = sourceRecords.map((record, originalIndex) => {
+					let key;
+					if (typeof sortValue === 'function') {
+						key = sortValue(record);
+					} else {
+						const raw = read(record);
+						key = raw && typeof raw === 'object' ? raw.textContent : raw;
+					}
+					return { record, originalIndex, key };
+				});
+				indexed.sort((a, b) => compareSortValues(a.key, b.key, nextDirection) || (a.originalIndex - b.originalIndex));
+				renderRows(indexed.map((entry) => entry.record));
+			});
+			th.append(button);
+		} else {
+			th.textContent = label;
+		}
+		headerCells.push(th);
+		head.append(th);
+	});
 	const thead = element('thead');
 	thead.append(head);
 	table.append(thead);
 
-	const tbody = element('tbody');
-	records.forEach((record) => {
-		const row = element('tr');
-		headers.forEach(([, read]) => {
-			const value = read(record);
-			const cell = element('td');
-			if (value !== null && value !== undefined && typeof value === 'object') cell.append(value);
-			else cell.textContent = value === null || value === undefined ? '—' : String(value);
-			row.append(cell);
-		});
-		tbody.append(row);
-	});
+	renderRows(sourceRecords);
 	table.append(tbody);
 
 	const scroll = element('div', {
@@ -1844,6 +1939,27 @@ const analysisReportResult = (data) => {
 	return wrap.children.length ? wrap : null;
 };
 
+const costEstimateResult = (data) => {
+	const estimate = (data && data.costEstimate) || null;
+	if (!estimate) return null;
+	const wrap = element('div', { className: 'dashboard analysis-report' });
+	wrap.append(element('h4', { text: 'Cost estimate (preview)' }));
+	wrap.append(element('p', { className: 'job-meta', text: 'Pre-flight estimate with zero billable calls. Input tokens use a rough upper bound (chars / 4); MCP/search costs are unknown, not $0. Actual rate may differ.' }));
+	const chips = element('div', { className: 'chip-grid' });
+	const items = [
+		[`Tokens: ${estimate.tokensIn || 0} in / ${estimate.tokensOut || 0} out`, ''],
+		[`Estimated cost: $${estimate.estimatedCostUsd || 0}`, 'status-ready'],
+		[`Quota: ${estimate.quotaImpact && estimate.quotaImpact.summary ? estimate.quotaImpact.summary : 'n/a'}`, ''],
+		[`Model: ${estimate.model || 'unknown'}`, ''],
+	];
+	items.forEach(([text, tone]) => chips.append(element('span', { className: `capability-chip ${tone}`, text })));
+	wrap.append(chips);
+	if (Array.isArray(estimate.warnings) && estimate.warnings.length) {
+		estimate.warnings.forEach((warning) => wrap.append(element('p', { text: String(warning) })));
+	}
+	return wrap;
+};
+
 const asFiniteNumber = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
 const LABEL_VALUE_MAX_LENGTH = 40;
@@ -2044,8 +2160,11 @@ const createAlertDetailPanel = (alert) => {
 	return panel;
 };
 
+let nextAlertDetailId = 0;
+
 const createAlertCard = (alert, { onSelect, isSelected = false, registerCheckbox } = {}) => {
 	const card = element('article', { className: 'operation-card alert-card' });
+	card.tabIndex = 0;
 	const headCopy = element('div');
 	if (alert && alert.id && typeof onSelect === 'function') {
 		const selectLabel = element('label', { className: 'alert-select-label' });
@@ -2090,11 +2209,23 @@ const createAlertCard = (alert, { onSelect, isSelected = false, registerCheckbox
 	const chips = deliveryChips(alert && alert.deliveryResults);
 	if (chips.children.length) card.append(chips);
 
-	const detailsToggle = element('button', { text: 'Show detail' });
+	nextAlertDetailId += 1;
+	const detailId = `alert-detail-${nextAlertDetailId}`;
+	const detailsToggle = element('button', {
+		text: 'Show detail',
+		attributes: { 'aria-expanded': 'false', 'aria-controls': detailId },
+	});
 	detailsToggle.type = 'button';
-	const detailHost = element('div');
+	const detailHost = element('div', {
+		attributes: {
+			id: detailId,
+			role: 'region',
+			'aria-label': alert && alert.id ? `Alert ${alert.id} details` : 'Alert details',
+		},
+	});
+	detailHost.id = detailId;
 	let builtDetail = false;
-	detailsToggle.addEventListener('click', () => {
+	const toggleDetail = () => {
 		const expanded = detailHost.hidden;
 		if (expanded && !builtDetail) {
 			detailHost.replaceChildren(createAlertDetailPanel(alert));
@@ -2102,6 +2233,14 @@ const createAlertCard = (alert, { onSelect, isSelected = false, registerCheckbox
 		}
 		detailHost.hidden = !expanded;
 		detailsToggle.textContent = expanded ? 'Hide detail' : 'Show detail';
+		detailsToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+	};
+	detailsToggle.addEventListener('click', toggleDetail);
+	card.addEventListener('keydown', (event) => {
+		if (event.key === 'Enter' && event.target === card) {
+			event.preventDefault();
+			toggleDetail();
+		}
 	});
 	detailHost.hidden = true;
 	card.append(detailsToggle, detailHost);
@@ -2169,6 +2308,257 @@ const renderStatusCards = (container, entries, emptyText, { detailed = false } =
 		card.append(copy, badge);
 		container.append(card);
 	});
+};
+
+const renderSystemIssuesWarning = (container, { dependencies, deliverySummary, jobsData, outcomesData, status }) => {
+	container.replaceChildren();
+	const issues = [];
+
+	(dependencies || []).forEach(([name, detail]) => {
+		if (statusNeedsAttention(detail)) {
+			const dependencyStatus = effectiveStatus(detail);
+			issues.push({
+				label: `${displayLabel(name)}: ${displayStatus(dependencyStatus)}`,
+				detail: detail.provider ? `Provider: ${detail.provider}` : (detail.error || 'Check configuration and service credentials.'),
+				tone: statusTone(dependencyStatus),
+			});
+		}
+	});
+	if (!deliverySummary?.summary?.delivery) {
+		issues.push({
+			label: 'Delivery metrics unavailable',
+			detail: 'Alert storage may be disabled or the summary request failed.',
+			tone: 'unknown',
+		});
+	}
+	if (!Array.isArray(jobsData?.jobs)) {
+		issues.push({
+			label: 'Job metrics unavailable',
+			detail: 'The jobs request did not return a list.',
+			tone: 'unknown',
+		});
+	}
+	if (status?.featureFlags?.signalOutcomeTracking && !Array.isArray(outcomesData?.outcomes)) {
+		issues.push({
+			label: 'Outcome metrics unavailable',
+			detail: 'The outcome request did not return a list.',
+			tone: 'unknown',
+		});
+	}
+	const newsMonitorEnabled = status?.dependencies?.newsMonitor?.enabled ?? status?.featureFlags?.newsMonitor ?? true;
+	if (newsMonitorEnabled && (status?.dependencies?.newsMonitor?.paused || status?.featureFlags?.newsMonitorPaused)) {
+		issues.push({
+			label: 'News monitor paused',
+			detail: 'News ingestion and analysis are paused.',
+			tone: 'unknown',
+		});
+	}
+
+	if (deliverySummary && deliverySummary.summary && deliverySummary.summary.delivery) {
+		const { totalFailure, byChannel } = deliverySummary.summary.delivery;
+		if (Number(totalFailure) > 0) {
+			const channelFailures = Object.entries(asObject(byChannel))
+				.filter(([, stats]) => Number(stats.failure) > 0)
+				.map(([ch, stats]) => `${displayLabel(ch)} (${stats.failure} failed)`)
+				.join(', ');
+			issues.push({
+				label: `Delivery alerts had ${totalFailure} failure${totalFailure === 1 ? '' : 's'}`,
+				detail: channelFailures || 'Check webhook destinations and channel settings.',
+				tone: 'danger',
+			});
+		}
+	}
+
+	const jobs = Array.isArray(jobsData?.jobs) ? jobsData.jobs : [];
+	const failedJobs = jobs.filter((j) => j.status === 'failed');
+	if (failedJobs.length > 0) {
+		issues.push({
+			label: `${failedJobs.length} background job${failedJobs.length === 1 ? '' : 's'} failed`,
+			detail: 'Inspect the Jobs view for error details and retry options.',
+			tone: 'misconfigured',
+		});
+	}
+
+	if (!issues.length) {
+		const healthyCard = element('div', { className: 'dashboard-healthy-card' });
+		healthyCard.append(
+			element('span', { className: 'status-badge status-ready', text: 'Healthy' }),
+			element('span', { text: 'All configured services and delivery channels operating normally.' }),
+		);
+		container.append(healthyCard);
+		return;
+	}
+
+	const grid = element('div', { className: 'status-grid' });
+	issues.forEach((issue) => {
+		const card = element('article', { className: 'status-card' });
+		const copy = element('div');
+		copy.append(
+			element('strong', { text: issue.label }),
+			element('small', { text: issue.detail }),
+		);
+		const badge = element('span', {
+			className: `status-badge status-${issue.tone}`,
+			text: issue.tone === 'danger' ? 'Error' : 'Warning',
+		});
+		card.append(copy, badge);
+		grid.append(card);
+	});
+	container.append(grid);
+};
+
+const renderDeliveryHealthDashboard = (container, deliverySummary) => {
+	container.replaceChildren();
+	if (!deliverySummary || !deliverySummary.summary || !deliverySummary.summary.delivery) {
+		container.append(createEmptyState('No recent delivery metrics reported or alert storage disabled.'));
+		return;
+	}
+	const summary = deliverySummary.summary;
+	const delivery = summary.delivery || {};
+	const totalSuccess = Number(delivery.totalSuccess) || 0;
+	const totalFailure = Number(delivery.totalFailure) || 0;
+	const totalDeliveries = totalSuccess + totalFailure;
+	const successRate = totalDeliveries > 0 ? Math.round((totalSuccess / totalDeliveries) * 100) : 100;
+
+	const metricsGrid = element('div', { className: 'metric-grid' });
+	metricsGrid.append(
+		createMetricCard('Total alerts', summary.totalAlerts ?? 0, 'In monitored window'),
+		createMetricCard('Successful deliveries', totalSuccess, `${successRate}% success rate`),
+		createMetricCard('Failed deliveries', totalFailure, totalFailure > 0 ? 'Requires attention' : '0 failures'),
+		createMetricCard('Overall delivery rate', `${successRate}%`, `${totalSuccess}/${totalDeliveries} delivered`),
+	);
+
+	const channels = Object.entries(asObject(delivery.byChannel));
+	const channelGrid = element('div', { className: 'status-grid' });
+	if (!channels.length) {
+		channelGrid.append(createEmptyState('No channel delivery stats reported.'));
+	} else {
+		channels.forEach(([channelName, stats]) => {
+			const card = element('article', { className: 'status-card' });
+			const copy = element('div');
+			const chTotal = Number(stats.total) || (Number(stats.success) || 0) + (Number(stats.failure) || 0);
+			const chSuccess = Number(stats.success) || 0;
+			const chFailure = Number(stats.failure) || 0;
+			const chRate = chTotal > 0 ? Math.round((chSuccess / chTotal) * 100) : 100;
+			copy.append(
+				element('strong', { text: displayLabel(channelName) }),
+				element('small', { text: `${chSuccess} success · ${chFailure} failed (${chRate}%)` }),
+			);
+			const badge = element('span', {
+				className: `status-badge ${chFailure > 0 ? 'status-misconfigured' : 'status-ready'}`,
+				text: `${chRate}%`,
+			});
+			card.append(copy, badge);
+			channelGrid.append(card);
+		});
+	}
+
+	container.append(metricsGrid, channelGrid);
+};
+
+const renderActiveWorkDashboard = (container, { jobsData, outcomesData, status }) => {
+	container.replaceChildren();
+	const trackingEnabled = Boolean(status?.featureFlags?.signalOutcomeTracking);
+	const jobsAvailable = Array.isArray(jobsData?.jobs);
+	const outcomesAvailable = Array.isArray(outcomesData?.outcomes);
+	const jobs = jobsAvailable ? jobsData.jobs : [];
+	const inFlightJobs = jobs.filter((j) => ['pending', 'processing'].includes(j.status));
+	const completedJobs = jobs.filter((j) => j.status === 'completed');
+	const failedJobs = jobs.filter((j) => j.status === 'failed');
+
+	const outcomes = outcomesAvailable ? outcomesData.outcomes : [];
+	const pendingOutcomes = outcomes.filter((o) => o.outcomeEvaluated === false
+		&& Object.values(asObject(o.outcomes)).some((window) => window?.status === 'pending'));
+	const evaluatedOutcomes = outcomes.filter((o) => Object.values(asObject(o.outcomes))
+		.some((window) => window?.status === 'evaluated'));
+
+	const pendingCountLabel = trackingEnabled
+		? (outcomesAvailable ? pendingOutcomes.length : '—')
+		: '—';
+	const pendingDetailLabel = trackingEnabled
+		? (outcomesAvailable ? `${evaluatedOutcomes.length} evaluated signals` : 'Outcome metrics unavailable')
+		: 'Outcome tracking disabled';
+
+	const metricsGrid = element('div', { className: 'metric-grid' });
+	metricsGrid.append(
+		createMetricCard('In-flight jobs', inFlightJobs.length, `${completedJobs.length} completed · ${failedJobs.length} failed`),
+		createMetricCard('Pending outcomes', pendingCountLabel, pendingDetailLabel),
+		createMetricCard('Outcome tracking', trackingEnabled ? 'Active' : 'Disabled', 'Signal evaluation'),
+		createMetricCard('Worker health', displayStatus(status?.dependencies?.signalOutcomeWorker?.status || 'disabled'), 'Background worker'),
+	);
+
+	const workList = element('div', { className: 'form-fields' });
+	if (inFlightJobs.length > 0) {
+		const jobGroup = element('div');
+		jobGroup.append(element('strong', { text: `Active background jobs (${inFlightJobs.length}):` }));
+		inFlightJobs.slice(0, 5).forEach((job) => {
+			const item = element('div', { className: 'mono-line' });
+			item.append(
+				element('span', { className: 'status-badge status-active', text: job.status }),
+				element('span', { text: `${job.jobId} · ${job.type || 'analysis'}` }),
+			);
+			jobGroup.append(item);
+		});
+		workList.append(jobGroup);
+	}
+	if (pendingOutcomes.length > 0) {
+		const outcomeGroup = element('div');
+		outcomeGroup.append(element('strong', { text: `Pending signal evaluations (${pendingOutcomes.length}):` }));
+		pendingOutcomes.slice(0, 5).forEach((outcome) => {
+			const item = element('div', { className: 'mono-line' });
+			item.append(
+				element('span', { className: 'status-badge status-active', text: 'pending' }),
+				element('span', { text: `${outcome.symbol || outcome.id} · waiting evaluation` }),
+			);
+			outcomeGroup.append(item);
+		});
+		workList.append(outcomeGroup);
+	}
+
+	if (!jobsAvailable) {
+		workList.append(createEmptyState('Job metrics unavailable; retry after dependencies recover.'));
+	}
+	if (trackingEnabled && !outcomesAvailable) {
+		workList.append(createEmptyState('Outcome metrics unavailable; retry after dependencies recover.'));
+	}
+
+	if (!inFlightJobs.length && !pendingOutcomes.length && jobsAvailable && (!trackingEnabled || outcomesAvailable)) {
+		workList.append(createEmptyState(trackingEnabled
+			? 'No in-flight background jobs or pending outcome evaluations.'
+			: 'No in-flight background jobs.'));
+	}
+
+	container.append(metricsGrid, element('p', { className: 'request-state', text: 'Counts reflect the latest 20 jobs and outcomes.' }), workList);
+};
+
+const renderRecentAlertsDashboard = (container, alertsData) => {
+	container.replaceChildren();
+	const alerts = Array.isArray(alertsData?.alerts) ? alertsData.alerts : [];
+	if (!alerts.length) {
+		container.append(createEmptyState('No recent alerts stored or alert storage disabled.'));
+		return;
+	}
+	const alertsList = element('div', { className: 'form-fields' });
+	alerts.slice(0, 10).forEach((alert) => {
+		const card = element('article', { className: 'alert-card status-card' });
+		const header = element('div');
+		const symbolOrSource = alert.symbol || alert.source || alert.id || 'Alert';
+		const chips = deliveryChips(alert.deliveryResults);
+		header.append(
+			element('strong', { text: symbolOrSource }),
+			element('small', { text: `${alert.enriched ? 'Enriched' : 'Plain'} · ${alert.receivedAt ? new Date(alert.receivedAt).toLocaleString() : 'Recent'}` }),
+		);
+		const badge = element('span', {
+			className: `status-badge ${alert.enriched ? 'status-ready' : 'status-disabled'}`,
+			text: alert.enriched ? 'Enriched' : 'Plain',
+		});
+		card.append(header, badge);
+		if (chips.children.length > 0) {
+			card.append(chips);
+		}
+		alertsList.append(card);
+	});
+	container.append(alertsList);
 };
 
 const renderStatusDependencies = (container, entries, filter = 'all', search = '') => {
@@ -2421,6 +2811,221 @@ const createDiagnosticsView = () => {
 	return dashboard;
 };
 
+const getReleaseNotesApi = () => window.CabrosAdminReleaseNotes || null;
+
+const createWhatChangedView = () => {
+	const releaseNotesApi = getReleaseNotesApi();
+	const tr = (key, fallback, params) => (typeof i18n !== 'undefined'
+		? i18n.t(key, { ...(params || {}), default: fallback })
+		: fallback);
+	const dashboard = element('div', { className: 'dashboard' });
+	const hero = element('section', { className: 'dashboard-hero' });
+	const heroCopy = element('div');
+	const lastChecked = element('p', { className: 'request-state', text: 'Waiting for release notes…' });
+	heroCopy.append(
+		element('p', { className: 'eyebrow', text: tr('releaseNotes.eyebrow', 'Release notes') }),
+		element('h2', { text: tr('views.whatChanged', 'What changed') }),
+		element('p', { text: tr('releaseNotes.subtitle', 'Recent merged changes grouped by UTC day, with type and breaking-change filters.') }),
+		lastChecked,
+	);
+	const refreshButton = element('button', {
+		className: 'button-primary',
+		text: tr('actions.refresh', 'Refresh'),
+	});
+	refreshButton.type = 'button';
+	hero.append(heroCopy, refreshButton);
+
+	const controlsForm = element('form', { className: 'operation-card release-controls' });
+	const chipGroup = element('div', { className: 'release-chips', attributes: { role: 'group', 'aria-label': 'Release note filters' } });
+	const activeChips = new Set();
+	const chipNames = releaseNotesApi?.FILTER_CHIPS || ['feat', 'fix', 'perf', 'breaking'];
+	const chipButtons = chipNames.map((chip) => {
+		const btn = element('button', { className: 'filter-chip', text: chip });
+		btn.type = 'button';
+		btn.dataset.releaseChip = chip;
+		btn.setAttribute('aria-pressed', 'false');
+		chipGroup.append(btn);
+		return btn;
+	});
+
+	const sinceLabel = element('label', { text: tr('releaseNotes.sinceLabel', 'Since'), attributes: { for: 'release-notes-since' } });
+	const sinceInput = element('input', {
+		attributes: {
+			id: 'release-notes-since',
+			name: 'since',
+			type: 'text',
+			placeholder: 'YYYY-MM-DD',
+		},
+	});
+	const sinceField = element('div', { className: 'field' });
+	sinceField.append(sinceLabel, sinceInput);
+
+	const windowLabel = element('label', { text: tr('releaseNotes.windowLabel', 'Window'), attributes: { for: 'release-notes-window' } });
+	const windowSelect = element('select', { attributes: { id: 'release-notes-window', name: 'window' } });
+	[
+		['100', tr('releaseNotes.window100', '100 entries')],
+		['50', tr('releaseNotes.window50', '50 entries')],
+	].forEach(([value, label]) => {
+		const opt = element('option', { text: label, attributes: { value } });
+		opt.value = value;
+		windowSelect.append(opt);
+	});
+	windowSelect.value = '100';
+	const windowField = element('div', { className: 'field' });
+	windowField.append(windowLabel, windowSelect);
+
+	const applyButton = element('button', { className: 'button-ghost', text: tr('releaseNotes.apply', 'Apply') });
+	applyButton.type = 'submit';
+	const clearButton = element('button', {
+		className: 'button-ghost',
+		text: tr('actions.clearFilters', 'Clear filters'),
+	});
+	clearButton.type = 'button';
+
+	controlsForm.append(chipGroup, sinceField, windowField, applyButton, clearButton);
+
+	const reportHost = element('div', { className: 'release-notes-host' });
+	const requestOutput = element('div', { className: 'response-block', text: 'No release notes loaded yet.' });
+	dashboard.append(hero, controlsForm, reportHost, requestOutput);
+
+	if (!releaseNotesApi) {
+		lastChecked.textContent = 'Release notes module unavailable.';
+		reportHost.append(createEmptyState('Release notes renderer unavailable.'));
+		return dashboard;
+	}
+
+	let lastPayload = null;
+	let requestToken = 0;
+
+	const renderCurrent = (payload) => {
+		const windowLimit = Number.parseInt(windowSelect.value, 10) === 50 ? 50 : 100;
+		const chips = Array.from(activeChips);
+		const since = String(sinceInput.value || '').trim();
+		reportHost.replaceChildren(releaseNotesApi.renderReleaseNotes(payload, {
+			chips,
+			since,
+			limit: windowLimit,
+			t: typeof i18n !== 'undefined' ? (key, opts) => i18n.t(key, opts) : null,
+		}));
+	};
+
+	const loadReleaseNotes = async () => {
+		const token = ++requestToken;
+		const windowLimit = Number.parseInt(windowSelect.value, 10) === 50 ? 50 : 100;
+		const chips = Array.from(activeChips);
+		const typeChips = chips.filter((c) => c !== 'breaking');
+		const breakingSelected = chips.includes('breaking');
+		const since = String(sinceInput.value || '').trim();
+
+		const query = { limit: '50' };
+		if (since) query.since = since;
+		if (typeChips.length > 0 && !breakingSelected) {
+			query.type = typeChips.join(',');
+		}
+
+		let failure = null;
+		const summaryPayload = await sendRequest({
+			definition: RELEASE_NOTES_DEFINITION,
+			path: RELEASE_NOTES_DEFINITION.path,
+			query,
+			button: refreshButton,
+			output: requestOutput,
+			isCurrent: () => token === requestToken,
+			captureResponseData: (parsed) => {
+				if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) failure = parsed;
+			},
+		});
+
+		if (token !== requestToken) return;
+		if (!summaryPayload || typeof summaryPayload !== 'object') {
+			lastChecked.textContent = 'Release notes unavailable.';
+			const msg = failure && typeof failure.error === 'string' && failure.error.trim()
+				? failure.error.trim()
+				: 'Unable to load release notes.';
+			reportHost.replaceChildren(releaseNotesApi.renderUnavailable(msg));
+			return;
+		}
+
+		let effectivePayload = summaryPayload;
+		const summary = summaryPayload.summary;
+		// GET /api/release-notes is capped at 50 entries; expand via the version
+		// snapshot when a 100-entry window or breaking-change filter needs older entries.
+		if (
+			(windowLimit > 50 || breakingSelected)
+			&& summary
+			&& typeof summary.version === 'string'
+			&& summary.version
+			&& !summary.reason
+			&& Array.isArray(summary.entries)
+			&& summary.entries.length >= 50
+		) {
+			const snapshotPayload = await sendRequest({
+				definition: RELEASE_NOTES_VERSION_DEFINITION,
+				path: `/api/release-notes/${encodeURIComponent(summary.version)}`,
+				button: refreshButton,
+				output: requestOutput,
+				isCurrent: () => token === requestToken,
+			});
+			if (token !== requestToken) return;
+			if (snapshotPayload && typeof snapshotPayload === 'object' && snapshotPayload.snapshot) {
+				effectivePayload = snapshotPayload;
+			}
+		}
+
+		lastPayload = effectivePayload;
+		lastChecked.textContent = `Last checked ${new Date().toLocaleTimeString()}`;
+		renderCurrent(effectivePayload);
+	};
+
+	chipButtons.forEach((btn) => {
+		btn.addEventListener('click', () => {
+			const chip = btn.dataset.releaseChip;
+			if (activeChips.has(chip)) {
+				activeChips.delete(chip);
+				btn.setAttribute('aria-pressed', 'false');
+			} else {
+				activeChips.add(chip);
+				btn.setAttribute('aria-pressed', 'true');
+			}
+			if (lastPayload) renderCurrent(lastPayload);
+			loadReleaseNotes().catch(() => {});
+		});
+	});
+
+	controlsForm.addEventListener('submit', (event) => {
+		event.preventDefault();
+		loadReleaseNotes().catch(() => {});
+	});
+
+	windowSelect.addEventListener('change', () => {
+		if (lastPayload) renderCurrent(lastPayload);
+		loadReleaseNotes().catch(() => {});
+	});
+
+	clearButton.addEventListener('click', () => {
+		activeChips.clear();
+		chipButtons.forEach((btn) => btn.setAttribute('aria-pressed', 'false'));
+		sinceInput.value = '';
+		windowSelect.value = '100';
+		loadReleaseNotes().catch(() => {});
+	});
+
+	refreshButton.addEventListener('click', () => { loadReleaseNotes().catch(() => {}); });
+
+	if (getElement('api-key')?.value || (authState.enabled && authState.user)) {
+		reportHost.replaceChildren(element('p', { className: 'request-state', text: 'Loading release notes…' }));
+		loadReleaseNotes().catch(() => {});
+	} else {
+		reportHost.replaceChildren(createEmptyState('Enter an API key or sign in to load release notes.'));
+	}
+
+	detachActiveViewPoll = () => {
+		requestToken += 1;
+	};
+
+	return dashboard;
+};
+
 const createOverviewDashboard = () => {
 	const dashboard = element('div', { className: 'dashboard' });
 	const hero = element('section', { className: 'dashboard-hero' });
@@ -2436,15 +3041,37 @@ const createOverviewDashboard = () => {
 		}),
 		lastChecked,
 	);
+	const controls = element('div', { className: 'dashboard-controls' });
+	const intervalLabel = element('label', { className: 'interval-select-label', text: 'Auto-refresh ' });
+	const intervalSelect = element('select');
+	[
+		{ label: '30s (default)', value: 30000 },
+		{ label: '10s', value: 10000 },
+		{ label: '60s', value: 60000 },
+		{ label: 'Off', value: 0 },
+	].forEach(({ label, value }) => {
+		const opt = element('option', { text: label });
+		opt.value = String(value);
+		if (value === 30000) opt.selected = true;
+		intervalSelect.append(opt);
+	});
+	intervalLabel.append(intervalSelect);
+
 	const refreshButton = element('button', { className: 'button-primary', text: typeof i18n !== 'undefined' ? i18n.t('actions.refreshDashboard', { default: 'Refresh dashboard' }) : 'Refresh dashboard' });
 	refreshButton.type = 'button';
-	hero.append(heroCopy, refreshButton);
+	controls.append(intervalLabel, refreshButton);
+	hero.append(heroCopy, controls);
 
+	const issuesContainer = element('div', { className: 'dashboard-section' });
 	const metrics = element('div', { className: 'metric-grid' });
 	metrics.append(element('p', { className: 'request-state', text: typeof i18n !== 'undefined' ? i18n.t('Loading live status…') : 'Loading live status…' }));
 	const channelGrid = element('div', { className: 'status-grid' });
 	const dependencyGrid = element('div', { className: 'status-grid' });
 	const featureGrid = element('div', { className: 'chip-grid' });
+	const deliveryHealthContainer = element('div');
+	const activeWorkContainer = element('div');
+	const recentAlertsContainer = element('div');
+
 	const statusOutput = element('div', { className: 'response-block', text: typeof i18n !== 'undefined' ? i18n.t('No status response yet.') : 'No status response yet.' });
 	let lastRawStatus = '';
 	const rawCopyButton = createCopyButton(() => lastRawStatus, 'Copy details');
@@ -2463,33 +3090,149 @@ const createOverviewDashboard = () => {
 	};
 	dashboard.append(
 		hero,
+		section('System issues & warnings', issuesContainer),
 		metrics,
+		section('Delivery health', deliveryHealthContainer),
+		section('Active work', activeWorkContainer),
+		section('Recent alerts', recentAlertsContainer),
 		section('Delivery channels', channelGrid),
 		section('Dependency health', dependencyGrid),
 		section('Enabled capabilities', featureGrid),
 		rawStatus,
 	);
 
-	const loadStatus = async () => {
+	let pollTimer = null;
+	let pollIntervalMs = 30000;
+	let dashboardVersion = 0;
+	let inFlight = false;
+	let lastSupplementaryAt = -Infinity;
+	let supplementaryBackoffUntil = 0;
+	let supplementaryData = [undefined, undefined, undefined, undefined];
+
+	const stopPoll = () => {
+		if (pollTimer) {
+			clearTimeout(pollTimer);
+			pollTimer = null;
+		}
+	};
+
+	const schedulePoll = () => {
+		stopPoll();
+		if (pollIntervalMs > 0) {
+			pollTimer = setTimeout(() => {
+				if (!inFlight) {
+					loadDashboard();
+				}
+			}, pollIntervalMs);
+		}
+	};
+
+	intervalSelect.addEventListener('change', () => {
+		pollIntervalMs = Number(intervalSelect.value) || 0;
+		schedulePoll();
+	});
+
+	detachActiveViewPoll = () => {
+		dashboardVersion += 1;
+		stopPoll();
+	};
+
+	const fetchSilent = (definition, query) => {
+		const dummyButton = element('button');
+		const dummyOutput = element('pre');
+		return sendRequest({
+			definition,
+			path: definition.path,
+			query,
+			button: dummyButton,
+			output: dummyOutput,
+			isCurrent: () => dashboardEpoch === dashboardVersion,
+			captureResponseData: (_data, response) => {
+				if (response.status !== 429) return;
+				const retryAfterSeconds = Number(response.headers?.get('retry-after'));
+				const delayMs = Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+					? Math.ceil(retryAfterSeconds * 1000) : 15 * 60 * 1000;
+				supplementaryBackoffUntil = Math.max(supplementaryBackoffUntil, Date.now() + delayMs);
+			},
+		}).catch(() => null);
+	};
+
+	let dashboardEpoch = 0;
+	const loadDashboard = async ({ forceSupplementary = false } = {}) => {
+		dashboardEpoch = ++dashboardVersion;
+		stopPoll();
+		inFlight = true;
 		lastRawStatus = '';
 		rawCopyButton.hidden = true;
-		const status = await sendRequest({
+
+		const currentEpoch = dashboardEpoch;
+		const isCurrentEpoch = () => currentEpoch === dashboardVersion;
+		let statusCode;
+		let statusOutcome;
+
+		const statusPromise = sendRequest({
 			definition: STATUS_DEFINITION,
 			path: STATUS_DEFINITION.path,
 			button: refreshButton,
 			output: statusOutput,
+			isCurrent: isCurrentEpoch,
+			captureResponseStatus: (code) => { statusCode = code; },
+			captureOutcome: (outcome) => { statusOutcome = outcome; },
 		});
-		if (status && typeof status === 'object') {
+
+		// These four routes share the default 100 requests per 15 minutes bucket.
+		// Poll them at most once a minute, leaving headroom for other admin actions.
+		const now = Date.now();
+		const supplementaryDue = now >= supplementaryBackoffUntil
+			&& (forceSupplementary || now - lastSupplementaryAt >= 60000);
+		if (supplementaryDue) lastSupplementaryAt = now;
+		const supplementaryPromise = supplementaryDue
+			? Promise.all([
+				fetchSilent({ method: 'GET', path: '/api/alerts/summary' }),
+				fetchSilent({ method: 'GET', path: '/api/jobs' }, { limit: '20' }),
+				fetchSilent({ method: 'GET', path: '/api/outcomes' }, { limit: '20' }),
+				fetchSilent({ method: 'GET', path: '/api/alerts' }, { limit: '10' }),
+			])
+			: Promise.resolve(supplementaryData);
+
+		const [status, latestSupplementary] = await Promise.all([
+			statusPromise,
+			supplementaryPromise,
+		]);
+
+		inFlight = false;
+		if (!isCurrentEpoch()) return;
+		if (supplementaryDue) supplementaryData = latestSupplementary;
+		const [deliverySummary, jobsData, outcomesData, alertsData] = supplementaryData;
+
+		if (status && typeof status === 'object' && status.service) {
 			lastRawStatus = JSON.stringify(status);
 			rawCopyButton.hidden = false;
+			const dependencies = statusEntries(status.dependencies);
+			const channels = statusEntries(status.deliveryChannels);
+
 			renderStatusDashboard({ metrics, channelGrid, dependencyGrid, featureGrid, lastChecked }, status);
+			renderSystemIssuesWarning(issuesContainer, { dependencies, deliverySummary, jobsData, outcomesData, status });
+			renderDeliveryHealthDashboard(deliveryHealthContainer, deliverySummary);
+			renderActiveWorkDashboard(activeWorkContainer, { jobsData, outcomesData, status });
+			renderRecentAlertsDashboard(recentAlertsContainer, alertsData);
+
 		} else {
 			renderStatusUnavailable({ metrics, channelGrid, dependencyGrid, featureGrid, lastChecked });
+			issuesContainer.replaceChildren(createEmptyState('Dashboard data unavailable while status is unavailable.'));
+			deliveryHealthContainer.replaceChildren();
+			activeWorkContainer.replaceChildren();
+			recentAlertsContainer.replaceChildren();
+		}
+		if ((status && typeof status === 'object' && status.service)
+			|| statusCode >= 500
+			|| [REQUEST_OUTCOMES.TIMED_OUT, REQUEST_OUTCOMES.NETWORK_ERROR].includes(statusOutcome)) {
+			schedulePoll();
 		}
 	};
-	refreshButton.addEventListener('click', () => { loadStatus(); });
+	refreshButton.addEventListener('click', () => { loadDashboard({ forceSupplementary: true }); });
 	if (getElement('api-key')?.value || (authState.enabled && authState.user)) {
-		loadStatus();
+		loadDashboard();
 	} else {
 		metrics.replaceChildren(element('p', { className: 'request-state', text: 'Enter an API key to load live status.' }));
 	}
@@ -2631,6 +3374,130 @@ const sendRequest = async ({
 	} finally {
 		if (requestIsCurrent()) button.disabled = false;
 	}
+};
+
+const createAlertPreviewForm = () => {
+	const definition = { method: 'POST', path: '/api/admin/test-alert', requiredRole: 'admin.operator' };
+	const form = element('form', { className: 'operation-card alert-preview-form' });
+	form.append(element('h3', { text: 'Alert preview' }));
+	const message = addField(form, 'Message text', 'text', { tag: 'textarea', required: true, maxLength: 20000 });
+	const channels = element('fieldset');
+	channels.append(element('legend', { text: 'Channels' }));
+	const checks = ['telegram', 'whatsapp', 'discord'].map((channel) => {
+		const label = element('label', { text: channel });
+		const input = element('input');
+		input.type = 'checkbox';
+		input.name = channel;
+		input.checked = channel === 'telegram';
+		label.prepend(input);
+		channels.append(label);
+		return input;
+	});
+	form.append(channels);
+	const telegramChatId = addField(form, 'Telegram test chat ID', 'telegramChatId', { type: 'text' });
+	const whatsappChatId = addField(form, 'WhatsApp test chat ID', 'whatsappChatId', { type: 'text' });
+	const discordWebhookUrl = addField(form, 'Discord test webhook URL', 'discordWebhookUrl', { type: 'password', autocomplete: 'off' });
+	const previewButton = element('button', { text: 'Render preview' });
+	previewButton.type = 'submit';
+	const sendButton = element('button', { text: 'Send test' });
+	sendButton.type = 'button';
+	const output = element('p', { className: 'response-block', text: 'Compose a message to preview it.' });
+	output.setAttribute('aria-live', 'polite');
+	const panels = element('div', { className: 'alert-preview-panels' });
+	const panelText = new Map();
+	['telegram', 'whatsapp', 'discord'].forEach((channel) => {
+		const panel = element('section', { className: 'alert-preview-panel' });
+		panel.append(element('h4', { text: channel }));
+		const body = element('pre', { text: 'No preview yet.' });
+		panel.append(body);
+		panels.append(panel);
+		panelText.set(channel, body);
+	});
+	const warnings = element('p', { className: 'request-state' });
+	form.append(previewButton, sendButton, output, warnings, panels);
+
+	const historyKey = authState.enabled && authState.user?.uid
+		? `cabros-alert-previews:${authState.user.uid}` : null;
+	const history = element('div', { className: 'alert-preview-history' });
+	form.append(history);
+	const readHistory = () => {
+		try {
+			if (!historyKey || !window.localStorage) return [];
+			const saved = JSON.parse(window.localStorage.getItem(historyKey) || '[]');
+			return Array.isArray(saved) ? saved.filter((entry) => typeof entry === 'string').slice(0, 5) : [];
+		} catch { return []; }
+	};
+	const renderHistory = () => {
+		history.replaceChildren(element('h4', { text: 'Recent previews' }));
+		readHistory().forEach((entry) => {
+			const button = element('button', { text: entry.slice(0, 80) });
+			button.type = 'button';
+			button.addEventListener('click', () => { message.value = entry; });
+			history.append(button);
+		});
+	};
+	const saveHistory = () => {
+		try {
+			if (!historyKey || !window.localStorage) return;
+			window.localStorage.setItem(historyKey, JSON.stringify([message.value, ...readHistory().filter((entry) => entry !== message.value)].slice(0, 5)));
+			renderHistory();
+		} catch { /* Browser storage may be disabled. */ }
+	};
+	renderHistory();
+
+	const buildBody = (dryRun) => {
+		const selected = checks.filter((input) => input.checked).map((input) => input.name);
+		if (!selected.length) throw new Error('Select at least one channel.');
+		if (!dryRun) {
+			if (selected.includes('telegram') && !telegramChatId.value.trim()) throw new Error('Telegram test chat ID is required.');
+			if (selected.includes('whatsapp') && !whatsappChatId.value.trim()) throw new Error('WhatsApp test chat ID is required.');
+			if (selected.includes('discord') && !discordWebhookUrl.value.trim()) throw new Error('Discord test webhook URL is required.');
+		}
+		const body = { text: message.value.trim(), channels: selected, dryRun, testMode: true };
+		if (telegramChatId.value.trim()) body.telegramChatId = telegramChatId.value.trim();
+		if (whatsappChatId.value.trim()) body.whatsappChatId = whatsappChatId.value.trim();
+		if (!dryRun && discordWebhookUrl.value.trim()) body.discordWebhookUrl = discordWebhookUrl.value.trim();
+		return body;
+	};
+	const submit = async (dryRun) => {
+		if (!message.value.trim()) {
+			showError(output, 'Enter message text.');
+			return;
+		}
+		let body;
+		try {
+			body = buildBody(dryRun);
+		} catch (error) {
+			showError(output, error.message);
+			return;
+		}
+		if (!dryRun && !window.confirm('Send this [TEST] alert to the specified test destinations?')) return;
+		const data = await sendRequest({
+			definition, path: definition.path, body,
+			button: dryRun ? previewButton : sendButton, output,
+			formatResponse: ({ data: result }) => dryRun
+				? 'Preview rendered; no alert sent.'
+				: (result?.ok
+					? 'Test alert dispatched.'
+					: `Test alert delivery failed.\n${JSON.stringify(result?.results || [], null, 2)}`),
+			captureResponseData: (result) => {
+				if (!result?.ok || !dryRun) return;
+				panelText.forEach((node, channel) => {
+					node.textContent = channel === 'discord' && result.formatted?.discord?.payloads
+						? JSON.stringify(result.formatted.discord.payloads, null, 2)
+						: (result.formatted?.[channel]?.text || 'Not selected.');
+				});
+				warnings.textContent = (result.markdownWarnings || []).map((line) => `Telegram line ${line}: check MarkdownV2 markup`).join(' · ');
+			},
+		});
+		if (data?.ok && dryRun) saveHistory();
+	};
+	form.addEventListener('submit', (event) => {
+		event.preventDefault();
+		return submit(true);
+	});
+	sendButton.addEventListener('click', () => submit(false));
+	return form;
 };
 
 const createAlertListForm = () => {
@@ -3057,7 +3924,10 @@ const applyFilterParams = (params) => {
 	if (!params) return;
 	activeFilterScopes.forEach(({ scope, fields, onRestore }) => {
 		Object.entries(fields).forEach(([name, input]) => {
-			const key = `${scope}.${name}`;
+			let key = `${scope}.${name}`;
+			if (scope === 'alerts.summary' && params.has(`alerts.export.${name}`)) {
+				key = `alerts.export.${name}`;
+			}
 			if (!input || !params.has(key)) return;
 			const value = params.get(key);
 			if (input.type === 'checkbox') input.checked = value === 'true';
@@ -3209,9 +4079,9 @@ const renderSentimentCalibration = (enrichment) => {
 				const lower = asFiniteNumber(asObject(bucket).lowerBound);
 				const upper = asFiniteNumber(asObject(bucket).upperBound);
 				return lower === null || upper === null ? '—' : `${lower.toFixed(1)} – ${upper.toFixed(1)}`;
-			}],
-			['Count', (bucket) => formatJobValue(asObject(bucket).count)],
-		], buckets).scroll);
+			}, (bucket) => asFiniteNumber(asObject(bucket).lowerBound)],
+			['Count', (bucket) => formatJobValue(asObject(bucket).count), (bucket) => asFiniteNumber(asObject(bucket).count)],
+		], buckets, 'data-table', { sortable: true }).scroll);
 	}
 
 	return section;
@@ -3262,11 +4132,11 @@ const renderAlertSummaryBlocks = (data) => {
 		const section = element('section', { className: 'dashboard-section' });
 		section.append(element('h3', { text: 'Delivery by channel' }));
 		section.append(createResultTable('Delivery by channel', [
-			['Channel', ([channel]) => displayLabel(channel)],
-			['Total', ([, stats]) => formatJobValue(asObject(stats).total)],
-			['Success', ([, stats]) => formatJobValue(asObject(stats).success)],
-			['Failure', ([, stats]) => formatJobValue(asObject(stats).failure)],
-		], channels).scroll);
+			['Channel', ([channel]) => displayLabel(channel), ([channel]) => displayLabel(channel)],
+			['Total', ([, stats]) => formatJobValue(asObject(stats).total), ([, stats]) => asFiniteNumber(asObject(stats).total)],
+			['Success', ([, stats]) => formatJobValue(asObject(stats).success), ([, stats]) => asFiniteNumber(asObject(stats).success)],
+			['Failure', ([, stats]) => formatJobValue(asObject(stats).failure), ([, stats]) => asFiniteNumber(asObject(stats).failure)],
+		], channels, 'data-table', { sortable: true }).scroll);
 		wrap.append(section);
 	}
 
@@ -3280,10 +4150,10 @@ const renderAlertSummaryBlocks = (data) => {
 			coverageRows.push(['directionEchoRate', { populated: echo.echoed, percentage: echo.percentage }, echo.total]);
 		}
 		section.append(createResultTable('Risk metadata coverage', [
-			['Field', ([field]) => displayLabel(field)],
-			['Populated', ([, info, denominator]) => `${formatJobValue(asObject(info).populated)} / ${formatJobValue(denominator)}`],
-			['Coverage', ([, info]) => `${formatJobValue(asObject(info).percentage)}%`],
-		], coverageRows).scroll);
+			['Field', ([field]) => displayLabel(field), ([field]) => displayLabel(field)],
+			['Populated', ([, info, denominator]) => `${formatJobValue(asObject(info).populated)} / ${formatJobValue(denominator)}`, ([, info]) => asFiniteNumber(asObject(info).populated)],
+			['Coverage', ([, info]) => `${formatJobValue(asObject(info).percentage)}%`, ([, info]) => asFiniteNumber(asObject(info).percentage)],
+		], coverageRows, 'data-table', { sortable: true }).scroll);
 		wrap.append(section);
 	}
 	return wrap;
@@ -3314,7 +4184,8 @@ const createAlertSummaryForm = () => {
 		element('h3', { text: definition.label }),
 		element('code', { text: `${definition.method} ${definition.path}` }),
 	);
-	const fields = addAlertReportFilters(form, { scope: 'alerts.summary' });
+	const fields = addAlertReportFilters(form, { requiredWindow: true, scope: 'alerts.summary' });
+	form.reportFields = fields;
 	const button = element('button', { text: definition.label });
 	button.type = 'submit';
 	const output = element('div', { className: 'response-block', text: 'No request sent.' });
@@ -3381,14 +4252,14 @@ const createAlertSummaryForm = () => {
 	return form;
 };
 
-const createAlertExportForm = () => {
+const createAlertExportForm = (fields) => {
 	const definition = { method: 'GET', path: '/api/alerts/export', label: 'Export alerts' };
 	const form = element('form', { className: 'operation-card' });
 	form.append(
 		element('h3', { text: definition.label }),
 		element('code', { text: `${definition.method} ${definition.path}` }),
 	);
-	const fields = addAlertReportFilters(form, { requiredWindow: true, scope: 'alerts.export' });
+	form.append(element('p', { text: 'Export uses the shared filters above.' }));
 	const format = addField(form, 'Format', 'format', { tag: 'select' });
 	[['jsonl', 'JSONL'], ['csv', 'CSV']].forEach(([value, text]) => {
 		const option = element('option', { text });
@@ -3861,18 +4732,18 @@ const renderOutcomesSummaryBlocks = (data) => {
 		const percentOrDash = (value) => (value === undefined ? '—' : `${value}%`);
 		const signedPercentOrDash = (value) => (value === undefined ? '—' : `${value > 0 ? '+' : ''}${value}%`);
 		section.append(createResultTable('Performance by window', [
-			['Window', (row) => row.windowKey],
-			['Evaluated', (row) => formatJobValue(row.stats.totalSignals ?? row.stats.evaluatedCount)],
-			['Hit rate', (row) => percentOrDash(row.stats.hitRatePercent)],
-			['Target hit', (row) => percentOrDash(row.stats.targetHitRatePercent)],
-			['Stop hit', (row) => percentOrDash(row.stats.stopHitRatePercent)],
+			['Window', (row) => row.windowKey, (row) => row.windowKey],
+			['Evaluated', (row) => formatJobValue(row.stats.totalSignals ?? row.stats.evaluatedCount), (row) => asFiniteNumber(row.stats.totalSignals ?? row.stats.evaluatedCount)],
+			['Hit rate', (row) => percentOrDash(row.stats.hitRatePercent), (row) => asFiniteNumber(row.stats.hitRatePercent)],
+			['Target hit', (row) => percentOrDash(row.stats.targetHitRatePercent), (row) => asFiniteNumber(row.stats.targetHitRatePercent)],
+			['Stop hit', (row) => percentOrDash(row.stats.stopHitRatePercent), (row) => asFiniteNumber(row.stats.stopHitRatePercent)],
 			['Exp (R)', (row) => (row.stats.expectancyR === undefined || row.stats.expectancyR === null
 				? '—'
-				: `${row.stats.expectancyR > 0 ? '+' : ''}${row.stats.expectancyR}R`)],
-			['Avg return', (row) => signedPercentOrDash(row.stats.averageReturnPercent)],
-			['Avg MFE', (row) => (row.stats.averageMfePercent === undefined ? '—' : `+${row.stats.averageMfePercent}%`)],
-			['Avg MAE', (row) => percentOrDash(row.stats.averageMaePercent)],
-		], windowEntries.map(([windowKey, stats]) => ({ windowKey, stats: asObject(stats) }))).scroll);
+				: `${row.stats.expectancyR > 0 ? '+' : ''}${row.stats.expectancyR}R`), (row) => asFiniteNumber(row.stats.expectancyR)],
+			['Avg return', (row) => signedPercentOrDash(row.stats.averageReturnPercent), (row) => asFiniteNumber(row.stats.averageReturnPercent)],
+			['Avg MFE', (row) => (row.stats.averageMfePercent === undefined ? '—' : `+${row.stats.averageMfePercent}%`), (row) => asFiniteNumber(row.stats.averageMfePercent)],
+			['Avg MAE', (row) => percentOrDash(row.stats.averageMaePercent), (row) => asFiniteNumber(row.stats.averageMaePercent)],
+		], windowEntries.map(([windowKey, stats]) => ({ windowKey, stats: asObject(stats) })), 'data-table', { sortable: true }).scroll);
 		wrap.append(section);
 	}
 
@@ -4284,9 +5155,11 @@ function parseAlertTradeCandidate(alert) {
 	const candidateText = `${alert.signal || ''} ${enrichment.signal || ''} ${text}`;
 	const buyMatch = candidateText.match(/\b(COMPRA|BUY)\b/i);
 	const sellMatch = candidateText.match(/\b(VENTA|SELL)\b/i);
-	if (buyMatch && !sellMatch) side = 'BUY';
-	else if (sellMatch && !buyMatch) side = 'SELL';
-	else if (buyMatch && sellMatch) {
+	if (buyMatch && !sellMatch) {
+		side = 'BUY';
+	} else if (sellMatch && !buyMatch) {
+		side = 'SELL';
+	} else if (buyMatch && sellMatch) {
 		side = buyMatch.index < sellMatch.index ? 'BUY' : 'SELL';
 	}
 
@@ -4526,14 +5399,14 @@ function createTradeTicket({ alert, position, defaultOrigin = 'manual', onOrderS
 			dryRunSuccessful = true;
 			if (data.environment) updateEnvironmentBadge(data.environment);
 			validationNotice.replaceChildren(
-				element('p', { className: 'status-badge status-ready', text: `Dry run passed (${data.environment || currentEnv})` })
+				element('p', { className: 'status-badge status-ready', text: `Dry run passed (${data.environment || currentEnv})` }),
 			);
 			confirmInput.disabled = false;
 			checkSubmitReadiness();
 		} else {
 			dryRunSuccessful = false;
 			validationNotice.replaceChildren(
-				element('p', { className: 'status-badge status-danger', text: 'Dry run failed' })
+				element('p', { className: 'status-badge status-danger', text: 'Dry run failed' }),
 			);
 		}
 	});
@@ -4570,7 +5443,7 @@ function createTradeTicket({ alert, position, defaultOrigin = 'manual', onOrderS
 		dryRunBtn.disabled = false;
 		if (data && data.success) {
 			validationNotice.replaceChildren(
-				element('p', { className: 'status-badge status-ready', text: `Order placed: #${data.order?.orderId || 'submitted'}` })
+				element('p', { className: 'status-badge status-ready', text: `Order placed: #${data.order?.orderId || 'submitted'}` }),
 			);
 			if (typeof onOrderSubmitted === 'function') onOrderSubmitted(data);
 		}
@@ -4789,7 +5662,7 @@ const createSpotBracketForm = () => {
 			definition: { method: 'POST', path: '/api/trading/binance/orders', label: 'Submit live bracket', requiredRole: 'admin.operator' },
 			path: '/api/trading/binance/orders',
 			body: payload,
-		headers: { 'idempotency-key': liveIdempotencyKey },
+			headers: { 'idempotency-key': liveIdempotencyKey },
 			button: submitButton,
 			output,
 			formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
@@ -6640,6 +7513,7 @@ const PLAYGROUND_STRUCTURED_RENDERERS = {
 	'POST /api/webhook/market-scanner-alert': (data) => analysisReportResult(data),
 	'POST /api/webhook/volume-confirmation': (data) => volumeConfirmationResult(data),
 	'POST /api/news-monitor': (data) => newsMonitorResults(data),
+	'POST /api/operations/estimate': (data) => costEstimateResult(data),
 	'GET /api/alerts/{alertId}': (data) => (data && data.alert ? createAlertDetailPanel(data.alert) : null),
 	'GET /api/alerts': (data) => {
 		if (!data || !Array.isArray(data.alerts) || !data.alerts.length) return null;
@@ -8741,6 +9615,10 @@ const renderView = async (name) => {
 			view.append(createNewsMonitorView());
 			return;
 		}
+		if (name === 'whatChanged') {
+			view.append(createWhatChangedView());
+			return;
+		}
 		const headingKey = `views.${name}`;
 		const headingText = typeof i18n !== 'undefined' ? i18n.t(headingKey) : null;
 		view.append(element('h2', { text: (headingText && headingText !== headingKey) ? headingText : (name[0].toUpperCase() + name.slice(1)) }));
@@ -8749,9 +9627,36 @@ const renderView = async (name) => {
 			return;
 		}
 		if (name === 'alerts') {
+			view.append(createAlertPreviewForm());
 			view.append(createAlertListForm());
-			view.append(createAlertSummaryForm(), createAlertExportForm());
+			const summaryForm = createAlertSummaryForm();
+			view.append(summaryForm, createAlertExportForm(summaryForm.reportFields));
 			VIEW_ACTIONS.alerts.forEach((definition) => view.append(createOperationForm(contract, definition)));
+			return;
+		}
+		if (name === 'analytics') {
+			view.append(window.CabrosAdminAnalytics.createView({
+				element, addField, sendRequest, toIsoTimestamp, toDateTimeLocal, registerFilterScope, syncConsoleUrlFromFilters,
+				createLoadingState, showError, createMetricCard, createResultTable,
+				formatJobValue, displayLabel, parseAlertExportResponse, charts: window.CabrosAdminCharts,
+			}));
+			return;
+		}
+		if (name === 'feedback') {
+			view.append(window.CabrosAdminFeedback.createView({
+				element, addField, sendRequest, toIsoTimestamp, toDateTimeLocal, reportWindowDefaults,
+				registerFilterScope, syncConsoleUrlFromFilters, createLoadingState, createEmptyState,
+				showError, createMetricCard, createResultTable, formatJobValue, displayLabel,
+				getElement, charts: window.CabrosAdminCharts,
+			}));
+			return;
+		}
+		if (name === 'symbolAnalysis') {
+			view.append(window.CabrosAdminSymbolAnalysis.createView({
+				element, addField, sendRequest, toIsoTimestamp, toDateTimeLocal,
+				registerFilterScope, syncConsoleUrlFromFilters, createLoadingState, createEmptyState,
+				showError, createMetricCard, createResultTable, createTimestamp, statusTone, formatJobValue, getElement,
+			}));
 			return;
 		}
 		if (name === 'outcomes') {
@@ -9092,6 +9997,62 @@ const setupLegacyConsole = ({ persist = true } = {}) => {
 	});
 };
 
+const BANNER_FETCH_TIMEOUT_MS = 4000;
+
+const fetchEnvironmentBanner = async () => {
+	if (!window.fetch || typeof AbortController === 'undefined') return null;
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), BANNER_FETCH_TIMEOUT_MS);
+	try {
+		const base = getApiBaseUrl();
+		const url = `${base || ''}/api/banner`;
+		const response = await fetch(url, {
+			method: 'GET',
+			signal: controller.signal,
+			headers: { Accept: 'application/json' },
+		});
+		if (!response.ok) return null;
+		return await response.json();
+	} catch (_) {
+		return null;
+	} finally {
+		clearTimeout(timer);
+	}
+};
+
+const renderEnvironmentBanner = (banner) => {
+	const host = getElement('environment-banner');
+	if (!host) return;
+	if (!banner || !banner.environment) {
+		host.hidden = true;
+		host.replaceChildren();
+		return;
+	}
+	const isPreviewLike = String(banner.environment).toLowerCase() !== 'production';
+	if (!isPreviewLike) {
+		host.hidden = true;
+		host.replaceChildren();
+		return;
+	}
+	const tone = String(banner.environment).toLowerCase() === 'development' ? 'danger' : 'warning';
+	host.dataset.tone = tone;
+	const label = element('div');
+	label.append(element('strong', { text: `${banner.environment} deployment` }));
+	if (banner.commit) label.append(element('span', { text: ' · commit ' }), element('code', { text: String(banner.commit).slice(0, 8) }));
+	if (banner.name) label.append(element('span', { text: ` · ${banner.name}` }));
+	const actions = element('div', { className: 'banner-actions' });
+	const copyButton = element('button', { type: 'button', className: 'banner-copy', text: 'Copy preview URL' });
+	copyButton.addEventListener('click', () => copyToClipboard(getApiBaseUrl() || window.location.origin, copyButton));
+	actions.append(copyButton);
+	host.replaceChildren(label, actions);
+	host.hidden = false;
+};
+
+const initializeEnvironmentBanner = async () => {
+	const banner = await fetchEnvironmentBanner();
+	if (banner) renderEnvironmentBanner(banner);
+};
+
 const setupSidebarToggle = () => {
 	const toggle = getElement('toggle-sidebar');
 	const shell = getElement('console-shell');
@@ -9242,6 +10203,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 		disconnectSse();
 	});
 
+	initializeEnvironmentBanner();
 	const config = await loadAuthConfig();
 	if (config.enabled) {
 		await setupFirebaseAuth(config);

@@ -10,6 +10,7 @@ const { EventCategory } = require('../../controllers/webhooks/handlers/newsMonit
 const { getPromptService, PromptKeys } = require('../prompts');
 const { getRuntimeConfig } = require('../remoteConfig/RemoteConfigService');
 const { registerGlobalUsage, tokenCostBudgetService } = require('../../lib/tokenUsage');
+const { createGroundingSearchError } = require('./geminiQuotaManager');
 const { createSentimentScoreWindow } = require('./sentimentDistribution');
 
 const promptService = getPromptService();
@@ -294,9 +295,10 @@ function getPromptProvenance(prompt) {
 }
 
 const domainQuality = require('./domainQuality');
+const { isGateError } = require('../llm/LlmConcurrencyGate');
 
 function shouldRetryGeminiWithFallback(error) {
-	if (!error) {
+	if (!error || isGateError(error)) {
 		return false;
 	}
 
@@ -392,7 +394,7 @@ async function generateGroundedSummary({ text, searchResults = [], searchResultT
 
 		return validateGeminiResponse(response);
 	} catch (error) {
-		if (signal?.aborted || error.name === 'AbortError' || error.message === 'Grounding timeout' || (typeof error.message === 'string' && error.message.includes('timeout'))) {
+		if (isGateError(error) || signal?.aborted || error.name === 'AbortError' || error.message === 'Grounding timeout' || (typeof error.message === 'string' && error.message.includes('timeout'))) {
 			throw error;
 		}
 		throw new Error(`Summary generation failed: ${error.message}`);
@@ -454,7 +456,12 @@ async function analyzeNewsForSymbol(symbol, context, options = {}) {
 			query: searchQuery,
 			maxResults: 3,
 			rethrowQuotaErrors: true,
+			signal: options.signal ?? null,
+			deadline: options.deadline ?? null,
 		});
+		if (searchResult?.searchFailed) {
+			throw createGroundingSearchError(searchResult, 'Grounding search failed');
+		}
 		if (searchResult.usage) {
 			const searchModel = searchResult.modelUsed || getGroundingModelName() || 'gemini';
 			registerGlobalUsage(searchResult.usage, searchModel);
@@ -481,11 +488,12 @@ async function analyzeNewsForSymbol(symbol, context, options = {}) {
 		);
 
 		let response;
+		const llmSignalOpt = options.signal ? { signal: options.signal } : {};
 		try {
 			const result = await genaiClient.llmCallv2({
 				systemPrompt: prompt.systemPrompt,
 				userPrompt: prompt.userPrompt,
-				opts: { model: getGeminiModelName(), temperature: 0.3 },
+				opts: { model: getGeminiModelName(), temperature: 0.3, ...llmSignalOpt },
 			});
 			if (result.usage) {
 				const effectiveModel = result.modelUsed || getGeminiModelName() || 'gemini';
@@ -509,7 +517,7 @@ async function analyzeNewsForSymbol(symbol, context, options = {}) {
 					const fallbackResult = await genaiClient.llmCallv2({
 						systemPrompt: prompt.systemPrompt,
 						userPrompt: prompt.userPrompt,
-						opts: { model: fallbackModelName, temperature: 0.3 },
+						opts: { model: fallbackModelName, temperature: 0.3, ...llmSignalOpt },
 					});
 					if (fallbackResult.usage) {
 						const fallbackModel = fallbackResult.modelUsed || fallbackModelName || 'gemini';
@@ -546,6 +554,11 @@ async function analyzeNewsForSymbol(symbol, context, options = {}) {
 			analysisResult.promptVersion = String(prompt.metadata.version);
 		} else if (prompt && prompt.version != null) {
 			analysisResult.promptVersion = String(prompt.version);
+		}
+		const promptProvenance = getPromptProvenance(prompt);
+		if (promptProvenance) {
+			analysisResult.promptProvenance = promptProvenance;
+			analysisResult.prompt_provenance = promptProvenance;
 		}
 
 		console.info('[Gemini] News analysis complete with grounding', {

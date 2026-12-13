@@ -45,6 +45,7 @@ describe('AlertStorageService decision audit', () => {
 
 	beforeEach(() => {
 		jest.clearAllMocks();
+		jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-09-02T00:00:00Z'));
 		admin.__resetApps();
 		AlertStorageService._resetForTesting();
 		originalFlag = process.env.ENABLE_ALERT_DECISION_AUDIT;
@@ -55,6 +56,7 @@ describe('AlertStorageService decision audit', () => {
 	});
 
 	afterEach(() => {
+		jest.restoreAllMocks();
 		jest.useRealTimers();
 		if (originalFlag === undefined) {
 			delete process.env.ENABLE_ALERT_DECISION_AUDIT;

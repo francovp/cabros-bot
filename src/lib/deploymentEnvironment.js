@@ -3,10 +3,51 @@ function isRailwayPreviewEnvironment(env) {
 		|| /(?:^|[-_ ])pr(?:[-_ ]|$)/i.test(env.RAILWAY_ENVIRONMENT_NAME || '');
 }
 
+// OpenClaw PR previews (host openclaw.tail5e4271.ts.net) are not Render PR
+// previews: they carry their own preview markers and IS_PULL_REQUEST without
+// RENDER. They previously classified as production-like, so previews started
+// Telegram polling and shared the production WEBHOOK_API_KEY (#1296/#1286).
+function isOpenClawPreviewEnvironment(env) {
+	const explicitName = env.OPENCLAW_PREVIEW_NAME || env.OPENCLAW_BRANCH_NAME || '';
+	if (typeof explicitName === 'string' && /(?:^|[-_ ])pr[-_ ]?\d+/i.test(explicitName)) {
+		return true;
+	}
+	if (env.OPENCLAW_PREVIEW === 'true' || env.OPENCLAW_IS_PREVIEW === 'true') {
+		return true;
+	}
+	// OpenClaw's deploy-watchdog launches PR previews under PM2 with
+	// IS_PULL_REQUEST=true, --name="cabros-bot-pr-<N>", and cwd .../pr-<N>.
+	// Require PR-specific identity alongside PM2/pull-request markers so a
+	// misconfigured production PM2 process (where pm_id is also set) is never
+	// reclassified as preview.
+	if (env.RENDER !== 'true' && env.IS_PULL_REQUEST !== 'false') {
+		const hasPm2Marker = typeof env.pm_id === 'string' && env.pm_id.length > 0;
+		const isPm2PrName = (hasPm2Marker || env.IS_PULL_REQUEST === 'true')
+			&& typeof env.name === 'string'
+			&& /(?:^|[-_ ])pr[-_ ]?\d+(?:$|[-_ ])/i.test(env.name);
+		const isPm2PrCwd = hasPm2Marker
+			&& typeof env.pm_cwd === 'string'
+			&& /(?:^|[-_/])pr[-_ ]?\d+(?:$|[-_/])/i.test(env.pm_cwd);
+		if (isPm2PrName || isPm2PrCwd) {
+			return true;
+		}
+	}
+	// OpenClaw deployments set a service/host marker alongside the generic
+	// pull-request flag. A bare IS_PULL_REQUEST without any platform marker
+	// is deliberately not treated as OpenClaw evidence (avoid classifying a
+	// misconfigured production host as preview).
+	const hasOpenClawMarker = typeof env.OPENCLAW_HOST === 'string' && env.OPENCLAW_HOST.length > 0;
+	if (env.IS_PULL_REQUEST === 'true' && env.RENDER !== 'true' && hasOpenClawMarker) {
+		return true;
+	}
+	return false;
+}
+
 function isPreviewEnvironment(env = process.env) {
 	return env.VERCEL_ENV === 'preview'
 		|| (env.RENDER === 'true' && env.IS_PULL_REQUEST === 'true')
-		|| isRailwayPreviewEnvironment(env);
+		|| isRailwayPreviewEnvironment(env)
+		|| isOpenClawPreviewEnvironment(env);
 }
 
 function isProductionLikeEnvironment(env = process.env) {
@@ -14,6 +55,13 @@ function isProductionLikeEnvironment(env = process.env) {
 		|| env.RENDER === 'true'
 		|| env.VERCEL_ENV === 'production'
 		|| Boolean(env.RAILWAY_ENVIRONMENT_NAME);
+}
+
+function resolveDeploymentEnvironment(env = process.env) {
+	if (env.SENTRY_ENVIRONMENT) return env.SENTRY_ENVIRONMENT;
+	if (isPreviewEnvironment(env)) return 'preview';
+	if (isProductionLikeEnvironment(env)) return 'production';
+	return env.NODE_ENV || 'development';
 }
 
 function getDeploymentCommit(env = process.env) {
@@ -176,7 +224,7 @@ function getBuildInfo(env = process.env) {
 		return {
 			name: getDeploymentService(targetEnv),
 			version: getRuntimeVersion(targetEnv),
-			commit: shortCommit || 'unknown',
+			commit: shortCommit || null,
 			full: fullCommit || null,
 			repo: repo || null,
 			platform: platform || 'unknown',
@@ -188,7 +236,7 @@ function getBuildInfo(env = process.env) {
 		return {
 			name: 'cabros-bot',
 			version: null,
-			commit: 'unknown',
+			commit: null,
 			full: null,
 			repo: null,
 			platform: 'unknown',
@@ -221,6 +269,7 @@ function formatVersionMessage(build = {}) {
 }
 
 module.exports = {
+	resolveDeploymentEnvironment,
 	getDeploymentCommit,
 	getDeploymentRepoSlug,
 	getDeploymentPlatform,

@@ -147,7 +147,10 @@ describe('process lifecycle coordinator', () => {
 		let releasePolling;
 		const jobsPromise = new Promise((resolve) => { releaseJobs = resolve; });
 		const pollingPromise = new Promise((resolve) => { releasePolling = resolve; });
-		const server = { close: jest.fn((callback) => { events.push('server'); callback(); }) };
+		const server = { close: jest.fn((callback) => {
+			events.push('server');
+			callback();
+		}) };
 		const bot = { stop: jest.fn(() => events.push('bot')) };
 		const forceExit = jest.fn((code) => events.push(`exit:${code}`));
 
@@ -225,7 +228,10 @@ describe('process lifecycle coordinator', () => {
 		const events = [];
 		let releasePersistence;
 		const persistence = new Promise((resolve) => { releasePersistence = resolve; });
-		const server = { close: jest.fn((callback) => { events.push('server'); callback(); }) };
+		const server = { close: jest.fn((callback) => {
+			events.push('server');
+			callback();
+		}) };
 		const forceExit = jest.fn((code) => events.push(`exit:${code}`));
 
 		const lifecycle = createProcessLifecycle({
@@ -308,7 +314,10 @@ describe('process lifecycle coordinator', () => {
 		const events = [];
 		let timerTimeoutMs;
 		const timerDrain = { registered: 2, drained: 1, failed: 1 };
-		const server = { close: jest.fn((callback) => { events.push('server'); callback(); }) };
+		const server = { close: jest.fn((callback) => {
+			events.push('server');
+			callback();
+		}) };
 		const lifecycle = createProcessLifecycle({
 			getServer: () => server,
 			stopSignalOutcomeWorker: ({ drain }) => {

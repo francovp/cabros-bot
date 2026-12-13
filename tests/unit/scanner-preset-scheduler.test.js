@@ -94,6 +94,44 @@ describe('ScannerPresetSchedulerService', () => {
 		jest.restoreAllMocks();
 	});
 
+	it('skips the sweep on Firestore quota exhaustion without listing every preset, then recovers', async () => {
+		const quotaError = Object.assign(new Error('8 RESOURCE_EXHAUSTED: Quota exceeded'), { code: 8 });
+		const doc = {
+			id: 'due-preset',
+			data: () => ({
+				schedule: { enabled: true },
+				nextRunAt: new Date(Date.now() - 1000).toISOString(),
+			}),
+		};
+		const collectionRef = {
+			where: jest.fn().mockReturnThis(),
+			orderBy: jest.fn().mockReturnThis(),
+			get: jest.fn().mockRejectedValueOnce(quotaError).mockResolvedValue({ docs: [doc] }),
+		};
+		jest.spyOn(scannerPresetService, '_getFirestore').mockReturnValue({
+			collection: () => collectionRef,
+		});
+		const claim = jest.spyOn(scheduler, '_claimPreset').mockResolvedValue(true);
+		const execute = jest.spyOn(scheduler, '_executePreset').mockResolvedValue({ status: 'success' });
+
+		const failed = await scheduler.sweep();
+
+		expect(collectionRef.where).toHaveBeenCalledWith('schedule.enabled', '==', true);
+		expect(collectionRef.orderBy).not.toHaveBeenCalled();
+		expect(collectionRef.get).toHaveBeenCalledTimes(1);
+		expect(failed).toMatchObject({ executedCount: 0, errorCount: 1 });
+		expect(scheduler.getStatus().lastRunErrorCount).toBe(1);
+		expect(claim).not.toHaveBeenCalled();
+		expect(execute).not.toHaveBeenCalled();
+
+		const recovered = await scheduler.sweep();
+
+		expect(recovered).toMatchObject({ executedCount: 1, errorCount: 0 });
+		expect(collectionRef.get).toHaveBeenCalledTimes(2);
+		expect(collectionRef.orderBy).not.toHaveBeenCalled();
+		expect(execute).toHaveBeenCalledWith(expect.objectContaining({ id: doc.id }), expect.any(Object));
+	});
+
 	describe('configuration and gating', () => {
 		it('is disabled when ENABLE_SCANNER_PRESET_SCHEDULER is false or unset', () => {
 			process.env.ENABLE_SCANNER_PRESET_SCHEDULER = 'false';

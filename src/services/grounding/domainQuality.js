@@ -59,11 +59,11 @@ function inferTierFromTld(domain) {
 
 function tierToScore(tier) {
 	switch (tier) {
-		case SourceQualityTier.HIGH: return 0.9;
-		case SourceQualityTier.MEDIUM: return 0.65;
-		case SourceQualityTier.LOW: return 0.3;
-		case SourceQualityTier.UNKNOWN:
-		default: return 0.5;
+	case SourceQualityTier.HIGH: return 0.9;
+	case SourceQualityTier.MEDIUM: return 0.65;
+	case SourceQualityTier.LOW: return 0.3;
+	case SourceQualityTier.UNKNOWN:
+	default: return 0.5;
 	}
 }
 

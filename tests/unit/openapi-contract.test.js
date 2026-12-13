@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const SwaggerParser = require('@apidevtools/swagger-parser');
+const Ajv2020 = require('ajv/dist/2020');
 const MarkdownV2Formatter = require('../../src/services/notification/formatters/markdownV2Formatter');
 const { getMountedApiOperations } = require('../helpers/api-operations');
 
@@ -16,6 +17,51 @@ function getDocumentedApiOperations(contract) {
 }
 
 describe('OpenAPI contract', () => {
+	it('documents sanitized runtime validation errors for the six webhook routes', () => {
+		const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'));
+		const paths = [
+			'/api/webhook/alert',
+			'/api/webhook/message',
+			'/api/webhook/expanded-analysis-alert',
+			'/api/webhook/market-scanner-alert',
+			'/api/webhook/volume-confirmation',
+			'/api/webhook/symbol-analysis',
+		];
+		const issueSchema = contract.components.schemas.RequestValidationIssue;
+		const errorSchema = contract.components.schemas.RequestValidationError;
+		const response = contract.components.responses.WebhookRequestValidationError;
+
+		expect(issueSchema.required).toEqual(['location', 'path', 'keyword']);
+		expect(issueSchema.additionalProperties).toBe(false);
+		expect(issueSchema.properties.location.enum).toEqual(['body', 'query', 'path']);
+		expect(issueSchema.properties.keyword.description).toContain('contentType');
+		expect(errorSchema.properties.code.const).toBe('VALIDATION_ERROR');
+		const ajv = new Ajv2020({ strict: false });
+		for (const [name, schema] of Object.entries(contract.components.schemas)) {
+			ajv.addSchema(schema, `#/components/schemas/${name}`);
+		}
+		const validateError = ajv.compile(response.content['application/json'].schema);
+		const safeExample = response.content['application/json'].examples.validationError.value;
+		expect(validateError(safeExample)).toBe(true);
+		expect(validateError({
+			...safeExample,
+			details: { ...safeExample.details, rawInput: 'sensitive-value' },
+		})).toBe(false);
+		expect(validateError({
+			...safeExample,
+			details: {
+				errors: [{ ...safeExample.details.errors[0], message: 'sensitive-value' }],
+			},
+		})).toBe(false);
+		expect(response.content['application/json'].examples.validationError.value.details.errors[0])
+			.toEqual({ location: 'body', path: '/text', keyword: 'required' });
+
+		for (const path of paths) {
+			expect(contract.paths[path].post.responses['400'].$ref)
+				.toBe('#/components/responses/WebhookRequestValidationError');
+		}
+	});
+
 	it('documents body-only auto-trade and the live occurrence identity', () => {
 		const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'));
 		const properties = contract.components.schemas.AlertRequest.properties;
@@ -47,6 +93,21 @@ describe('OpenAPI contract', () => {
 
 		expect(contract.components.schemas.AlertDecision.properties.dispatch.properties.requestedChannelMode.enum)
 			.toEqual(['explicit', 'symbol_route', 'broadcast']);
+	});
+
+	it('documents build info schema under components and references it from Status (issue #753)', () => {
+		const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'));
+		expect(contract.components.schemas.Status.properties.build.$ref).toBe('#/components/schemas/BuildInfo');
+		const buildSchema = contract.components.schemas.BuildInfo;
+		expect(buildSchema).toBeDefined();
+		expect(buildSchema.required).toEqual(expect.arrayContaining([
+			'commit',
+			'full',
+			'repo',
+			'environment',
+			'startedAt',
+			'uptimeSeconds',
+		]));
 	});
 
 	it('documents sanitized per-provider enrichment audit outcomes', () => {
@@ -148,6 +209,7 @@ describe('OpenAPI contract', () => {
 			'GET /api/alerts', 'GET /api/alerts/replays', 'GET /api/alerts/summary', 'GET /api/alerts/export',
 			'GET /api/alerts/{alertId}', 'POST /api/alerts/{alertId}/replay',
 			'POST /api/alerts/feedback', 'GET /api/alerts/feedback/summary',
+			'POST /api/alerts/{alertId}/acknowledge', 'GET /api/alerts/{alertId}/acknowledgements/breakdown',
 			'POST /api/alerts/batch/replay', 'POST /api/alerts/batch/export', 'POST /api/alerts/batch/delete',
 			'GET /api/scanner-presets', 'POST /api/scanner-presets',
 			'GET /api/scanner-presets/{id}', 'PUT /api/scanner-presets/{id}',
@@ -158,13 +220,14 @@ describe('OpenAPI contract', () => {
 			'POST /api/alert-subscribers/{id}/test',
 			'POST /api/jobs/tradingview-analysis', 'GET /api/jobs', 'GET /api/jobs/{jobId}',
 			'POST /api/jobs/{jobId}/cancel', 'POST /api/jobs/{jobId}/retry',
-			'POST /api/jobs/{jobId}/retry-failed', 'GET /api/outcomes', 'GET /api/outcomes/summary',
-			'GET /api/outcomes/calibration', 'GET /api/outcomes/export', 'GET /api/outcomes/{outcomeId}',
+			'POST /api/jobs/{jobId}/retry-failed', 'GET /api/outcomes', 'GET /api/outcomes/changes', 'GET /api/outcomes/summary', 'GET /api/outcomes/leaderboard', 'GET /api/outcomes/cooccurrence',
+			'GET /api/outcomes/calibration', 'GET /api/outcomes/trend', 'GET /api/outcomes/export', 'GET /api/outcomes/{outcomeId}',
+			'GET /api/portfolio/snapshot', 'GET /api/pretrade-check', 'POST /api/premarket',
 			'GET /api/symbol-analyses', 'GET /api/symbol-analyses/summary',
 			'GET /api/trading/binance/orders', 'GET /api/trading/binance/orders/audit', 'POST /api/trading/binance/orders', 'DELETE /api/trading/binance/orders',
 			'GET /api/trading/binance/pause', 'POST /api/trading/binance/pause', 'POST /api/trading/binance/resume',
 			'GET /api/trading/binance/reconciliation', 'GET /api/trading/binance/reconciliation/{reservationId}', 'POST /api/trading/binance/reconciliation/{reservationId}',
-			'GET /api/status', 'GET /api/capabilities',
+			'GET /api/status', 'GET /api/capabilities', 'GET /api/enrollments', 'GET /api/metrics', 'GET /api/delivery-incidents',
 			'POST /api/symbols/resolve', 'GET /api/symbols/aliases',
 			'POST /api/trading/binance/orders/preview', 'GET /api/trading/binance/account/balances',
 			'GET /api/trading/positions', 'GET /api/trading/pnl/summary', 'GET /api/trading/trades',
@@ -174,6 +237,9 @@ describe('OpenAPI contract', () => {
 			'GET /api/preferences/{channel}/{chatId}', 'PUT /api/preferences/{channel}/{chatId}', 'DELETE /api/preferences/{channel}/{chatId}',
 			'GET /api/selftest', 'POST /api/selftest/run',
 			'POST /api/watchlist/decisions',
+			'GET /api/ops/snooze', 'POST /api/ops/snooze', 'DELETE /api/ops/snooze',
+			'GET /api/release-notes', 'GET /api/release-notes/{version}',
+			'GET /api/chat-subscriptions', 'POST /api/chat-subscriptions', 'DELETE /api/chat-subscriptions', 'DELETE /api/chat-subscriptions/{subscriptionId}', 'GET /api/chat-subscriptions/status',
 		]);
 
 		const unauthenticatedOperations = new Set([
@@ -195,15 +261,25 @@ describe('OpenAPI contract', () => {
 			'POST /api/watchlist/decisions',
 		]);
 
+		// Public operations opt out of API-key auth by declaring `security: []`.
+		const publicOperations = new Set([
+			'GET /api/banner',
+		]);
+		const outcomeChangesOperations = new Set([
+			'GET /api/outcomes/changes',
+		]);
+
 		for (const operation of operations) {
 			const operationKey = `${operation.method || 'UNKNOWN'} ${operation.path || ''}`;
 			if (unauthenticatedOperations.has(operationKey)) {
 				expect(operation.security).toBeUndefined();
 				continue;
 			}
-			const expected = [{ ApiKeyHeader: [] }, { ApiKeyQuery: [] }];
+			const expected = publicOperations.has(operationKey) ? [] : [{ ApiKeyHeader: [] }, { ApiKeyQuery: [] }];
 			if (binanceTradingOperations.has(operationKey)) {
 				expected.unshift({ BinanceTradingApiKeyHeader: [] }, { AdminApiKeyHeader: [] });
+			} else if (outcomeChangesOperations.has(operationKey)) {
+				expected.unshift({ OutcomeChangesApiKeyHeader: [] }, { AdminApiKeyHeader: [] });
 			} else if (firebaseAdminOperations.has(operationKey)) {
 				expected.unshift({ AdminApiKeyHeader: [] });
 			}
@@ -233,9 +309,17 @@ describe('OpenAPI contract', () => {
 		const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'));
 		const expectedRoles = {
 			'GET /api/status': 'admin.viewer',
+			'GET /api/metrics': 'admin.viewer',
+			'GET /api/delivery-incidents': 'admin.viewer',
 			'GET /api/outcomes': 'admin.viewer',
+			'GET /api/outcomes/changes': 'admin.viewer',
 			'GET /api/outcomes/summary': 'admin.viewer',
+			'GET /api/outcomes/leaderboard': 'admin.viewer',
+			'GET /api/outcomes/cooccurrence': 'admin.viewer',
+			'GET /api/pretrade-check': 'admin.viewer',
+			'GET /api/portfolio/snapshot': 'admin.viewer',
 			'GET /api/outcomes/calibration': 'admin.viewer',
+			'GET /api/outcomes/trend': 'admin.viewer',
 			'GET /api/outcomes/export': 'admin.viewer',
 			'GET /api/outcomes/{outcomeId}': 'admin.viewer',
 			'GET /api/symbol-analyses': 'admin.viewer',
@@ -274,12 +358,19 @@ describe('OpenAPI contract', () => {
 			'GET /api/news-monitor/analyses': 'admin.viewer',
 			'POST /api/admin/test-alert': 'admin.operator',
 			'GET /api/admin/events': 'admin.viewer',
+			'GET /api/release-notes': 'admin.viewer',
+			'GET /api/release-notes/{version}': 'admin.viewer',
 			'GET /api/preferences/{channel}/{chatId}': 'admin.viewer',
 			'PUT /api/preferences/{channel}/{chatId}': 'admin.operator',
 			'DELETE /api/preferences/{channel}/{chatId}': 'admin.operator',
 			'GET /api/selftest': 'admin.viewer',
 			'POST /api/selftest/run': 'admin.operator',
 			'POST /api/watchlist/decisions': 'admin.viewer',
+			'GET /api/chat-subscriptions': 'admin.viewer',
+			'POST /api/chat-subscriptions': 'admin.operator',
+			'DELETE /api/chat-subscriptions': 'admin.operator',
+			'DELETE /api/chat-subscriptions/{subscriptionId}': 'admin.operator',
+			'GET /api/chat-subscriptions/status': 'admin.viewer',
 		};
 
 		for (const [key, role] of Object.entries(expectedRoles)) {
@@ -871,8 +962,9 @@ describe('OpenAPI contract', () => {
 	});
 });
 
+const { loadPostmanCollection } = require('../../scripts/postman-collection');
+
 describe('status dependency contract drift', () => {
-	const postmanPath = path.join(__dirname, '../../CabrosBot.postman_collection.json');
 	const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'));
 
 	function collectRequestLeaves(node, acc = []) {
@@ -889,7 +981,7 @@ describe('status dependency contract drift', () => {
 	}
 
 	function getStatusExamples() {
-		const collection = JSON.parse(fs.readFileSync(postmanPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		return collectRequestLeaves(collection.item)
 			.filter((request) => typeof request.name === 'string' && request.name.startsWith('Get Status'))
 			.flatMap((request) => (request.response || [])
@@ -928,7 +1020,7 @@ describe('status dependency contract drift', () => {
 			}),
 		]));
 
-		const collection = JSON.parse(fs.readFileSync(postmanPath, 'utf8'));
+		const collection = loadPostmanCollection();
 		const item = collectRequestLeaves(collection.item)
 			.find((request) => request.name === 'Get Status - confluence enrichment counters');
 		const mtfOnlyExample = item.response.find((response) => /multi-timeframe-only/i.test(response.name));
@@ -979,7 +1071,7 @@ describe('status dependency contract drift', () => {
 
 	it('documents XRequestIdHeader parameter on every non-probe API operation (issue #1272)', () => {
 		const spec = JSON.parse(fs.readFileSync(contractPath, 'utf8'));
-		const probeRoutes = ['/healthcheck', '/ready'];
+		const probeRoutes = ['/healthcheck', '/ready', '/livez', '/readyz'];
 		const missing = [];
 
 		for (const [routePath, operations] of Object.entries(spec.paths || {})) {
@@ -1038,7 +1130,7 @@ describe('status dependency contract drift', () => {
 		const alertResponses = spec.paths['/api/webhook/alert'].post.responses;
 		const schema = spec.components.schemas.ExpressErrorEnvelope;
 
-		expect(alertResponses['400'].$ref).toBe('#/components/responses/Error');
+		expect(alertResponses['400'].$ref).toBe('#/components/responses/WebhookRequestValidationError');
 		expect(alertResponses['500'].$ref).toBe('#/components/responses/ExpressFallthroughError');
 		expect(schema.required).toEqual(expect.arrayContaining([
 			'success',
@@ -1282,5 +1374,36 @@ describe('status dependency contract drift', () => {
 			expect(regex.test('doc_123456')).toBe(true);
 			expect(regex.test('a')).toBe(true);
 		});
+	});
+
+	it('documents IfNoneMatch and 304 NotModified for every conditionalGet-wrapped GET route (#862)', () => {
+		if (!fs.existsSync(contractPath)) return;
+		const spec = JSON.parse(fs.readFileSync(contractPath, 'utf8'));
+		const routesSource = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'routes', 'index.js'), 'utf8');
+		const appSource = fs.readFileSync(path.join(__dirname, '..', '..', 'app.js'), 'utf8');
+
+		const wrappedPaths = [];
+		for (const match of routesSource.matchAll(/router\.get\(['"]([^'"]+)['"][^;]*conditionalGet\(/g)) {
+			wrappedPaths.push(`/api${match[1]}`);
+		}
+		for (const match of appSource.matchAll(/app\.get\(['"]([^'"]+)['"][^;]*withConditionalGet\(/g)) {
+			wrappedPaths.push(match[1]);
+		}
+
+		expect(wrappedPaths.length).toBeGreaterThan(0);
+		expect(spec.components.parameters.IfNoneMatch).toBeDefined();
+		expect(spec.components.responses.NotModified).toBeDefined();
+
+		for (const rawPath of wrappedPaths) {
+			const openapiPath = rawPath.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
+			const op = spec.paths[openapiPath]?.get;
+			expect(op).toBeDefined();
+			expect(op.parameters).toEqual(expect.arrayContaining([
+				{ $ref: '#/components/parameters/IfNoneMatch' },
+			]));
+			expect(op.responses['304']).toEqual({
+				$ref: '#/components/responses/NotModified',
+			});
+		}
 	});
 });

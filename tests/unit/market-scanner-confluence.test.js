@@ -298,4 +298,3 @@ describe('Market Scanner Confluence', () => {
 	});
 });
 
-

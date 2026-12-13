@@ -9,6 +9,7 @@ describe('EquityMarketDataService', () => {
 		jest.clearAllMocks();
 		EquityMarketDataService._resetPacerForTesting();
 		EquityMarketDataService._resetReadinessForTesting();
+		EquityMarketDataService._resetCircuitBreakerForTesting();
 		delete process.env.ENABLE_EQUITY_MARKET_DATA;
 		delete process.env.EQUITY_MARKET_DATA_PROVIDER;
 		delete process.env.TWELVE_DATA_API_KEY;
@@ -16,6 +17,8 @@ describe('EquityMarketDataService', () => {
 		delete process.env.EQUITY_MARKET_DATA_TIMEOUT_MS;
 		process.env.EQUITY_MARKET_DATA_RPM = '0';
 		delete process.env.TWELVE_DATA_RPM;
+		delete process.env.CIRCUIT_BREAKER_THRESHOLD;
+		delete process.env.CIRCUIT_BREAKER_COOLDOWN_MS;
 		delete process.env.ENABLE_FIREBASE_REMOTE_CONFIG;
 	});
 
@@ -23,8 +26,11 @@ describe('EquityMarketDataService', () => {
 		global.fetch = originalFetch;
 		EquityMarketDataService._resetPacerForTesting();
 		EquityMarketDataService._resetReadinessForTesting();
+		EquityMarketDataService._resetCircuitBreakerForTesting();
 		process.env.EQUITY_MARKET_DATA_RPM = '0';
 		delete process.env.TWELVE_DATA_RPM;
+		delete process.env.CIRCUIT_BREAKER_THRESHOLD;
+		delete process.env.CIRCUIT_BREAKER_COOLDOWN_MS;
 		delete process.env.ENABLE_FIREBASE_REMOTE_CONFIG;
 	});
 
@@ -407,7 +413,7 @@ describe('EquityMarketDataService', () => {
 
 			// Second request with a tight timeout budget (e.g. 500ms) should fail with TIMEOUT
 			await expect(
-				EquityMarketDataService.getEntryPrice({ symbol: 'MSFT', exchange: 'NASDAQ', timeoutMs: 500 })
+				EquityMarketDataService.getEntryPrice({ symbol: 'MSFT', exchange: 'NASDAQ', timeoutMs: 500 }),
 			).rejects.toMatchObject({
 				reason: EquityMarketDataService.REASONS.TIMEOUT,
 			});
@@ -634,6 +640,303 @@ describe('EquityMarketDataService', () => {
 			const status = EquityMarketDataService.getStatus();
 			expect(status.lastErrorReason).toBe(EquityMarketDataService.REASONS.MISCONFIGURED);
 			expect(JSON.stringify(status)).not.toContain('DO-NOT-LEAK');
+		});
+	});
+
+	describe('Circuit Breaker', () => {
+		it('initializes circuit breaker in closed state with 0 failures', () => {
+			configure();
+			const status = EquityMarketDataService.getStatus();
+			expect(status.status).toBe('unverified');
+			expect(status.ready).toBe(false);
+			expect(status.circuitBreaker).toEqual(expect.objectContaining({
+				state: 'closed',
+				consecutiveFailures: 0,
+				openedAt: null,
+			}));
+		});
+
+		it('trips circuit breaker after reaching failure threshold and fast-fails without fetch', async () => {
+			configure();
+			process.env.CIRCUIT_BREAKER_THRESHOLD = '3';
+			global.fetch = jest.fn().mockRejectedValue(new Error('Network offline'));
+
+			// 3 consecutive failures
+			for (let i = 0; i < 3; i++) {
+				await expect(EquityMarketDataService.getEntryPrice({ symbol: 'AAPL', exchange: 'NASDAQ' }))
+					.rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.UNAVAILABLE });
+			}
+			expect(global.fetch).toHaveBeenCalledTimes(3);
+
+			// Status should now be degraded and ready: false
+			const status = EquityMarketDataService.getStatus();
+			expect(status.status).toBe('degraded');
+			expect(status.ready).toBe(false);
+			expect(status.circuitBreaker.state).toBe('open');
+			expect(status.circuitBreaker.consecutiveFailures).toBe(3);
+
+			// 4th request must fast-fail with CIRCUIT_BREAKER_OPEN without invoking fetch
+			global.fetch.mockClear();
+			await expect(EquityMarketDataService.getEntryPrice({ symbol: 'AAPL', exchange: 'NASDAQ' }))
+				.rejects.toMatchObject({
+					reason: EquityMarketDataService.REASONS.CIRCUIT_BREAKER_OPEN,
+					status: 503,
+				});
+			expect(global.fetch).not.toHaveBeenCalled();
+		});
+
+		it('does not count NO_DATA (e.g. unknown symbol) as a circuit breaker failure', async () => {
+			configure();
+			process.env.CIRCUIT_BREAKER_THRESHOLD = '2';
+			global.fetch = jest.fn().mockResolvedValue({
+				ok: true,
+				status: 200,
+				json: async () => ({ status: 'ok', values: [] }),
+			});
+
+			await expect(EquityMarketDataService.getHistoricalBars({
+				symbol: 'NONEXISTENT',
+				exchange: 'NASDAQ',
+				interval: '1h',
+				startTime: 1000,
+				endTime: 2000,
+			})).rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.NO_DATA });
+
+			const breakerStatus = EquityMarketDataService.getCircuitBreakerStatus();
+			expect(breakerStatus.state).toBe('closed');
+			expect(breakerStatus.consecutiveFailures).toBe(0);
+		});
+
+		it.each([400, 404])('does not open the provider breaker after a request-specific %i response', async (status) => {
+			configure();
+			global.fetch = jest.fn().mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				json: async () => ({ status: 'ok', close: '155.00' }),
+			}).mockImplementation(async () => ({
+				ok: false,
+				status,
+				headers: new Map(),
+				json: async () => ({ status: 'error', code: status, message: 'Symbol not found' }),
+			}));
+			await expect(EquityMarketDataService.getEntryPrice({ symbol: 'AAPL', exchange: 'NASDAQ' }))
+				.resolves.toBe(155);
+
+			for (let index = 0; index < 5; index += 1) {
+				await expect(EquityMarketDataService.getEntryPrice({ symbol: 'BADSYMBOL', exchange: 'NASDAQ' }))
+					.rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.INVALID_RESPONSE });
+			}
+
+			expect(EquityMarketDataService.getCircuitBreakerStatus()).toMatchObject({
+				state: 'closed',
+				consecutiveFailures: 0,
+			});
+			expect(EquityMarketDataService.getStatus()).toMatchObject({
+				status: 'ready',
+				consecutiveFailures: 0,
+				requestsFailed: 5,
+			});
+		});
+
+		it('releases a half-open probe when local pacing times out', async () => {
+			configure();
+			process.env.CIRCUIT_BREAKER_THRESHOLD = '1';
+			process.env.CIRCUIT_BREAKER_COOLDOWN_MS = '1000';
+			global.fetch = jest.fn().mockResolvedValueOnce({
+				ok: false,
+				status: 429,
+				headers: { get: () => '60' },
+				json: async () => ({ status: 'error', code: 429, message: 'quota exceeded' }),
+			});
+
+			await expect(EquityMarketDataService.getEntryPrice({ symbol: 'AAPL', exchange: 'NASDAQ' }))
+				.rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.RATE_LIMITED });
+
+			const breaker = EquityMarketDataService._getCircuitBreakerForTesting();
+			breaker.openedAt = new Date(Date.now() - 1500).toISOString();
+			await expect(EquityMarketDataService.getEntryPrice({
+				symbol: 'AAPL', exchange: 'NASDAQ', timeoutMs: 100,
+			})).rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.TIMEOUT });
+
+			EquityMarketDataService._resetPacerForTesting();
+			global.fetch.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				json: async () => ({ status: 'ok', close: '155.00' }),
+			});
+
+			await expect(EquityMarketDataService.getEntryPrice({ symbol: 'AAPL', exchange: 'NASDAQ' }))
+				.resolves.toBe(155.00);
+		});
+
+		it('does not release a half-open probe lock when a stale request admitted while closed completes with 400', async () => {
+			configure();
+			process.env.CIRCUIT_BREAKER_THRESHOLD = '1';
+			process.env.CIRCUIT_BREAKER_COOLDOWN_MS = '1000';
+
+			let resolveRequest1;
+			const request1Promise = new Promise((resolve) => {
+				resolveRequest1 = resolve;
+			});
+
+			global.fetch = jest.fn()
+				.mockImplementationOnce(() => request1Promise)
+				.mockImplementationOnce(async () => ({
+					ok: false,
+					status: 500,
+					json: async () => ({ status: 'error', code: 500, message: 'outage' }),
+				}))
+				.mockImplementationOnce(() => new Promise(() => {}));
+
+			const pendingRequest1 = EquityMarketDataService.getEntryPrice({ symbol: 'SLOW', exchange: 'NASDAQ' });
+
+			await expect(EquityMarketDataService.getEntryPrice({ symbol: 'FAIL', exchange: 'NASDAQ' }))
+				.rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.UNAVAILABLE });
+
+			const breaker = EquityMarketDataService._getCircuitBreakerForTesting();
+			breaker.openedAt = new Date(Date.now() - 1500).toISOString();
+			expect(breaker.getState()).toBe('half-open');
+
+			EquityMarketDataService.getEntryPrice({ symbol: 'PROBE', exchange: 'NASDAQ' });
+			expect(breaker.isProbeInFlight).toBe(true);
+
+			resolveRequest1({
+				ok: false,
+				status: 400,
+				json: async () => ({ status: 'error', code: 400, message: 'Bad symbol' }),
+			});
+			await expect(pendingRequest1).rejects.toMatchObject({
+				reason: EquityMarketDataService.REASONS.INVALID_RESPONSE,
+			});
+
+			expect(breaker.isProbeInFlight).toBe(true);
+
+			await expect(EquityMarketDataService.getEntryPrice({ symbol: 'CONCURRENT', exchange: 'NASDAQ' }))
+				.rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.CIRCUIT_BREAKER_OPEN });
+		});
+
+		it('transitions from open to half-open after cooldown and recovers to closed on successful probe', async () => {
+			configure();
+			process.env.CIRCUIT_BREAKER_THRESHOLD = '1';
+			process.env.CIRCUIT_BREAKER_COOLDOWN_MS = '1000';
+
+			global.fetch = jest.fn().mockRejectedValue(new Error('Provider outage'));
+			await expect(EquityMarketDataService.getEntryPrice({ symbol: 'AAPL', exchange: 'NASDAQ' }))
+				.rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.UNAVAILABLE });
+
+			expect(EquityMarketDataService.getStatus().circuitBreaker.state).toBe('open');
+
+			// Fast-forward cooldown
+			const pastTime = Date.now() - 1500;
+			EquityMarketDataService._getCircuitBreakerForTesting().openedAt = new Date(pastTime).toISOString();
+
+			// Mock success for probe
+			global.fetch = jest.fn().mockResolvedValue({
+				ok: true,
+				status: 200,
+				json: async () => ({ status: 'ok', close: '155.00' }),
+			});
+
+			const price = await EquityMarketDataService.getEntryPrice({ symbol: 'AAPL', exchange: 'NASDAQ' });
+			expect(price).toBe(155.00);
+
+			const recoveredStatus = EquityMarketDataService.getStatus();
+			expect(recoveredStatus.status).toBe('ready');
+			expect(recoveredStatus.circuitBreaker.state).toBe('closed');
+			expect(recoveredStatus.circuitBreaker.consecutiveFailures).toBe(0);
+		});
+	});
+
+	describe('AbortSignal cancellation', () => {
+		it('rejects pre-aborted getQuote calls without calling fetch or touching readiness', async () => {
+			configure();
+			global.fetch = jest.fn();
+			const controller = new AbortController();
+			controller.abort();
+
+			await expect(EquityMarketDataService.getQuote({
+				symbol: 'NVDA',
+				exchange: 'NASDAQ',
+				signal: controller.signal,
+			})).rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.TIMEOUT });
+
+			expect(global.fetch).not.toHaveBeenCalled();
+			expect(EquityMarketDataService.getStatus().requestsAttempted).toBe(0);
+			expect(EquityMarketDataService.getStatus().requestsFailed).toBe(0);
+		});
+
+		it('cancels queued pacing sleep on abort and rolls back unused pacing slot', async () => {
+			configure();
+			process.env.EQUITY_MARKET_DATA_RPM = '300'; // 200ms spacing
+			process.env.EQUITY_MARKET_DATA_TIMEOUT_MS = '500';
+			global.fetch = jest.fn().mockResolvedValue({
+				ok: true,
+				status: 200,
+				json: async () => ({ status: 'ok', close: '100.00' }),
+			});
+
+			await EquityMarketDataService.getQuote({ symbol: 'NVDA', exchange: 'NASDAQ' });
+
+			const controller = new AbortController();
+			const abortedCall = EquityMarketDataService.getQuote({
+				symbol: 'AAPL',
+				exchange: 'NASDAQ',
+				signal: controller.signal,
+			});
+			setTimeout(() => controller.abort(), 20);
+
+			await expect(abortedCall).rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.TIMEOUT });
+			expect(global.fetch).toHaveBeenCalledTimes(1);
+
+			// Wait until original 200ms slot expires and verify cancelled call never hit fetch or poisoned readiness
+			await new Promise((resolve) => setTimeout(resolve, 220));
+			expect(global.fetch).toHaveBeenCalledTimes(1);
+			expect(EquityMarketDataService.getStatus().requestsFailed).toBe(0);
+
+			// Follow-up request executes immediately using the rolled-back pacing slot
+			const followupStart = Date.now();
+			await EquityMarketDataService.getQuote({ symbol: 'MSFT', exchange: 'NASDAQ' });
+			expect(Date.now() - followupStart).toBeLessThan(100);
+			expect(global.fetch).toHaveBeenCalledTimes(2);
+		});
+
+		it('aborts while queued behind an active pacing sleep and releases half-open probe', async () => {
+			configure();
+			process.env.EQUITY_MARKET_DATA_RPM = '300'; // 200ms spacing
+			process.env.EQUITY_MARKET_DATA_TIMEOUT_MS = '500';
+			process.env.CIRCUIT_BREAKER_THRESHOLD = '1';
+			process.env.CIRCUIT_BREAKER_COOLDOWN_MS = '1000';
+
+			global.fetch = jest.fn().mockResolvedValue({
+				ok: true,
+				status: 200,
+				json: async () => ({ status: 'ok', close: '100.00' }),
+			});
+
+			// Seed initial timestamp, then wait for first sleep to occupy pacingQueue
+			await EquityMarketDataService.getQuote({ symbol: 'FIRST', exchange: 'NASDAQ' });
+			const queuedHolder = EquityMarketDataService.getQuote({ symbol: 'SECOND', exchange: 'NASDAQ' });
+
+			// Force breaker to half-open to ensure queued abort releases probeToken immediately
+			const breaker = EquityMarketDataService._getCircuitBreakerForTesting();
+			breaker.recordFailure(new Error('trip'));
+			breaker.openedAt = new Date(Date.now() - 1500).toISOString();
+			expect(breaker.getState()).toBe('half-open');
+
+			const controller = new AbortController();
+			const probePromise = EquityMarketDataService.getQuote({
+				symbol: 'PROBE',
+				exchange: 'NASDAQ',
+				signal: controller.signal,
+			});
+			expect(breaker.isProbeInFlight).toBe(true);
+
+			controller.abort();
+			await expect(probePromise).rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.TIMEOUT });
+			expect(breaker.isProbeInFlight).toBe(false);
+
+			await queuedHolder;
+			expect(global.fetch).toHaveBeenCalledTimes(2);
 		});
 	});
 });
