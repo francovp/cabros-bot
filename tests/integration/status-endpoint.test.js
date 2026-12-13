@@ -1154,6 +1154,42 @@ describe('Status endpoints', () => {
 		expect(response.body.featureFlags.newsMonitorClassifier).toBe(true);
 	});
 
+	it('reports the isolated Binance Margin simulator gate and read-only status (#1604)', async () => {
+		let response = await request(app)
+			.get('/api/status')
+			.set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(response.body.featureFlags.binanceMarginSimulator).toBe(false);
+		expect(response.body.dependencies.binanceMargin).toMatchObject({
+			enabled: false,
+			mode: 'simulator',
+			supportedModes: ['simulator'],
+			noLiveFallback: true,
+			scope: 'isolated',
+			status: 'disabled',
+			state: 'idle',
+			flat: false,
+			complete: false,
+			residualDebt: '0',
+		});
+		expect(JSON.stringify(response.body.dependencies.binanceMargin)).not.toContain('tradingControl/state');
+		expect(JSON.stringify(response.body.dependencies.binanceMargin)).not.toContain('BINANCE_API_KEY');
+
+		process.env.ENABLE_BINANCE_MARGIN_SIMULATOR = 'true';
+		response = await request(app)
+			.get('/api/capabilities')
+			.set('x-api-key', 'status-key');
+
+		expect(response.status).toBe(200);
+		expect(response.body.featureFlags.binanceMarginSimulator).toBe(true);
+		expect(response.body.dependencies.binanceMargin).toMatchObject({
+			enabled: true,
+			status: 'ready',
+			noLiveFallback: true,
+		});
+	});
+
 	it('reports message footer metadata as enabled by default', async () => {
 		const response = await request(app)
 			.get('/api/capabilities')

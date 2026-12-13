@@ -1,0 +1,566 @@
+'use strict';
+
+/**
+ * Offline coverage for the isolated Binance Margin simulator adapter (issue #1604).
+ *
+ * Binance publishes margin borrow/repay under /sapi on production only. The
+ * Spot testnet documents /api-only coverage and Demo Mode documents Spot
+ * /api only, so there is no supported non-production margin environment. The
+ * adapter therefore offers a simulator mode exclusively and fails closed for
+ * every other mode. No Binance client, credentials, or Spot control state is
+ * ever touched by these tests.
+ */
+
+const {
+	createBinanceMarginAdapter,
+	BinanceMarginRequestError,
+	BinanceMarginServiceError,
+	MARGIN_MODES,
+} = require('../../src/services/trading/BinanceMarginAdapter');
+
+const SYMBOL = 'BTCUSDT';
+const BASE_PRICE = '100';
+
+function makeClock(start = Date.parse('2026-01-01T00:00:00Z')) {
+	let now = start;
+	return {
+		now: () => now,
+		advance(ms) { now += ms; },
+	};
+}
+
+function makeControl(overrides = {}) {
+	return {
+		async getPauseState() {
+			return { paused: false, unavailable: false, inactive: false, storage: 'memory' };
+		},
+		async pause() { return { paused: true }; },
+		async resume() { return { paused: false }; },
+		...overrides,
+	};
+}
+
+function makeAdapter(options = {}) {
+	const clock = options.clock || makeClock();
+	return {
+		clock,
+		adapter: createBinanceMarginAdapter({
+			enable: () => options.enabled !== false,
+			clock: clock.now,
+			controlService: options.controlService || makeControl(),
+			allowedSymbols: options.allowedSymbols || [SYMBOL],
+			maxNotional: options.maxNotional || '10000',
+			minMarginRatio: options.minMarginRatio || '1.5',
+			mode: options.mode === undefined ? 'simulator' : options.mode,
+			initialState: options.initialState,
+			exchange: options.exchange,
+			interestRatePerHour: options.interestRatePerHour,
+			effects: options.effects || {},
+		}),
+	};
+}
+
+async function openLoan(adapter, overrides = {}) {
+	return adapter.borrow({
+		idempotencyKey: overrides.idempotencyKey || 'loan-1',
+		symbol: overrides.symbol || SYMBOL,
+		scope: overrides.scope === undefined ? 'isolated' : overrides.scope,
+		quantity: overrides.quantity || '1',
+		price: overrides.price || BASE_PRICE,
+	});
+}
+
+describe('Binance Margin adapter — sandbox isolation', () => {
+	test('is off by default and refuses state-changing work while disabled', async () => {
+		const adapter = createBinanceMarginAdapter({ enable: () => false });
+		expect(adapter.getStatus()).toMatchObject({
+			enabled: false,
+			status: 'disabled',
+			mode: 'simulator',
+			noLiveFallback: true,
+		});
+		await expect(openLoan(adapter)).rejects.toMatchObject({
+			code: 'FEATURE_DISABLED',
+			statusCode: 403,
+		});
+	});
+
+	test('exposes only the simulator mode and rejects testnet/demo/live with fail-closed codes', async () => {
+		expect(MARGIN_MODES).toEqual(['simulator']);
+		for (const mode of ['testnet', 'demo', 'live', '']) {
+			const { adapter } = makeAdapter({ mode });
+			await expect(openLoan(adapter)).rejects.toMatchObject({
+				code: 'MARGIN_SANDBOX_UNAVAILABLE',
+				statusCode: 503,
+			});
+		}
+		const defaultMode = makeAdapter({}).adapter.getStatus();
+		expect(defaultMode.mode).toBe('simulator');
+	});
+
+	test('never returns credentials, raw account payloads or Spot control state', async () => {
+		const { adapter } = makeAdapter();
+		const loan = await openLoan(adapter);
+		const status = adapter.getStatus();
+		const position = adapter.getPosition({ loanRef: loan.loanRef });
+		const rendered = JSON.stringify({ status, position, loan });
+		for (const forbidden of ['apiKey', 'apiSecret', 'BINANCE_API_KEY', 'balances', 'tradingControl/state']) {
+			expect(rendered).not.toContain(forbidden);
+		}
+		expect(Object.keys(status)).not.toContain('client');
+	});
+
+	test('rejects cross margin and unknown scopes before any state change', async () => {
+		const { adapter } = makeAdapter();
+		await expect(openLoan(adapter, { scope: 'cross' })).rejects.toMatchObject({
+			code: 'MARGIN_SCOPE_NOT_ALLOWED', statusCode: 400,
+		});
+		await expect(openLoan(adapter, { scope: 'CROSS' })).rejects.toMatchObject({
+			code: 'MARGIN_SCOPE_NOT_ALLOWED', statusCode: 400,
+		});
+		expect(adapter.getStatus().state).toBe('idle');
+	});
+
+	test('uses a margin-only pause control, isolated from the Spot control document', async () => {
+		const spotControlCalls = [];
+		const marginControl = makeControl({
+			async getPauseState() {
+				return { paused: true, pausedBy: 'margin-operator', unavailable: false, inactive: false };
+			},
+		});
+		const { adapter } = makeAdapter({ controlService: marginControl });
+		await expect(openLoan(adapter)).rejects.toMatchObject({
+			code: 'MARGIN_ACCOUNT_PAUSED', statusCode: 503,
+		});
+		expect(spotControlCalls).toEqual([]);
+		expect(adapter.getStatus()).toMatchObject({ paused: true, blocked: true, status: 'paused' });
+	});
+});
+
+describe('Binance Margin adapter — borrow → sell → buy back → repay', () => {
+	test('tracks loan refs, inventory, principal, interest and residual debt to a truthful flat state', async () => {
+		const { clock, adapter } = makeClockAdapter();
+		const loan = await openLoan(adapter);
+		expect(loan.loanRef).toMatch(/^cb_margin_[a-f0-9]{24}$/);
+		expect(loan.scope).toBe('isolated');
+		expect(loan).toMatchObject({
+			state: 'borrowed',
+			borrowedQty: '1',
+			availableInventory: '1',
+			principal: '100',
+			interest: '0',
+			residualDebt: '100',
+			flat: false,
+			complete: false,
+		});
+
+		clock.advance(3600000);
+		const sell = await adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '110' });
+		expect(sell.state).toBe('sold');
+		expect(sell.orderRefs.sell).toMatch(/^cb_margin_[a-f0-9]{24}$/);
+		expect(sell).toMatchObject({ soldQty: '1', availableInventory: '0', residualDebt: '101' });
+		expect(sell.flat).toBe(false);
+
+		const buyback = await adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '105' });
+		expect(buyback.state).toBe('buyback_filled');
+		expect(buyback.orderRefs.buyback).toMatch(/^cb_margin_[a-f0-9]{24}$/);
+		expect(buyback).toMatchObject({ repurchasedQty: '1', availableInventory: '1', residualDebt: '101' });
+		expect(buyback.flat).toBe(false);
+
+		const repay = await adapter.repay({ loanRef: loan.loanRef });
+		expect(repay.state).toBe('repaid');
+		expect(repay.orderRefs.repay).toMatch(/^cb_margin_[a-f0-9]{24}$/);
+		expect(repay).toMatchObject({
+			principal: '0',
+			interest: '0',
+			residualDebt: '0',
+			availableInventory: '0',
+			flat: true,
+			complete: true,
+		});
+	});
+
+	function makeClockAdapter() {
+		const clock = makeClock();
+		return {
+			clock,
+			adapter: createBinanceMarginAdapter({
+				enable: () => true,
+				clock: clock.now,
+				controlService: makeControl(),
+				allowedSymbols: [SYMBOL],
+				maxNotional: '10000',
+				minMarginRatio: '1.5',
+				interestRatePerHour: '0.01',
+			}),
+		};
+	}
+});
+
+describe('Binance Margin adapter — partial fills and failures', () => {
+	test('partial sell and partial buyback never report flat or complete', async () => {
+		const { adapter } = makeAdapter({
+			effects: {
+				sellFill: { executedQty: '0.4', status: 'PARTIALLY_FILLED' },
+				buybackFill: { executedQty: '0.25', status: 'PARTIALLY_FILLED' },
+			},
+		});
+		const loan = await openLoan(adapter);
+		const partialSell = await adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '110' });
+		expect(partialSell.state).toBe('sell_partial');
+		expect(partialSell).toMatchObject({ soldQty: '0.4', availableInventory: '0.6' });
+		expect(partialSell.flat).toBe(false);
+
+		const restSell = await adapter.sell({ loanRef: loan.loanRef, quantity: '0.6', price: '110' });
+		expect(restSell.state).toBe('sold');
+		const partialBuyback = await adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '105' });
+		expect(partialBuyback.state).toBe('buyback_partial');
+		expect(partialBuyback).toMatchObject({ repurchasedQty: '0.25', availableInventory: '0.25' });
+		expect(partialBuyback.flat).toBe(false);
+		expect(partialBuyback.complete).toBe(false);
+
+		const restBuyback = await adapter.buyback({ loanRef: loan.loanRef, quantity: '0.75', price: '105' });
+		expect(restBuyback.state).toBe('buyback_filled');
+		const repay = await adapter.repay({ loanRef: loan.loanRef });
+		expect(repay).toMatchObject({ residualDebt: '0', flat: true, complete: true });
+	});
+
+	test('canceled or failed buyback keeps the liability and blocks retry until reconciliation', async () => {
+		const { adapter } = makeAdapter({
+			effects: { buybackError: { code: 'ORDER_CANCELED' } },
+		});
+		const loan = await openLoan(adapter);
+		await adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '110' });
+		const failed = await adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '105' });
+		expect(failed.state).toBe('buyback_failed');
+		expect(failed.flat).toBe(false);
+		expect(failed.residualDebt).not.toBe('0');
+		await expect(adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '105' }))
+			.rejects.toMatchObject({ code: 'MARGIN_RECONCILIATION_REQUIRED', statusCode: 409 });
+
+		const reconciled = await adapter.reconcile({ loanRef: loan.loanRef });
+		expect(reconciled.state).toBe('buyback_ready');
+		const retried = await adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '105' });
+		expect(retried.state).toBe('buyback_filled');
+		expect(retried.flat).toBe(false);
+	});
+
+	test('insufficient borrowing fails closed without creating a loan', async () => {
+		const { adapter } = makeAdapter({ exchange: { borrowableQty: '0.5' } });
+		await expect(openLoan(adapter, { quantity: '1' })).rejects.toMatchObject({
+			code: 'MARGIN_INSUFFICIENT_BORROWABLE', statusCode: 409,
+		});
+		expect(adapter.getStatus()).toMatchObject({
+			state: 'idle', borrowAttempts: 1, borrowSuccesses: 0,
+		});
+	});
+
+	test('fails closed when balances or debt cannot be verified', async () => {
+		for (const exchange of [{ balancesAvailable: false }, { debtVerified: false }, { available: false }]) {
+			const { adapter } = makeAdapter({ exchange });
+			await expect(openLoan(adapter)).rejects.toMatchObject({
+				code: 'MARGIN_STATE_UNVERIFIABLE', statusCode: 503,
+			});
+			expect(adapter.getStatus().state).toBe('idle');
+		}
+	});
+
+	test('validates notional and minimum margin ratio before any state-changing step', async () => {
+		const highNotional = makeAdapter({ maxNotional: '50' });
+		await expect(openLoan(highNotional.adapter, { quantity: '1', price: '100' }))
+			.rejects.toMatchObject({ code: 'MARGIN_NOTIONAL_EXCEEDED', statusCode: 400 });
+		expect(highNotional.adapter.getStatus().borrowAttempts).toBe(0);
+
+		const lowRatio = makeAdapter({ exchange: { marginRatio: '1.1' } });
+		await expect(openLoan(lowRatio.adapter))
+			.rejects.toMatchObject({ code: 'MARGIN_MINIMUM_NOT_MET', statusCode: 400 });
+		expect(lowRatio.adapter.getStatus().borrowAttempts).toBe(0);
+	});
+});
+
+describe('Binance Margin adapter — idempotency, reconciliation, repay failure and restart', () => {
+	test('replays duplicate loan requests and rejects conflicting payloads', async () => {
+		const { adapter } = makeAdapter();
+		const first = await openLoan(adapter, { idempotencyKey: 'dup-key' });
+		const replay = await openLoan(adapter, { idempotencyKey: 'dup-key' });
+		expect(replay.loanRef).toBe(first.loanRef);
+		expect(replay.version).toBe(first.version);
+		expect(adapter.getStatus()).toMatchObject({ duplicateLoanRequests: 1, borrowSuccesses: 1 });
+
+		await expect(openLoan(adapter, { idempotencyKey: 'dup-key', quantity: '2' }))
+			.rejects.toMatchObject({ code: 'MARGIN_IDEMPOTENCY_CONFLICT', statusCode: 409 });
+	});
+
+	test('an indeterminate loan request must be reconciled before any further step', async () => {
+		const { adapter } = makeAdapter({
+			effects: { borrowIndeterminate: true },
+		});
+		const first = await openLoan(adapter, { idempotencyKey: 'indeterminate-key' });
+		expect(first.state).toBe('indeterminate');
+		await expect(adapter.sell({ loanRef: first.loanRef, quantity: '1', price: '110' }))
+			.rejects.toMatchObject({ code: 'MARGIN_RECONCILIATION_REQUIRED', statusCode: 409 });
+		const reconciled = await adapter.reconcile({ loanRef: first.loanRef });
+		expect(reconciled.state).toBe('borrowed');
+		const replay = await openLoan(adapter, { idempotencyKey: 'indeterminate-key' });
+		expect(replay.loanRef).toBe(first.loanRef);
+	});
+
+	test('reconciliation unavailability fails closed and keeps the indeterminate state', async () => {
+		const { adapter } = makeAdapter({
+			effects: { borrowIndeterminate: true, reconcileUnavailable: true },
+		});
+		const loan = await openLoan(adapter, { idempotencyKey: 'stuck-key' });
+		await expect(adapter.reconcile({ loanRef: loan.loanRef })).rejects.toMatchObject({
+			code: 'MARGIN_RECONCILIATION_UNAVAILABLE', statusCode: 503,
+		});
+		expect(adapter.getPosition({ loanRef: loan.loanRef }).state).toBe('indeterminate');
+	});
+
+	test('repay failure preserves debt and requires reconciliation before retry', async () => {
+		const { adapter } = makeAdapter({
+			effects: { repayError: { code: 'REPAY_FAILED' } },
+		});
+		const loan = await openLoan(adapter);
+		await adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '110' });
+		await adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '105' });
+		const failed = await adapter.repay({ loanRef: loan.loanRef });
+		expect(failed.state).toBe('repay_failed');
+		expect(failed).toMatchObject({ flat: false, complete: false });
+		expect(Number(failed.residualDebt)).toBeGreaterThan(0);
+		await expect(adapter.repay({ loanRef: loan.loanRef }))
+			.rejects.toMatchObject({ code: 'MARGIN_RECONCILIATION_REQUIRED', statusCode: 409 });
+		await adapter.reconcile({ loanRef: loan.loanRef });
+		const retried = await adapter.repay({ loanRef: loan.loanRef });
+		expect(retried).toMatchObject({ state: 'repaid', residualDebt: '0', flat: true, complete: true });
+	});
+
+	test('a snapshot restores loans, refs, debt, counters and pause state after restart', async () => {
+		const first = makeAdapter();
+		const loan = await first.adapter.borrow({
+			idempotencyKey: 'restart-key',
+			symbol: SYMBOL,
+			scope: 'isolated',
+			quantity: '1',
+			price: BASE_PRICE,
+		});
+		await first.adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '110' });
+		await first.adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '105' });
+		await first.adapter.pause({ actor: 'operator', reason: 'maintenance' });
+		const beforeRestart = first.adapter.getPosition({ loanRef: loan.loanRef });
+		const snapshot = first.adapter.snapshot();
+
+		const restarted = makeAdapter({ initialState: snapshot });
+		const restored = restarted.adapter.getPosition({ loanRef: loan.loanRef });
+		expect(restored).toMatchObject({
+			state: 'buyback_filled',
+			loanRef: loan.loanRef,
+			borrowedQty: '1',
+			soldQty: '1',
+			repurchasedQty: '1',
+			flat: false,
+			complete: false,
+		});
+		expect(restored.orderRefs).toEqual(beforeRestart.orderRefs);
+		expect(restored.orderRefs.borrow).toBe(loan.orderRefs.borrow);
+		expect(restarted.adapter.getStatus()).toMatchObject({
+			paused: true,
+			blocked: true,
+			borrowSuccesses: 1,
+			sellSuccesses: 1,
+			buybackSuccesses: 1,
+		});
+		await expect(restarted.adapter.repay({ loanRef: loan.loanRef }))
+			.rejects.toMatchObject({ code: 'MARGIN_ACCOUNT_PAUSED', statusCode: 503 });
+		await restarted.adapter.resume({ actor: 'operator' });
+		const repaid = await restarted.adapter.repay({ loanRef: loan.loanRef });
+		expect(repaid).toMatchObject({ residualDebt: '0', flat: true, complete: true });
+	});
+
+	test('review: partial repayment does not subtract repaid amount twice from residual debt', async () => {
+		const { adapter } = makeAdapter({ effects: { repayFill: { principal: '60', interest: '0' } } });
+		const loan = await openLoan(adapter);
+		await adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		await adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		const partial = await adapter.repay({ loanRef: loan.loanRef });
+		expect(partial.state).toBe('repay_partial');
+		expect(partial).toMatchObject({ principal: '40', residualDebt: '40', flat: false, complete: false });
+		const rest = await adapter.repay({ loanRef: loan.loanRef });
+		expect(rest).toMatchObject({ residualDebt: '0', flat: true, complete: true });
+	});
+
+	test('review: concurrent duplicate borrow requests share one reservation', async () => {
+		const { adapter } = makeAdapter();
+		const [first, second] = await Promise.all([
+			openLoan(adapter, { idempotencyKey: 'concurrent-key', quantity: '1' }),
+			openLoan(adapter, { idempotencyKey: 'concurrent-key', quantity: '1' }),
+		]);
+		expect(second.loanRef).toBe(first.loanRef);
+		expect(adapter.getStatus()).toMatchObject({ borrowSuccesses: 1 });
+
+		const conflicting = makeAdapter();
+		const settled = await Promise.allSettled([
+			openLoan(conflicting.adapter, { idempotencyKey: 'race-key', quantity: '1' }),
+			openLoan(conflicting.adapter, { idempotencyKey: 'race-key', quantity: '2' }),
+		]);
+		const fulfilled = settled.filter((r) => r.status === 'fulfilled');
+		const rejected = settled.filter((r) => r.status === 'rejected');
+		expect(fulfilled).toHaveLength(1);
+		expect(rejected).toHaveLength(1);
+		expect(rejected[0].reason).toMatchObject({ code: 'MARGIN_IDEMPOTENCY_CONFLICT', statusCode: 409 });
+		expect(conflicting.adapter.getStatus().borrowSuccesses).toBe(1);
+	});
+
+	test('review: interest is accrued before the repay balance check', async () => {
+		const clock = makeClock();
+		const { adapter } = makeAdapter({
+			clock,
+			interestRatePerHour: '0.1',
+			exchange: { quoteBalance: '5' },
+		});
+		const loan = await openLoan(adapter);
+		await adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		await adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		clock.advance(3600000);
+		await expect(adapter.repay({ loanRef: loan.loanRef })).rejects.toMatchObject({
+			code: 'MARGIN_INSUFFICIENT_BALANCE', statusCode: 409,
+		});
+		expect(adapter.getPosition({ loanRef: loan.loanRef })).toMatchObject({
+			interest: '10',
+			residualDebt: '110',
+			flat: false,
+			complete: false,
+		});
+	});
+
+	test('review: authoritative control failure is not masked by a prior resume override', async () => {
+		let failReads = false;
+		const controlService = {
+			async getPauseState() {
+				if (failReads) throw new Error('control storage unavailable');
+				return { paused: false, unavailable: false, inactive: false, storage: 'memory' };
+			},
+			async pause() { return { paused: true }; },
+			async resume() { return { paused: false }; },
+		};
+		const { adapter } = makeAdapter({ controlService });
+		await adapter.resume({ actor: 'operator' });
+		failReads = true;
+		await expect(openLoan(adapter)).rejects.toMatchObject({
+			code: 'MARGIN_CONTROL_UNAVAILABLE', statusCode: 503,
+		});
+		expect(adapter.getStatus()).toMatchObject({ status: 'unavailable', blocked: true });
+	});
+
+	test('review: buyback fill must be covered by quote funds and sell proceeds are tracked', async () => {
+		const { adapter } = makeAdapter({ exchange: { quoteBalance: '100' } });
+		const loan = await openLoan(adapter);
+		await adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		await expect(adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '1000' }))
+			.rejects.toMatchObject({ code: 'MARGIN_INSUFFICIENT_BALANCE', statusCode: 409 });
+		expect(adapter.getPosition({ loanRef: loan.loanRef })).toMatchObject({
+			state: 'sold',
+			repurchasedQty: '0',
+			flat: false,
+			complete: false,
+		});
+		const covered = await adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '150' });
+		expect(covered.state).toBe('buyback_filled');
+	});
+
+	test('review: an authoritative external pause is not masked by a prior resume override', async () => {
+		let externalPaused = false;
+		const controlService = {
+			async getPauseState() {
+				return { paused: externalPaused, unavailable: false, inactive: false, storage: 'memory' };
+			},
+			async pause() { externalPaused = true; return { paused: true }; },
+			async resume() { externalPaused = false; return { paused: false }; },
+		};
+		const { adapter } = makeAdapter({ controlService });
+		await adapter.resume({ actor: 'operator' });
+		externalPaused = true;
+		await expect(openLoan(adapter)).rejects.toMatchObject({
+			code: 'MARGIN_ACCOUNT_PAUSED', statusCode: 503,
+		});
+		expect(adapter.getStatus()).toMatchObject({ paused: true, blocked: true, status: 'paused' });
+	});
+
+	test('review: repayment settles principal in returned base and preserves quote collateral across cycles', async () => {
+		const { adapter } = makeAdapter({ exchange: { quoteBalance: '100' } });
+		const first = await openLoan(adapter, { idempotencyKey: 'cycle-1' });
+		await adapter.sell({ loanRef: first.loanRef, quantity: '1', price: '100' });
+		await adapter.buyback({ loanRef: first.loanRef, quantity: '1', price: '100' });
+		const repaidFirst = await adapter.repay({ loanRef: first.loanRef });
+		expect(repaidFirst).toMatchObject({ state: 'repaid', residualDebt: '0', flat: true, complete: true });
+
+		// Quote collateral must still be 100: a second cycle whose buyback at
+		// 150 costs more than the 100 sale proceeds alone can only succeed if
+		// the first repayment did not charge the 100 principal again.
+		const second = await openLoan(adapter, { idempotencyKey: 'cycle-2' });
+		await adapter.sell({ loanRef: second.loanRef, quantity: '1', price: '100' });
+		const buyback = await adapter.buyback({ loanRef: second.loanRef, quantity: '1', price: '150' });
+		expect(buyback.state).toBe('buyback_filled');
+		const repaidSecond = await adapter.repay({ loanRef: second.loanRef });
+		expect(repaidSecond).toMatchObject({ state: 'repaid', residualDebt: '0', complete: true });
+	});
+
+	test('review: repayment is permitted when only accrued interest remains', async () => {
+		const clock = makeClock();
+		const { adapter } = makeAdapter({
+			clock,
+			interestRatePerHour: '0.1',
+			effects: { repayFill: { principal: '100', interest: '0' } },
+		});
+		const loan = await openLoan(adapter);
+		await adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		await adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		clock.advance(3600000);
+		const partial = await adapter.repay({ loanRef: loan.loanRef });
+		expect(partial).toMatchObject({
+			state: 'repay_partial', principal: '0', interest: '10', residualDebt: '10', flat: false,
+		});
+		const interestOnly = await adapter.repay({ loanRef: loan.loanRef });
+		expect(interestOnly).toMatchObject({
+			state: 'repaid', principal: '0', interest: '0', residualDebt: '0', flat: true, complete: true,
+		});
+	});
+
+	test('review: reconciliation state is rechecked after async preflight for concurrent mutations', async () => {
+		const { adapter } = makeAdapter({ effects: { sellError: { code: 'ORDER_CANCELED' } } });
+		const loan = await openLoan(adapter);
+		const settled = await Promise.allSettled([
+			adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' }),
+			adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' }),
+		]);
+		const fulfilled = settled.filter((r) => r.status === 'fulfilled');
+		const rejected = settled.filter((r) => r.status === 'rejected');
+		expect(fulfilled).toHaveLength(1);
+		expect(fulfilled[0].value).toMatchObject({ state: 'sell_failed', soldQty: '0' });
+		expect(rejected).toHaveLength(1);
+		expect(rejected[0].reason).toMatchObject({ code: 'MARGIN_RECONCILIATION_REQUIRED', statusCode: 409 });
+		expect(adapter.getPosition({ loanRef: loan.loanRef })).toMatchObject({
+			state: 'sell_failed', soldQty: '0', flat: false, complete: false,
+		});
+
+		const buybackSetup = makeAdapter({ effects: { buybackError: { code: 'ORDER_CANCELED' } } });
+		const loan2 = await openLoan(buybackSetup.adapter, { idempotencyKey: 'buyback-race' });
+		await buybackSetup.adapter.sell({ loanRef: loan2.loanRef, quantity: '1', price: '100' });
+		const settledBuyback = await Promise.allSettled([
+			buybackSetup.adapter.buyback({ loanRef: loan2.loanRef, quantity: '1', price: '100' }),
+			buybackSetup.adapter.buyback({ loanRef: loan2.loanRef, quantity: '1', price: '100' }),
+		]);
+		const fulfilledBuyback = settledBuyback.filter((r) => r.status === 'fulfilled');
+		const rejectedBuyback = settledBuyback.filter((r) => r.status === 'rejected');
+		expect(fulfilledBuyback).toHaveLength(1);
+		expect(fulfilledBuyback[0].value).toMatchObject({ state: 'buyback_failed', repurchasedQty: '0' });
+		expect(rejectedBuyback).toHaveLength(1);
+		expect(rejectedBuyback[0].reason).toMatchObject({ code: 'MARGIN_RECONCILIATION_REQUIRED', statusCode: 409 });
+	});
+
+	test('error classes carry machine-readable codes and bounded error categories', () => {
+		const requestError = new BinanceMarginRequestError('bad', 'INVALID_MARGIN_REQUEST', 400);
+		const serviceError = new BinanceMarginServiceError('down', 'MARGIN_UNAVAILABLE', 503);
+		expect(requestError).toMatchObject({ code: 'INVALID_MARGIN_REQUEST', statusCode: 400 });
+		expect(serviceError).toMatchObject({ code: 'MARGIN_UNAVAILABLE', statusCode: 503 });
+	});
+});

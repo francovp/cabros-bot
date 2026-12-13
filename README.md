@@ -904,6 +904,10 @@ The opt-in `.github/workflows/backlog-hygiene.yml` workflow periodically audits 
   pnpm run hygiene:backlog --dry-run
   ```
 
+### Isolated Binance Margin Simulator (#1604)
+
+Binance margin borrow/repay is production `/sapi` only: Spot Testnet documents `/api`-only coverage and Demo Mode documents Spot `/api` only, so there is no supported non-production margin environment. Cabros Bot therefore ships an **offline simulator only** (`src/services/trading/BinanceMarginAdapter.js`), gated by `ENABLE_BINANCE_MARGIN_SIMULATOR=true` (off by default, environment-only). There is no live fallback — `testnet`/`demo`/`live` modes fail closed with `503 MARGIN_SANDBOX_UNAVAILABLE` — no cross margin, no Binance client or Spot credentials are read, and the margin pause control is separate from the Spot `tradingControl/state` kill-switch. The simulator exercises borrow → sell → buy back → repay with BigInt decimal accounting for loan/order refs, available inventory, principal, interest, and residual debt; a loan is only `flat` with zero residual debt and zero inventory, and only `complete` once repaid, so a failed buyback or repay can never masquerade as closed. Indeterminate outcomes block every further step until `reconcile()` confirms state. `/api/status` exposes `featureFlags.binanceMarginSimulator` and `dependencies.binanceMargin` without credentials or raw account payloads. See [Isolated Binance Margin Simulator runbook](docs/binance-margin-simulator.md). UT Bot and Spot execution are untouched; automated signal initiation remains out of scope (#1601).
+
 ### TradingView Confluence Enrichment
 
 `ENABLE_TRADINGVIEW_CONFLUENCE_ENRICHMENT=true` and `ENABLE_TRADINGVIEW_CONFLUENCE_MULTI_TIMEFRAME=true` are declared `true` in `render.yaml` on the **web service only** (previews off). Treat the Blueprint entry as intent and `/api/status` as runtime state. The confluence flag enables an optional `combined_analysis` call; the independent multi-timeframe flag enables `multi_timeframe_analysis`, whether or not confluence is enabled. Both are fail-open: a failure or budget skip never blocks alert delivery and marks the enrichment as `partial`.
