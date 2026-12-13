@@ -511,7 +511,7 @@ function createBinanceFuturesSandboxAdapter({
 	function isProtectiveOrder(order, config, { algo = false } = {}) {
 		if (!order || String(order.symbol || config.symbol).toUpperCase() !== config.symbol) return false;
 		if (String(order.side || '').toUpperCase() !== 'BUY') return false;
-		if (String(order.type || '').toUpperCase() !== 'STOP_MARKET') return false;
+		if (String((algo ? order.orderType ?? order.type : order.type) || '').toUpperCase() !== 'STOP_MARKET') return false;
 		// Legacy orders must be explicitly reduce-only; algo conditional stops
 		// submitted by this adapter are reduce-only by construction and the
 		// algo payload may omit the flag.
@@ -793,7 +793,10 @@ function createBinanceFuturesSandboxAdapter({
 			// A partial close is allowed, but never larger than the owned short.
 			size = request.quantity;
 		}
-		const priceForNotional = request.price ?? state.markPrice ?? finiteOrNull(state.position.entryPrice);
+		const marketPrice = state.markPrice ?? finiteOrNull(state.position.entryPrice);
+		const priceForNotional = isEntry && request.price && marketPrice !== null
+			? (compareDecimals(request.price, String(marketPrice)) > 0 ? request.price : marketPrice)
+			: marketPrice;
 		const notional = priceForNotional !== null
 			? multiplyDecimals(size, String(priceForNotional))
 			: null;
@@ -941,7 +944,8 @@ function createBinanceFuturesSandboxAdapter({
 		if (action === 'open_short') assertExposure(config, notional);
 		if ((action === 'open_short' || action === 'protect') && request.stopPrice) {
 			const reference = state.markPrice ?? finiteOrNull(state.position.entryPrice);
-			if (reference !== null && compareDecimals(request.stopPrice, String(reference)) <= 0) {
+			if ((reference !== null && compareDecimals(request.stopPrice, String(reference)) <= 0)
+				|| (action === 'open_short' && request.price && compareDecimals(request.stopPrice, request.price) <= 0)) {
 				throw requestError('A short protective stop must sit above the entry/mark price', 'FUTURES_STOP_SIDE_INVALID');
 			}
 		}

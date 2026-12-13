@@ -136,7 +136,7 @@ function createFakeClient(options = {}) {
 				clientAlgoId: params.clientAlgoId,
 				symbol: params.symbol,
 				side: params.side,
-				type: params.type,
+				orderType: params.type,
 				triggerPrice: params.triggerPrice,
 				quantity: params.quantity,
 				origQty: params.quantity,
@@ -377,6 +377,11 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 			await expectFuturesError(adapter.placeProtection({ stopPrice: '49000', dryRun: true }), 'FUTURES_STOP_SIDE_INVALID', FuturesSandboxRequestError);
 		});
 
+		it('rejects an entry stop below the limit price even when above mark', async () => {
+			const { adapter } = createAdapter({ client: { markPrice: '50000' } });
+			await expectFuturesError(adapter.openShort({ quantity: '0.01', price: '52000', stopPrice: '51000', dryRun: true }), 'FUTURES_STOP_SIDE_INVALID', FuturesSandboxRequestError);
+		});
+
 		it('reports an explicit unprotected state after a partial fill and never claims protection', async () => {
 			const { adapter, storage } = createAdapter({ client: { executedQty: '0.004' } });
 			const result = await adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'partial-1' });
@@ -393,7 +398,7 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 			const { adapter, client, algoOrders } = createAdapter({ client: { positionAmt: '-0.01' } });
 			algoOrders.push({
 				algoId: 77, clientAlgoId: 'old-stop', symbol: 'BTCUSDT', side: 'BUY',
-				type: 'STOP_MARKET', triggerPrice: '51000', quantity: '0.01', origQty: '0.01', reduceOnly: true,
+				orderType: 'STOP_MARKET', triggerPrice: '51000', quantity: '0.01', origQty: '0.01', reduceOnly: true,
 			});
 			client.getAllOpenOrders.mockResolvedValue([
 				{ orderId: 78, symbol: 'BTCUSDT', side: 'SELL', reduceOnly: false, type: 'LIMIT' },
@@ -408,14 +413,14 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 			const { adapter, algoOrders } = createAdapter({ client: { positionAmt: '-0.01', entryPrice: '50000', liquidationPrice: '46000' } });
 			algoOrders.push({
 				algoId: 88, clientAlgoId: 'full-stop', symbol: 'BTCUSDT', side: 'BUY',
-				type: 'STOP_MARKET', triggerPrice: '51000', quantity: '0.01', origQty: '0.01', reduceOnly: true,
+				orderType: 'STOP_MARKET', triggerPrice: '51000', quantity: '0.01', origQty: '0.01', reduceOnly: true,
 			});
 			const result = await adapter.closeShort({ quantity: '0.005', dryRun: false }, { idempotencyKey: 'pc1' });
 			expect(result.positionAfter).toMatchObject({ side: 'SHORT' });
 			expect(result.protectionRestored).toBe(true);
 			expect(result.protection).toMatchObject({ status: 'protected' });
 			const restored = algoOrders.find((o) => o.quantity === '0.005');
-			expect(restored).toMatchObject({ triggerPrice: '51000', type: 'STOP_MARKET' });
+			expect(restored).toMatchObject({ triggerPrice: '51000', orderType: 'STOP_MARKET' });
 		});
 
 		it('reports unprotected when stop coverage is below the owned short', async () => {
@@ -423,6 +428,12 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 			const result = await adapter.placeProtection({ quantity: '0.001', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'ts1' });
 			expect(result.protection.status).toBe('unprotected');
 			expect(result.protection.reason).toMatch(/coverage/);
+		});
+
+		it('rejects a limit entry whose mark notional exceeds the cap', async () => {
+			process.env.BINANCE_FUTURES_SANDBOX_MAX_NOTIONAL = '100';
+			const { adapter } = createAdapter({ client: { markPrice: '51000' } });
+			await expectFuturesError(adapter.openShort({ quantity: '0.002', price: '50000', stopPrice: '52000', dryRun: true }), 'FUTURES_EXPOSURE_EXCEEDED', FuturesSandboxRequestError);
 		});
 
 		it('allows reduce-only exits even when the grown short exceeds the entry cap', async () => {
