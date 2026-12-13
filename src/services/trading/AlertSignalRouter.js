@@ -781,6 +781,12 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			const startedAt = Date.now();
 			const failLivePreSubmit = async (errorCode, error) => {
 				await finishAutoTrade(reservation, 'failed', { errorCode });
+				if (executionGate.isGateEnabled()) {
+					// Terminal gate lifecycle for every pre-submit failure path
+					// (balance lookup, protective cancel, sizing), not only the
+					// outer exception handler; otherwise status stays 'reserved'.
+					executionGate.recordLifecycle(signalId, 'rejected', { reason: errorCode });
+				}
 				await recordAutoTradeOutcome({
 					status: 'failed',
 					order,

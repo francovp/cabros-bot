@@ -1668,6 +1668,49 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		expect(gate.getStatus('gate-sell-1')).toMatchObject({ verdict: 'would-submit', state: 'submitted' });
 	});
 
+	it('records a terminal rejected lifecycle when a gate-authorized SELL fails pre-submit', async () => {
+		enableGate();
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			...JSON.parse(process.env.AUTO_TRADE_POLICY_JSON),
+			sides: ['BUY', 'SELL'],
+			maxNotional: 1000,
+		});
+		enableLiveAutoTrade();
+		// Gate pre-resolution succeeds...
+		mockGetSellableQuantity.mockResolvedValueOnce({
+			symbol: 'BTCUSDT',
+			sellable: true,
+			quantity: '0.015',
+			freeBalance: '0.02',
+			effectivePrice: '50000',
+			estimatedNotional: '750',
+			reason: null,
+		});
+		// ...but the submission-time balance lookup finds nothing sellable.
+		mockGetSellableQuantity.mockResolvedValueOnce({
+			symbol: 'BTCUSDT',
+			sellable: false,
+			quantity: '0',
+			freeBalance: '0',
+			reason: 'ZERO_BALANCE',
+		});
+		const result = await routeAlertToOrder({
+			alert: buyAlert({
+				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
+			}),
+			parsed: buyParsed({ side: 'SELL' }),
+			signalId: 'gate-sell-fail', requestId: 'r1',
+			...GATE_PARAMS,
+		});
+		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
+		await waitForBackgroundTasks();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+		expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+			expect.any(Object), 'failed', expect.objectContaining({ errorCode: expect.any(String) }),
+		);
+		expect(gate.getStatus('gate-sell-fail')).toMatchObject({ state: 'rejected' });
+	});
+
 	it('blocks live execution when the kill-switch is engaged between evaluation and dispatch', async () => {
 		enableGate();
 		enableLiveAutoTrade();
