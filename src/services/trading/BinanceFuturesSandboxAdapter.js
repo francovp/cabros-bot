@@ -27,6 +27,7 @@ const {
 	compareDecimals,
 	multiplyDecimals,
 	formatDecimalParts,
+	isDecimalMultiple,
 } = require('./BinanceOrderService');
 const AlertStorageService = require('../storage/AlertStorageService');
 const {
@@ -47,7 +48,6 @@ const DEFAULT_MAX_NOTIONAL = 100;
 const MAX_MAX_NOTIONAL = 100000;
 const DEFAULT_TIMEOUT_MS = 10000;
 const MAX_TIMEOUT_MS = 30000;
-const ENTRY_CLAIM_TTL_MS = 120000;
 const DEFINITIVE_REJECTION_CODES = new Set([-1003, -1015, -1021, -1034, -1109, -1111, -1120, -1121, -2010, -2011, -2019, -4120]);
 const ACTIONS = new Set(['open_short', 'close_short', 'protect']);
 
@@ -512,10 +512,8 @@ function createBinanceFuturesSandboxAdapter({
 		if (!order || String(order.symbol || config.symbol).toUpperCase() !== config.symbol) return false;
 		if (String(order.side || '').toUpperCase() !== 'BUY') return false;
 		if (String((algo ? order.orderType ?? order.type : order.type) || '').toUpperCase() !== 'STOP_MARKET') return false;
-		// Legacy orders must be explicitly reduce-only; algo conditional stops
-		// submitted by this adapter are reduce-only by construction and the
-		// algo payload may omit the flag.
-		return algo || order.reduceOnly === true;
+		// Never infer reduce-only from an order being returned by the Algo API.
+		return order.reduceOnly === true || order.reduceOnly === 'true';
 	}
 
 	async function collectProtectiveStops(client, config) {
@@ -793,7 +791,10 @@ function createBinanceFuturesSandboxAdapter({
 			// A partial close is allowed, but never larger than the owned short.
 			size = request.quantity;
 		}
-		const marketPrice = state.markPrice ?? finiteOrNull(state.position.entryPrice);
+		const marketPrice = isEntry ? state.markPrice : (state.markPrice ?? finiteOrNull(state.position.entryPrice));
+		if (isEntry && (marketPrice === null || marketPrice <= 0)) {
+			throw serviceError('Futures mark price is unavailable; cannot validate exposure', 'FUTURES_EXPOSURE_UNKNOWN');
+		}
 		const priceForNotional = isEntry && request.price && marketPrice !== null
 			? (compareDecimals(request.price, String(marketPrice)) > 0 ? request.price : marketPrice)
 			: marketPrice;
@@ -825,6 +826,27 @@ function createBinanceFuturesSandboxAdapter({
 		}
 		if (compareDecimals(notional, String(config.maxNotional)) > 0) {
 			throw requestError('Sandbox futures notional exceeds the configured maximum', 'FUTURES_EXPOSURE_EXCEEDED', 403);
+		}
+	}
+
+	function assertProtectiveFilters(info, quantity, stopPrice) {
+		const filters = new Map((Array.isArray(info.filters) ? info.filters : []).map((filter) => [filter.filterType, filter]));
+		const price = filters.get('PRICE_FILTER');
+		const lot = filters.get('LOT_SIZE');
+		if (!price || !lot || !decimalParts(price.tickSize) || !decimalParts(lot.stepSize)
+			|| compareDecimals(price.tickSize, '0') <= 0 || compareDecimals(lot.stepSize, '0') <= 0) {
+			throw serviceError('Sandbox futures protection filters are unavailable', 'FUTURES_EXCHANGE_STATE_UNKNOWN');
+		}
+		const validRange = (value, min, max, step) => (
+			(!min || compareDecimals(min, '0') <= 0 || compareDecimals(value, min) >= 0)
+			&& (!max || compareDecimals(max, '0') <= 0 || compareDecimals(value, max) <= 0)
+			&& (!step || compareDecimals(step, '0') <= 0 || isDecimalMultiple(value, step))
+		);
+		const marketLot = filters.get('MARKET_LOT_SIZE');
+		if (!validRange(stopPrice, price.minPrice, price.maxPrice, price.tickSize)
+			|| !validRange(quantity, lot.minQty, lot.maxQty, lot.stepSize)
+			|| (marketLot && !validRange(quantity, marketLot.minQty, marketLot.maxQty, marketLot.stepSize))) {
+			throw requestError('Protective order violates sandbox futures price or quantity filters', 'FUTURES_FILTER_INVALID');
 		}
 	}
 
@@ -887,6 +909,9 @@ function createBinanceFuturesSandboxAdapter({
 			throw serviceError('Sandbox futures order status is unknown; reconcile before retrying', 'FUTURES_ORDER_UNCONFIRMED');
 		}
 		const current = await assertExchangeState(client, config).catch(() => null);
+		if (reservation.action === 'open_short' && entryCanRelease(order, current)) {
+			await storage.endEntry({ symbol: reservation.symbol, clientOrderId: reservation.clientOrderId });
+		}
 		const expectedQuantity = current && current.amount < 0 ? String(Math.abs(current.amount)) : undefined;
 		return {
 			success: true,
@@ -897,6 +922,13 @@ function createBinanceFuturesSandboxAdapter({
 			order: sanitizeOrderResponse(order),
 			protection: await verifyProtection(client, config, { expectedQuantity }),
 		};
+	}
+
+	function entryCanRelease(order, state) {
+		if (!['FILLED', 'CANCELED', 'EXPIRED', 'REJECTED'].includes(String(order?.status || '').toUpperCase())) return false;
+		const executed = parseDecimalString(order.executedQty);
+		if (executed === null) return false;
+		return compareDecimals(executed, '0') === 0 || Boolean(state && state.amount < 0);
 	}
 
 	async function executeOrderInner(action, body, suppliedKey) {
@@ -942,6 +974,7 @@ function createBinanceFuturesSandboxAdapter({
 		// that grew beyond the cap through price movement must still be
 		// closable and protectable (reduce-only, owned-quantity bounded).
 		if (action === 'open_short') assertExposure(config, notional);
+		if (action === 'open_short' || action === 'protect') assertProtectiveFilters(state.info, size, request.stopPrice);
 		if ((action === 'open_short' || action === 'protect') && request.stopPrice) {
 			const reference = state.markPrice ?? finiteOrNull(state.position.entryPrice);
 			if ((reference !== null && compareDecimals(request.stopPrice, String(reference)) <= 0)
@@ -1001,10 +1034,9 @@ function createBinanceFuturesSandboxAdapter({
 		let entryClaimed = false;
 		if (action === 'open_short') {
 			try {
-				if (typeof storage.beginEntry === 'function') {
-					await storage.beginEntry({ symbol: request.symbol, clientOrderId, ttlMs: ENTRY_CLAIM_TTL_MS });
-					entryClaimed = true;
-				}
+				if (typeof storage.beginEntry !== 'function' || typeof storage.endEntry !== 'function') throw new Error('entry claims unavailable');
+				await storage.beginEntry({ symbol: request.symbol, clientOrderId });
+				entryClaimed = true;
 			} catch (error) {
 				if (error && (error.code === 'FUTURES_ENTRY_IN_PROGRESS' || error.statusCode === 409)) {
 					await storage.updateReservation({ keyHash: reservation.keyHash, state: 'REJECTED', errorCode: 'FUTURES_ENTRY_IN_PROGRESS' }).catch(() => {});
@@ -1050,8 +1082,8 @@ function createBinanceFuturesSandboxAdapter({
 				response = await withTimeout(client.submitNewOrder(submitParams), config.timeoutMs);
 			}
 		} catch (error) {
-			if (entryClaimed) await releaseEntryClaim(request.symbol, clientOrderId);
 			if (isDefinitiveRejection(error)) {
+				if (entryClaimed) await releaseEntryClaim(request.symbol, clientOrderId);
 				if (cancelledStops.length > 0) {
 					await restoreProtection(client, config, cancelledStops);
 				}
@@ -1063,7 +1095,6 @@ function createBinanceFuturesSandboxAdapter({
 		}
 		const acknowledged = response && (response.orderId !== undefined || response.algoId !== undefined || response.clientAlgoId !== undefined);
 		if (!acknowledged) {
-			if (entryClaimed) await releaseEntryClaim(request.symbol, clientOrderId);
 			await storage.updateReservation({ keyHash: reservation.keyHash, state: 'AMBIGUOUS' }).catch(() => {});
 			throw serviceError('Sandbox futures returned an incomplete order response; reconcile before retrying', 'FUTURES_ORDER_UNCONFIRMED');
 		}
@@ -1086,7 +1117,10 @@ function createBinanceFuturesSandboxAdapter({
 			reservationId: reservation.keyHash,
 		};
 
-		if (entryClaimed) await releaseEntryClaim(request.symbol, clientOrderId);
+		if (entryClaimed) {
+			const afterEntry = await assertExchangeState(client, config).catch(() => null);
+			if (entryCanRelease(response, afterEntry)) await releaseEntryClaim(request.symbol, clientOrderId);
+		}
 
 		if (action === 'close_short') {
 			result.siblingExitsCancelled = cancelledStops.length;

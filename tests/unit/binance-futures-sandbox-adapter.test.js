@@ -120,6 +120,10 @@ function createFakeClient(options = {}) {
 				status: 'TRADING',
 				contractType: 'PERPETUAL',
 				quoteAsset: 'USDT',
+				filters: [
+					{ filterType: 'PRICE_FILTER', minPrice: '0.1', maxPrice: '1000000', tickSize: '0.1' },
+					{ filterType: 'LOT_SIZE', minQty: '0.001', maxQty: '100', stepSize: '0.001' },
+				],
 			}, options.symbolInfo || {})],
 		})),
 		getCurrentPositionMode: jest.fn(async () => ({ dualSidePosition: options.dualSidePosition === true })),
@@ -382,6 +386,24 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 			await expectFuturesError(adapter.openShort({ quantity: '0.01', price: '52000', stopPrice: '51000', dryRun: true }), 'FUTURES_STOP_SIDE_INVALID', FuturesSandboxRequestError);
 		});
 
+		it('rejects a stop with invalid price or quantity filters before entry', async () => {
+			const { adapter, client } = createAdapter();
+			await expect(adapter.openShort({ quantity: '0.01', stopPrice: '51000.123', dryRun: false }, { idempotencyKey: 'bad-tick' })).rejects.toMatchObject({ code: 'FUTURES_FILTER_INVALID' });
+			await expect(adapter.openShort({ quantity: '0.0101', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'bad-step' })).rejects.toMatchObject({ code: 'FUTURES_FILTER_INVALID' });
+			expect(client.submitNewOrder).not.toHaveBeenCalled();
+		});
+
+		it('checks the market quantity filter for the planned stop', async () => {
+			const filters = [
+				{ filterType: 'PRICE_FILTER', minPrice: '0.1', maxPrice: '1000000', tickSize: '0.1' },
+				{ filterType: 'LOT_SIZE', minQty: '0.001', maxQty: '100', stepSize: '0.001' },
+				{ filterType: 'MARKET_LOT_SIZE', minQty: '0.02', maxQty: '100', stepSize: '0.001' },
+			];
+			const { adapter, client } = createAdapter({ client: { symbolInfo: { filters } } });
+			await expect(adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'market-lot' })).rejects.toMatchObject({ code: 'FUTURES_FILTER_INVALID' });
+			expect(client.submitNewOrder).not.toHaveBeenCalled();
+		});
+
 		it('reports an explicit unprotected state after a partial fill and never claims protection', async () => {
 			const { adapter, storage } = createAdapter({ client: { executedQty: '0.004' } });
 			const result = await adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'partial-1' });
@@ -409,6 +431,14 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 			expect(result.siblingExitsCancelled).toBe(1);
 		});
 
+		it('does not count or cancel a non-reduce-only Algo stop', async () => {
+			const { adapter, client, algoOrders } = createAdapter({ client: { positionAmt: '-0.01' } });
+			algoOrders.push({ algoId: 99, symbol: 'BTCUSDT', side: 'BUY', orderType: 'STOP_MARKET', triggerPrice: '51000', quantity: '0.01', reduceOnly: false });
+			const result = await adapter.closeShort({ dryRun: false }, { idempotencyKey: 'non-reduce' });
+			expect(client.deletePrivate).not.toHaveBeenCalledWith('fapi/v1/algoOrder', expect.objectContaining({ algoId: 99 }));
+			expect(result.siblingExitsCancelled).toBe(0);
+		});
+
 		it('restores protection for the remainder after a partial close', async () => {
 			const { adapter, algoOrders } = createAdapter({ client: { positionAmt: '-0.01', entryPrice: '50000', liquidationPrice: '46000' } });
 			algoOrders.push({
@@ -434,6 +464,11 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 			process.env.BINANCE_FUTURES_SANDBOX_MAX_NOTIONAL = '100';
 			const { adapter } = createAdapter({ client: { markPrice: '51000' } });
 			await expectFuturesError(adapter.openShort({ quantity: '0.002', price: '50000', stopPrice: '52000', dryRun: true }), 'FUTURES_EXPOSURE_EXCEEDED', FuturesSandboxRequestError);
+		});
+
+		it('rejects an entry without a positive market reference even when a limit is provided', async () => {
+			const { adapter } = createAdapter({ client: { markPrice: '0' } });
+			await expect(adapter.openShort({ quantity: '0.01', price: '50000', stopPrice: '51000', dryRun: true })).rejects.toMatchObject({ code: 'FUTURES_EXPOSURE_UNKNOWN' });
 		});
 
 		it('allows reduce-only exits even when the grown short exceeds the entry cap', async () => {
@@ -511,6 +546,25 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 			expect(entries).toHaveLength(1);
 		});
 
+		it('retains a resting entry claim across replicas until the same order is terminal', async () => {
+			const { adapter, client, storage } = createAdapter();
+			client.submitNewOrder.mockResolvedValueOnce({ orderId: 123, status: 'NEW', executedQty: '0' });
+			const body = { quantity: '0.01', price: '50000', stopPrice: '51000', dryRun: false };
+			await adapter.openShort(body, { idempotencyKey: 'resting' });
+			const replica = createBinanceFuturesSandboxAdapter({ createClient: () => client, storageService: storage });
+			await expectFuturesError(replica.openShort(body, { idempotencyKey: 'other' }), 'FUTURES_ENTRY_IN_PROGRESS', FuturesSandboxRequestError);
+			client.getOrder.mockResolvedValueOnce({ orderId: 123, status: 'CANCELED', executedQty: '0' });
+			await replica.openShort(body, { idempotencyKey: 'resting' });
+			expect(storage.entryClaims.has('BTCUSDT')).toBe(false);
+		});
+
+		it('retains a filled entry claim when position visibility has not caught up', async () => {
+			const { adapter, client, storage } = createAdapter();
+			client.submitNewOrder.mockResolvedValueOnce({ orderId: 456, status: 'FILLED', executedQty: '0.01' });
+			await adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'stale-position' });
+			expect(storage.entryClaims.has('BTCUSDT')).toBe(true);
+		});
+
 		it('marks an uncertain submission ambiguous and refuses retry with the same key', async () => {
 			const { adapter, storage } = createAdapter({ client: { submitError: Object.assign(new Error('gateway timeout'), { code: undefined }) } });
 			await expectFuturesError(
@@ -519,6 +573,7 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 				FuturesSandboxServiceError,
 			);
 			expect([...storage.reservations.values()][0].state).toBe('AMBIGUOUS');
+			expect(storage.entryClaims.has('BTCUSDT')).toBe(true);
 			const retry = createBinanceFuturesSandboxAdapter({
 				createClient: () => createFakeClient().client,
 				storageService: storage,
