@@ -44,6 +44,7 @@ function seedValidEnv() {
 
 function createMemoryStorage(overrides = {}) {
 	const reservations = new Map();
+	const entryClaims = new Map();
 	const storage = {
 		reservations,
 		reserve: jest.fn(async ({ idempotencyKey, fingerprint, clientOrderId, symbol, action }) => {
@@ -62,6 +63,11 @@ function createMemoryStorage(overrides = {}) {
 			reservations.set(keyHash, reservation);
 			return { outcome: 'reserved', ...reservation };
 		}),
+		getReservation: jest.fn(async (idempotencyKey) => {
+			const keyHash = hash(idempotencyKey);
+			const existing = reservations.get(keyHash);
+			return existing ? { existingState: existing.state, ...existing, keyHash } : null;
+		}),
 		updateReservation: jest.fn(async ({ keyHash, state, orderId }) => {
 			const existing = reservations.get(keyHash) || {};
 			reservations.set(keyHash, { ...existing, state, ...(orderId ? { orderId } : {}) });
@@ -72,6 +78,23 @@ function createMemoryStorage(overrides = {}) {
 			return { success: true, reservations: rows, count: rows.length, ambiguousCount: rows.length };
 		}),
 		resolveAmbiguous: jest.fn(async (id, { resolvedAs }) => ({ outcome: 'resolved', reservation: { keyHash: id, state: resolvedAs } })),
+		entryClaims,
+		beginEntry: jest.fn(async ({ symbol, clientOrderId, ttlMs }) => {
+			const existing = entryClaims.get(symbol);
+			if (existing && existing.clientOrderId !== clientOrderId && existing.expiresAt > Date.now()) {
+				const err = new Error('entry in progress');
+				err.code = 'FUTURES_ENTRY_IN_PROGRESS';
+				err.statusCode = 409;
+				throw err;
+			}
+			entryClaims.set(symbol, { clientOrderId, expiresAt: Date.now() + (ttlMs || 120000) });
+			return { claimed: true };
+		}),
+		endEntry: jest.fn(async ({ symbol, clientOrderId }) => {
+			const existing = entryClaims.get(symbol);
+			if (existing && (!clientOrderId || existing.clientOrderId === clientOrderId)) entryClaims.delete(symbol);
+			return true;
+		}),
 	};
 	return Object.assign(storage, overrides);
 }
@@ -89,6 +112,7 @@ function createFakeClient(options = {}) {
 		positionSide: 'BOTH',
 	};
 	const openOrders = [];
+	const algoOrders = [];
 	const client = {
 		getExchangeInfo: jest.fn(async () => ({
 			symbols: [Object.assign({
@@ -99,11 +123,44 @@ function createFakeClient(options = {}) {
 			}, options.symbolInfo || {})],
 		})),
 		getCurrentPositionMode: jest.fn(async () => ({ dualSidePosition: options.dualSidePosition === true })),
-		getPositions: jest.fn(async () => [{ symbol: 'BTCUSDT', ...state }]),
+		getPositions: jest.fn(async () => [{
+			symbol: 'BTCUSDT',
+			...state,
+			unRealizedProfit: state.unrealizedProfit,
+		}]),
 		getAllOpenOrders: jest.fn(async () => openOrders),
+		postPrivate: jest.fn(async (url, params) => {
+			if (url !== 'fapi/v1/algoOrder') throw new Error(`unexpected postPrivate ${url}`);
+			const order = {
+				algoId: nextAlgoId++,
+				clientAlgoId: params.clientAlgoId,
+				symbol: params.symbol,
+				side: params.side,
+				type: params.type,
+				triggerPrice: params.triggerPrice,
+				quantity: params.quantity,
+				origQty: params.quantity,
+				reduceOnly: params.reduceOnly,
+				positionSide: params.positionSide,
+				algoType: params.algoType,
+			};
+			algoOrders.push(order);
+			submittedOrders.set(params.clientAlgoId, order);
+			return order;
+		}),
+		getPrivate: jest.fn(async (url) => {
+			if (url !== 'fapi/v1/openAlgoOrders') throw new Error(`unexpected getPrivate ${url}`);
+			return algoOrders;
+		}),
+		deletePrivate: jest.fn(async (url, params) => {
+			if (url !== 'fapi/v1/algoOrder') throw new Error(`unexpected deletePrivate ${url}`);
+			const idx = algoOrders.findIndex((o) => o.algoId === params.algoId || o.clientAlgoId === params.clientAlgoId);
+			if (idx >= 0) algoOrders.splice(idx, 1);
+			return { success: true };
+		}),
 		getIncomeHistory: jest.fn(async () => [
 			{ incomeType: 'REALIZED_PNL', income: '12.5' },
-			{ incomeType: 'FEE', income: '-0.25' },
+			{ incomeType: 'COMMISSION', income: '-0.25' },
 			{ incomeType: 'FUNDING_FEE', income: '-0.05' },
 		]),
 		getFundingRates: jest.fn(async () => [{ fundingRate: '0.0001' }]),
@@ -140,7 +197,9 @@ function createFakeClient(options = {}) {
 				state.entryPrice = params.price || '50000';
 				state.liquidationPrice = '46000';
 			} else if (params.side === 'BUY' && params.reduceOnly) {
-				state.positionAmt = '0';
+				const owned = Math.abs(Number(state.positionAmt || '0'));
+				const remaining = owned - Number(params.quantity || '0');
+				state.positionAmt = remaining > 0 ? `-${remaining}` : '0';
 			}
 			return order;
 		}),
@@ -151,9 +210,10 @@ function createFakeClient(options = {}) {
 		}),
 	};
 	let nextOrderId = 1000;
+	let nextAlgoId = 5000;
 	if (options.submitError) client.submitNewOrder.mockRejectedValueOnce(options.submitError);
 	if (options.getPositionsError) client.getPositions.mockRejectedValueOnce(options.getPositionsError);
-	return { client, state, openOrders, submittedOrders };
+	return { client, state, openOrders, algoOrders, submittedOrders };
 }
 
 function createAdapter(options = {}) {
@@ -279,9 +339,15 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 			const opened = await adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'flow-1' });
 			expect(opened).toMatchObject({ success: true, sandbox: true, fill: 'FULL' });
 			expect(opened.order).toMatchObject({ side: 'SELL', reduceOnly: false, positionSide: 'BOTH' });
+			expect(opened.order.newOrderRespType).toBeUndefined();
 			expect(opened.protection).toMatchObject({ status: 'protected' });
-			const protectionOrder = client.submitNewOrder.mock.calls[1][0];
-			expect(protectionOrder).toMatchObject({ side: 'BUY', type: 'STOP_MARKET', reduceOnly: true, positionSide: 'BOTH', stopPrice: '51000' });
+			// Protective stops go through the Algo Order API, not /fapi/v1/order.
+			const algoCall = client.postPrivate.mock.calls.find(([url]) => url === 'fapi/v1/algoOrder');
+			expect(algoCall).toBeDefined();
+			expect(algoCall[1]).toMatchObject({ algoType: 'CONDITIONAL', side: 'BUY', type: 'STOP_MARKET', reduceOnly: true, positionSide: 'BOTH', triggerPrice: '51000' });
+			// Entry/close use the futures RESULT response type, never Spot FULL.
+			const entryParams = client.submitNewOrder.mock.calls[0][0];
+			expect(entryParams.newOrderRespType).toBe('RESULT');
 
 			const closed = await adapter.closeShort({ dryRun: false }, { idempotencyKey: 'flow-2' });
 			expect(closed.order).toMatchObject({ side: 'BUY', reduceOnly: true, positionSide: 'BOTH' });
@@ -324,15 +390,48 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 		});
 
 		it('reconciles competing reduce-only exits before submitting a close', async () => {
-			const { adapter, client } = createAdapter({ client: { positionAmt: '-0.01' } });
-			client.getAllOpenOrders.mockResolvedValueOnce([
-				{ orderId: 77, symbol: 'BTCUSDT', side: 'BUY', reduceOnly: true, type: 'MARKET' },
+			const { adapter, client, algoOrders } = createAdapter({ client: { positionAmt: '-0.01' } });
+			algoOrders.push({
+				algoId: 77, clientAlgoId: 'old-stop', symbol: 'BTCUSDT', side: 'BUY',
+				type: 'STOP_MARKET', triggerPrice: '51000', quantity: '0.01', origQty: '0.01', reduceOnly: true,
+			});
+			client.getAllOpenOrders.mockResolvedValue([
 				{ orderId: 78, symbol: 'BTCUSDT', side: 'SELL', reduceOnly: false, type: 'LIMIT' },
 			]);
 			const result = await adapter.closeShort({ dryRun: false }, { idempotencyKey: 'sibling-1' });
-			expect(client.cancelOrder).toHaveBeenCalledWith({ symbol: 'BTCUSDT', orderId: 77 });
+			expect(client.deletePrivate).toHaveBeenCalledWith('fapi/v1/algoOrder', expect.objectContaining({ algoId: 77 }));
 			expect(client.cancelOrder).not.toHaveBeenCalledWith(expect.objectContaining({ orderId: 78 }));
 			expect(result.siblingExitsCancelled).toBe(1);
+		});
+
+		it('restores protection for the remainder after a partial close', async () => {
+			const { adapter, algoOrders } = createAdapter({ client: { positionAmt: '-0.01', entryPrice: '50000', liquidationPrice: '46000' } });
+			algoOrders.push({
+				algoId: 88, clientAlgoId: 'full-stop', symbol: 'BTCUSDT', side: 'BUY',
+				type: 'STOP_MARKET', triggerPrice: '51000', quantity: '0.01', origQty: '0.01', reduceOnly: true,
+			});
+			const result = await adapter.closeShort({ quantity: '0.005', dryRun: false }, { idempotencyKey: 'pc1' });
+			expect(result.positionAfter).toMatchObject({ side: 'SHORT' });
+			expect(result.protectionRestored).toBe(true);
+			expect(result.protection).toMatchObject({ status: 'protected' });
+			const restored = algoOrders.find((o) => o.quantity === '0.005');
+			expect(restored).toMatchObject({ triggerPrice: '51000', type: 'STOP_MARKET' });
+		});
+
+		it('reports unprotected when stop coverage is below the owned short', async () => {
+			const { adapter } = createAdapter({ client: { positionAmt: '-0.01', entryPrice: '50000', liquidationPrice: '46000' } });
+			const result = await adapter.placeProtection({ quantity: '0.001', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'ts1' });
+			expect(result.protection.status).toBe('unprotected');
+			expect(result.protection.reason).toMatch(/coverage/);
+		});
+
+		it('allows reduce-only exits even when the grown short exceeds the entry cap', async () => {
+			process.env.BINANCE_FUTURES_SANDBOX_MAX_NOTIONAL = '100';
+			const { adapter } = createAdapter({ client: { positionAmt: '-0.002', entryPrice: '50000', markPrice: '51000', liquidationPrice: '46000' } });
+			await expect(adapter.closeShort({ dryRun: true })).resolves.toMatchObject({ dryRun: true });
+			await expect(adapter.placeProtection({ stopPrice: '52000', dryRun: true })).resolves.toMatchObject({ dryRun: true });
+			const flat = createAdapter({ client: { markPrice: '51000' } });
+			await expectFuturesError(flat.adapter.openShort({ quantity: '0.003', stopPrice: '52000', dryRun: true }), 'FUTURES_EXPOSURE_EXCEEDED', FuturesSandboxRequestError);
 		});
 	});
 
@@ -364,10 +463,41 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 			const submittedOrders = new Map();
 			const first = createAdapter({ storage, submittedOrders });
 			await first.adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'restart-1' });
-			const restarted = createAdapter({ storage, submittedOrders });
-			const result = await restarted.adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'restart-1' });
+			// Same exchange state (short still open): the retry must reconcile
+			// the durable reservation BEFORE the flat-position precondition.
+			first.client.submitNewOrder.mockClear();
+			const restarted = createBinanceFuturesSandboxAdapter({
+				createClient: () => first.client,
+				storageService: storage,
+			});
+			const result = await restarted.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'restart-1' });
 			expect(result.replayed).toBe(true);
-			expect(restarted.client.submitNewOrder).not.toHaveBeenCalled();
+			expect(first.client.submitNewOrder).not.toHaveBeenCalled();
+		});
+
+		it('detects a changed timeInForce on durable retry as an idempotency conflict', async () => {
+			const { adapter } = createAdapter();
+			await adapter.openShort({ quantity: '0.01', price: '50000', stopPrice: '51000', timeInForce: 'GTC', dryRun: false }, { idempotencyKey: 'tif1' });
+			await expectFuturesError(
+				adapter.openShort({ quantity: '0.01', price: '50000', stopPrice: '51000', timeInForce: 'IOC', dryRun: false }, { idempotencyKey: 'tif1' }),
+				'FUTURES_IDEMPOTENCY_CONFLICT',
+				FuturesSandboxRequestError,
+			);
+		});
+
+		it('serializes concurrent entries so only one short is opened', async () => {
+			const { adapter, client } = createAdapter();
+			const results = await Promise.allSettled([
+				adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'r1' }),
+				adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'r2' }),
+			]);
+			const fulfilled = results.filter((r) => r.status === 'fulfilled');
+			const rejected = results.filter((r) => r.status === 'rejected');
+			expect(fulfilled).toHaveLength(1);
+			expect(rejected).toHaveLength(1);
+			expect(['FUTURES_POSITION_NOT_FLAT', 'FUTURES_ENTRY_IN_PROGRESS']).toContain(rejected[0].reason.code);
+			const entries = client.submitNewOrder.mock.calls.filter(([params]) => params.side === 'SELL');
+			expect(entries).toHaveLength(1);
 		});
 
 		it('marks an uncertain submission ambiguous and refuses retry with the same key', async () => {

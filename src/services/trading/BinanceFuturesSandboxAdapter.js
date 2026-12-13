@@ -12,6 +12,8 @@
 //     fail closed before any signed request;
 //   * entries open a short from flat only, closes and protective stops are
 //     ALWAYS reduce-only and scoped to the owned position (never reverse/grow);
+//   * protective stops are submitted through the USD-M Algo Order API
+//     (`/fapi/v1/algoOrder`), where Binance migrated conditional orders;
 //   * durable hash-only idempotency, reconciliation before retry, explicit
 //     blocked/unprotected states after partial fills;
 //   * no automation, no leverage > 1x, no hedge mode, no COIN-M.
@@ -45,9 +47,9 @@ const DEFAULT_MAX_NOTIONAL = 100;
 const MAX_MAX_NOTIONAL = 100000;
 const DEFAULT_TIMEOUT_MS = 10000;
 const MAX_TIMEOUT_MS = 30000;
-const DEFINITIVE_REJECTION_CODES = new Set([-1003, -1015, -1021, -1034, -1109, -1111, -1121, -2010, -2011, -2019]);
+const ENTRY_CLAIM_TTL_MS = 120000;
+const DEFINITIVE_REJECTION_CODES = new Set([-1003, -1015, -1021, -1034, -1109, -1111, -1120, -1121, -2010, -2011, -2019, -4120]);
 const ACTIONS = new Set(['open_short', 'close_short', 'protect']);
-const TERMINAL_ORDER_STATUSES = new Set(['FILLED', 'CANCELED', 'REJECTED', 'EXPIRED']);
 
 class FuturesSandboxRequestError extends Error {
 	constructor(message, code = 'INVALID_REQUEST', statusCode = 400) {
@@ -181,6 +183,22 @@ function canonicalFingerprint(payload) {
 	return crypto.createHash('sha256').update(`cabros-futures-sandbox:${ordered}`).digest('hex');
 }
 
+// The fingerprint is computed from the normalized request alone (never from
+// live position state) so a retry can be reconciled before position
+// preconditions are imposed, and so a changed execution policy such as
+// timeInForce is detected as a conflict.
+function requestFingerprint(request) {
+	return canonicalFingerprint({
+		action: request.action,
+		symbol: request.symbol,
+		quantity: request.quantity || '',
+		price: request.price || '',
+		stopPrice: request.stopPrice || '',
+		timeInForce: request.timeInForce || '',
+		origin: request.origin,
+	});
+}
+
 // The shared decimal helper intentionally accepts only unsigned literals, but
 // futures position amounts are signed (a short is negative). Strip the sign,
 // reuse the same BigInt arithmetic, then restore it.
@@ -220,11 +238,12 @@ function isUnknownOrderError(error) {
 	return getErrorCode(error) === -2013 || /unknown order|order does not exist/i.test(error?.message || '');
 }
 
-function sumIncome(entries, incomeType) {
+function sumIncome(entries, incomeTypes) {
+	const types = new Set(incomeTypes);
 	let total = 0;
 	let found = false;
 	for (const entry of Array.isArray(entries) ? entries : []) {
-		if (!entry || String(entry.incomeType || '').toUpperCase() !== incomeType) continue;
+		if (!entry || !types.has(String(entry.incomeType || '').toUpperCase())) continue;
 		const amount = finiteOrNull(entry.income);
 		if (amount === null) continue;
 		total += amount;
@@ -261,6 +280,10 @@ function createBinanceFuturesSandboxAdapter({
 		getFirestore: () => AlertStorageService.isEnabled() ? AlertStorageService.getFirestore() : null,
 		now,
 	});
+	// In-process serialization for entries (in addition to the durable entry
+	// claim): two live opens in this process can never race past the flat and
+	// exposure checks together.
+	let entryChain = Promise.resolve();
 
 	function resolveClient(config) {
 		if (typeof createClient === 'function') return createClient(config);
@@ -384,9 +407,10 @@ function createBinanceFuturesSandboxAdapter({
 				limit: 100,
 			}), config.timeoutMs);
 			return {
-				realized: sumIncome(entries, 'REALIZED_PNL'),
-				fees: sumIncome(entries, 'FEE'),
-				funding: sumIncome(entries, 'FUNDING_FEE'),
+				realized: sumIncome(entries, ['REALIZED_PNL']),
+				// USD-M trading fees report as COMMISSION income records.
+				fees: sumIncome(entries, ['COMMISSION', 'FEE']),
+				funding: sumIncome(entries, ['FUNDING_FEE']),
 			};
 		} catch {
 			return null;
@@ -404,36 +428,238 @@ function createBinanceFuturesSandboxAdapter({
 		}
 	}
 
-	async function verifyProtection(client, config, { expectedQuantity } = {}) {
-		if (typeof client.getAllOpenOrders !== 'function') {
-			return { status: 'blocked', reason: 'open-order query unavailable', orders: [] };
-		}
-		let orders;
-		try {
-			orders = await withTimeout(client.getAllOpenOrders({ symbol: config.symbol }), config.timeoutMs);
-		} catch {
-			return { status: 'blocked', reason: 'open-order query unavailable', orders: [] };
-		}
-		const protective = (Array.isArray(orders) ? orders : []).filter((order) => (
-			order
-			&& String(order.side || '').toUpperCase() === 'BUY'
-			&& order.reduceOnly === true
-			&& String(order.type || '').toUpperCase() === 'STOP_MARKET'
-			&& String(order.symbol).toUpperCase() === config.symbol
-		));
-		if (protective.length === 0) {
-			return { status: 'unprotected', reason: expectedQuantity ? 'no reduce-only protective stop found' : 'no owned short position', orders: [] };
-		}
+	// --- Algo-order protective stops -------------------------------------------
+	// Binance migrated USD-M conditional orders (including STOP_MARKET) to the
+	// Algo Order API (`/fapi/v1/algoOrder`); the legacy `/fapi/v1/order`
+	// endpoint rejects them. Prefer a client-native algo method, then the
+	// SDK's signed postPrivate, and only then the legacy order endpoint (older
+	// testnet shapes / test doubles).
+
+	function algoStopParams({ config, quantity, stopPrice, clientAlgoId }) {
 		return {
-			status: 'protected',
-			orders: protective.map((order) => ({
-				orderId: order.orderId ?? null,
-				clientOrderId: order.clientOrderId ?? null,
-				stopPrice: parseDecimalString(order.stopPrice),
-				quantity: parseDecimalString(order.origQty ?? order.quantity),
-				reduceOnly: true,
-			})),
+			algoType: 'CONDITIONAL',
+			symbol: config.symbol,
+			side: 'BUY',
+			type: 'STOP_MARKET',
+			quantity,
+			triggerPrice: stopPrice,
+			workingType: 'MARK_PRICE',
+			reduceOnly: true,
+			positionSide: POSITION_SIDE,
+			clientAlgoId,
 		};
+	}
+
+	async function submitProtectiveStop(client, config, params) {
+		const algoParams = algoStopParams({ config, ...params });
+		if (typeof client.submitAlgoOrder === 'function') {
+			return withTimeout(client.submitAlgoOrder(algoParams), config.timeoutMs);
+		}
+		if (typeof client.postPrivate === 'function') {
+			return withTimeout(client.postPrivate('fapi/v1/algoOrder', algoParams), config.timeoutMs);
+		}
+		return withTimeout(client.submitNewOrder(normalizeOrderParams({
+			symbol: config.symbol,
+			side: 'BUY',
+			type: 'STOP_MARKET',
+			quantity: params.quantity,
+			stopPrice: params.stopPrice,
+			workingType: 'MARK_PRICE',
+			reduceOnly: true,
+			positionSide: POSITION_SIDE,
+			newClientOrderId: params.clientAlgoId,
+			newOrderRespType: 'RESULT',
+		})), config.timeoutMs);
+	}
+
+	async function listAlgoOpenOrders(client, config) {
+		try {
+			if (typeof client.getAlgoOpenOrders === 'function') {
+				return await withTimeout(client.getAlgoOpenOrders({ symbol: config.symbol }), config.timeoutMs);
+			}
+			if (typeof client.getPrivate === 'function') {
+				return await withTimeout(client.getPrivate('fapi/v1/openAlgoOrders', { symbol: config.symbol }), config.timeoutMs);
+			}
+		} catch {
+			return null;
+		}
+		return [];
+	}
+
+	async function cancelAlgoOrder(client, config, order) {
+		try {
+			if (typeof client.cancelAlgoOrder === 'function') {
+				await withTimeout(client.cancelAlgoOrder({
+					...(order.algoId !== undefined ? { algoId: order.algoId } : {}),
+					...(order.clientAlgoId ? { clientAlgoId: order.clientAlgoId } : {}),
+				}), config.timeoutMs);
+				return true;
+			}
+			if (typeof client.deletePrivate === 'function') {
+				await withTimeout(client.deletePrivate('fapi/v1/algoOrder', {
+					...(order.algoId !== undefined ? { algoId: order.algoId } : {}),
+					...(order.clientAlgoId ? { clientAlgoId: order.clientAlgoId } : {}),
+				}), config.timeoutMs);
+				return true;
+			}
+		} catch {
+			return false;
+		}
+		return false;
+	}
+
+	function isProtectiveOrder(order, config, { algo = false } = {}) {
+		if (!order || String(order.symbol || config.symbol).toUpperCase() !== config.symbol) return false;
+		if (String(order.side || '').toUpperCase() !== 'BUY') return false;
+		if (String(order.type || '').toUpperCase() !== 'STOP_MARKET') return false;
+		// Legacy orders must be explicitly reduce-only; algo conditional stops
+		// submitted by this adapter are reduce-only by construction and the
+		// algo payload may omit the flag.
+		return algo || order.reduceOnly === true;
+	}
+
+	async function collectProtectiveStops(client, config) {
+		const stops = [];
+		let legacyAvailable = typeof client.getAllOpenOrders === 'function';
+		let algoAvailable = typeof client.getAlgoOpenOrders === 'function' || typeof client.getPrivate === 'function';
+		if (legacyAvailable) {
+			try {
+				const orders = await withTimeout(client.getAllOpenOrders({ symbol: config.symbol }), config.timeoutMs);
+				for (const order of Array.isArray(orders) ? orders : []) {
+					if (isProtectiveOrder(order, config)) {
+						stops.push({
+							source: 'order',
+							orderId: order.orderId ?? null,
+							clientOrderId: order.clientOrderId ?? null,
+							stopPrice: parseDecimalString(order.stopPrice),
+							quantity: parseDecimalString(order.origQty ?? order.quantity),
+						});
+					}
+				}
+			} catch {
+				legacyAvailable = false;
+			}
+		}
+		const algoOrders = await listAlgoOpenOrders(client, config);
+		if (algoOrders === null) {
+			algoAvailable = false;
+		} else {
+			for (const order of Array.isArray(algoOrders) ? algoOrders : []) {
+				if (isProtectiveOrder(order, config, { algo: true })) {
+					stops.push({
+						source: 'algo',
+						algoId: order.algoId ?? null,
+						clientAlgoId: order.clientAlgoId ?? null,
+						stopPrice: parseDecimalString(order.triggerPrice ?? order.stopPrice),
+						quantity: parseDecimalString(order.origQty ?? order.quantity),
+					});
+				}
+			}
+		}
+		return { stops, queryAvailable: legacyAvailable || algoAvailable };
+	}
+
+	async function verifyProtection(client, config, { expectedQuantity } = {}) {
+		const { stops, queryAvailable } = await collectProtectiveStops(client, config);
+		if (!queryAvailable) {
+			return { status: 'blocked', reason: 'open-order query unavailable', orders: [] };
+		}
+		if (stops.length === 0) {
+			return { status: 'unprotected', reason: expectedQuantity ? 'no reduce-only protective stop found' : 'no owned short position', coverage: '0', orders: [] };
+		}
+		let coverage = '0';
+		for (const stop of stops) {
+			if (!stop.quantity) continue;
+			const sum = addDecimalStrings(coverage, stop.quantity);
+			if (sum !== null) coverage = sum;
+		}
+		const expected = expectedQuantity ? parseDecimalString(expectedQuantity) : null;
+		if (expected && compareDecimals(coverage, expected) < 0) {
+			return {
+				status: 'unprotected',
+				reason: `protective stop coverage ${coverage} is below the owned short quantity ${expected}`,
+				coverage,
+				expectedQuantity: expected,
+				orders: stops,
+			};
+		}
+		return { status: 'protected', coverage, expectedQuantity: expected, orders: stops };
+	}
+
+	function addDecimalStrings(left, right) {
+		const a = decimalParts(left);
+		const b = decimalParts(right);
+		if (!a || !b) return null;
+		const scale = Math.max(a.scale, b.scale);
+		const sum = a.integer * (10n ** BigInt(scale - a.scale)) + b.integer * (10n ** BigInt(scale - b.scale));
+		return formatDecimalParts({ integer: sum, scale });
+	}
+
+	async function cancelSiblingExits(client, config, keepClientOrderId) {
+		const cancelled = [];
+		const { stops } = await collectProtectiveStops(client, config).catch(() => ({ stops: [] }));
+		for (const stop of stops) {
+			const keepId = stop.clientAlgoId || stop.clientOrderId;
+			if (keepId && keepId === keepClientOrderId) continue;
+			let ok = false;
+			if (stop.source === 'algo') {
+				ok = await cancelAlgoOrder(client, config, stop);
+			}
+			if (!ok && stop.orderId && typeof client.cancelOrder === 'function') {
+				try {
+					await withTimeout(client.cancelOrder({ symbol: config.symbol, orderId: stop.orderId }), config.timeoutMs);
+					ok = true;
+				} catch {
+					ok = false;
+				}
+			}
+			if (ok) cancelled.push(stop);
+		}
+		// Also cancel non-stop reduce-only exits (e.g. a resting reduce-only
+		// LIMIT close) so competing exits cannot race the replacement action.
+		if (typeof client.getAllOpenOrders === 'function' && typeof client.cancelOrder === 'function') {
+			try {
+				const orders = await withTimeout(client.getAllOpenOrders({ symbol: config.symbol }), config.timeoutMs);
+				for (const order of Array.isArray(orders) ? orders : []) {
+					if (!order || String(order.side || '').toUpperCase() !== 'BUY' || order.reduceOnly !== true) continue;
+					if (String(order.type || '').toUpperCase() === 'STOP_MARKET') continue; // handled above
+					if (order.clientOrderId && order.clientOrderId === keepClientOrderId) continue;
+					try {
+						await withTimeout(client.cancelOrder({ symbol: config.symbol, orderId: order.orderId }), config.timeoutMs);
+						cancelled.push({
+							source: 'order',
+							orderId: order.orderId ?? null,
+							clientOrderId: order.clientOrderId ?? null,
+							stopPrice: parseDecimalString(order.stopPrice),
+							quantity: parseDecimalString(order.origQty ?? order.quantity),
+						});
+					} catch {
+						// Best effort: reduce-only already prevents growth.
+					}
+				}
+			} catch {
+				// Best effort.
+			}
+		}
+		return cancelled;
+	}
+
+	async function restoreProtection(client, config, cancelledStops) {
+		let restored = 0;
+		for (const stop of Array.isArray(cancelledStops) ? cancelledStops : []) {
+			if (!stop.stopPrice || !stop.quantity) continue;
+			try {
+				await submitProtectiveStop(client, config, {
+					quantity: stop.quantity,
+					stopPrice: stop.stopPrice,
+					clientAlgoId: deriveFuturesClientOrderId(`restore-${stop.clientAlgoId || stop.clientOrderId || Date.now()}`, 'protect'),
+				});
+				restored += 1;
+			} catch {
+				// Best effort restoration; caller reports the resulting state.
+			}
+		}
+		return restored;
 	}
 
 	async function buildPositionReport(client, config) {
@@ -447,7 +673,11 @@ function createBinanceFuturesSandboxAdapter({
 		const notionalParts = price !== null && quantity ? multiplyDecimals(String(Math.abs(state.amount)), String(price)) : null;
 		const income = await readIncome(client, config);
 		const fundingRate = await readFundingRate(client, config);
-		const protection = await verifyProtection(client, config, { expectedQuantity: state.amount < 0 });
+		const protection = await verifyProtection(client, config, {
+			expectedQuantity: state.amount < 0 ? String(Math.abs(state.amount)) : undefined,
+		});
+		// USD-M positionRisk reports unrealized PnL as `unRealizedProfit`.
+		const unrealized = finiteOrNull(position.unRealizedProfit ?? position.unrealizedProfit ?? position.unrealizedPnl);
 		return {
 			success: true,
 			sandbox: true,
@@ -461,7 +691,7 @@ function createBinanceFuturesSandboxAdapter({
 				quantity: quantity ?? '0',
 				entryPrice: finiteOrNull(position.entryPrice),
 				markPrice: finiteOrNull(position.markPrice),
-				unrealizedPnl: finiteOrNull(position.unrealizedProfit ?? position.unrealizedPnl),
+				unrealizedPnl: unrealized,
 				notional: notionalParts ? formatDecimalParts(notionalParts) : null,
 				marginType: config.marginType.toLowerCase(),
 				leverage: config.leverage,
@@ -472,7 +702,7 @@ function createBinanceFuturesSandboxAdapter({
 			pnl: {
 				currency: 'USDT',
 				realized: income?.realized ?? null,
-				unrealized: finiteOrNull(position.unrealizedProfit ?? position.unrealizedPnl),
+				unrealized,
 				fees: income?.fees ?? null,
 				funding: income?.funding ?? null,
 				fundingRate,
@@ -574,12 +804,12 @@ function createBinanceFuturesSandboxAdapter({
 				type: isProtect ? 'STOP_MARKET' : (request.price ? 'LIMIT' : 'MARKET'),
 				quantity: size,
 				...(request.price && !isProtect ? { price: request.price } : {}),
-				...(isProtect ? { stopPrice: request.stopPrice, workingType: 'MARK_PRICE' } : {}),
 				...(request.price && !isProtect ? { timeInForce: request.timeInForce } : {}),
 				reduceOnly: !isEntry,
 				positionSide: POSITION_SIDE,
 				newClientOrderId: clientOrderId,
-				newOrderRespType: 'FULL',
+				// USD-M accepts only ACK/RESULT (FULL is a Spot response type).
+				newOrderRespType: 'RESULT',
 			}),
 			notional: notional ? formatDecimalParts(notional) : null,
 			size,
@@ -595,41 +825,23 @@ function createBinanceFuturesSandboxAdapter({
 		}
 	}
 
-	async function cancelSiblingExits(client, config, keepClientOrderId) {
-		if (typeof client.getAllOpenOrders !== 'function' || typeof client.cancelOrder !== 'function') return 0;
-		let orders;
-		try {
-			orders = await withTimeout(client.getAllOpenOrders({ symbol: config.symbol }), config.timeoutMs);
-		} catch {
-			return 0;
-		}
-		let cancelled = 0;
-		for (const order of Array.isArray(orders) ? orders : []) {
-			if (!order || String(order.side || '').toUpperCase() !== 'BUY' || order.reduceOnly !== true) continue;
-			if (order.clientOrderId && order.clientOrderId === keepClientOrderId) continue;
-			try {
-				await withTimeout(client.cancelOrder({ symbol: config.symbol, orderId: order.orderId }), config.timeoutMs);
-				cancelled += 1;
-			} catch {
-				// Best effort: the reduce-only property already prevents growth.
-			}
-		}
-		return cancelled;
-	}
-
 	function sanitizeOrderResponse(response) {
 		if (!response || typeof response !== 'object') return null;
 		return Object.fromEntries(Object.entries({
 			symbol: response.symbol,
 			orderId: response.orderId,
+			algoId: response.algoId,
 			clientOrderId: response.clientOrderId,
+			clientAlgoId: response.clientAlgoId,
 			side: response.side,
 			type: response.type,
 			status: response.status,
 			origQty: response.origQty,
 			executedQty: response.executedQty,
+			quantity: response.quantity,
 			price: response.price,
 			stopPrice: response.stopPrice,
+			triggerPrice: response.triggerPrice,
 			reduceOnly: response.reduceOnly,
 			positionSide: response.positionSide,
 			updateTime: response.updateTime,
@@ -649,10 +861,20 @@ function createBinanceFuturesSandboxAdapter({
 		}
 		let order = null;
 		try {
-			order = await withTimeout(client.getOrder({
-				symbol: config.symbol,
-				origClientOrderId: reservation.clientOrderId,
-			}), config.timeoutMs);
+			if (reservation.action === 'protect' && typeof client.postPrivate === 'function') {
+				// Algo orders are reconciled through the algo query surface when
+				// the ordinary order query cannot see them; fall through to the
+				// coverage verification below either way.
+				order = await withTimeout(client.getOrder({
+					symbol: config.symbol,
+					origClientOrderId: reservation.clientOrderId,
+				}), config.timeoutMs).catch(() => null);
+			} else {
+				order = await withTimeout(client.getOrder({
+					symbol: config.symbol,
+					origClientOrderId: reservation.clientOrderId,
+				}), config.timeoutMs);
+			}
 		} catch (error) {
 			if (isUnknownOrderError(error)) {
 				await storage.updateReservation({ keyHash: reservation.keyHash, state: 'AMBIGUOUS' }).catch(() => {});
@@ -661,6 +883,8 @@ function createBinanceFuturesSandboxAdapter({
 			await storage.updateReservation({ keyHash: reservation.keyHash, state: 'AMBIGUOUS' }).catch(() => {});
 			throw serviceError('Sandbox futures order status is unknown; reconcile before retrying', 'FUTURES_ORDER_UNCONFIRMED');
 		}
+		const current = await assertExchangeState(client, config).catch(() => null);
+		const expectedQuantity = current && current.amount < 0 ? String(Math.abs(current.amount)) : undefined;
 		return {
 			success: true,
 			sandbox: true,
@@ -668,21 +892,53 @@ function createBinanceFuturesSandboxAdapter({
 			replayed: true,
 			action: reservation.action,
 			order: sanitizeOrderResponse(order),
-			protection: await verifyProtection(client, config, {}),
+			protection: await verifyProtection(client, config, { expectedQuantity }),
 		};
 	}
 
-	async function executeOrder(action, body, suppliedKey) {
+	async function executeOrderInner(action, body, suppliedKey) {
 		const config = getConfig();
 		assertExecutionAllowed(config);
 		const request = normalizeRequest(body, action);
+		const fingerprint = requestFingerprint(request);
 		const client = resolveClient(config);
+
+		// Durable retries reconcile BEFORE position preconditions: after a
+		// successful entry the account is no longer flat, and after a close it
+		// is no longer short — neither may mask the existing reservation.
+		let key;
+		let clientOrderId;
+		if (!request.dryRun) {
+			key = hasValue(suppliedKey) ? String(suppliedKey).trim() : undefined;
+			if (!key && !hasValue(request.clientOrderId)) {
+				throw requestError('Live sandbox futures orders require an idempotency key', 'FUTURES_IDEMPOTENCY_REQUIRED');
+			}
+			clientOrderId = request.clientOrderId || deriveFuturesClientOrderId(key, 'entry');
+			if (typeof storage.getReservation === 'function') {
+				let existing = null;
+				try {
+					existing = await storage.getReservation(key || clientOrderId);
+				} catch (error) {
+					if (error instanceof FuturesSandboxStorageError) {
+						throw serviceError('Sandbox futures durable reservation is unavailable; refusing to submit', 'FUTURES_RESERVATION_UNAVAILABLE');
+					}
+					throw error;
+				}
+				if (existing) {
+					return reconcileExisting(client, config, existing, fingerprint);
+				}
+			}
+		}
+
 		const state = await assertExchangeState(client, config, {
 			requireFlat: action === 'open_short',
 			requireShort: action === 'close_short' || action === 'protect',
 		});
 		const { params, notional, size } = buildOrderParams(request, undefined, state);
-		assertExposure(config, notional);
+		// Exposure cap applies only to exposure-increasing entries. A short
+		// that grew beyond the cap through price movement must still be
+		// closable and protectable (reduce-only, owned-quantity bounded).
+		if (action === 'open_short') assertExposure(config, notional);
 		if ((action === 'open_short' || action === 'protect') && request.stopPrice) {
 			const reference = state.markPrice ?? finiteOrNull(state.position.entryPrice);
 			if (reference !== null && compareDecimals(request.stopPrice, String(reference)) <= 0) {
@@ -693,6 +949,7 @@ function createBinanceFuturesSandboxAdapter({
 		if (request.dryRun) {
 			const protectionPlan = action === 'open_short' ? {
 				type: 'STOP_MARKET',
+				algoType: 'CONDITIONAL',
 				side: 'BUY',
 				reduceOnly: true,
 				stopPrice: request.stopPrice,
@@ -714,20 +971,6 @@ function createBinanceFuturesSandboxAdapter({
 			};
 		}
 
-		const key = hasValue(suppliedKey) ? String(suppliedKey).trim() : undefined;
-		if (!key && !hasValue(request.clientOrderId)) {
-			throw requestError('Live sandbox futures orders require an idempotency key', 'FUTURES_IDEMPOTENCY_REQUIRED');
-		}
-		const clientOrderId = request.clientOrderId || deriveFuturesClientOrderId(key, 'entry');
-		const fingerprint = canonicalFingerprint({
-			action,
-			symbol: request.symbol,
-			quantity: size,
-			price: request.price || '',
-			stopPrice: request.stopPrice || '',
-			origin: request.origin,
-		});
-
 		let reservation;
 		try {
 			reservation = await storage.reserve({
@@ -748,35 +991,85 @@ function createBinanceFuturesSandboxAdapter({
 			return reconcileExisting(client, config, reservation, fingerprint);
 		}
 
+		// Serialize entries across requests and replicas: a durable claim plus
+		// a pre-submit flat revalidation. A second entry (any key) while one is
+		// in flight fails closed instead of doubling exposure.
+		let entryClaimed = false;
+		if (action === 'open_short') {
+			try {
+				if (typeof storage.beginEntry === 'function') {
+					await storage.beginEntry({ symbol: request.symbol, clientOrderId, ttlMs: ENTRY_CLAIM_TTL_MS });
+					entryClaimed = true;
+				}
+			} catch (error) {
+				if (error && (error.code === 'FUTURES_ENTRY_IN_PROGRESS' || error.statusCode === 409)) {
+					await storage.updateReservation({ keyHash: reservation.keyHash, state: 'REJECTED', errorCode: 'FUTURES_ENTRY_IN_PROGRESS' }).catch(() => {});
+					throw requestError('Another sandbox futures entry is already in progress for this symbol', 'FUTURES_ENTRY_IN_PROGRESS', 409);
+				}
+				throw serviceError('Sandbox futures entry claim is unavailable; refusing to submit', 'FUTURES_RESERVATION_UNAVAILABLE');
+			}
+			try {
+				await assertExchangeState(client, config, { requireFlat: true });
+			} catch (error) {
+				if (entryClaimed) await releaseEntryClaim(request.symbol, clientOrderId);
+				throw error;
+			}
+		}
+
+		async function releaseEntryClaim(symbol, id) {
+			if (typeof storage.endEntry === 'function') {
+				await storage.endEntry({ symbol, clientOrderId: id }).catch(() => {});
+			}
+		}
+
 		// Re-check the gate immediately before the signed request: pause or a
 		// credential rotation discovered during validation must fail closed.
 		assertExecutionAllowed(getConfig());
 		// Competing reduce-only exits are reconciled BEFORE submission so two
 		// closes can never race on the same owned short. The reduce-only flag is
-		// the second, exchange-enforced boundary.
-		const siblingExitsCancelled = (action === 'close_short' || action === 'protect')
+		// the second, exchange-enforced boundary. Cancelled stops are retained
+		// so protection can be restored if the replacement action fails or
+		// leaves a remainder position open.
+		const cancelledStops = (action === 'close_short' || action === 'protect')
 			? await cancelSiblingExits(client, config, clientOrderId)
-			: 0;
+			: [];
 		const submitParams = { ...params, newClientOrderId: clientOrderId };
 		let response;
 		try {
-			response = await withTimeout(client.submitNewOrder(submitParams), config.timeoutMs);
+			if (action === 'protect') {
+				response = await submitProtectiveStop(client, config, {
+					quantity: size,
+					stopPrice: request.stopPrice,
+					clientAlgoId: clientOrderId,
+				});
+			} else {
+				response = await withTimeout(client.submitNewOrder(submitParams), config.timeoutMs);
+			}
 		} catch (error) {
+			if (entryClaimed) await releaseEntryClaim(request.symbol, clientOrderId);
 			if (isDefinitiveRejection(error)) {
+				if (cancelledStops.length > 0) {
+					await restoreProtection(client, config, cancelledStops);
+				}
 				await storage.updateReservation({ keyHash: reservation.keyHash, state: 'REJECTED', errorCode: 'FUTURES_ORDER_REJECTED' }).catch(() => {});
 				throw requestError('Binance rejected the sandbox futures order', 'FUTURES_ORDER_REJECTED');
 			}
 			await storage.updateReservation({ keyHash: reservation.keyHash, state: 'AMBIGUOUS' }).catch(() => {});
 			throw serviceError('Sandbox futures order was accepted or may have been accepted; reconcile before retrying', 'FUTURES_ORDER_UNCONFIRMED');
 		}
-		if (!response?.orderId) {
+		const acknowledged = response && (response.orderId !== undefined || response.algoId !== undefined || response.clientAlgoId !== undefined);
+		if (!acknowledged) {
+			if (entryClaimed) await releaseEntryClaim(request.symbol, clientOrderId);
 			await storage.updateReservation({ keyHash: reservation.keyHash, state: 'AMBIGUOUS' }).catch(() => {});
 			throw serviceError('Sandbox futures returned an incomplete order response; reconcile before retrying', 'FUTURES_ORDER_UNCONFIRMED');
 		}
-		await storage.updateReservation({ keyHash: reservation.keyHash, state: 'SUBMITTED', orderId: response.orderId }).catch(() => {});
+		const responseOrderId = response.orderId ?? response.algoId;
+		await storage.updateReservation({ keyHash: reservation.keyHash, state: 'SUBMITTED', orderId: responseOrderId }).catch(() => {});
 
-		const executedQty = parseDecimalString(response.executedQty ?? '0') || '0';
-		const fullyFilled = response.status === 'FILLED' || compareDecimals(executedQty, size) >= 0;
+		const executedQty = action === 'protect'
+			? size
+			: (parseDecimalString(response.executedQty ?? '0') || '0');
+		const fullyFilled = action === 'protect' || response.status === 'FILLED' || compareDecimals(executedQty, size) >= 0;
 		const result = {
 			success: true,
 			sandbox: true,
@@ -789,38 +1082,53 @@ function createBinanceFuturesSandboxAdapter({
 			reservationId: reservation.keyHash,
 		};
 
+		if (entryClaimed) await releaseEntryClaim(request.symbol, clientOrderId);
+
 		if (action === 'close_short') {
-			result.siblingExitsCancelled = siblingExitsCancelled;
+			result.siblingExitsCancelled = cancelledStops.length;
 			const after = await assertExchangeState(client, config).catch(() => null);
 			result.positionAfter = after ? { side: after.amount < 0 ? 'SHORT' : 'FLAT', quantity: parseDecimalString(after.position.positionAmt) } : { side: 'unknown', quantity: null };
-			result.protection = after && after.amount < 0
-				? await verifyProtection(client, config, { expectedQuantity: true })
-				: { status: 'not_applicable', orders: [] };
+			if (after && after.amount < 0) {
+				// Remainder still open (partial close): re-establish a stop sized
+				// to the remaining quantity at the largest cancelled stop price.
+				const remaining = String(Math.abs(after.amount));
+				const stopPrices = cancelledStops.map((s) => s.stopPrice).filter(Boolean);
+				const restorePrice = request.stopPrice || stopPrices.sort((a, b) => (compareDecimals(a, b) || 0))[stopPrices.length - 1];
+				if (restorePrice) {
+					try {
+						await submitProtectiveStop(client, config, {
+							quantity: remaining,
+							stopPrice: restorePrice,
+							clientAlgoId: deriveFuturesClientOrderId(`${key || clientOrderId}-restore`, 'protect'),
+						});
+						result.protectionRestored = true;
+					} catch {
+						result.protectionRestored = false;
+					}
+				}
+				result.protection = await verifyProtection(client, config, { expectedQuantity: remaining });
+			} else {
+				result.protection = { status: 'not_applicable', orders: [] };
+			}
 			await storage.updateReservation({ keyHash: reservation.keyHash, state: 'COMPLETED' }).catch(() => {});
 			return result;
 		}
 
-		if (fullyFilled && action === 'open_short') {
-			const protectionClientOrderId = deriveFuturesClientOrderId(key, 'protect');
-			const protectionParams = normalizeOrderParams({
-				symbol: config.symbol,
-				side: 'BUY',
-				type: 'STOP_MARKET',
-				quantity: executedQty,
-				stopPrice: request.stopPrice,
-				workingType: 'MARK_PRICE',
-				reduceOnly: true,
-				positionSide: POSITION_SIDE,
-				newClientOrderId: protectionClientOrderId,
-				newOrderRespType: 'FULL',
-			});
+		if (action === 'open_short' && fullyFilled) {
+			const protectionClientAlgoId = deriveFuturesClientOrderId(key, 'protect');
 			try {
-				const protectionOrder = await withTimeout(client.submitNewOrder(protectionParams), config.timeoutMs);
+				const protectionOrder = await submitProtectiveStop(client, config, {
+					quantity: executedQty,
+					stopPrice: request.stopPrice,
+					clientAlgoId: protectionClientAlgoId,
+				});
+				const protectionAck = protectionOrder && (protectionOrder.orderId !== undefined || protectionOrder.algoId !== undefined || protectionOrder.clientAlgoId !== undefined);
 				result.protection = {
-					status: protectionOrder?.orderId ? 'protected' : 'unprotected',
+					status: protectionAck ? 'protected' : 'unprotected',
 					order: sanitizeOrderResponse(protectionOrder),
-					reason: protectionOrder?.orderId ? undefined : 'protective stop was not acknowledged',
+					reason: protectionAck ? undefined : 'protective stop was not acknowledged',
 				};
+				if (!protectionAck) result.requiresAttention = true;
 			} catch (error) {
 				await storage.updateReservation({ keyHash: reservation.keyHash, state: 'AMBIGUOUS' }).catch(() => {});
 				result.protection = {
@@ -829,20 +1137,47 @@ function createBinanceFuturesSandboxAdapter({
 				};
 				result.requiresAttention = true;
 			}
+			if (result.protection.status === 'protected') {
+				// Verify coverage against the actual filled quantity rather than
+				// trusting the submission acknowledgement alone.
+				const verified = await verifyProtection(client, config, { expectedQuantity: executedQty });
+				if (verified.status !== 'protected') {
+					result.protection = verified;
+					result.requiresAttention = true;
+				} else {
+					result.protection = verified;
+				}
+			}
 		} else if (action === 'open_short') {
 			result.protection = {
 				status: 'unprotected',
 				reason: 'short entry is not fully filled; no protective stop placed for the partial quantity',
 			};
 			result.requiresAttention = true;
-		} else {
-			result.protection = await verifyProtection(client, config, { expectedQuantity: state.amount < 0 });
+		} else if (action === 'protect') {
+			// Coverage is judged against the whole owned short, not the size of
+			// the stop just placed: a smaller replacement stop must not read as
+			// full protection.
+			result.protection = await verifyProtection(client, config, {
+				expectedQuantity: String(Math.abs(state.amount)),
+			});
+			if (result.protection.status !== 'protected') result.requiresAttention = true;
 		}
 
 		if (!result.requiresAttention) {
 			await storage.updateReservation({ keyHash: reservation.keyHash, state: 'COMPLETED' }).catch(() => {});
 		}
 		return result;
+	}
+
+	async function executeOrder(action, body, suppliedKey) {
+		if (action === 'open_short') {
+			const run = entryChain.then(() => executeOrderInner(action, body, suppliedKey));
+			// Keep the chain alive without masking the caller's outcome.
+			entryChain = run.then(() => undefined, () => undefined);
+			return run;
+		}
+		return executeOrderInner(action, body, suppliedKey);
 	}
 
 	return {

@@ -10,6 +10,8 @@
 const crypto = require('crypto');
 
 const RESERVATION_COLLECTION = 'futuresSandboxReservations';
+const ENTRY_CLAIM_COLLECTION = 'futuresSandboxEntryClaims';
+const DEFAULT_ENTRY_CLAIM_TTL_MS = 120000;
 const STATES = new Set(['RESERVED', 'SUBMITTED', 'COMPLETED', 'AMBIGUOUS', 'REJECTED']);
 const SENSITIVE_FIELD_PATTERN = /(password|secret|token|api[-_]?key|authorization|cookie|dsn|webhookUrl|private[-_]?key|idempotencyKey)/i;
 
@@ -216,18 +218,86 @@ function createFuturesSandboxReservationService({
 		}
 	}
 
+	// Durable entry serialization: at most one in-flight short entry per symbol
+	// across replicas. The claim carries a bounded TTL so a crashed submitter
+	// cannot block entries forever; expiry is evaluated inside the transaction.
+	async function beginEntry({ symbol, clientOrderId, ttlMs } = {}) {
+		if (typeof symbol !== 'string' || !/^[A-Z0-9]{5,20}$/.test(symbol)
+			|| typeof clientOrderId !== 'string' || !/^[A-Za-z0-9._:-]{1,36}$/.test(clientOrderId)) {
+			throw new FuturesSandboxStorageError('Sandbox futures entry claim is invalid', 'INVALID_REQUEST', 400);
+		}
+		const firestore = requireFirestore();
+		const ref = firestore.collection(ENTRY_CLAIM_COLLECTION).doc(hashValue(`entry:${symbol}`));
+		const ttl = Number.isFinite(Number(ttlMs)) && Number(ttlMs) > 0 ? Number(ttlMs) : DEFAULT_ENTRY_CLAIM_TTL_MS;
+		const timestamp = new Date(now());
+		const expiresAt = new Date(now() + ttl);
+		try {
+			return await firestore.runTransaction(async (transaction) => {
+				const snapshot = await transaction.get(ref);
+				if (snapshot.exists) {
+					const existing = snapshot.data() || {};
+					const existingExpiry = existing.expiresAt instanceof Date
+						? existing.expiresAt.getTime()
+						: (typeof existing.expiresAt?.toMillis === 'function' ? existing.expiresAt.toMillis() : Date.parse(existing.expiresAt));
+					if (existing.clientOrderId && existing.clientOrderId !== clientOrderId
+						&& Number.isFinite(existingExpiry) && existingExpiry > now()) {
+						throw new FuturesSandboxStorageError(
+							'Another sandbox futures entry is already in progress for this symbol',
+							'FUTURES_ENTRY_IN_PROGRESS',
+							409,
+						);
+					}
+				}
+				const claim = sanitizeFirestoreValue({
+					symbol,
+					clientOrderId,
+					createdAt: timestamp,
+					updatedAt: timestamp,
+					expiresAt,
+				});
+				transaction.set(ref, claim, { merge: true });
+				return { claimed: true, clientOrderId, expiresAt };
+			});
+		} catch (error) {
+			if (error instanceof FuturesSandboxStorageError) throw error;
+			throw new FuturesSandboxStorageError('Sandbox futures entry claim could not be written');
+		}
+	}
+
+	async function endEntry({ symbol, clientOrderId } = {}) {
+		if (typeof symbol !== 'string' || !symbol) return false;
+		const firestore = requireFirestore();
+		const ref = firestore.collection(ENTRY_CLAIM_COLLECTION).doc(hashValue(`entry:${symbol}`));
+		try {
+			return await firestore.runTransaction(async (transaction) => {
+				const snapshot = await transaction.get(ref);
+				if (!snapshot.exists) return false;
+				const existing = snapshot.data() || {};
+				if (clientOrderId && existing.clientOrderId !== clientOrderId) return false;
+				transaction.delete(ref);
+				return true;
+			});
+		} catch (error) {
+			if (error instanceof FuturesSandboxStorageError) throw error;
+			throw new FuturesSandboxStorageError('Sandbox futures entry claim could not be released');
+		}
+	}
+
 	return {
 		reserve,
 		getReservation,
 		updateReservation,
 		listAmbiguous,
 		resolveAmbiguous,
+		beginEntry,
+		endEntry,
 	};
 }
 
 module.exports = {
 	FuturesSandboxStorageError,
 	RESERVATION_COLLECTION,
+	ENTRY_CLAIM_COLLECTION,
 	STATES,
 	createFuturesSandboxReservationService,
 };
