@@ -425,6 +425,46 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 			expect(result.protection.reason).toMatch(/coverage/);
 		});
 
+		it('rejects a protective stop that violates the symbol PRICE_FILTER tick size before submitting', async () => {
+			const { adapter, client, storage } = createAdapter({
+				client: {
+					symbolInfo: {
+						filters: [{ filterType: 'PRICE_FILTER', minPrice: '0.01', maxPrice: '1000000', tickSize: '1' }],
+					},
+				},
+			});
+			await expectFuturesError(
+				adapter.openShort({ quantity: '0.01', stopPrice: '51000.5', dryRun: false }, { idempotencyKey: 'tick1' }),
+				'FUTURES_FILTER_INVALID',
+				FuturesSandboxRequestError,
+			);
+			expect(client.submitNewOrder).not.toHaveBeenCalled();
+			expect(client.postPrivate).not.toHaveBeenCalled();
+			expect(storage.reserve).not.toHaveBeenCalled();
+			// A tick-aligned stop on the same symbol still validates.
+			const ok = createAdapter({
+				client: {
+					symbolInfo: {
+						filters: [{ filterType: 'PRICE_FILTER', minPrice: '0.01', maxPrice: '1000000', tickSize: '1' }],
+					},
+				},
+			});
+			await expect(ok.adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: true })).resolves.toMatchObject({ dryRun: true });
+		});
+
+		it('does not count or cancel an algo stop that explicitly has reduceOnly false', async () => {
+			const { adapter, client, algoOrders } = createAdapter({ client: { positionAmt: '-0.01', entryPrice: '50000', liquidationPrice: '46000' } });
+			algoOrders.push({
+				algoId: 99, clientAlgoId: 'unrelated-stop', symbol: 'BTCUSDT', side: 'BUY',
+				type: 'STOP_MARKET', triggerPrice: '51000', quantity: '0.01', origQty: '0.01', reduceOnly: false,
+			});
+			const report = await adapter.getPosition();
+			expect(report.protection.status).toBe('unprotected');
+			const closed = await adapter.closeShort({ dryRun: false }, { idempotencyKey: 'close1' });
+			expect(closed.success).toBe(true);
+			expect(client.deletePrivate).not.toHaveBeenCalledWith('fapi/v1/algoOrder', expect.objectContaining({ algoId: 99 }));
+		});
+
 		it('allows reduce-only exits even when the grown short exceeds the entry cap', async () => {
 			process.env.BINANCE_FUTURES_SANDBOX_MAX_NOTIONAL = '100';
 			const { adapter } = createAdapter({ client: { positionAmt: '-0.002', entryPrice: '50000', markPrice: '51000', liquidationPrice: '46000' } });

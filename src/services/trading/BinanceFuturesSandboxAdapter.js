@@ -512,9 +512,13 @@ function createBinanceFuturesSandboxAdapter({
 		if (!order || String(order.symbol || config.symbol).toUpperCase() !== config.symbol) return false;
 		if (String(order.side || '').toUpperCase() !== 'BUY') return false;
 		if (String(order.type || '').toUpperCase() !== 'STOP_MARKET') return false;
-		// Legacy orders must be explicitly reduce-only; algo conditional stops
-		// submitted by this adapter are reduce-only by construction and the
-		// algo payload may omit the flag.
+		// An explicit reduceOnly=false is never protective, on either surface:
+		// listing an unrelated BUY STOP_MARKET must not count as coverage (and
+		// must not be cancelled as a sibling exit). Legacy orders must be
+		// explicitly reduce-only; algo conditional stops submitted by this
+		// adapter are reduce-only by construction and the algo payload may
+		// omit the flag (undefined), which remains acceptable.
+		if (order.reduceOnly === false) return false;
 		return algo || order.reduceOnly === true;
 	}
 
@@ -816,6 +820,37 @@ function createBinanceFuturesSandboxAdapter({
 		};
 	}
 
+	function isDecimalMultipleOf(value, step) {
+		const valueParts = decimalParts(value);
+		const stepParts = decimalParts(step);
+		if (!valueParts || !stepParts || stepParts.integer === 0n) return true;
+		const scale = Math.max(valueParts.scale, stepParts.scale);
+		const valueInteger = valueParts.integer * (10n ** BigInt(scale - valueParts.scale));
+		const stepInteger = stepParts.integer * (10n ** BigInt(scale - stepParts.scale));
+		return valueInteger % stepInteger === 0n;
+	}
+
+	// Validate user-supplied prices against the symbol PRICE_FILTER before any
+	// reservation or submission, so an entry can never fill and then discover
+	// its protective stop is unplaceable (e.g. off-tick stopPrice). A missing
+	// filter is not evidence either way and is skipped, matching the Spot
+	// service's fail-open metadata handling.
+	function validatePriceAgainstFilter(value, info, field) {
+		if (value === undefined || value === null) return;
+		const filters = Array.isArray(info?.filters) ? info.filters : [];
+		const filter = filters.find((f) => f && f.filterType === 'PRICE_FILTER');
+		if (!filter) return;
+		if (filter.minPrice && Number(filter.minPrice) > 0 && compareDecimals(value, filter.minPrice) < 0) {
+			throw requestError(`${field} is below the Binance minimum price`, 'FUTURES_FILTER_INVALID');
+		}
+		if (filter.maxPrice && Number(filter.maxPrice) > 0 && compareDecimals(value, filter.maxPrice) > 0) {
+			throw requestError(`${field} exceeds the Binance maximum price`, 'FUTURES_FILTER_INVALID');
+		}
+		if (filter.tickSize && Number(filter.tickSize) > 0 && !isDecimalMultipleOf(value, filter.tickSize)) {
+			throw requestError(`${field} does not match the Binance tick size`, 'FUTURES_FILTER_INVALID');
+		}
+	}
+
 	function assertExposure(config, notional) {
 		if (notional === null) {
 			throw serviceError('Futures mark price is unavailable; cannot validate exposure', 'FUTURES_EXPOSURE_UNKNOWN');
@@ -945,6 +980,11 @@ function createBinanceFuturesSandboxAdapter({
 				throw requestError('A short protective stop must sit above the entry/mark price', 'FUTURES_STOP_SIDE_INVALID');
 			}
 		}
+		// Exchange-filter validation runs before dry-run return, reservation and
+		// submission alike, so neither a live nor a previewed entry can pair a
+		// fillable order with an unplaceable protective stop.
+		if (request.stopPrice) validatePriceAgainstFilter(request.stopPrice, state.info, 'stopPrice');
+		if (request.price) validatePriceAgainstFilter(request.price, state.info, 'price');
 
 		if (request.dryRun) {
 			const protectionPlan = action === 'open_short' ? {
