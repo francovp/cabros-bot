@@ -174,7 +174,8 @@ describe('WhatsAppMarkdownFormatter - T028 URL Shortening Integration', () => {
 			expect(result).toContain('Setup: breakout');
 			expect(result).toContain('Invalidation: $80,000');
 			expect(result).toContain('Target: 90000');
-			expect(result).toContain('Risk/Reward: 2.5:1');
+			expect(result).toContain('Plan: unavailable or unverified');
+			expect(result).not.toContain('Risk/Reward:');
 		});
 	});
 

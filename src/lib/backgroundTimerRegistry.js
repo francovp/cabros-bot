@@ -28,7 +28,6 @@ function registerBackgroundTimer({ name, interval, intervalMs, stop, clear, hasP
 	let cleared = false;
 	let didRecordResult = false;
 	let recordedResult;
-	let entry;
 
 	const recordResult = (result) => {
 		if (didRecordResult) return recordedResult;
@@ -61,7 +60,7 @@ function registerBackgroundTimer({ name, interval, intervalMs, stop, clear, hasP
 		}
 	};
 
-	entry = {
+	const entry = {
 		name: timerName,
 		interval,
 		intervalMs,
@@ -118,7 +117,6 @@ function createManagedInterval(name, callback, intervalMs) {
 
 	const activeCallbacks = new Set();
 	let stopping = false;
-	let managedTimer;
 	const completeIfDrained = () => {
 		if (stopping && activeCallbacks.size === 0) managedTimer?.complete();
 	};
@@ -149,7 +147,7 @@ function createManagedInterval(name, callback, intervalMs) {
 		);
 	}, intervalMs);
 
-	managedTimer = registerBackgroundTimer({
+	const managedTimer = registerBackgroundTimer({
 		name,
 		interval,
 		intervalMs,

@@ -34,7 +34,7 @@ function fromUnits(units, maxDp = DECIMALS) {
 	const negative = units < 0n;
 	const abs = negative ? -units : units;
 	const whole = abs / SCALE;
-	let frac = (abs % SCALE).toString().padStart(DECIMALS, '0').slice(0, maxDp).replace(/0+$/, '');
+	const frac = (abs % SCALE).toString().padStart(DECIMALS, '0').slice(0, maxDp).replace(/0+$/, '');
 	const body = frac ? `${whole}.${frac}` : `${whole}`;
 	return negative && body !== '0' ? `-${body}` : body;
 }

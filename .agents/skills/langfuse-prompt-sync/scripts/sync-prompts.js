@@ -158,7 +158,7 @@ async function main() {
 			try {
 				remotePromptObj = JSON.parse(remoteCheck.output);
 				console.log(`[Remote] Found version ${remotePromptObj.version} with labels: ${JSON.stringify(remotePromptObj.labels)}`);
-			} catch (_) {
+			} catch {
 				// unparseable response
 			}
 		} else {
@@ -214,7 +214,7 @@ async function main() {
 					const res = JSON.parse(createResult.output);
 					console.log(`  New Version: ${res.version}`);
 					console.log(`  Labels: ${JSON.stringify(res.labels)}`);
-				} catch (_) {
+				} catch {
 					console.log(createResult.output);
 				}
 				successCount++;

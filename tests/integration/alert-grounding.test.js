@@ -150,7 +150,8 @@ describe('Alert Grounding Integration', () => {
 				expect(messageText).toContain('Setup: breakout');
 				expect(messageText).toContain('Invalidation: $48000');
 				expect(messageText).toContain('Target: $55000');
-				expect(messageText).toContain('Risk/Reward: 2:1');
+				expect(messageText).toContain('Plan: unavailable or unverified');
+				expect(messageText).not.toContain('Risk/Reward:');
 				expect(messageText).not.toContain('*Technical Levels*');
 				expect(messageText).toContain('*Sources*');
 				expect(messageText).toContain('[Test Result 1](https://test1.com)');

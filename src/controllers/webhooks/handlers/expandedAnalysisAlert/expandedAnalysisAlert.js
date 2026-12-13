@@ -2,6 +2,7 @@
 
 const { sendErrorFrom } = require('../../../../lib/errorEnvelope');
 const { tradingViewMcpService } = require('../../../../services/tradingview/TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../../../../services/marketData/NativeMarketAnalysisService');
 const { resolveRequestId } = require('../../../../lib/requestDeadline');
 const {
 	ExpandedAnalysisAlertRequestError,
@@ -25,6 +26,8 @@ const {
 const { getRuntimeConfig } = require('../../../../services/remoteConfig/RemoteConfigService');
 const { runWithConcurrency } = require('../../../../lib/runWithConcurrency');
 const alertStorageService = require('../../../../services/storage/AlertStorageService');
+const { resolveDryRunCost, hasUnrecognisedCostFlag } = require('../../../../lib/dryRunRequest');
+const costEstimationService = require('../../../../services/cost/CostEstimationService');
 
 const DEFAULT_ALERT_TIMEOUT_MS = 60000;
 const MAX_ALERT_TIMEOUT_MS = 120000;
@@ -55,6 +58,41 @@ function postExpandedAnalysisAlert(botOrGetter) {
 			const routing = parseNotificationRouting(req.body);
 			const parsed = parseExpandedAnalysisAlertRequest(req);
 			const duplicatesRemoved = parsed.duplicatesRemoved;
+			if (hasUnrecognisedCostFlag(req)) {
+				return sendErrorFrom(res, 400, {
+					code: 'INVALID_REQUEST',
+					error: 'Unrecognised dryRun/estimate value. Supported: true, false, cost, or estimate.',
+					requestId,
+				});
+			}
+			if (resolveDryRunCost(req) && !costEstimationService.isEnabled()) {
+				return sendErrorFrom(res, 404, {
+					code: 'FEATURE_DISABLED',
+					error: 'Cost estimation is disabled. Set ENABLE_DRY_RUN_COST=true to enable.',
+					requestId,
+				});
+			}
+			if (resolveDryRunCost(req) && costEstimationService.isEnabled()) {
+				const costEstimate = costEstimationService.estimate({
+					operation: 'expanded-analysis-alert',
+					symbols: parsed.symbols.map((entry) => entry.raw),
+					body: req.body,
+				});
+				return res.status(200).json({
+					success: true,
+					dryRun: 'cost',
+					costEstimate,
+					tokensIn: costEstimate.tokensIn,
+					tokensOut: costEstimate.tokensOut,
+					estimatedTotalTokens: costEstimate.estimatedTotalTokens,
+					estimatedCostUsd: costEstimate.estimatedCostUsd,
+					results: [],
+					summary: buildSummary([], []),
+					duplicatesRemoved,
+					requestId,
+					processingTimeMs: Math.max(0, Date.now() - startTime),
+				});
+			}
 			const timeoutMs = getAlertTimeoutMs();
 			const deadline = createAlertDeadline(timeoutMs, req.requestDeadlineSignal);
 			let results;
@@ -228,15 +266,34 @@ async function analyzeSymbols({ symbols, timeframe, includeMultiTimeframe, analy
 				const analysisRequest = { ...input, timeframe, analysisMode };
 				if (signal) analysisRequest.signal = signal;
 
-				const analysis = await tradingViewMcpService.analyzeSymbolIdentifier(analysisRequest);
+				const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+				const analysis = useNative
+					? {
+						...(analysisMode === 'combined'
+							? await nativeMarketAnalysisService.analyzeCombined(analysisRequest)
+							: await nativeMarketAnalysisService.analyzeSymbol(analysisRequest)),
+						requested_symbol: input.raw,
+						requested_exchange: input.exchange,
+						requested_timeframe: timeframe,
+					}
+					: await tradingViewMcpService.analyzeSymbolIdentifier(analysisRequest);
+				if (useNative && (!analysis || analysis.supported === false || analysis.status !== 'ok')) {
+					throw new Error((analysis && analysis.reason) || `Native analysis unavailable for ${input.raw}`);
+				}
 				let multiTimeframe = null;
 				if (includeMultiTimeframe) {
 					try {
-						multiTimeframe = await tradingViewMcpService.callMultiTimeframeAnalysis({
-							symbol: input.symbol,
-							exchange: input.exchange,
-							signal,
-						});
+						multiTimeframe = useNative
+							? await nativeMarketAnalysisService.analyzeMultiTimeframe({
+								symbol: input.symbol,
+								exchange: input.exchange,
+								signal,
+							})
+							: await tradingViewMcpService.callMultiTimeframeAnalysis({
+								symbol: input.symbol,
+								exchange: input.exchange,
+								signal,
+							});
 					} catch (mErr) {
 						console.warn('[ExpandedAnalysisAlert] Multi-timeframe analysis failed for', input.raw, mErr.message);
 					}

@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const assert = require('node:assert/strict');
 jest.unmock('firebase-admin');
 const admin = require('firebase-admin');
 const {
@@ -29,6 +30,7 @@ const scannerPresetModule = require('../../src/services/scannerPresets/ScannerPr
 const { JobRepository } = jobRepositoryModule;
 const { ScannerPresetService } = scannerPresetModule;
 const signalOutcomeService = require('../../src/services/storage/SignalOutcomeService');
+const { WatchlistService } = require('../../src/services/watchlist/WatchlistService');
 
 describe('Firestore emulator integration', () => {
 	let testEnvironment;
@@ -37,10 +39,10 @@ describe('Firestore emulator integration', () => {
 	let scannerPresetService;
 
 	beforeAll(async () => {
-		expect(PROJECT_ID).toBe('demo-cabros');
-		expect(FIRESTORE_HOST).toBe('127.0.0.1:8081');
-		expect(process.env.FIREBASE_SERVICE_ACCOUNT_JSON).toBeUndefined();
-		expect(process.env.GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined();
+		assert.equal(PROJECT_ID, 'demo-cabros');
+		assert.equal(FIRESTORE_HOST, '127.0.0.1:8081');
+		assert.equal(process.env.FIREBASE_SERVICE_ACCOUNT_JSON, undefined);
+		assert.equal(process.env.GOOGLE_APPLICATION_CREDENTIALS, undefined);
 
 		testEnvironment = await initializeTestEnvironment({
 			projectId: PROJECT_ID,
@@ -98,6 +100,17 @@ describe('Firestore emulator integration', () => {
 		});
 		expect((await alertStorageService.listAlerts({ limit: 1 })).alerts.map((alert) => alert.id)).toContain(alertId);
 		expect((await firestore.collection('alerts').doc(alertId).get()).exists).toBe(true);
+	});
+
+	it('persists a Telegram chat watchlist through the shared Admin client', async () => {
+		const service = new WatchlistService({ firestoreEnabled: true });
+		await service.add('-1001234567890', ['BTCUSDT', 'NASDAQ:NVDA']);
+		expect((await firestore.collection('watchlists').doc('-1001234567890').get()).data().symbols)
+			.toEqual(['BTCUSDT', 'NASDAQ:NVDA']);
+		const fresh = new WatchlistService({ firestoreEnabled: true });
+		expect(await fresh.get('-1001234567890')).toEqual(['BTCUSDT', 'NASDAQ:NVDA']);
+		await fresh.clear('-1001234567890');
+		expect((await firestore.collection('watchlists').doc('-1001234567890').get()).exists).toBe(false);
 	});
 
 	it('keeps idempotency reservations transactional and persists completed responses', async () => {

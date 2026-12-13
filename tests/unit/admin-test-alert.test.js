@@ -64,15 +64,15 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		res = {
 			statusCode: 200,
 			headers: {},
-			set: jest.fn(function (key, val) {
+			set: jest.fn(function(key, val) {
 				this.headers[key] = val;
 				return this;
 			}),
-			status: jest.fn(function (code) {
+			status: jest.fn(function(code) {
 				this.statusCode = code;
 				return this;
 			}),
-			json: jest.fn(function (data) {
+			json: jest.fn(function(data) {
 				this.data = data;
 				return this;
 			}),
@@ -107,9 +107,9 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		// Second call within 60s fails with 429
 		const res2 = {
 			headers: {},
-			set: jest.fn(function (k, v) { this.headers[k] = v; return this; }),
-			status: jest.fn(function (c) { this.statusCode = c; return this; }),
-			json: jest.fn(function (d) { this.data = d; return this; }),
+			set: jest.fn(function(k, v) { this.headers[k] = v; return this; }),
+			status: jest.fn(function(c) { this.statusCode = c; return this; }),
+			json: jest.fn(function(d) { this.data = d; return this; }),
 		};
 		await handler(req, res2);
 		expect(res2.status).toHaveBeenCalledWith(429);
@@ -137,8 +137,8 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		const res2 = {
 			headers: {},
 			set: jest.fn(),
-			status: jest.fn(function (c) { this.statusCode = c; return this; }),
-			json: jest.fn(function (d) { this.data = d; return this; }),
+			status: jest.fn(function(c) { this.statusCode = c; return this; }),
+			json: jest.fn(function(d) { this.data = d; return this; }),
 		};
 		await handler(req2, res2);
 		expect(res2.status).toHaveBeenCalledWith(200);
@@ -158,8 +158,8 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		const res2 = {
 			headers: {},
 			set: jest.fn(),
-			status: jest.fn(function (c) { this.statusCode = c; return this; }),
-			json: jest.fn(function (d) { this.data = d; return this; }),
+			status: jest.fn(function(c) { this.statusCode = c; return this; }),
+			json: jest.fn(function(d) { this.data = d; return this; }),
 		};
 		await handler(req2, res2);
 		expect(res2.status).toHaveBeenCalledWith(200);
@@ -169,8 +169,8 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		const res3 = {
 			headers: {},
 			set: jest.fn(),
-			status: jest.fn(function (c) { this.statusCode = c; return this; }),
-			json: jest.fn(function (d) { this.data = d; return this; }),
+			status: jest.fn(function(c) { this.statusCode = c; return this; }),
+			json: jest.fn(function(d) { this.data = d; return this; }),
 		};
 		await handler(req3, res3);
 		expect(res3.status).toHaveBeenCalledWith(429);
@@ -218,6 +218,35 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		expect(getLastRunStatus()).toBe('dry-run');
 	});
 
+	it('allows repeated previews without consuming the live-send quota', async () => {
+		const handler = postTestAlert();
+		req.body = { text: 'Preview text', dryRun: true, channels: ['telegram'] };
+		await handler(req, res);
+		await handler(req, res);
+		expect(res.statusCode).toBe(200);
+		expect(getRateLimitState().dailyRunsToday).toBe(0);
+
+		req.body = { text: 'Live text', channels: ['telegram'], telegramChatId: '123456789', testMode: true };
+		await handler(req, res);
+		expect(res.statusCode).toBe(200);
+		expect(getRateLimitState().dailyRunsToday).toBe(1);
+	});
+
+	it('flags a Telegram preview line whose preserved Markdown delimiter is unmatched', async () => {
+		req.body = { text: 'BTC_USDT\nPrice 1.2', dryRun: true, channels: ['telegram'] };
+		await postTestAlert()(req, res);
+		expect(res.data.markdownWarnings).toEqual([1]);
+		expect(res.data.formatted.telegram.text).toContain('Price 1\\.2');
+	});
+
+	it('keeps enriched previews under the expensive-probe rate limit', async () => {
+		req.body = { text: 'BTCUSDT', dryRun: true, includeEnrichment: true, channels: ['telegram'] };
+		const handler = postTestAlert();
+		await handler(req, res);
+		await handler(req, res);
+		expect(res.statusCode).toBe(429);
+	});
+
 	it('executes live alert delivery and persists to Firestore with source test-alert', async () => {
 		req.body = {
 			text: 'BTCUSDT Bullish Breakout Test',
@@ -240,6 +269,56 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		);
 		expect(getLastRunStatus()).toBe('success');
 		expect(getLastRunAt()).toBeDefined();
+	});
+
+	it('marks explicit test-mode delivery and keeps it out of alert storage', async () => {
+		req.body = { text: 'BTCUSDT breakout', channels: ['telegram'], telegramChatId: '123456789', testMode: true };
+		await postTestAlert()(req, res);
+
+		expect(res.data.ok).toBe(true);
+		expect(res.data.persisted).toBe(false);
+		expect(res.data.testMode).toBe(true);
+		expect(mockNotificationManager.sendToChannels).toHaveBeenCalledWith(
+			expect.objectContaining({ text: '[TEST] BTCUSDT breakout' }),
+			['telegram'],
+			expect.any(Object),
+		);
+		expect(alertStorageService.saveAlert).not.toHaveBeenCalled();
+	});
+
+	it('rejects test-mode sends without an explicit destination for every channel', async () => {
+		req.body = { text: 'BTCUSDT breakout', channels: ['telegram', 'whatsapp'], telegramChatId: '123456789', testMode: true };
+		await postTestAlert()(req, res);
+		expect(res.statusCode).toBe(400);
+		expect(res.data.error).toContain('whatsappChatId');
+		expect(mockNotificationManager.sendToChannels).not.toHaveBeenCalled();
+		expect(getRateLimitState().dailyRunsToday).toBe(0);
+	});
+
+	it('rejects test-mode sends without explicit channels', async () => {
+		req.body = { text: 'BTCUSDT breakout', telegramChatId: '123456789', testMode: true };
+		await postTestAlert()(req, res);
+		expect(res.statusCode).toBe(400);
+		expect(mockNotificationManager.sendToChannels).not.toHaveBeenCalled();
+	});
+
+	it('rejects symbol routes that could bypass explicit test destinations', async () => {
+		req.body = {
+			text: 'BTCUSDT breakout', channels: ['telegram'], telegramChatId: '123456789', testMode: true,
+			symbolRoutes: { BTCUSDT: { channels: ['whatsapp'] } },
+		};
+		await postTestAlert()(req, res);
+		expect(res.statusCode).toBe(400);
+		expect(res.data.code).toBe('INVALID_REQUEST');
+		expect(mockNotificationManager.sendToChannels).not.toHaveBeenCalled();
+		expect(getRateLimitState().dailyRunsToday).toBe(0);
+	});
+
+	it('rejects enriched test mode when formatter output could lose the marker', async () => {
+		req.body = { text: 'BTCUSDT breakout', channels: ['telegram'], telegramChatId: '123456789', testMode: true, includeEnrichment: true };
+		await postTestAlert()(req, res);
+		expect(res.statusCode).toBe(400);
+		expect(mockNotificationManager.sendToChannels).not.toHaveBeenCalled();
 	});
 
 	it('handles partial delivery failure and reflects in lastRunStatus', async () => {
@@ -303,8 +382,8 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		const res2 = {
 			headers: {},
 			set: jest.fn(),
-			status: jest.fn(function (c) { this.statusCode = c; return this; }),
-			json: jest.fn(function (d) { this.data = d; return this; }),
+			status: jest.fn(function(c) { this.statusCode = c; return this; }),
+			json: jest.fn(function(d) { this.data = d; return this; }),
 		};
 		await handler(req2, res2);
 		expect(res2.status).toHaveBeenCalledWith(429);
@@ -349,6 +428,55 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		expect(res.data.formatted).toHaveProperty('discord');
 		expect(res.data.formatted.whatsapp.text).toContain('Ethereum');
 		expect(res.data.formatted.discord.text).toContain('Ethereum');
+		expect(res.data.formatted.discord.payloads).toEqual([{ content: res.data.formatted.discord.text }]);
+	});
+
+	it('uses configured channel formatters for plain-text previews', async () => {
+		mockNotificationManager.getEnabledChannels.mockReturnValue(['whatsapp', 'discord']);
+		mockNotificationManager.channels = new Map([
+			['whatsapp', { formatter: { format: () => 'WA rendered' } }],
+			['discord', { formatAlert: async () => 'Discord rendered' }],
+		]);
+		req.body = { text: 'Raw text', dryRun: true, channels: ['whatsapp', 'discord'] };
+		await postTestAlert()(req, res);
+		expect(res.data.formatted.whatsapp.text).toBe('WA rendered');
+		expect(res.data.formatted.discord.payloads).toEqual([{ content: 'Discord rendered' }]);
+	});
+
+	it('previews Discord payloads in the same chunks as delivery', async () => {
+		mockNotificationManager.getEnabledChannels.mockReturnValue(['discord']);
+		mockNotificationManager.channels = new Map([
+			['discord', { formatAlert: async () => 'a'.repeat(2001) }],
+		]);
+		req.body = { text: 'a'.repeat(2001), dryRun: true, channels: ['discord'] };
+		await postTestAlert()(req, res);
+		expect(res.data.formatted.discord.payloads).toEqual([
+			{ content: 'a'.repeat(2000) }, { content: 'a' },
+		]);
+	});
+
+	it('does not call an unselected Discord formatter during Telegram previews', async () => {
+		const formatAlert = jest.fn().mockRejectedValue(new Error('Discord formatter unavailable'));
+		mockNotificationManager.channels = new Map([['discord', { formatAlert }]]);
+		req.body = { text: 'Test message', dryRun: true, channels: ['telegram'] };
+		await postTestAlert()(req, res);
+		expect(res.statusCode).toBe(200);
+		expect(res.data.formatted).toHaveProperty('telegram');
+		expect(formatAlert).not.toHaveBeenCalled();
+	});
+
+	it('does not let Discord preview formatting block a live test send', async () => {
+		mockNotificationManager.getEnabledChannels.mockReturnValue(['discord']);
+		mockNotificationManager.channels = new Map([
+			['discord', { formatAlert: async () => { throw new Error('Preview formatter unavailable'); } }],
+		]);
+		req.body = {
+			text: 'Test message', channels: ['discord'],
+			discordWebhookUrl: 'https://discord.com/api/webhooks/12345/test-token', testMode: true,
+		};
+		await postTestAlert()(req, res);
+		expect(res.statusCode).toBe(200);
+		expect(mockNotificationManager.sendToChannels).toHaveBeenCalled();
 	});
 
 	it('uses configured urlShortener in dry-run previews for WhatsApp and Discord citations', async () => {
@@ -450,8 +578,8 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 		const liveRes = {
 			headers: {},
 			set: jest.fn(),
-			status: jest.fn(function (c) { this.statusCode = c; return this; }),
-			json: jest.fn(function (d) { this.data = d; return this; }),
+			status: jest.fn(function(c) { this.statusCode = c; return this; }),
+			json: jest.fn(function(d) { this.data = d; return this; }),
 		};
 
 		await handler(req, liveRes);
@@ -495,9 +623,9 @@ describe('Admin Test Alert Controller Unit Tests', () => {
 			_resetForTesting();
 			const invalidRes = {
 				headers: {},
-				set: jest.fn(function (k, v) { this.headers[k] = v; return this; }),
-				status: jest.fn(function (c) { this.statusCode = c; return this; }),
-				json: jest.fn(function (d) { this.data = d; return this; }),
+				set: jest.fn(function(k, v) { this.headers[k] = v; return this; }),
+				status: jest.fn(function(c) { this.statusCode = c; return this; }),
+				json: jest.fn(function(d) { this.data = d; return this; }),
 			};
 			req.body = { dryRun: invalidValue };
 			await handler(req, invalidRes);

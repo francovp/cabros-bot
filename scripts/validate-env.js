@@ -19,6 +19,10 @@ const INTEGER_RULES = {
 	RATE_LIMIT_MAX: [1, 100000],
 	REQUEST_TIMEOUT_MS: [1000, 120000],
 	SIGNAL_OUTCOME_RETENTION_DAYS: [1, 3650],
+	CHAT_ENROLLMENT_RETENTION_DAYS: [1, 365],
+	PRICE_CACHE_TTL_MS_CRYPTO: [1000, 600000],
+	PRICE_CACHE_TTL_MS_EQUITY: [1000, 600000],
+	PRICE_CACHE_MAX_ENTRIES_PER_BUCKET: [1, 10000],
 	NEWS_CACHE_MAX_ENTRIES: [1, 1000000],
 	NEWS_DELIVERY_LOCK_MAX_ENTRIES: [1, 100000],
 	NEWS_GEMINI_QUOTA_MAX_COOLDOWN_MS: [1000, 86400000],
@@ -38,7 +42,7 @@ function isHttpUrl(value) {
 	if (!hasValue(value)) return false;
 	try {
 		return HTTP_PROTOCOLS.has(new URL(value).protocol);
-	} catch (_) {
+	} catch {
 		return false;
 	}
 }
@@ -50,7 +54,7 @@ function isDiscordWebhookUrl(value) {
 		return url.protocol === 'https:'
 			&& /^(?:discord\.com|discordapp\.com)$/i.test(url.hostname)
 			&& /^\/api\/webhooks\/[^/]+\/[^/?#]+$/.test(url.pathname);
-	} catch (_) {
+	} catch {
 		return false;
 	}
 }
@@ -99,7 +103,7 @@ function validateEnv(env = process.env) {
 			if (Object.keys(parsedRoutes).length === 0) {
 				addInvalid(warnings, 'TELEGRAM_TOPIC_ROUTES', 'must contain valid category:threadId mappings');
 			}
-		} catch (_) {
+		} catch {
 			addInvalid(warnings, 'TELEGRAM_TOPIC_ROUTES', 'must contain valid category:threadId mappings');
 		}
 	}
@@ -199,7 +203,7 @@ function validateEnv(env = process.env) {
 	if (hasValue(env.SIGNAL_OUTCOME_ENTRY_PRICE_SOURCES)) {
 		try {
 			parseEntryPriceSources(env.SIGNAL_OUTCOME_ENTRY_PRICE_SOURCES);
-		} catch (_) {
+		} catch {
 			addInvalid(warnings, 'SIGNAL_OUTCOME_ENTRY_PRICE_SOURCES', 'must contain only mcp, binance, twelve-data, or gemini providers');
 		}
 	}
@@ -212,6 +216,7 @@ function validateEnv(env = process.env) {
 		'ENABLE_FIRESTORE_IDEMPOTENCY',
 		'ENABLE_FIREBASE_REMOTE_CONFIG',
 		'ENABLE_SIGNAL_OUTCOME_TRACKING',
+		'ENABLE_CHAT_ENROLLMENTS',
 		'ENABLE_FIRESTORE_NEWS_ANALYSIS',
 	].some((name) => isEnabled(env, name));
 	if (firestoreGateEnabled && !isFirestoreConfigured()) {
@@ -236,6 +241,14 @@ function validateEnv(env = process.env) {
 		if (hasValue(env.BINANCE_TRADING_MAX_NOTIONAL) && !isPositiveNumber(env.BINANCE_TRADING_MAX_NOTIONAL)) {
 			addInvalid(warnings, 'BINANCE_TRADING_MAX_NOTIONAL', 'must be a positive number');
 		}
+	}
+
+	if (isEnabled(env, 'ENABLE_DEMO_MODE') && !isEnabled(env, 'ENABLE_TELEGRAM_BOT') && !hasValue(env.WEBHOOK_API_KEY)) {
+		addInvalid(
+			warnings,
+			'ENABLE_DEMO_MODE',
+			'is enabled but neither ENABLE_TELEGRAM_BOT nor WEBHOOK_API_KEY is configured — demo routes will be unreachable',
+		);
 	}
 
 	for (const [variable, bounds] of Object.entries(INTEGER_RULES)) {

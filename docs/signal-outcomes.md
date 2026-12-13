@@ -70,6 +70,8 @@ Query durably recorded signal outcomes record-by-record with pagination and filt
           "targetHit": false,
           "stopHit": false,
           "firstHitTime": null,
+          "firstBarPartial": false,
+          "lastBarPartial": false,
           "rMultiple": 0.5
         }
       },
@@ -162,6 +164,7 @@ Query aggregated performance and coverage metrics for recorded signal outcomes, 
         "targetHitRatePercent": 55,
         "stopHitRatePercent": 20,
         "expectancyR": 0.85,
+        "expectancySampleCount": 30,
         "averageReturnPercent": 2.15,
         "averageMfePercent": 3.45,
         "averageMaePercent": -1.1,
@@ -197,6 +200,89 @@ GET /api/outcomes/summary?setupType=breakout&breakdown=symbol,setup
 ```
 
 `GET /api/alerts/summary` accepts the same `breakdown` values to add these arrays inside its `shadowModeMetrics` object when that object is available.
+
+#### GET /api/outcomes/leaderboard
+
+Rank signal outcome cohorts (`setupType`, `symbol`, `exchange`, `side`, `promptSource`, single or up to 3 composite axes) over the bounded `tradingSignalOutcomes` window (`max 31 days`, `max 1000 scanned documents`, 60-second filter-keyed in-process memoization cache invalidated on outcome writes).
+
+- **Query parameters**:
+  - `groupBy`: `setupType | symbol | exchange | side | promptSource` (comma-separated or repeated up to 3 axes; default `setupType`). Legacy records without `promptProvenance` group under `promptSource: null` rather than being dropped.
+  - `window`: `1h | 4h | 1D | 1W` (case-insensitive, default `1D`).
+  - `minTrades`: integer `1..1000` (default `10`). Cohorts below `minTrades` are surfaced in `unreliableCohorts` and counted in `excludedBelowThreshold`.
+  - `sort`: `expectancy | hitRate | sampleSize | consistency` (default `expectancy`).
+  - `order`: `asc | desc` (default `desc`).
+  - `limit`: integer `1..100` (default `20`).
+  - `from`, `to`: optional ISO-8601 timestamps (`from <= to`, range `<= 31 days`; defaults to trailing 30 days).
+- **Statistical intervals**:
+  - `hitRateCI95`: two-sided Wilson score 95% interval (`z = 1.96`).
+  - `expectancyRCI95`: normal-approximation 95% confidence interval (`expectancyR ± 1.96 * sampleStdDevR / sqrt(n)`); `null` when fewer than 2 trades have finite `rMultiple`.
+  - `isStatisticallyReliable`: `true` iff `trades >= 30` and `expectancyRCI95` excludes zero (`lower > 0` or `upper < 0`), surfacing both reliably net-positive and reliably net-negative cohorts.
+- **Feature gate**: requires `ENABLE_SIGNAL_OUTCOME_TRACKING=true` and Remote Config `ENABLE_OUTCOMES_LEADERBOARD !== false` (reflected in `GET /api/status` under `featureFlags.outcomesLeaderboard`). Returns `403 FEATURE_DISABLED` when disabled, `400 INVALID_REQUEST` on bad params, and `503 STORAGE_UNAVAILABLE` when Firestore cannot be read.
+
+#### GET /api/outcomes/cooccurrence
+
+Compute source-pair co-occurrence and agreement lift over a bounded `tradingSignalOutcomes` window (`max 31 days`, `max 1000 scanned documents`, 60-second filter-keyed in-process memoization cache invalidated on outcome writes). Also surfaced in summary form under `cooccurrence.topPairs` (capped at 5 pairs) on `GET /api/outcomes/summary`.
+
+- **Bucketing**: groups signals by `(symbol, exchange, windowBucket)` where `bucketMinutes` is configurable from `1` to `60` minutes (default `5`). Deduplicates same-source bursts within a bucket and compares unordered `(sourceA, sourceB)` pairs.
+- **Query parameters**:
+  - `from`, `to`: optional ISO-8601 timestamps (`from <= to`, range `<= 31 days`; defaults to trailing 30 days).
+  - `bucketMinutes`: integer `1..60` (default `5`).
+  - `window`: `1h | 4h | 1D | 1W` (case-insensitive, default `1D`).
+  - `minSamples`: integer `1..1000` (default `20`) gating pairs to suppress single-sample noise.
+  - `limit`: integer `1..50` (default `10`).
+  - `offset`: integer `0..1000` (default `0`).
+  - `source`, `enriched` (`true`/`false`), `symbol`, `exchange`: optional filters.
+- **Metrics**: `alignedCount`, `contradictedCount`, `sampleCount`, `agreementRate`, `hitRateWhenAligned`, `hitRateWhenContradicted`, `overallHitRate`, and `lift` (`hitRateWhenAligned / overallHitRate`), ordered by `lift desc`.
+
+#### GET /api/outcomes/trend
+
+Query precomputed daily outcome snapshot metrics (hit rate, wins, losses, MFE, MAE) over time for a given evaluation window (`1h`, `4h`, `1D`, `1W`) and date range (up to 180 days, default 30 days).
+
+Snapshots are stored in `tradingSignalOutcomesDaily` keyed by `${date}_${bucket}_${window}`, finalized once per mature cohort with 180-day TTL.
+
+```http
+GET /api/outcomes/trend?window=1D&bucket=all&from=2026-08-01&to=2026-08-20
+```
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "window": "1D",
+  "bucket": "all",
+  "from": "2026-08-01",
+  "to": "2026-08-20",
+  "totalDays": 2,
+  "trend": [
+    {
+      "date": "2026-08-19",
+      "window": "1D",
+      "bucket": "all",
+      "sampleSize": 12,
+      "wins": 8,
+      "losses": 4,
+      "hitRatePercent": 66.67,
+      "avgMfe": 2.45,
+      "avgMae": -0.85,
+      "finalized": true,
+      "updatedAt": "2026-08-21T01:00:00.000Z"
+    },
+    {
+      "date": "2026-08-20",
+      "window": "1D",
+      "bucket": "all",
+      "sampleSize": 10,
+      "wins": 7,
+      "losses": 3,
+      "hitRatePercent": 70.0,
+      "avgMfe": 2.8,
+      "avgMae": -0.65,
+      "finalized": true,
+      "updatedAt": "2026-08-22T01:00:00.000Z"
+    }
+  ]
+}
+```
 
 #### GET /api/outcomes/{outcomeId}
 
@@ -310,3 +396,11 @@ Check `GET /api/status` (or `/api/capabilities`) under `dependencies.signalOutco
 | `leaseHeldSkipCount` | Cumulative sweeps since start that did not run to completion as the lease holder. |
 
 A sweep halted by a lost lease can still report a non-zero `lastRunEvaluatedCount` for the documents it finished before ownership moved on — the abort is counted, not the individual documents. A replica whose `leaseHeldSkipCount` keeps climbing while its `lastRunEvaluatedCount` stays at `0` is not the evaluator — that is how you identify which process is actually doing the work. A `lastRunAt` that never advances, or counters stuck at zero, means the sweep is not running at all regardless of what `featureFlags.signalOutcomeTracking` reports.
+
+### Entry & Horizon Candle Boundaries and Partial Bar Flags
+
+Binance outcome windows only include candles fully contained within `[receivedAt, targetTime]`:
+- Any candle opened before `receivedAt` (`openTime < receivedAtMs`) is excluded; `firstBarPartial` is `true` when `receivedAt` falls between candle boundaries (`receivedAtMs % intervalMs !== 0`) and `false` when boundary-aligned.
+- Any candle closing after `targetTime` (`openTime + intervalMs > targetTimeMs`) is excluded so post-horizon price action cannot affect hits, excursions, exit prices, or `traderPlanOutcome`; `lastBarPartial` is `true` when `targetTime` falls between candle boundaries (`targetTimeMs % intervalMs !== 0`) and `false` when boundary-aligned.
+- If filtering leaves zero fully contained candles (for example, a short window where `targetTime - receivedAt < intervalMs` or misaligned boundaries), no values are fabricated: the window records `lastError: 'no_data'` and remains `pending` until the retry budget expires (`unavailable`).
+- Historical records already in `evaluated` or `unavailable` states remain immutable and are not retroactively recalculated; pending outcomes use the bounded horizon filter on the next sweep. The 1h window uses 5-minute candles.

@@ -1,0 +1,3304 @@
+[
+	{
+		"name": "News Monitor",
+		"item": [
+			{
+				"name": "POST News Monitor",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"crypto\": [\"BTCUSDT\", \"ETHUSD\"],\n  \"stocks\": [\"NVDA\", \"MSFT\"],\n  \"channels\": [\"telegram\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 OK - Analysis summary",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"crypto\": [\"BTCUSDT\", \"ETHUSD\"],\n  \"stocks\": [\"NVDA\", \"MSFT\"],\n  \"channels\": [\"telegram\"]\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/news-monitor",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"news-monitor"
+								]
+							}
+						},
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"results\": [\n    {\n      \"symbol\": \"BTCUSDT\",\n      \"status\": \"analyzed\",\n      \"alert\": {\n        \"symbol\": \"BTCUSDT\",\n        \"eventCategory\": \"price_surge\",\n        \"headline\": \"Bitcoin breaks resistance at $68,000 with strong volume\",\n        \"sentimentScore\": 0.65,\n        \"confidence\": 0.85,\n        \"sources\": [\n          \"https://www.coindesk.com/markets/2026/08/bitcoin-resistance\"\n        ],\n        \"formattedMessage\": \"BTCUSDT breakout above resistance (confidence 0.85).\",\n        \"timestamp\": 1724745600000,\n        \"marketContext\": {\n          \"price\": 68500,\n          \"change24h\": 2.4,\n          \"volume24h\": 18500000000,\n          \"source\": \"binance\",\n          \"timestamp\": 1724745599000\n        },\n        \"stop\": 67130,\n        \"target\": 71925\n      },\n      \"deliveryResults\": [],\n      \"cached\": false,\n      \"requestId\": \"req-abc123\",\n      \"totalDurationMs\": 800\n    },\n    {\n      \"symbol\": \"ETHUSDT\",\n      \"status\": \"analyzed\",\n      \"alert\": {\n        \"symbol\": \"ETHUSDT\",\n        \"eventCategory\": \"public_figure\",\n        \"headline\": \"Vitalik discusses scaling roadmap\",\n        \"sentimentScore\": 0.3,\n        \"confidence\": 0.6,\n        \"sources\": [\n          \"https://example.com/eth-news\"\n        ],\n        \"formattedMessage\": \"ETHUSDT public_figure event (confidence 0.6).\",\n        \"timestamp\": 1724745600000\n      },\n      \"deliveryResults\": [],\n      \"cached\": false,\n      \"requestId\": \"req-abc124\",\n      \"totalDurationMs\": 720\n    }\n  ],\n  \"summary\": {\n    \"total\": 2,\n    \"analyzed\": 2,\n    \"cached\": 0,\n    \"timeout\": 0,\n    \"error\": 0,\n    \"quota_exhausted\": 0,\n    \"alerts_sent\": 1\n  },\n  \"requestedChannels\": [\"telegram\"],\n  \"deliveredChannels\": [],\n  \"totalDurationMs\": 850,\n  \"requestId\": \"req-abc123\",\n  \"tokenUsage\": {\n    \"inputTokens\": 10,\n    \"outputTokens\": 20,\n    \"totalTokens\": 30\n  }\n}"
+					},
+					{
+						"name": "200 OK - Partial quota exhaustion",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"crypto\": [\"BTCUSDT\", \"ETHUSD\"]\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/news-monitor",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"news-monitor"
+								]
+							}
+						},
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"partial_success\": true,\n  \"results\": [\n    {\n      \"symbol\": \"BTCUSDT\",\n      \"status\": \"error\",\n      \"error\": {\n        \"code\": \"GEMINI_QUOTA_EXHAUSTED\",\n        \"message\": \"429 RESOURCE_EXHAUSTED: quota exceeded\"\n      },\n      \"cached\": false,\n      \"requestId\": \"req-quota123\",\n      \"totalDurationMs\": 0\n    },\n    {\n      \"symbol\": \"ETHUSD\",\n      \"status\": \"analyzed\",\n      \"alert\": null,\n      \"cached\": false,\n      \"requestId\": \"req-quota123\",\n      \"totalDurationMs\": 900\n    }\n  ],\n  \"summary\": {\n    \"total\": 2,\n    \"analyzed\": 1,\n    \"cached\": 0,\n    \"timeout\": 0,\n    \"error\": 1,\n    \"quota_exhausted\": 1,\n    \"throttled\": 0,\n    \"alerts_sent\": 0\n  },\n  \"requestedChannels\": [\"telegram\", \"whatsapp\"],\n  \"deliveredChannels\": [],\n  \"totalDurationMs\": 950,\n  \"requestId\": \"req-quota123\",\n  \"tokenUsage\": {},\n  \"windowUsage\": {\n    \"alertsDelivered\": 0,\n    \"alertsThrottled\": 0,\n    \"windowResetsAt\": \"2026-09-12T10:20:00.000Z\"\n  }\n}"
+					},
+					{
+						"name": "200 OK - Volume throttled alerts",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"results\": [\n    {\n      \"symbol\": \"BTCUSDT\",\n      \"status\": \"throttled\",\n      \"reason\": \"alert_volume_cap\",\n      \"alert\": {\n        \"eventCategory\": \"price_surge\",\n        \"headline\": \"Bitcoin breaks resistance\",\n        \"confidence\": 0.75\n      },\n      \"cached\": false,\n      \"deliveryResults\": []\n    }\n  ],\n  \"summary\": {\n    \"total\": 1,\n    \"analyzed\": 0,\n    \"cached\": 0,\n    \"timeout\": 0,\n    \"error\": 0,\n    \"quota_exhausted\": 0,\n    \"throttled\": 1,\n    \"alerts_sent\": 0\n  },\n  \"requestedChannels\": [\"telegram\"],\n  \"deliveredChannels\": [],\n  \"totalDurationMs\": 750,\n  \"requestId\": \"req-throttled123\",\n  \"tokenUsage\": {},\n  \"windowUsage\": {\n    \"alertsDelivered\": 10,\n    \"alertsThrottled\": 1,\n    \"windowResetsAt\": \"2026-09-12T10:20:00.000Z\"\n  }\n}"
+					},
+					{
+						"name": "503 Service Unavailable - News monitor paused",
+						"status": "Service Unavailable",
+						"code": 503,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"News monitor is temporarily paused: Gemini quota exhaustion\",\n  \"code\": \"NEWS_MONITOR_PAUSED\",\n  \"paused\": true,\n  \"pausedAt\": \"2026-09-04T05:00:00.000Z\",\n  \"reason\": \"Gemini quota exhaustion\",\n  \"requestId\": \"req-paused123\"\n}"
+					},
+					{
+						"name": "Service Unavailable - Maintenance Mode (503)",
+						"status": "Service Unavailable",
+						"code": 503,
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"MAINTENANCE_MODE\",\n  \"message\": \"Service is temporarily unavailable for maintenance\"\n}"
+					},
+					{
+						"name": "429 Rate limit exceeded",
+						"status": "Too Many Requests",
+						"code": 429,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"requestId\": \"req-rate-limit-429\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"description": "Response media type."
+							},
+							{
+								"key": "Retry-After",
+								"value": "60",
+								"description": "Seconds until the current rate-limit window resets."
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-rate-limit-429",
+								"description": "Request correlation identifier."
+							},
+							{
+								"key": "X-RateLimit-Limit",
+								"value": "5",
+								"description": "Maximum requests permitted in the current rate-limit window."
+							},
+							{
+								"key": "X-RateLimit-Remaining",
+								"value": "0",
+								"description": "Requests remaining in the current window; zero on a throttled response."
+							},
+							{
+								"key": "X-RateLimit-Reset",
+								"value": "1756819200",
+								"description": "Unix timestamp in seconds when the current window resets."
+							}
+						]
+					}
+				]
+			},
+			{
+				"name": "POST News Monitor (request ID omitted)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"crypto\": [\"BTCUSDT\", \"ETHUSD\"],\n  \"stocks\": [\"NVDA\", \"MSFT\"],\n  \"channels\": [\"telegram\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 OK - Analysis summary",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"crypto\": [\"BTCUSDT\", \"ETHUSD\"],\n  \"stocks\": [\"NVDA\", \"MSFT\"],\n  \"channels\": [\"telegram\"]\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/news-monitor",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"news-monitor"
+								]
+							}
+						},
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"results\": [\n    {\n      \"symbol\": \"BTCUSDT\",\n      \"status\": \"analyzed\",\n      \"alert\": {\n        \"symbol\": \"BTCUSDT\",\n        \"eventCategory\": \"price_surge\",\n        \"headline\": \"Bitcoin breaks resistance at $68,000 with strong volume\",\n        \"sentimentScore\": 0.65,\n        \"confidence\": 0.85,\n        \"sources\": [\n          \"https://www.coindesk.com/markets/2026/08/bitcoin-resistance\"\n        ],\n        \"formattedMessage\": \"BTCUSDT breakout above resistance (confidence 0.85).\",\n        \"timestamp\": 1724745600000,\n        \"marketContext\": {\n          \"price\": 68500,\n          \"change24h\": 2.4,\n          \"volume24h\": 18500000000,\n          \"source\": \"binance\",\n          \"timestamp\": 1724745599000\n        },\n        \"stop\": 67130,\n        \"target\": 71925\n      },\n      \"deliveryResults\": [],\n      \"cached\": false,\n      \"requestId\": \"req-abc123\",\n      \"totalDurationMs\": 800\n    },\n    {\n      \"symbol\": \"ETHUSDT\",\n      \"status\": \"analyzed\",\n      \"alert\": {\n        \"symbol\": \"ETHUSDT\",\n        \"eventCategory\": \"public_figure\",\n        \"headline\": \"Vitalik discusses scaling roadmap\",\n        \"sentimentScore\": 0.3,\n        \"confidence\": 0.6,\n        \"sources\": [\n          \"https://example.com/eth-news\"\n        ],\n        \"formattedMessage\": \"ETHUSDT public_figure event (confidence 0.6).\",\n        \"timestamp\": 1724745600000\n      },\n      \"deliveryResults\": [],\n      \"cached\": false,\n      \"requestId\": \"req-abc124\",\n      \"totalDurationMs\": 720\n    }\n  ],\n  \"summary\": {\n    \"total\": 2,\n    \"analyzed\": 2,\n    \"cached\": 0,\n    \"timeout\": 0,\n    \"error\": 0,\n    \"quota_exhausted\": 0,\n    \"alerts_sent\": 1\n  },\n  \"requestedChannels\": [\"telegram\"],\n  \"deliveredChannels\": [],\n  \"totalDurationMs\": 850,\n  \"requestId\": \"req-abc123\",\n  \"tokenUsage\": {\n    \"inputTokens\": 10,\n    \"outputTokens\": 20,\n    \"totalTokens\": 30\n  }\n}"
+					},
+					{
+						"name": "200 OK - Partial quota exhaustion",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"crypto\": [\"BTCUSDT\", \"ETHUSD\"]\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/news-monitor",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"news-monitor"
+								]
+							}
+						},
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"partial_success\": true,\n  \"results\": [\n    {\n      \"symbol\": \"BTCUSDT\",\n      \"status\": \"error\",\n      \"error\": {\n        \"code\": \"GEMINI_QUOTA_EXHAUSTED\",\n        \"message\": \"429 RESOURCE_EXHAUSTED: quota exceeded\"\n      },\n      \"cached\": false,\n      \"requestId\": \"req-quota123\",\n      \"totalDurationMs\": 0\n    },\n    {\n      \"symbol\": \"ETHUSD\",\n      \"status\": \"analyzed\",\n      \"alert\": null,\n      \"cached\": false,\n      \"requestId\": \"req-quota123\",\n      \"totalDurationMs\": 900\n    }\n  ],\n  \"summary\": {\n    \"total\": 2,\n    \"analyzed\": 1,\n    \"cached\": 0,\n    \"timeout\": 0,\n    \"error\": 1,\n    \"quota_exhausted\": 1,\n    \"throttled\": 0,\n    \"alerts_sent\": 0\n  },\n  \"requestedChannels\": [\"telegram\", \"whatsapp\"],\n  \"deliveredChannels\": [],\n  \"totalDurationMs\": 950,\n  \"requestId\": \"req-quota123\",\n  \"tokenUsage\": {},\n  \"windowUsage\": {\n    \"alertsDelivered\": 0,\n    \"alertsThrottled\": 0,\n    \"windowResetsAt\": \"2026-09-12T10:20:00.000Z\"\n  }\n}"
+					},
+					{
+						"name": "200 OK - Volume throttled alerts",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"results\": [\n    {\n      \"symbol\": \"BTCUSDT\",\n      \"status\": \"throttled\",\n      \"reason\": \"alert_volume_cap\",\n      \"alert\": {\n        \"eventCategory\": \"price_surge\",\n        \"headline\": \"Bitcoin breaks resistance\",\n        \"confidence\": 0.75\n      },\n      \"cached\": false,\n      \"deliveryResults\": []\n    }\n  ],\n  \"summary\": {\n    \"total\": 1,\n    \"analyzed\": 0,\n    \"cached\": 0,\n    \"timeout\": 0,\n    \"error\": 0,\n    \"quota_exhausted\": 0,\n    \"throttled\": 1,\n    \"alerts_sent\": 0\n  },\n  \"requestedChannels\": [\"telegram\"],\n  \"deliveredChannels\": [],\n  \"totalDurationMs\": 750,\n  \"requestId\": \"req-throttled123\",\n  \"tokenUsage\": {},\n  \"windowUsage\": {\n    \"alertsDelivered\": 10,\n    \"alertsThrottled\": 1,\n    \"windowResetsAt\": \"2026-09-12T10:20:00.000Z\"\n  }\n}"
+					},
+					{
+						"name": "503 Service Unavailable - News monitor paused",
+						"status": "Service Unavailable",
+						"code": 503,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"News monitor is temporarily paused: Gemini quota exhaustion\",\n  \"code\": \"NEWS_MONITOR_PAUSED\",\n  \"paused\": true,\n  \"pausedAt\": \"2026-09-04T05:00:00.000Z\",\n  \"reason\": \"Gemini quota exhaustion\",\n  \"requestId\": \"req-paused123\"\n}"
+					},
+					{
+						"name": "Service Unavailable - Maintenance Mode (503)",
+						"status": "Service Unavailable",
+						"code": 503,
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"MAINTENANCE_MODE\",\n  \"message\": \"Service is temporarily unavailable for maintenance\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST News Monitor (category filter)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"crypto\": [\"BTCUSDT\"],\n  \"categories\": [\"price_surge\", \"regulatory\"],\n  \"channels\": [\"telegram\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 OK - Category filtered analysis",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"crypto\": [\"BTCUSDT\"],\n  \"categories\": [\"price_surge\", \"regulatory\"],\n  \"channels\": [\"telegram\"]\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/news-monitor",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"news-monitor"
+								]
+							}
+						},
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"results\": [\n    {\n      \"symbol\": \"BTCUSDT\",\n      \"status\": \"analyzed\",\n      \"alert\": {\n        \"symbol\": \"BTCUSDT\",\n        \"eventCategory\": \"price_surge\",\n        \"headline\": \"Bitcoin breaks resistance at $68,000 with strong volume\",\n        \"sentimentScore\": 0.65,\n        \"confidence\": 0.85,\n        \"sources\": [\n          \"https://www.coindesk.com/markets/2026/08/bitcoin-resistance\"\n        ],\n        \"formattedMessage\": \"BTCUSDT breakout above resistance (confidence 0.85).\",\n        \"timestamp\": 1724745600000,\n        \"marketContext\": {\n          \"price\": 68500,\n          \"change24h\": 2.4,\n          \"volume24h\": 18500000000,\n          \"source\": \"binance\",\n          \"timestamp\": 1724745599000\n        },\n        \"stop\": 67130,\n        \"target\": 71925\n      },\n      \"deliveryResults\": [],\n      \"cached\": false,\n      \"requestId\": \"req-cat123\",\n      \"totalDurationMs\": 800\n    }\n  ],\n  \"summary\": {\n    \"total\": 1,\n    \"analyzed\": 1,\n    \"cached\": 0,\n    \"timeout\": 0,\n    \"error\": 0,\n    \"quota_exhausted\": 0,\n    \"alerts_sent\": 1\n  },\n  \"requestedChannels\": [\"telegram\"],\n  \"deliveredChannels\": [],\n  \"totalDurationMs\": 850,\n  \"requestId\": \"req-cat123\",\n  \"tokenUsage\": {\n    \"inputTokens\": 10,\n    \"outputTokens\": 20,\n    \"totalTokens\": 30\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "POST News Monitor (invalid categories)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"crypto\": [\"BTCUSDT\"],\n  \"categories\": [\"invalid_category\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Bad Request - Invalid category",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"crypto\": [\"BTCUSDT\"],\n  \"categories\": [\"invalid_category\"]\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/news-monitor",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"news-monitor"
+								]
+							}
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"Invalid category: \\\"invalid_category\\\". Allowed categories: price_surge, price_decline, public_figure, regulatory\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor?crypto=BTCUSDT,ETHUSD&stocks=NVDA",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						],
+						"query": [
+							{
+								"key": "crypto",
+								"value": "BTCUSDT,ETHUSD"
+							},
+							{
+								"key": "stocks",
+								"value": "NVDA"
+							},
+							{
+								"key": "channels",
+								"value": "telegram"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Service Unavailable - Maintenance Mode (503)",
+						"status": "Service Unavailable",
+						"code": 503,
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"MAINTENANCE_MODE\",\n  \"message\": \"Service is temporarily unavailable for maintenance\"\n}"
+					},
+					{
+						"name": "429 Rate limit exceeded",
+						"status": "Too Many Requests",
+						"code": 429,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"requestId\": \"req-rate-limit-429\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"description": "Response media type."
+							},
+							{
+								"key": "Retry-After",
+								"value": "60",
+								"description": "Seconds until the current rate-limit window resets."
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-rate-limit-429",
+								"description": "Request correlation identifier."
+							},
+							{
+								"key": "X-RateLimit-Limit",
+								"value": "5",
+								"description": "Maximum requests permitted in the current rate-limit window."
+							},
+							{
+								"key": "X-RateLimit-Remaining",
+								"value": "0",
+								"description": "Requests remaining in the current window; zero on a throttled response."
+							},
+							{
+								"key": "X-RateLimit-Reset",
+								"value": "1756819200",
+								"description": "Unix timestamp in seconds when the current window resets."
+							}
+						]
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor?crypto=BTCUSDT,ETHUSD&stocks=NVDA",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						],
+						"query": [
+							{
+								"key": "crypto",
+								"value": "BTCUSDT,ETHUSD"
+							},
+							{
+								"key": "stocks",
+								"value": "NVDA"
+							},
+							{
+								"key": "channels",
+								"value": "telegram"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Service Unavailable - Maintenance Mode (503)",
+						"status": "Service Unavailable",
+						"code": 503,
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"MAINTENANCE_MODE\",\n  \"message\": \"Service is temporarily unavailable for maintenance\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor (category filter)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor?crypto=BTCUSDT&categories=price_surge,regulatory",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						],
+						"query": [
+							{
+								"key": "crypto",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "categories",
+								"value": "price_surge,regulatory"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 OK - Category filtered analysis",
+						"originalRequest": {
+							"method": "GET",
+							"header": [
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"url": {
+								"raw": "{{baseUrl}}/api/news-monitor?crypto=BTCUSDT&categories=price_surge,regulatory",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"news-monitor"
+								],
+								"query": [
+									{
+										"key": "crypto",
+										"value": "BTCUSDT"
+									},
+									{
+										"key": "categories",
+										"value": "price_surge,regulatory"
+									}
+								]
+							}
+						},
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"results\": [\n    {\n      \"symbol\": \"BTCUSDT\",\n      \"status\": \"analyzed\",\n      \"alert\": {\n        \"symbol\": \"BTCUSDT\",\n        \"eventCategory\": \"price_surge\",\n        \"headline\": \"Bitcoin breaks resistance at $68,000 with strong volume\",\n        \"sentimentScore\": 0.65,\n        \"confidence\": 0.85,\n        \"sources\": [\n          \"https://www.coindesk.com/markets/2026/08/bitcoin-resistance\"\n        ],\n        \"formattedMessage\": \"BTCUSDT breakout above resistance (confidence 0.85).\",\n        \"timestamp\": 1724745600000,\n        \"marketContext\": {\n          \"price\": 68500,\n          \"change24h\": 2.4,\n          \"volume24h\": 18500000000,\n          \"source\": \"binance\",\n          \"timestamp\": 1724745599000\n        },\n        \"stop\": 67130,\n        \"target\": 71925\n      },\n      \"deliveryResults\": [],\n      \"cached\": false,\n      \"requestId\": \"req-cat123\",\n      \"totalDurationMs\": 800\n    }\n  ],\n  \"summary\": {\n    \"total\": 1,\n    \"analyzed\": 1,\n    \"cached\": 0,\n    \"timeout\": 0,\n    \"error\": 0,\n    \"quota_exhausted\": 0,\n    \"alerts_sent\": 1\n  },\n  \"requestedChannels\": [\"telegram\"],\n  \"deliveredChannels\": [],\n  \"totalDurationMs\": 850,\n  \"requestId\": \"req-cat123\",\n  \"tokenUsage\": {\n    \"inputTokens\": 10,\n    \"outputTokens\": 20,\n    \"totalTokens\": 30\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor (invalid categories)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor?crypto=BTCUSDT&categories=invalid_category",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						],
+						"query": [
+							{
+								"key": "crypto",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "categories",
+								"value": "invalid_category"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Bad Request - Invalid category",
+						"originalRequest": {
+							"method": "GET",
+							"header": [
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"url": {
+								"raw": "{{baseUrl}}/api/news-monitor?crypto=BTCUSDT&categories=invalid_category",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"news-monitor"
+								],
+								"query": [
+									{
+										"key": "crypto",
+										"value": "BTCUSDT"
+									},
+									{
+										"key": "categories",
+										"value": "invalid_category"
+									}
+								]
+							}
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"Invalid category: \\\"invalid_category\\\". Allowed categories: price_surge, price_decline, public_figure, regulatory\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "POST News Monitor (dry run)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"crypto\": [\"BTCUSDT\"],\n  \"channels\": [\"telegram\", \"whatsapp\", \"discord\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor?dryRun=true",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						],
+						"query": [
+							{
+								"key": "dryRun",
+								"value": "true"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 OK - Dry run",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"results\": [{\n    \"symbol\": \"BTCUSDT\",\n    \"status\": \"analyzed\",\n    \"alert\": {\n      \"symbol\": \"BTCUSDT\",\n      \"eventCategory\": \"price_surge\",\n      \"headline\": \"Bitcoin breaks resistance\",\n      \"sentimentScore\": 0.65,\n      \"confidence\": 0.85,\n      \"sources\": [\n        \"https://www.coindesk.com/markets/2026/08/bitcoin-resistance\"\n      ],\n      \"formattedMessage\": \"BTCUSDT breakout above resistance (confidence 0.85).\",\n      \"timestamp\": 1724745600000,\n      \"marketContext\": {\n        \"price\": 68500,\n        \"change24h\": 2.4,\n        \"volume24h\": 18500000000,\n        \"source\": \"binance\",\n        \"timestamp\": 1724745599000\n      },\n      \"stop\": 67130,\n      \"target\": 71925,\n      \"barriers\": {\n        \"stop\": 67130,\n        \"target\": 71925,\n        \"side\": \"BUY\",\n        \"stopPct\": 0.02,\n        \"rewardMultiplier\": 1.5,\n        \"source\": \"derived\",\n        \"timeHorizon\": \"short_term\"\n      }\n    },\n    \"deliveryResults\": [],\n    \"cached\": false\n  }],\n  \"summary\": {\n    \"total\": 1,\n    \"analyzed\": 1,\n    \"cached\": 0,\n    \"timeout\": 0,\n    \"error\": 0,\n    \"quota_exhausted\": 0,\n    \"alerts_sent\": 1,\n    \"narrativeClustered\": 0,\n    \"barrierProvenance\": {\n      \"derivedAlertsCount\": 1,\n      \"marketContextAlertsCount\": 0,\n      \"totalAlertsWithBarriers\": 1\n    }\n  },\n  \"requestedChannels\": [\"telegram\", \"whatsapp\", \"discord\"],\n  \"deliveredChannels\": [],\n  \"requestId\": \"req-dryrun123\"\n}"
+					},
+					{
+						"name": "200 OK - Dry run (low source quality tier suppressed by NEWS_ALERT_THRESHOLD, issue #1230)",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"crypto\": [\"BTCUSDT\"],\n  \"channels\": [\"telegram\", \"whatsapp\", \"discord\"]\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/news-monitor?dryRun=true",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"news-monitor"
+								],
+								"query": [
+									{
+										"key": "dryRun",
+										"value": "true"
+									}
+								]
+							}
+						},
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json; charset=utf-8",
+								"type": "text"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"results\": [\n    {\n      \"symbol\": \"BTCUSDT\",\n      \"status\": \"analyzed\",\n      \"alert\": {\n        \"symbol\": \"BTCUSDT\",\n        \"eventCategory\": \"price_surge\",\n        \"headline\": \"Unconfirmed pump chatter spreads across low-tier blogs\",\n        \"sentimentScore\": 0.8,\n        \"confidence\": 0.646,\n        \"sourceQualityTier\": \"low\",\n        \"calibration\": {\n          \"grounding_used\": true,\n          \"model_source_count\": 3,\n          \"model_source_freshness\": 0.9,\n          \"model_source_quality\": 0.9,\n          \"effective_source_count\": 3,\n          \"effective_source_freshness\": 0.930556,\n          \"effective_source_quality\": 0.3,\n          \"freshness_unknown\": false,\n          \"qualityTier\": \"low\",\n          \"qualityPenalty\": 0.85,\n          \"actual_source_count\": 3,\n          \"actual_source_quality\": 0.3,\n          \"actual_source_freshness\": 0.930556,\n          \"actual_quality_tiers\": {\n            \"high\": 0,\n            \"medium\": 0,\n            \"low\": 3,\n            \"unknown\": 0\n          },\n          \"actual_source_domains\": [\n            \"alpha-spam.blog\",\n            \"beta-pump.buzz\",\n            \"gamma-click.xyz\"\n          ],\n          \"actual_stale_sources\": 0,\n          \"actual_dated_sources\": 3,\n          \"has_explicit_dates\": true,\n          \"actual_freshness_reason\": \"fresh\"\n        },\n        \"confidence_reason\": \"low source authority; low source quality tier (low, x0.85)\",\n        \"sources\": [\n          \"https://alpha-spam.blog/pump\",\n          \"https://beta-pump.buzz/pump\",\n          \"https://gamma-click.xyz/pump\"\n        ],\n        \"formattedMessage\": \"*BTCUSDT Alert*\\n\\nEvent: Unconfirmed pump chatter spreads across low-tier blogs\\nSentiment: Positive (0.80)\\nConfidence: 65%\\nReason: low source authority; low source quality tier (low, x0.85)\\nSource Quality: low (x0.85)\\n\",\n        \"timestamp\": 1724745600000\n      },\n      \"deliveryResults\": [],\n      \"cached\": false,\n      \"alertDelivered\": false,\n      \"suppressedReason\": \"confidence below NEWS_ALERT_THRESHOLD (0.7)\"\n    }\n  ],\n  \"summary\": {\n    \"total\": 1,\n    \"analyzed\": 1,\n    \"cached\": 0,\n    \"timeout\": 0,\n    \"error\": 0,\n    \"quota_exhausted\": 0,\n    \"alerts_sent\": 1\n  },\n  \"requestedChannels\": [\n    \"telegram\",\n    \"whatsapp\",\n    \"discord\"\n  ],\n  \"deliveredChannels\": [],\n  \"requestId\": \"req-dryrun-quality-tier\"\n}"
+					}
+				]
+			},
+			{
+				"name": "POST Pause News Monitor",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"reason\": \"Gemini quota exhaustion\"\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/pause",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"pause"
+						]
+					},
+					"description": "Sets the runtime pause toggle for news monitor analysis. Incoming requests return 503 and background sweeps are skipped."
+				},
+				"response": [
+					{
+						"name": "200 OK - News monitor paused",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"message\": \"News monitor analysis paused\",\n  \"paused\": true,\n  \"pausedAt\": \"2026-09-04T05:00:00.000Z\",\n  \"reason\": \"Gemini quota exhaustion\"\n}"
+					},
+					{
+						"name": "401 Unauthorized - Missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "403 Forbidden - Operator role required",
+						"status": "Forbidden",
+						"code": 403,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"Admin operator role required\",\n  \"code\": \"ADMIN_ROLE_REQUIRED\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				]
+			},
+			{
+				"name": "POST Pause News Monitor (request ID echo)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"reason\": \"Gemini quota exhaustion\"\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/pause",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"pause"
+						]
+					},
+					"description": "Sets the runtime pause toggle for news monitor analysis. Incoming requests return 503 and background sweeps are skipped."
+				},
+				"response": [
+					{
+						"name": "200 OK - News monitor paused",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"message\": \"News monitor analysis paused\",\n  \"paused\": true,\n  \"pausedAt\": \"2026-09-04T05:00:00.000Z\",\n  \"reason\": \"Gemini quota exhaustion\"\n}"
+					},
+					{
+						"name": "401 Unauthorized - Missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "403 Forbidden - Operator role required",
+						"status": "Forbidden",
+						"code": 403,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"error\": \"Admin operator role required\",\n  \"code\": \"ADMIN_ROLE_REQUIRED\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Pause News Monitor (request ID omitted)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"reason\": \"Gemini quota exhaustion\"\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/pause",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"pause"
+						]
+					},
+					"description": "Sets the runtime pause toggle for news monitor analysis. Incoming requests return 503 and background sweeps are skipped."
+				},
+				"response": [
+					{
+						"name": "200 OK - News monitor paused",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"message\": \"News monitor analysis paused\",\n  \"paused\": true,\n  \"pausedAt\": \"2026-09-04T05:00:00.000Z\",\n  \"reason\": \"Gemini quota exhaustion\"\n}"
+					},
+					{
+						"name": "401 Unauthorized - Missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "403 Forbidden - Operator role required",
+						"status": "Forbidden",
+						"code": 403,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Admin operator role required\",\n  \"code\": \"ADMIN_ROLE_REQUIRED\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Resume News Monitor",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/resume",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"resume"
+						]
+					},
+					"description": "Clears the runtime pause toggle, restoring normal news monitor analysis and background scheduler sweeps."
+				},
+				"response": [
+					{
+						"name": "200 OK - News monitor resumed",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"message\": \"News monitor analysis resumed\",\n  \"paused\": false,\n  \"resumedAt\": \"2026-09-04T05:10:00.000Z\",\n  \"wasPaused\": true,\n  \"previouslyPausedAt\": \"2026-09-04T05:00:00.000Z\"\n}"
+					},
+					{
+						"name": "401 Unauthorized - Missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				]
+			},
+			{
+				"name": "POST Resume News Monitor (request ID echo)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/resume",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"resume"
+						]
+					},
+					"description": "Clears the runtime pause toggle, restoring normal news monitor analysis and background scheduler sweeps."
+				},
+				"response": [
+					{
+						"name": "200 OK - News monitor resumed",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"message\": \"News monitor analysis resumed\",\n  \"paused\": false,\n  \"resumedAt\": \"2026-09-04T05:10:00.000Z\",\n  \"wasPaused\": true,\n  \"previouslyPausedAt\": \"2026-09-04T05:00:00.000Z\"\n}"
+					},
+					{
+						"name": "401 Unauthorized - Missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Resume News Monitor (request ID omitted)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/resume",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"resume"
+						]
+					},
+					"description": "Clears the runtime pause toggle, restoring normal news monitor analysis and background scheduler sweeps."
+				},
+				"response": [
+					{
+						"name": "200 OK - News monitor resumed",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"message\": \"News monitor analysis resumed\",\n  \"paused\": false,\n  \"resumedAt\": \"2026-09-04T05:10:00.000Z\",\n  \"wasPaused\": true,\n  \"previouslyPausedAt\": \"2026-09-04T05:00:00.000Z\"\n}"
+					},
+					{
+						"name": "401 Unauthorized - Missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor Status",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/status",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"status"
+						]
+					},
+					"description": "Returns current runtime pause status, timestamp, and optional reason."
+				},
+				"response": [
+					{
+						"name": "200 OK - News monitor pause status",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"paused\": false,\n  \"pausedAt\": null,\n  \"reason\": null\n}"
+					},
+					{
+						"name": "401 Unauthorized - Missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor Status (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/status",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"status"
+						]
+					},
+					"description": "Returns current runtime pause status, timestamp, and optional reason."
+				},
+				"response": [
+					{
+						"name": "200 OK - News monitor pause status",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"paused\": false,\n  \"pausedAt\": null,\n  \"reason\": null\n}"
+					},
+					{
+						"name": "401 Unauthorized - Missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor Status (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/status",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"status"
+						]
+					},
+					"description": "Returns current runtime pause status, timestamp, and optional reason."
+				},
+				"response": [
+					{
+						"name": "200 OK - News monitor pause status",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"paused\": false,\n  \"pausedAt\": null,\n  \"reason\": null\n}"
+					},
+					{
+						"name": "401 Unauthorized - Missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST News Monitor (narrative clustering)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"crypto\": [\"BNBUSDT\", \"BUSDUSDT\"],\n  \"stocks\": [],\n  \"channels\": [\"telegram\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor?dryRun=true",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						],
+						"query": [
+							{
+								"key": "dryRun",
+								"value": "true"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 OK - narrative clustering",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"results\": [\n    {\n      \"symbol\": \"BNBUSDT\",\n      \"status\": \"analyzed\",\n      \"alert\": {\n        \"eventCategory\": \"regulatory\",\n        \"headline\": \"SEC sues BNB for fraud\",\n        \"enriched\": {\n          \"narrativeCluster\": {\n            \"id\": \"cluster-abc123\",\n            \"headline\": \"SEC sues BNB for fraud\",\n            \"articleCount\": 2,\n            \"primarySymbols\": [\"BNBUSDT\", \"BUSDUSDT\"],\n            \"firstSeenAt\": 1700000000000\n          }\n        }\n      },\n      \"deliveryResults\": [],\n      \"cached\": false,\n      \"requestId\": \"req-cluster123\"\n    },\n    {\n      \"symbol\": \"BUSDUSDT\",\n      \"status\": \"analyzed\",\n      \"alert\": {\n        \"eventCategory\": \"regulatory\",\n        \"headline\": \"SEC sues BNB for fraud\",\n        \"enriched\": {\n          \"narrativeCluster\": {\n            \"id\": \"cluster-abc123\",\n            \"headline\": \"SEC sues BNB for fraud\",\n            \"articleCount\": 2,\n            \"primarySymbols\": [\"BNBUSDT\", \"BUSDUSDT\"],\n            \"firstSeenAt\": 1700000000000\n          }\n        }\n      },\n      \"deliveryResults\": [],\n      \"cached\": false,\n      \"requestId\": \"req-cluster123\"\n    }\n  ],\n  \"summary\": {\n    \"total\": 2,\n    \"analyzed\": 2,\n    \"cached\": 0,\n    \"throttled\": 0,\n    \"timeout\": 0,\n    \"error\": 0,\n    \"quota_exhausted\": 0,\n    \"alerts_sent\": 1,\n    \"narrativeClustered\": 1\n  },\n  \"requestedChannels\": [\"telegram\"],\n  \"deliveredChannels\": [],\n  \"totalDurationMs\": 1750,\n  \"requestId\": \"req-cluster123\",\n  \"tokenUsage\": {}\n}"
+					}
+				]
+			},
+			{
+				"name": "POST News Monitor (request ID echo)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh665-trace-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). The response echoes it as `requestId`, returns it in the `X-Request-Id` response header, and the structured request log line carries the same value. An empty or non-printable value is ignored and a UUIDv4 is generated instead."
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"crypto\": [\"BTCUSDT\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						]
+					},
+					"description": "Optional client-supplied correlation ID (1-128 printable ASCII). The response echoes it as `requestId`, returns it in the `X-Request-Id` response header, and the structured request log line carries the same value. An empty or non-printable value is ignored and a UUIDv4 is generated instead."
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"var json = pm.response.json();",
+								"pm.test(\"requestId echoes the supplied X-Request-Id\", function () {",
+								"  pm.expect(json.requestId).to.eql(\"gh665-trace-001\");",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh665-trace-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST request ID fallback (invalid value)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "",
+							"type": "text",
+							"description": "Empty request id: must be ignored, and the server generates a UUIDv4 instead of echoing it."
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"crypto\": [\"BTCUSDT\"]\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						]
+					},
+					"description": "Negative variant: an empty x-request-id must not be echoed. The server generates a UUIDv4 correlation id instead."
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// An invalid X-Request-Id must be discarded, not echoed.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"var json = pm.response.json();",
+								"pm.test(\"requestId is a generated UUID, not the empty input\", function () {",
+								"  pm.expect(json.requestId).to.be.a(\"string\");",
+								"  pm.expect(json.requestId.length).to.be.above(0);",
+								"  pm.expect(json.requestId).to.not.eql(\"\");",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh665-trace-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). The response echoes it as `requestId`, returns it in the `X-Request-Id` response header, and the structured request log line carries the same value. An empty or non-printable value is ignored and a UUIDv4 is generated instead."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						]
+					},
+					"description": "Optional client-supplied correlation ID (1-128 printable ASCII). The response echoes it as `requestId`, returns it in the `X-Request-Id` response header, and the structured request log line carries the same value. An empty or non-printable value is ignored and a UUIDv4 is generated instead.\n\nExercised as a GET request: the contract is identical, and the same correlation rules apply."
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"var json = pm.response.json();",
+								"pm.test(\"requestId echoes the supplied X-Request-Id\", function () {",
+								"  pm.expect(json.requestId).to.eql(\"gh665-trace-001\");",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh665-trace-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor request ID fallback (invalid value)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "",
+							"type": "text",
+							"description": "Empty request id: must be ignored, and the server generates a UUIDv4 instead of echoing it."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor"
+						]
+					},
+					"description": "Negative variant: an empty x-request-id must not be echoed. The server generates a UUIDv4 correlation id instead.\n\nExercised as a GET request: the contract is identical, and the same correlation rules apply."
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// An invalid X-Request-Id must be discarded, not echoed.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"var json = pm.response.json();",
+								"pm.test(\"requestId is a generated UUID, not the empty input\", function () {",
+								"  pm.expect(json.requestId).to.be.a(\"string\");",
+								"  pm.expect(json.requestId.length).to.be.above(0);",
+								"  pm.expect(json.requestId).to.not.eql(\"\");",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor Summary",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/summary?limit=500&threshold=0.7",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "2026-09-18T00:00:00.000Z",
+								"disabled": true,
+								"description": "ISO-8601 inclusive lower bound on createdAt"
+							},
+							{
+								"key": "to",
+								"value": "2026-09-19T00:00:00.000Z",
+								"disabled": true,
+								"description": "ISO-8601 inclusive upper bound on createdAt"
+							},
+							{
+								"key": "limit",
+								"value": "500",
+								"description": "Integer 1-1000 (default 500)"
+							},
+							{
+								"key": "symbol",
+								"value": "BTCUSDT",
+								"disabled": true,
+								"description": "Uppercased exact symbol filter. Requires the {symbol, createdAt} composite index."
+							},
+							{
+								"key": "threshold",
+								"value": "0.7",
+								"description": "Number 0-1 used by the false-positive proxy (default 0.7)"
+							}
+						]
+					},
+					"description": "Aggregates persisted news analyses. Firestore rejects a filter-plus-sort query without the matching composite index, and that surfaces as 503 STORAGE_UNAVAILABLE with `dependencies.newsAnalysisStorage.lastMissingIndex` true — deploy firestore.indexes.json rather than treating it as an outage."
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('returns 200 with the documented aggregate shape', function () {",
+								"  pm.expect(pm.response.code).to.eql(200);",
+								"  const b = pm.response.json();",
+								"  pm.expect(b.totalAnalyses).to.be.a('number');",
+								"  pm.expect(b.totalAlertsSent).to.be.a('number');",
+								"  pm.expect(b.bySymbol).to.be.an('object');",
+								"  pm.expect(b.byEventCategory).to.be.an('object');",
+								"  pm.expect(b.window.limit).to.be.a('number');",
+								"});",
+								"pm.test('a false-positive rate is never emitted outside 0-100', function () {",
+								"  const r = pm.response.json().falsePositiveProxy.ratePercent;",
+								"  pm.expect(r).to.be.within(0, 100);",
+								"});",
+								"pm.test('per-symbol averages are reported without leaking raw sums', function () {",
+								"  const bySymbol = pm.response.json().bySymbol;",
+								"  Object.keys(bySymbol).forEach(function (k) {",
+								"    pm.expect(bySymbol[k].averageConfidence).to.be.a('number');",
+								"    pm.expect(bySymbol[k]).to.not.have.property('confidenceSum');",
+								"  });",
+								"});"
+							]
+						}
+					}
+				],
+				"response": [
+					{
+						"name": "200 OK - window aggregate",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"window\": {\n    \"from\": \"2026-09-18T00:00:00.000Z\",\n    \"to\": \"2026-09-19T00:00:00.000Z\",\n    \"limit\": 500\n  },\n  \"totalAnalyses\": 128,\n  \"totalAlertsSent\": 17,\n  \"bySymbol\": {\n    \"BTCUSDT\": {\n      \"totalAnalyses\": 64,\n      \"alertsSent\": 9,\n      \"averageConfidence\": 0.61\n    },\n    \"ETHUSDT\": {\n      \"totalAnalyses\": 64,\n      \"alertsSent\": 8,\n      \"averageConfidence\": 0.58\n    }\n  },\n  \"byEventCategory\": {\n    \"none\": {\n      \"total\": 96,\n      \"alertsSent\": 0,\n      \"averageConfidence\": 0.42\n    },\n    \"price_surge\": {\n      \"total\": 21,\n      \"alertsSent\": 12,\n      \"averageConfidence\": 0.79\n    },\n    \"price_decline\": {\n      \"total\": 11,\n      \"alertsSent\": 5,\n      \"averageConfidence\": 0.74\n    }\n  },\n  \"falsePositiveProxy\": {\n    \"threshold\": 0.7,\n    \"totalEvaluated\": 17,\n    \"noFollowupCount\": 6,\n    \"ratePercent\": 35.29\n  }\n}"
+					},
+					{
+						"name": "400 Bad Request - limit out of range",
+						"status": "Bad Request",
+						"code": 400,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 1000.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "400 Bad Request - malformed from timestamp",
+						"status": "Bad Request",
+						"code": 400,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"Invalid from timestamp. Use an ISO-8601 timestamp.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "403 Forbidden - ENABLE_FIRESTORE_NEWS_ANALYSIS is off",
+						"status": "Forbidden",
+						"code": 403,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"News analysis storage feature is disabled. Set ENABLE_FIRESTORE_NEWS_ANALYSIS=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}"
+					},
+					{
+						"name": "503 Service Unavailable - Firestore unavailable or query rejected",
+						"status": "Service Unavailable",
+						"code": 503,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"News analysis storage read failed. See dependencies.newsAnalysisStorage for the classified reason.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}"
+					},
+					{
+						"name": "401 Unauthorized - missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor Summary (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/summary?limit=500&threshold=0.7",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "2026-09-18T00:00:00.000Z",
+								"disabled": true,
+								"description": "ISO-8601 inclusive lower bound on createdAt"
+							},
+							{
+								"key": "to",
+								"value": "2026-09-19T00:00:00.000Z",
+								"disabled": true,
+								"description": "ISO-8601 inclusive upper bound on createdAt"
+							},
+							{
+								"key": "limit",
+								"value": "500",
+								"description": "Integer 1-1000 (default 500)"
+							},
+							{
+								"key": "symbol",
+								"value": "BTCUSDT",
+								"disabled": true,
+								"description": "Uppercased exact symbol filter. Requires the {symbol, createdAt} composite index."
+							},
+							{
+								"key": "threshold",
+								"value": "0.7",
+								"description": "Number 0-1 used by the false-positive proxy (default 0.7)"
+							}
+						]
+					},
+					"description": "Aggregates persisted news analyses. Firestore rejects a filter-plus-sort query without the matching composite index, and that surfaces as 503 STORAGE_UNAVAILABLE with `dependencies.newsAnalysisStorage.lastMissingIndex` true — deploy firestore.indexes.json rather than treating it as an outage."
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				],
+				"response": [
+					{
+						"name": "200 OK - window aggregate",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"window\": {\n    \"from\": \"2026-09-18T00:00:00.000Z\",\n    \"to\": \"2026-09-19T00:00:00.000Z\",\n    \"limit\": 500\n  },\n  \"totalAnalyses\": 128,\n  \"totalAlertsSent\": 17,\n  \"bySymbol\": {\n    \"BTCUSDT\": {\n      \"totalAnalyses\": 64,\n      \"alertsSent\": 9,\n      \"averageConfidence\": 0.61\n    },\n    \"ETHUSDT\": {\n      \"totalAnalyses\": 64,\n      \"alertsSent\": 8,\n      \"averageConfidence\": 0.58\n    }\n  },\n  \"byEventCategory\": {\n    \"none\": {\n      \"total\": 96,\n      \"alertsSent\": 0,\n      \"averageConfidence\": 0.42\n    },\n    \"price_surge\": {\n      \"total\": 21,\n      \"alertsSent\": 12,\n      \"averageConfidence\": 0.79\n    },\n    \"price_decline\": {\n      \"total\": 11,\n      \"alertsSent\": 5,\n      \"averageConfidence\": 0.74\n    }\n  },\n  \"falsePositiveProxy\": {\n    \"threshold\": 0.7,\n    \"totalEvaluated\": 17,\n    \"noFollowupCount\": 6,\n    \"ratePercent\": 35.29\n  }\n}"
+					},
+					{
+						"name": "400 Bad Request - limit out of range",
+						"status": "Bad Request",
+						"code": 400,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 1000.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "400 Bad Request - malformed from timestamp",
+						"status": "Bad Request",
+						"code": 400,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"error\": \"Invalid from timestamp. Use an ISO-8601 timestamp.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "403 Forbidden - ENABLE_FIRESTORE_NEWS_ANALYSIS is off",
+						"status": "Forbidden",
+						"code": 403,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"error\": \"News analysis storage feature is disabled. Set ENABLE_FIRESTORE_NEWS_ANALYSIS=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}"
+					},
+					{
+						"name": "503 Service Unavailable - Firestore unavailable or query rejected",
+						"status": "Service Unavailable",
+						"code": 503,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"error\": \"News analysis storage read failed. See dependencies.newsAnalysisStorage for the classified reason.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}"
+					},
+					{
+						"name": "401 Unauthorized - missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor Summary (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/summary?limit=500&threshold=0.7",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "2026-09-18T00:00:00.000Z",
+								"disabled": true,
+								"description": "ISO-8601 inclusive lower bound on createdAt"
+							},
+							{
+								"key": "to",
+								"value": "2026-09-19T00:00:00.000Z",
+								"disabled": true,
+								"description": "ISO-8601 inclusive upper bound on createdAt"
+							},
+							{
+								"key": "limit",
+								"value": "500",
+								"description": "Integer 1-1000 (default 500)"
+							},
+							{
+								"key": "symbol",
+								"value": "BTCUSDT",
+								"disabled": true,
+								"description": "Uppercased exact symbol filter. Requires the {symbol, createdAt} composite index."
+							},
+							{
+								"key": "threshold",
+								"value": "0.7",
+								"description": "Number 0-1 used by the false-positive proxy (default 0.7)"
+							}
+						]
+					},
+					"description": "Aggregates persisted news analyses. Firestore rejects a filter-plus-sort query without the matching composite index, and that surfaces as 503 STORAGE_UNAVAILABLE with `dependencies.newsAnalysisStorage.lastMissingIndex` true — deploy firestore.indexes.json rather than treating it as an outage."
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				],
+				"response": [
+					{
+						"name": "200 OK - window aggregate",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"window\": {\n    \"from\": \"2026-09-18T00:00:00.000Z\",\n    \"to\": \"2026-09-19T00:00:00.000Z\",\n    \"limit\": 500\n  },\n  \"totalAnalyses\": 128,\n  \"totalAlertsSent\": 17,\n  \"bySymbol\": {\n    \"BTCUSDT\": {\n      \"totalAnalyses\": 64,\n      \"alertsSent\": 9,\n      \"averageConfidence\": 0.61\n    },\n    \"ETHUSDT\": {\n      \"totalAnalyses\": 64,\n      \"alertsSent\": 8,\n      \"averageConfidence\": 0.58\n    }\n  },\n  \"byEventCategory\": {\n    \"none\": {\n      \"total\": 96,\n      \"alertsSent\": 0,\n      \"averageConfidence\": 0.42\n    },\n    \"price_surge\": {\n      \"total\": 21,\n      \"alertsSent\": 12,\n      \"averageConfidence\": 0.79\n    },\n    \"price_decline\": {\n      \"total\": 11,\n      \"alertsSent\": 5,\n      \"averageConfidence\": 0.74\n    }\n  },\n  \"falsePositiveProxy\": {\n    \"threshold\": 0.7,\n    \"totalEvaluated\": 17,\n    \"noFollowupCount\": 6,\n    \"ratePercent\": 35.29\n  }\n}"
+					},
+					{
+						"name": "400 Bad Request - limit out of range",
+						"status": "Bad Request",
+						"code": 400,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 1000.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "400 Bad Request - malformed from timestamp",
+						"status": "Bad Request",
+						"code": 400,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Invalid from timestamp. Use an ISO-8601 timestamp.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "403 Forbidden - ENABLE_FIRESTORE_NEWS_ANALYSIS is off",
+						"status": "Forbidden",
+						"code": 403,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"News analysis storage feature is disabled. Set ENABLE_FIRESTORE_NEWS_ANALYSIS=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}"
+					},
+					{
+						"name": "503 Service Unavailable - Firestore unavailable or query rejected",
+						"status": "Service Unavailable",
+						"code": 503,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"News analysis storage read failed. See dependencies.newsAnalysisStorage for the classified reason.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}"
+					},
+					{
+						"name": "401 Unauthorized - missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor Analyses",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/analyses?limit=50",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"analyses"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "2026-09-18T00:00:00.000Z",
+								"disabled": true,
+								"description": "ISO-8601 inclusive lower bound on createdAt"
+							},
+							{
+								"key": "to",
+								"value": "2026-09-19T00:00:00.000Z",
+								"disabled": true,
+								"description": "ISO-8601 inclusive upper bound on createdAt"
+							},
+							{
+								"key": "limit",
+								"value": "50",
+								"description": "Integer 1-100 (default 50)"
+							},
+							{
+								"key": "symbol",
+								"value": "BTCUSDT",
+								"disabled": true,
+								"description": "Uppercased exact symbol filter"
+							},
+							{
+								"key": "eventCategory",
+								"value": "price_surge",
+								"disabled": true,
+								"description": "Lowercased exact category filter"
+							},
+							{
+								"key": "before",
+								"value": "",
+								"disabled": true,
+								"description": "Canonical document id cursor for the next page"
+							}
+						]
+					},
+					"description": "Lists persisted news analyses newest-first. Combining `symbol` and `eventCategory` with the createdAt sort requires the three-field composite index declared in firestore.indexes.json."
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('returns 200 with analyses and a cursor', function () {",
+								"  pm.expect(pm.response.code).to.eql(200);",
+								"  const b = pm.response.json();",
+								"  pm.expect(b.analyses).to.be.an('array');",
+								"  if (b.analyses.length > 0) {",
+								"    pm.expect(b.analyses[0]).to.include.keys('id','symbol','eventCategory','confidence','alertSent');",
+								"    pm.expect(b.analyses[0].eventCategory).to.be.a('string');",
+								"    pm.expect(b.analyses[0].confidence).to.be.a('number');",
+								"  }",
+								"});",
+								"pm.test('a cursor is only present when the page is full', function () {",
+								"  const b = pm.response.json();",
+								"  if (b.analyses.length < 50) {",
+								"    pm.expect(b.nextCursor).to.eql(null);",
+								"  }",
+								"});",
+								"pm.test('never returns raw alert text or provider payloads', function () {",
+								"  pm.expect(pm.response.text()).to.not.include('private_key');",
+								"  pm.expect(pm.response.text()).to.not.include('projects/');",
+								"});"
+							]
+						}
+					}
+				],
+				"response": [
+					{
+						"name": "200 OK - paginated analyses",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"analyses\": [\n    {\n      \"id\": \"5f1c2b7e-6d4a-4a0f-9b6e-2c1d9f8a7b34\",\n      \"createdAt\": \"2026-09-19T17:42:03.118Z\",\n      \"symbol\": \"BTCUSDT\",\n      \"eventCategory\": \"price_surge\",\n      \"sentiment\": 0.82,\n      \"confidence\": 0.88,\n      \"headline\": \"Bitcoin climbs above key resistance as inflows accelerate\",\n      \"alertSent\": true,\n      \"promptVersion\": \"12\",\n      \"tokens\": 1840,\n      \"expiresAt\": \"2026-10-19T17:42:03.118Z\"\n    },\n    {\n      \"id\": \"8a2d5c1f-0b3e-4d7a-8c5b-9e4f6d2a1b07\",\n      \"createdAt\": \"2026-09-19T17:42:01.902Z\",\n      \"symbol\": \"BTCUSDT\",\n      \"eventCategory\": \"none\",\n      \"sentiment\": 0.12,\n      \"confidence\": 0.31,\n      \"headline\": \"Routine market update with no material catalyst\",\n      \"alertSent\": false,\n      \"promptVersion\": \"12\",\n      \"tokens\": 1610,\n      \"expiresAt\": \"2026-10-19T17:42:01.902Z\"\n    }\n  ],\n  \"nextCursor\": \"8a2d5c1f-0b3e-4d7a-8c5b-9e4f6d2a1b07\"\n}"
+					},
+					{
+						"name": "400 Bad Request - limit out of range",
+						"status": "Bad Request",
+						"code": 400,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 100.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "403 Forbidden - ENABLE_FIRESTORE_NEWS_ANALYSIS is off",
+						"status": "Forbidden",
+						"code": 403,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"News analysis storage feature is disabled. Set ENABLE_FIRESTORE_NEWS_ANALYSIS=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}"
+					},
+					{
+						"name": "503 Service Unavailable - Firestore unavailable or query rejected",
+						"status": "Service Unavailable",
+						"code": 503,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"News analysis storage read failed. See dependencies.newsAnalysisStorage for the classified reason.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}"
+					},
+					{
+						"name": "401 Unauthorized - missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor Analyses (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/analyses?limit=50",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"analyses"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "2026-09-18T00:00:00.000Z",
+								"disabled": true,
+								"description": "ISO-8601 inclusive lower bound on createdAt"
+							},
+							{
+								"key": "to",
+								"value": "2026-09-19T00:00:00.000Z",
+								"disabled": true,
+								"description": "ISO-8601 inclusive upper bound on createdAt"
+							},
+							{
+								"key": "limit",
+								"value": "50",
+								"description": "Integer 1-100 (default 50)"
+							},
+							{
+								"key": "symbol",
+								"value": "BTCUSDT",
+								"disabled": true,
+								"description": "Uppercased exact symbol filter"
+							},
+							{
+								"key": "eventCategory",
+								"value": "price_surge",
+								"disabled": true,
+								"description": "Lowercased exact category filter"
+							},
+							{
+								"key": "before",
+								"value": "",
+								"disabled": true,
+								"description": "Canonical document id cursor for the next page"
+							}
+						]
+					},
+					"description": "Lists persisted news analyses newest-first. Combining `symbol` and `eventCategory` with the createdAt sort requires the three-field composite index declared in firestore.indexes.json."
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				],
+				"response": [
+					{
+						"name": "200 OK - paginated analyses",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"analyses\": [\n    {\n      \"id\": \"5f1c2b7e-6d4a-4a0f-9b6e-2c1d9f8a7b34\",\n      \"createdAt\": \"2026-09-19T17:42:03.118Z\",\n      \"symbol\": \"BTCUSDT\",\n      \"eventCategory\": \"price_surge\",\n      \"sentiment\": 0.82,\n      \"confidence\": 0.88,\n      \"headline\": \"Bitcoin climbs above key resistance as inflows accelerate\",\n      \"alertSent\": true,\n      \"promptVersion\": \"12\",\n      \"tokens\": 1840,\n      \"expiresAt\": \"2026-10-19T17:42:03.118Z\"\n    },\n    {\n      \"id\": \"8a2d5c1f-0b3e-4d7a-8c5b-9e4f6d2a1b07\",\n      \"createdAt\": \"2026-09-19T17:42:01.902Z\",\n      \"symbol\": \"BTCUSDT\",\n      \"eventCategory\": \"none\",\n      \"sentiment\": 0.12,\n      \"confidence\": 0.31,\n      \"headline\": \"Routine market update with no material catalyst\",\n      \"alertSent\": false,\n      \"promptVersion\": \"12\",\n      \"tokens\": 1610,\n      \"expiresAt\": \"2026-10-19T17:42:01.902Z\"\n    }\n  ],\n  \"nextCursor\": \"8a2d5c1f-0b3e-4d7a-8c5b-9e4f6d2a1b07\"\n}"
+					},
+					{
+						"name": "400 Bad Request - limit out of range",
+						"status": "Bad Request",
+						"code": 400,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 100.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "403 Forbidden - ENABLE_FIRESTORE_NEWS_ANALYSIS is off",
+						"status": "Forbidden",
+						"code": 403,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"error\": \"News analysis storage feature is disabled. Set ENABLE_FIRESTORE_NEWS_ANALYSIS=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}"
+					},
+					{
+						"name": "503 Service Unavailable - Firestore unavailable or query rejected",
+						"status": "Service Unavailable",
+						"code": 503,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"error\": \"News analysis storage read failed. See dependencies.newsAnalysisStorage for the classified reason.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}"
+					},
+					{
+						"name": "401 Unauthorized - missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "gh1272-test-001"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor Analyses (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/analyses?limit=50",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"analyses"
+						],
+						"query": [
+							{
+								"key": "from",
+								"value": "2026-09-18T00:00:00.000Z",
+								"disabled": true,
+								"description": "ISO-8601 inclusive lower bound on createdAt"
+							},
+							{
+								"key": "to",
+								"value": "2026-09-19T00:00:00.000Z",
+								"disabled": true,
+								"description": "ISO-8601 inclusive upper bound on createdAt"
+							},
+							{
+								"key": "limit",
+								"value": "50",
+								"description": "Integer 1-100 (default 50)"
+							},
+							{
+								"key": "symbol",
+								"value": "BTCUSDT",
+								"disabled": true,
+								"description": "Uppercased exact symbol filter"
+							},
+							{
+								"key": "eventCategory",
+								"value": "price_surge",
+								"disabled": true,
+								"description": "Lowercased exact category filter"
+							},
+							{
+								"key": "before",
+								"value": "",
+								"disabled": true,
+								"description": "Canonical document id cursor for the next page"
+							}
+						]
+					},
+					"description": "Lists persisted news analyses newest-first. Combining `symbol` and `eventCategory` with the createdAt sort requires the three-field composite index declared in firestore.indexes.json."
+				},
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				],
+				"response": [
+					{
+						"name": "200 OK - paginated analyses",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"analyses\": [\n    {\n      \"id\": \"5f1c2b7e-6d4a-4a0f-9b6e-2c1d9f8a7b34\",\n      \"createdAt\": \"2026-09-19T17:42:03.118Z\",\n      \"symbol\": \"BTCUSDT\",\n      \"eventCategory\": \"price_surge\",\n      \"sentiment\": 0.82,\n      \"confidence\": 0.88,\n      \"headline\": \"Bitcoin climbs above key resistance as inflows accelerate\",\n      \"alertSent\": true,\n      \"promptVersion\": \"12\",\n      \"tokens\": 1840,\n      \"expiresAt\": \"2026-10-19T17:42:03.118Z\"\n    },\n    {\n      \"id\": \"8a2d5c1f-0b3e-4d7a-8c5b-9e4f6d2a1b07\",\n      \"createdAt\": \"2026-09-19T17:42:01.902Z\",\n      \"symbol\": \"BTCUSDT\",\n      \"eventCategory\": \"none\",\n      \"sentiment\": 0.12,\n      \"confidence\": 0.31,\n      \"headline\": \"Routine market update with no material catalyst\",\n      \"alertSent\": false,\n      \"promptVersion\": \"12\",\n      \"tokens\": 1610,\n      \"expiresAt\": \"2026-10-19T17:42:01.902Z\"\n    }\n  ],\n  \"nextCursor\": \"8a2d5c1f-0b3e-4d7a-8c5b-9e4f6d2a1b07\"\n}"
+					},
+					{
+						"name": "400 Bad Request - limit out of range",
+						"status": "Bad Request",
+						"code": 400,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 100.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "403 Forbidden - ENABLE_FIRESTORE_NEWS_ANALYSIS is off",
+						"status": "Forbidden",
+						"code": 403,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"News analysis storage feature is disabled. Set ENABLE_FIRESTORE_NEWS_ANALYSIS=true to enable.\",\n  \"code\": \"FEATURE_DISABLED\"\n}"
+					},
+					{
+						"name": "503 Service Unavailable - Firestore unavailable or query rejected",
+						"status": "Service Unavailable",
+						"code": 503,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"News analysis storage read failed. See dependencies.newsAnalysisStorage for the classified reason.\",\n  \"code\": \"STORAGE_UNAVAILABLE\"\n}"
+					},
+					{
+						"name": "401 Unauthorized - missing API key",
+						"status": "Unauthorized",
+						"code": 401,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Unauthorized\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor Summary (invalid threshold)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/summary?threshold=1.5",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"summary"
+						],
+						"query": [
+							{
+								"key": "threshold",
+								"value": "1.5",
+								"description": "Invalid: threshold must be from 0 to 1."
+							}
+						]
+					},
+					"description": "Invalid-input variant: threshold must be a number from 0 to 1."
+				},
+				"response": [
+					{
+						"name": "400 Bad Request - threshold out of range",
+						"status": "Bad Request",
+						"code": 400,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"Invalid threshold. Use a number between 0 and 1.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				]
+			},
+			{
+				"name": "GET News Monitor Analyses (invalid limit)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/news-monitor/analyses?limit=0",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"news-monitor",
+							"analyses"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "0",
+								"description": "Invalid: limit must be an integer from 1 to 100."
+							}
+						]
+					},
+					"description": "Invalid-input variant: limit must be an integer from 1 to 100."
+				},
+				"response": [
+					{
+						"name": "400 Bad Request - limit out of range",
+						"status": "Bad Request",
+						"code": 400,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": "{\n  \"error\": \"Invalid limit. Use an integer between 1 and 100.\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					},
+					{
+						"name": "Request Timeout (408)",
+						"status": "Request Timeout",
+						"code": 408,
+						"_postman_previewlanguage": "json",
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-1726214400000-abcdef"
+							}
+						],
+						"body": "{\n  \"error\": \"Request Timeout\",\n  \"code\": \"REQUEST_TIMEOUT\",\n  \"requestId\": \"req-1726214400000-abcdef\",\n  \"deadlineMs\": 30000,\n  \"durationMs\": 30005\n}"
+					}
+				]
+			}
+		]
+	}
+]

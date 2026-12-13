@@ -26,11 +26,16 @@ const {
 	getTakeProfitTarget,
 	getRiskRewardRatio,
 } = require('./expandedAnalysisAlertReport');
+const { McpToolInventory } = require('./mcpToolInventory');
+const { appendEnvironmentFooter } = require('../../lib/environmentBanner');
+
 const { normalizeUsageMetadata } = require('../../lib/tokenUsage');
 const { hasConfluenceEvidence } = require('./confluenceEvidence');
 const remoteConfigService = require('../remoteConfig/RemoteConfigService');
 const { getRuntimeConfig } = remoteConfigService;
 const alertStorageService = require('../storage/AlertStorageService');
+const { nativeMarketAnalysisService } = require('../marketData/NativeMarketAnalysisService');
+const { resolveProviderMode } = require('../marketData/capabilityMatrix');
 
 // GH-1229: the heuristic risk plan is a SECONDARY source only. It is loaded lazily
 // so this module never pulls in the market-data clients at require time.
@@ -280,7 +285,7 @@ function createEmptyWarmupTelemetry(options = {}) {
 		lastSuccessAt: null,
 		lastFailureAt: null,
 		lastDurationMs: null,
-		lastStatus: "not_attempted",
+		lastStatus: 'not_attempted',
 		lastErrorReason: null,
 		consecutiveFailures: 0,
 		totalProbes: 0,
@@ -358,8 +363,10 @@ class TradingViewMcpService {
 		this.requestCounter = 0;
 		this.runtimeStatus = createRuntimeStatus();
 		this.volumeRuntimeStatus = createRuntimeStatus({ includeEnrichment: false });
+		this.strategyResearchRuntimeStatus = createRuntimeStatus({ includeEnrichment: false });
 		this.consecutiveFailures = 0;
 		this.breakerState = 'closed';
+		this.breakerProbeInFlight = false;
 		this.breakerOpenedAt = null;
 		this.lastBreakerStateChangeAt = null;
 		this.lastAdminPageSentAt = null;
@@ -380,6 +387,10 @@ class TradingViewMcpService {
 		this.warmupSchedulerTimer = null;
 		this.isWarmupSchedulerRunning = false;
 		this._warmupInFlightPromise = null;
+		this.mcpToolInventory = new McpToolInventory({
+			url: config.url || process.env.TRADINGVIEW_MCP_URL || DEFAULT_TRADINGVIEW_MCP_URL,
+			logger: this.logger,
+		});
 	}
 
 	_resetForTesting() {
@@ -388,8 +399,10 @@ class TradingViewMcpService {
 		this._warmupInFlightPromise = null;
 		this.runtimeStatus = createRuntimeStatus();
 		this.volumeRuntimeStatus = createRuntimeStatus({ includeEnrichment: false });
+		this.strategyResearchRuntimeStatus = createRuntimeStatus({ includeEnrichment: false });
 		this.consecutiveFailures = 0;
 		this.breakerState = 'closed';
+		this.breakerProbeInFlight = false;
 		this.breakerOpenedAt = null;
 		this.lastBreakerStateChangeAt = null;
 		this.lastAdminPageSentAt = null;
@@ -402,6 +415,9 @@ class TradingViewMcpService {
 		this.toolInFlight.clear();
 		this.sharedToolFailureErrors = new WeakSet();
 		this.recordedSharedToolFailureErrors = new WeakSet();
+		if (this.mcpToolInventory && typeof this.mcpToolInventory._resetForTesting === 'function') {
+			this.mcpToolInventory._resetForTesting();
+		}
 	}
 
 	isEnabled() {
@@ -427,12 +443,32 @@ class TradingViewMcpService {
 			rawEnrichmentBudget,
 			10,
 		);
+		const getExplicitBreakerSetting = (key) => {
+			const remoteValue = remoteConfigService.getRemoteOverride?.(key);
+			if (remoteValue !== undefined) return remoteValue;
+
+			const rawEnvironmentValue = process.env[key];
+			if (rawEnvironmentValue === undefined) return undefined;
+			const parsedEnvironmentValue = Number(rawEnvironmentValue);
+			if (!Number.isSafeInteger(parsedEnvironmentValue)
+				|| parsedEnvironmentValue <= 0
+				|| runtimeConfig[key] !== parsedEnvironmentValue) {
+				return undefined;
+			}
+			return runtimeConfig[key];
+		};
 		const breakerThreshold = parseInt(
-			this.config.breakerThreshold || runtimeConfig.TRADINGVIEW_MCP_BREAKER_FAILURE_THRESHOLD,
+			this.config.breakerThreshold
+				?? getExplicitBreakerSetting('TRADINGVIEW_MCP_BREAKER_FAILURE_THRESHOLD')
+				?? getExplicitBreakerSetting('CIRCUIT_BREAKER_THRESHOLD')
+				?? runtimeConfig.TRADINGVIEW_MCP_BREAKER_FAILURE_THRESHOLD,
 			10,
 		);
 		const breakerCooldownMs = parseInt(
-			this.config.breakerCooldownMs || runtimeConfig.TRADINGVIEW_MCP_BREAKER_COOLDOWN_MS,
+			this.config.breakerCooldownMs
+				?? getExplicitBreakerSetting('TRADINGVIEW_MCP_BREAKER_COOLDOWN_MS')
+				?? getExplicitBreakerSetting('CIRCUIT_BREAKER_COOLDOWN_MS')
+				?? runtimeConfig.TRADINGVIEW_MCP_BREAKER_COOLDOWN_MS,
 			10,
 		);
 		const pageCooldownMs = parseInt(
@@ -447,8 +483,13 @@ class TradingViewMcpService {
 			? this.config.cacheEnabled
 			: runtimeConfig.ENABLE_TRADINGVIEW_MCP_CACHE;
 
+		const url = this.config.url || process.env.TRADINGVIEW_MCP_URL || DEFAULT_TRADINGVIEW_MCP_URL;
+		if (this.mcpToolInventory) {
+			this.mcpToolInventory.setUrl(url);
+		}
+
 		return {
-			url: this.config.url || process.env.TRADINGVIEW_MCP_URL || DEFAULT_TRADINGVIEW_MCP_URL,
+			url,
 			timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 12000,
 			maxRetries: Number.isFinite(maxRetries) && maxRetries >= 0 ? maxRetries : 3,
 			defaultExchange,
@@ -468,6 +509,7 @@ class TradingViewMcpService {
 			const openedTime = this.breakerOpenedAt ? new Date(this.breakerOpenedAt).getTime() : 0;
 			if (Date.now() - openedTime >= breakerCooldownMs) {
 				this.breakerState = 'half-open';
+				this.breakerProbeInFlight = false;
 				this.lastBreakerStateChangeAt = new Date().toISOString();
 				this._resetToolMetricsLastErrorCategory();
 			}
@@ -597,6 +639,7 @@ class TradingViewMcpService {
 
 			if (this.breakerState === 'open' || this.breakerState === 'half-open') {
 				this.breakerState = 'closed';
+				this.breakerProbeInFlight = false;
 				this.breakerOpenedAt = null;
 				this.lastBreakerStateChangeAt = new Date().toISOString();
 				this.consecutiveFailures = 0;
@@ -617,7 +660,22 @@ class TradingViewMcpService {
 		}
 	}
 
+	_shouldUseNativeProvider() {
+		return resolveProviderMode() === 'native';
+	}
+
+	shouldFallbackToNative() {
+		const mode = resolveProviderMode();
+		if (mode === 'native') return true;
+		if (mode === 'mcp') return false;
+		const explicitlyDisabled = String(process.env.ENABLE_TRADINGVIEW_MCP_ENRICHMENT || '').trim().toLowerCase() === 'false';
+		return explicitlyDisabled || this.isBreakerOpen();
+	}
+
 	startWarmupScheduler() {
+		if (resolveProviderMode() === 'native') {
+			return false;
+		}
 		if (this.isWarmupSchedulerRunning) {
 			return true;
 		}
@@ -629,13 +687,17 @@ class TradingViewMcpService {
 			if (!this.isWarmupSchedulerRunning) return;
 			const { intervalMs } = this.getWarmupConfig();
 			this.warmupSchedulerTimer = setTimeout(async () => {
-			if (!this.isWarmupSchedulerRunning) return;
-			try {
-				await this.probeWarmup();
-			} catch (err) {
-				this.logger?.warn?.(`[TradingViewMcpService] Scheduled warmup probe error: ${err.message}`);
-			}
-			scheduleNext();
+				if (!this.isWarmupSchedulerRunning) return;
+				if (resolveProviderMode() === 'native') {
+					scheduleNext();
+					return;
+				}
+				try {
+					await this.probeWarmup();
+				} catch (err) {
+					this.logger?.warn?.(`[TradingViewMcpService] Scheduled warmup probe error: ${err.message}`);
+				}
+				scheduleNext();
 			}, intervalMs);
 			if (typeof this.warmupSchedulerTimer?.unref === 'function') {
 				this.warmupSchedulerTimer.unref();
@@ -654,7 +716,9 @@ class TradingViewMcpService {
 		if (this._warmupInFlightPromise) {
 			try {
 				await this._warmupInFlightPromise;
-			} catch (_) {}
+			} catch {
+				// Shutdown still completes if the warmup failed.
+			}
 		}
 	}
 
@@ -680,6 +744,7 @@ class TradingViewMcpService {
 			statusDetails.enrichmentBudgetMs = cfg.enrichmentBudgetMs;
 			statusDetails.enrichmentBudgetSource = this._getConfigParamSource('enrichmentBudgetMs');
 			statusDetails.warmup = this.getWarmupStatus();
+			statusDetails.mcpTools = this.getMcpToolsSync();
 		}
 		if (statusDetails.enrichment && runtimeStatus === this.runtimeStatus) {
 			statusDetails.enrichment = {
@@ -697,6 +762,42 @@ class TradingViewMcpService {
 
 	getVolumeConfirmationStatus({ enabled = this.isEnabled() } = {}) {
 		return this.getStatus({ enabled, runtimeStatus: this.volumeRuntimeStatus });
+	}
+
+	getStrategyResearchStatus({ enabled = this.isEnabled() } = {}) {
+		return this.getStatus({ enabled, runtimeStatus: this.strategyResearchRuntimeStatus });
+	}
+
+	async getMcpTools({ discover = true } = {}) {
+		if (!this.mcpToolInventory) {
+			return {
+				discovered: [],
+				wired: {},
+				discoveredAt: null,
+				discoveredSource: 'fallback-static-catalog',
+			};
+		}
+		return this.mcpToolInventory.snapshot({ discover });
+	}
+
+	getMcpToolsSync() {
+		if (this._shouldUseNativeProvider()) {
+			return {
+				discovered: [],
+				wired: {},
+				discoveredAt: null,
+				discoveredSource: 'native-provider-active',
+			};
+		}
+		if (!this.mcpToolInventory) {
+			return {
+				discovered: [],
+				wired: {},
+				discoveredAt: null,
+				discoveredSource: 'fallback-static-catalog',
+			};
+		}
+		return this.mcpToolInventory.snapshotSync();
 	}
 
 	getScannerErrorCategoryCounts() {
@@ -884,14 +985,124 @@ class TradingViewMcpService {
 	}
 
 	async enrichFromSignal(parsedSignal, options = {}) {
+		const cfg = this.getConfig();
+		const budgetMs = options.budgetMs || cfg.enrichmentBudgetMs;
+		const budgetController = new AbortController();
+		let budgetTimer = null;
+		if (budgetMs > 0) {
+			budgetTimer = setTimeout(() => {
+				budgetController.abort(createBudgetExhaustedError(`TradingView MCP enrichment budget exceeded (${budgetMs}ms)`));
+			}, budgetMs);
+		}
+		const cleanBudget = () => {
+			if (budgetTimer) {
+				clearTimeout(budgetTimer);
+				budgetTimer = null;
+			}
+		};
+
+		if (resolveProviderMode() === 'native') {
+			const nativeSignal = options.signal
+				? AbortSignal.any([options.signal, budgetController.signal])
+				: budgetController.signal;
+			try {
+				const symbol = parsedSignal.symbol.toUpperCase();
+				const requestedExchange = (parsedSignal.exchange || cfg.defaultExchange).toUpperCase();
+				const timeframe = normalizeTradingViewTimeframe(parsedSignal.timeframe || parsedSignal.rawTimeframe, cfg.defaultTimeframe);
+				const nativeAnalysis = await nativeMarketAnalysisService.analyzeSymbol({
+					symbol,
+					exchange: requestedExchange,
+					timeframe,
+					signal: nativeSignal,
+				});
+				if (nativeAnalysis && nativeAnalysis.supported !== false && nativeAnalysis.status === 'ok') {
+					const volumeConfirmationEnabled = Boolean(getRuntimeConfig().ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION);
+					const confluenceEnabled = process.env.ENABLE_TRADINGVIEW_CONFLUENCE_ENRICHMENT === 'true';
+					const multiTimeframeEnabled = process.env.ENABLE_TRADINGVIEW_CONFLUENCE_MULTI_TIMEFRAME === 'true';
+
+					let volumeAnalysis = null;
+					if (volumeConfirmationEnabled) {
+						try {
+							const volRes = await nativeMarketAnalysisService.analyzeVolumeConfirmation({
+								symbol,
+								exchange: requestedExchange,
+								timeframe,
+								signal: nativeSignal,
+							});
+							if (volRes && volRes.supported !== false && volRes.status === 'ok') {
+								volumeAnalysis = volRes;
+							}
+						} catch (err) {
+							this.logger?.warn?.(`[TradingViewMcpService] Native volume confirmation fallback failed: ${err.message}`);
+						}
+					}
+
+					let multiTimeframeAnalysis = null;
+					if (multiTimeframeEnabled || confluenceEnabled) {
+						try {
+							const mtfRes = await nativeMarketAnalysisService.analyzeMultiTimeframe({
+								symbol,
+								exchange: requestedExchange,
+								signal: nativeSignal,
+							});
+							if (mtfRes && mtfRes.supported !== false && mtfRes.status === 'ok') {
+								multiTimeframeAnalysis = mtfRes;
+							}
+						} catch (err) {
+							this.logger?.warn?.(`[TradingViewMcpService] Native multi-timeframe fallback failed: ${err.message}`);
+						}
+					}
+
+					const confluenceAnalysis = confluenceEnabled && multiTimeframeAnalysis
+						? {
+							recommendation: multiTimeframeAnalysis.recommendation?.action || 'HOLD',
+							action: multiTimeframeAnalysis.recommendation?.action || 'HOLD',
+							confidence: multiTimeframeAnalysis.alignment?.confidence || 'medium',
+							htf_alignment: multiTimeframeAnalysis.htf_alignment,
+						}
+						: null;
+
+					const anyOptionalMissing = (volumeConfirmationEnabled && !volumeAnalysis)
+						|| (multiTimeframeEnabled && !multiTimeframeAnalysis)
+						|| (confluenceEnabled && !confluenceAnalysis);
+					const enrichmentStatus = anyOptionalMissing ? 'partial' : 'full';
+
+					this._recordEnrichmentStatus(enrichmentStatus);
+					return this._toEnrichedAlert(
+						parsedSignal.rawText || '',
+						{
+							symbol,
+							exchange: requestedExchange,
+							timeframe,
+							side: parsedSignal.side,
+						},
+						nativeAnalysis,
+						volumeAnalysis,
+						confluenceAnalysis,
+						multiTimeframeAnalysis,
+						enrichmentStatus,
+						{
+							requestedExchange,
+							mappedExchange: requestedExchange,
+							mapped: false,
+						},
+					);
+				}
+			} catch (err) {
+				this.logger?.warn?.(`[TradingViewMcpService] Native enrichment fallback failed: ${err.message}`);
+			} finally {
+				cleanBudget();
+			}
+			this._recordEnrichmentStatus('failed');
+			return null;
+		}
 		if (this.isBreakerOpen()) {
+			cleanBudget();
 			this.logger?.info?.(`[TradingViewMcpService] Circuit breaker is OPEN (${this.consecutiveFailures} consecutive failures); skipping enrichment to fail open immediately.`);
 			this._recordEnrichmentStatus('failed');
 			return null;
 		}
 
-		const cfg = this.getConfig();
-		const budgetMs = options.budgetMs || cfg.enrichmentBudgetMs;
 		const budgetStartedAt = Date.now();
 		const budgetDeadlineAt = budgetMs > 0 ? budgetStartedAt + budgetMs : null;
 		const volumeConfirmationEnabled = getRuntimeConfig().ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION;
@@ -918,13 +1129,6 @@ class TradingViewMcpService {
 
 		// Create an overall budget controller for the enrichment timeout.
 		// When the budget is exceeded, all in-flight MCP calls are aborted.
-		const budgetController = new AbortController();
-		let budgetTimer = null;
-		if (budgetMs > 0) {
-			budgetTimer = setTimeout(() => {
-				budgetController.abort(createBudgetExhaustedError(`TradingView MCP enrichment budget exceeded (${budgetMs}ms)`));
-			}, budgetMs);
-		}
 		const baseBudgetController = new AbortController();
 		const retryDelayCapMs = baseBudgetMs ? Math.max(1, Math.floor(baseBudgetMs / Math.max(1, cfg.maxRetries))) : null;
 		// #948: window below which a retry cannot complete the three-hop tool
@@ -944,12 +1148,6 @@ class TradingViewMcpService {
 			: null;
 		const baseSignal = AbortSignal.any([budgetController.signal, baseBudgetController.signal]);
 
-		const cleanBudget = () => {
-			if (budgetTimer) {
-				clearTimeout(budgetTimer);
-				budgetTimer = null;
-			}
-		};
 		const cleanBaseBudget = () => {
 			if (baseBudgetTimer) {
 				clearTimeout(baseBudgetTimer);
@@ -1233,7 +1431,10 @@ class TradingViewMcpService {
 		});
 	}
 
-	async callCoinAnalysis({ symbol, exchange, timeframe, signal }) {
+	async callCoinAnalysis({ symbol, exchange, timeframe, signal, providerMode }) {
+		if (providerMode !== 'mcp' && this._shouldUseNativeProvider()) {
+			return nativeMarketAnalysisService.analyzeSymbol({ symbol, exchange, timeframe, signal });
+		}
 		const cacheOutcome = { hit: false };
 		return this._withRuntimeStatus(async () => {
 			const rpcResult = await this._callTool('coin_analysis', {
@@ -1256,10 +1457,21 @@ class TradingViewMcpService {
 			}
 
 			return normalizedResult;
-		}, { signal, shouldRecordSuccess: () => !cacheOutcome.hit });
+		}, { signal, shouldRecordSuccess: () => !cacheOutcome.hit, toolName: 'coin_analysis' });
 	}
 
 	async analyzeSymbolIdentifier({ raw, exchange, symbol, timeframe, analysisMode, signal }) {
+		if (this._shouldUseNativeProvider()) {
+			const nativeResult = analysisMode === 'combined'
+				? await nativeMarketAnalysisService.analyzeCombined({ symbol, exchange, timeframe, signal })
+				: await nativeMarketAnalysisService.analyzeSymbol({ symbol, exchange, timeframe, signal });
+			return {
+				...nativeResult,
+				requested_symbol: raw,
+				requested_exchange: exchange,
+				requested_timeframe: timeframe,
+			};
+		}
 		const cfg = this.getConfig();
 		const result = await sendWithRetry(async () => {
 			try {
@@ -1299,6 +1511,9 @@ class TradingViewMcpService {
 	}
 
 	async callCombinedAnalysis({ symbol, exchange, timeframe, signal }) {
+		if (this._shouldUseNativeProvider()) {
+			return nativeMarketAnalysisService.analyzeCombined({ symbol, exchange, timeframe, signal });
+		}
 		const cacheOutcome = { hit: false };
 		return this._withRuntimeStatus(async () => {
 			const rpcResult = await this._callTool('combined_analysis', {
@@ -1321,10 +1536,13 @@ class TradingViewMcpService {
 			}
 
 			return normalizedResult;
-		}, { signal, shouldRecordSuccess: () => !cacheOutcome.hit });
+		}, { signal, shouldRecordSuccess: () => !cacheOutcome.hit, toolName: 'combined_analysis' });
 	}
 
-	async callMultiTimeframeAnalysis({ symbol, exchange, signal }) {
+	async callMultiTimeframeAnalysis({ symbol, exchange, signal, providerMode }) {
+		if (providerMode !== 'mcp' && this._shouldUseNativeProvider()) {
+			return nativeMarketAnalysisService.analyzeMultiTimeframe({ symbol, exchange, signal });
+		}
 		const cacheOutcome = { hit: false };
 		return this._withRuntimeStatus(async () => {
 			const rpcResult = await this._callTool('multi_timeframe_analysis', {
@@ -1346,10 +1564,21 @@ class TradingViewMcpService {
 			}
 
 			return normalizedResult;
-		}, { signal, shouldRecordSuccess: () => !cacheOutcome.hit });
+		}, { signal, shouldRecordSuccess: () => !cacheOutcome.hit, toolName: 'multi_timeframe_analysis' });
 	}
 
 	async callMultiAgentAnalysis({ symbol, exchange, timeframe, signal }) {
+		if (this._shouldUseNativeProvider()) {
+			return {
+				supported: false,
+				status: 'unsupported',
+				provider: 'native-market-analysis',
+				symbol,
+				exchange,
+				timeframe,
+				reason: 'multi_agent_analysis requires TradingView MCP',
+			};
+		}
 		const cacheOutcome = { hit: false };
 		return this._withRuntimeStatus(async () => {
 			const rpcResult = await this._callTool('multi_agent_analysis', {
@@ -1372,6 +1601,9 @@ class TradingViewMcpService {
 	}
 
 	async callVolumeConfirmation({ symbol, exchange, timeframe, signal }) {
+		if (this._shouldUseNativeProvider()) {
+			return nativeMarketAnalysisService.analyzeVolumeConfirmation({ symbol, exchange, timeframe, signal });
+		}
 		const cacheOutcome = { hit: false };
 		return this._withRuntimeStatus(async () => {
 			const fullSymbol = symbol.includes(':') ? symbol : `${exchange}:${symbol}`;
@@ -1399,10 +1631,66 @@ class TradingViewMcpService {
 			signal,
 			runtimeStatusKey: 'volumeRuntimeStatus',
 			shouldRecordSuccess: () => !cacheOutcome.hit,
+			toolName: 'volume_confirmation_analysis',
 		});
 	}
 
+	async callStrategyResearch(toolName, args = {}, options = {}) {
+		if (this._shouldUseNativeProvider()) {
+			return nativeMarketAnalysisService.runStrategyResearch(toolName, args, options);
+		}
+		const { signal } = options;
+
+		try {
+			const rpcResult = await this._callTool(toolName, args, { signal });
+
+			const timestamp = new Date().toISOString();
+			this.strategyResearchRuntimeStatus = {
+				...this.strategyResearchRuntimeStatus,
+				status: 'ready',
+				lastCheckedAt: timestamp,
+				lastSuccessAt: timestamp,
+				lastErrorCategory: null,
+				successCount: this.strategyResearchRuntimeStatus.successCount + 1,
+			};
+
+			return rpcResult && Object.prototype.hasOwnProperty.call(rpcResult, 'result')
+				? rpcResult.result
+				: rpcResult;
+		} catch (error) {
+			if (signal && signal.aborted && getAbortMessage(signal, '') === 'Job cancelled by user') {
+				throw error;
+			}
+
+			const timestamp = new Date().toISOString();
+			const errorCategory = this._getErrorCategory(error);
+			const prevCounts = this.strategyResearchRuntimeStatus.errorCategoryCounts
+				|| createEmptyErrorCategoryCounts();
+			const nextCounts = { ...prevCounts };
+			if (Object.prototype.hasOwnProperty.call(nextCounts, errorCategory)) {
+				nextCounts[errorCategory] += 1;
+			} else {
+				nextCounts.request_failed = (nextCounts.request_failed || 0) + 1;
+			}
+			this.strategyResearchRuntimeStatus = {
+				...this.strategyResearchRuntimeStatus,
+				status: 'degraded',
+				lastCheckedAt: timestamp,
+				lastFailureAt: timestamp,
+				lastErrorCategory: errorCategory,
+				failureCount: this.strategyResearchRuntimeStatus.failureCount + 1,
+				errorCategoryCounts: nextCounts,
+			};
+
+			error.message = `TradingView MCP strategy research ${toolName} failed: ${error.message}`;
+			throw error;
+		}
+	}
+
 	async callScanTool(toolName, args = {}, options = {}) {
+		if (this._shouldUseNativeProvider()) {
+			return nativeMarketAnalysisService.runScanner(toolName, args, options);
+		}
 		const { signal } = options;
 		const cfg = this.getConfig();
 		const cacheOutcome = { hit: false };
@@ -1448,7 +1736,7 @@ class TradingViewMcpService {
 			}
 
 			return this._normalizeScanResult(result.data);
-		}, { signal, shouldRecordSuccess: () => !cacheOutcome.hit });
+		}, { signal, shouldRecordSuccess: () => !cacheOutcome.hit, toolName });
 	}
 
 	_normalizeScanResult(data) {
@@ -1930,7 +2218,8 @@ class TradingViewMcpService {
 				risk_reward_ratio: getRiskRewardRatio(validCurrentPrice, fallbackPlan.invalidation_level, fallbackPlan.target_level, side),
 			} : {}),
 			...(setupType ? { setup_type: setupType } : {}),
-			...(fallbackLevelsSource ? { levelsSource: fallbackLevelsSource } : {}),
+			...(fallbackLevelsSource ? { levelsSource: fallbackLevelsSource } : hasValidRiskMetadata
+				? { levelsSource: stopLossMeta.source === 'fallback' ? 'fallback-trade-plan' : 'tradingview-mcp' } : {}),
 		};
 
 		const rating = this._firstNumber([
@@ -2017,9 +2306,11 @@ class TradingViewMcpService {
 		}
 
 		const sentiment = sentimentScore > 0.15 ? 'BULLISH' : sentimentScore < -0.15 ? 'BEARISH' : 'NEUTRAL';
-		const extraText = getRuntimeConfig().ENABLE_MESSAGE_FOOTER_METADATA
-			? '*Grounding*: `tradingview-mcp`'
-			: '';
+		const extraText = appendEnvironmentFooter(
+			getRuntimeConfig().ENABLE_MESSAGE_FOOTER_METADATA
+				? '*Grounding*: `tradingview-mcp`'
+				: '',
+		);
 
 		return {
 			original_text: originalText,
@@ -2028,6 +2319,7 @@ class TradingViewMcpService {
 			sentiment,
 			sentiment_score: sentimentScore,
 			current_price: validCurrentPrice,
+			...(validCurrentPrice !== null ? { priceSource: 'tradingview-mcp' } : {}),
 			price_data: priceData,
 			insights,
 			technical_levels: {
@@ -2285,20 +2577,33 @@ class TradingViewMcpService {
 		};
 	}
 
-	async _withRuntimeStatus(operation, { signal, runtimeStatusKey, shouldRecordSuccess } = {}) {
+	async _withRuntimeStatus(operation, { signal, runtimeStatusKey, shouldRecordSuccess, toolName } = {}) {
 		const runtimeStatusKeys = runtimeStatusKey ? ['runtimeStatus', runtimeStatusKey] : ['runtimeStatus'];
 
-		if (this.isBreakerOpen()) {
+		const breakerState = this.getBreakerState();
+		const canExecute = breakerState === 'closed'
+			|| (breakerState === 'half-open' && !this.breakerProbeInFlight);
+		if (!canExecute) {
 			const error = new Error('TradingView MCP circuit breaker is OPEN');
 			error.category = 'circuit_breaker_open';
+			if (toolName) {
+				this.mcpToolInventory?.recordCall(toolName, { ok: false, category: 'circuit_breaker_open' });
+			}
 			throw error;
 		}
+		if (breakerState === 'half-open') this.breakerProbeInFlight = true;
 
 		try {
 			const result = await operation();
-			if (shouldRecordSuccess && !shouldRecordSuccess()) return result;
+			if (shouldRecordSuccess && !shouldRecordSuccess()) {
+				this.breakerProbeInFlight = false;
+				return result;
+			}
 			const timestamp = new Date().toISOString();
 			this._recordSuccess();
+			if (toolName) {
+				this.mcpToolInventory?.recordCall(toolName, { ok: true, category: null });
+			}
 			runtimeStatusKeys.forEach((key) => {
 				this[key] = {
 					...this[key],
@@ -2317,6 +2622,7 @@ class TradingViewMcpService {
 		} catch (error) {
 			if (error?.category === 'request_cancelled'
 				|| (signal && signal.aborted && getAbortMessage(signal, '') === 'Job cancelled by user')) {
+				this.breakerProbeInFlight = false;
 				throw error;
 			}
 
@@ -2333,6 +2639,9 @@ class TradingViewMcpService {
 				if (sharedToolFailure) this.recordedSharedToolFailureErrors.add(sharedToolFailure);
 			}
 			const errorCategory = this._getErrorCategory(error);
+			if (toolName) {
+				this.mcpToolInventory?.recordCall(toolName, { ok: false, category: errorCategory });
+			}
 			runtimeStatusKeys.forEach((key) => {
 				const prevCounts = (this[key] && this[key].errorCategoryCounts) || createEmptyErrorCategoryCounts();
 				const nextCounts = { ...prevCounts };
@@ -2366,6 +2675,7 @@ class TradingViewMcpService {
 
 	_recordSuccess() {
 		this.consecutiveFailures = 0;
+		this.breakerProbeInFlight = false;
 		if (this.breakerState !== 'closed') {
 			this.breakerState = 'closed';
 			this.breakerOpenedAt = null;
@@ -2381,8 +2691,10 @@ class TradingViewMcpService {
 
 	_recordFailure(error) {
 		if (error && error.category === 'circuit_breaker_open') {
+			this.breakerProbeInFlight = false;
 			return;
 		}
+		this.breakerProbeInFlight = false;
 		this.consecutiveFailures += 1;
 		const { breakerThreshold, pageCooldownMs } = this.getConfig();
 		if (this.consecutiveFailures >= breakerThreshold) {

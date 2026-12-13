@@ -55,6 +55,7 @@ jest.mock('../../src/services/storage/AlertFeedbackStorageService', () => {
 
 const crypto = require('crypto');
 const request = require('supertest');
+const { assertWithinBudget } = require('../helpers/perfBudget');
 const app = require('../../app');
 const { getRoutes } = require('../../src/routes');
 const alertStorageService = require('../../src/services/storage/AlertStorageService');
@@ -118,9 +119,12 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 401 when GET /api/alerts lacks a valid api key', async () => {
+		const start = process.hrtime.bigint();
 		const res = await request(app)
 			.get('/api/alerts')
 			.expect(401);
+		const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
+		assertWithinBudget('/api/alerts', durationMs);
 
 		expect(res.body.error).toContain('Unauthorized');
 	});
@@ -264,7 +268,7 @@ describe('Alerts API Integration Tests', () => {
 		// The structured envelope adds success/retryable/requestId to the original
 		// {error, code} shape, so this can no longer be an exact match.
 		expect(res.body).toEqual(expect.objectContaining({
-			error: "Invalid include parameter 'unknown_field'. Allowed values: enrichment_summary.",
+			error: 'Invalid include parameter \'unknown_field\'. Allowed values: enrichment_summary.',
 			code: 'INVALID_REQUEST',
 		}));
 		expect(res.body).toEqual(expect.objectContaining({
@@ -650,10 +654,13 @@ describe('Alerts API Integration Tests', () => {
 			enrichment: { riskMetadataCoverage },
 		});
 
+		const start = process.hrtime.bigint();
 		const res = await request(app)
 			.get('/api/alerts/summary')
 			.set('x-api-key', 'test-key')
 			.expect(200);
+		const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
+		assertWithinBudget('/api/alerts/summary', durationMs);
 
 		expect(res.body.summary.enrichment.riskMetadataCoverage).toEqual(riskMetadataCoverage);
 		expect(res.body.summary.shadowModeMetrics).toBe('No measurements found');
@@ -1177,7 +1184,7 @@ describe('Alerts API Integration Tests', () => {
 			includeEnrichment: false,
 		});
 		expect(res.headers['content-type']).toContain('text/csv');
-		expect(res.text).toContain('id,requestId,receivedAt,source,signalClass,enriched,useTradingViewData,tradingViewEnrichmentApplied,tradingViewEnrichmentStatus,eventCategory,confidence,sentimentScore,dedupStatus,feature,channels,deliveryResults,suppressedRepeat,suppressionReason,tokenUsage,text');
+		expect(res.text).toContain('id,requestId,receivedAt,source,signalClass,enriched,useTradingViewData,tradingViewEnrichmentApplied,tradingViewEnrichmentStatus,eventCategory,confidence,sentimentScore,dedupStatus,feature,channels,deliveryResults,suppressedRepeat,flipContext,suppressionReason,tokenUsage,text');
 		expect(res.text).toContain('\'=alert-1,,-42,\'@webhook');
 		expect(res.text).toContain('"\'=@SUM(1,1), ""quoted""\r\n+next"');
 		expect(res.text).not.toContain('=alert-1,-42,@webhook');
@@ -1248,7 +1255,7 @@ describe('Alerts API Integration Tests', () => {
 			.expect(200);
 
 		expect(res.headers['content-type']).toContain('text/csv');
-		expect(res.text).toContain('id,requestId,receivedAt,source,signalClass,enriched,useTradingViewData,tradingViewEnrichmentApplied,tradingViewEnrichmentStatus,eventCategory,confidence,sentimentScore,dedupStatus,feature,channels,deliveryResults,suppressedRepeat,suppressionReason,tokenUsage,text');
+		expect(res.text).toContain('id,requestId,receivedAt,source,signalClass,enriched,useTradingViewData,tradingViewEnrichmentApplied,tradingViewEnrichmentStatus,eventCategory,confidence,sentimentScore,dedupStatus,feature,channels,deliveryResults,suppressedRepeat,flipContext,suppressionReason,tokenUsage,text');
 		expect(res.text).toContain('news-123,req-news-456,2026-06-06T12:00:00.000Z,news-monitor,news_event,true,false,false,not_applicable,price_surge,0.85,0.75,fresh');
 		expect(res.text).toContain('BTCUSDT: Bitcoin surges past 100k');
 		expect(res.text).toContain(',news-analysis,');
@@ -1605,6 +1612,41 @@ describe('Alerts API Integration Tests', () => {
 		);
 	});
 
+	it('preserves chart inputs including timeframe when replaying a stored alert', async () => {
+		const chartBars = [
+			{ open: 100, high: 102, low: 99, close: 101 },
+			{ open: 101, high: 103, low: 100, close: 102 },
+		];
+		alertStorageService.getAlertById.mockResolvedValue({
+			id: 'alert-charted',
+			receivedAt: '2026-06-06T12:34:56.000Z',
+			text: 'BINANCE:BTCUSDT (4h) COMPRA',
+			signalClass: 'trend_continuation',
+			timeframe: '4h',
+			chartBars,
+			chartSymbol: 'BTCUSDT',
+			deliveryResults: [{ channel: 'telegram', success: false }],
+			source: 'webhook',
+		});
+
+		await request(app)
+			.post('/api/alerts/alert-charted/replay')
+			.set('x-api-key', 'test-key')
+			.set('idempotency-key', 'replay-charted-key')
+			.send({ channels: ['telegram'] })
+			.expect(200);
+
+		expect(mockNotificationManager.sendToChannels).toHaveBeenCalledWith(
+			expect.objectContaining({
+				text: 'BINANCE:BTCUSDT (4h) COMPRA',
+				timeframe: '4h',
+				chartBars,
+				chartSymbol: 'BTCUSDT',
+			}),
+			['telegram'],
+		);
+	});
+
 	it('accepts x-idempotency-key when replaying a stored alert', async () => {
 		alertStorageService.getAlertById.mockResolvedValue({
 			id: 'alert-123',
@@ -1663,14 +1705,14 @@ describe('Alerts API Integration Tests', () => {
 
 		expect(alertHandler.processEnrichment).toHaveBeenCalledWith(
 			expect.objectContaining({ text: 'Replay me', source: 'webhook' }),
-			expect.objectContaining({ useTradingViewData: false })
+			expect.objectContaining({ useTradingViewData: false }),
 		);
 		expect(mockNotificationManager.sendToChannels).toHaveBeenCalledWith(
 			expect.objectContaining({
 				text: 'Replay me',
 				enriched: newEnrichment,
 			}),
-			['telegram']
+			['telegram'],
 		);
 		expect(alertStorageService.saveReplayAttempt).toHaveBeenCalledWith({
 			alertId: 'alert-123',
@@ -1722,7 +1764,7 @@ describe('Alerts API Integration Tests', () => {
 			expect.objectContaining({
 				reEnriched: true,
 				enrichmentData: newEnrichment,
-			})
+			}),
 		);
 	});
 
@@ -1750,19 +1792,19 @@ describe('Alerts API Integration Tests', () => {
 
 		expect(warnSpy).toHaveBeenCalledWith(
 			expect.stringContaining('[AlertReplay] Enrichment failed'),
-			expect.stringContaining('Enrichment service timed out')
+			expect.stringContaining('Enrichment service timed out'),
 		);
 		expect(mockNotificationManager.sendToChannels).toHaveBeenCalledWith(
 			expect.objectContaining({
 				text: 'Replay me',
 				enriched: { sentiment: 'original-data' },
 			}),
-			['telegram']
+			['telegram'],
 		);
 		expect(alertStorageService.saveReplayAttempt).toHaveBeenCalledWith(
 			expect.objectContaining({
 				reEnriched: false,
-			})
+			}),
 		);
 		expect(res.body.reEnriched).toBeUndefined();
 		expect(res.body.originalEnrichment).toEqual({ sentiment: 'original-data' });
@@ -1794,19 +1836,19 @@ describe('Alerts API Integration Tests', () => {
 
 		expect(alertHandler.processEnrichment).not.toHaveBeenCalled();
 		expect(warnSpy).toHaveBeenCalledWith(
-			expect.stringContaining('[AlertReplay] reEnrich requested but enrichment is disabled')
+			expect.stringContaining('[AlertReplay] reEnrich requested but enrichment is disabled'),
 		);
 		expect(mockNotificationManager.sendToChannels).toHaveBeenCalledWith(
 			expect.objectContaining({
 				text: 'Replay me',
 				enriched: { sentiment: 'original-data' },
 			}),
-			['telegram']
+			['telegram'],
 		);
 		expect(alertStorageService.saveReplayAttempt).toHaveBeenCalledWith(
 			expect.objectContaining({
 				reEnriched: false,
-			})
+			}),
 		);
 		expect(res.body.reEnriched).toBeUndefined();
 		warnSpy.mockRestore();
@@ -2558,6 +2600,37 @@ describe('Alerts API Integration Tests', () => {
 				expect.objectContaining({
 					text: 'Batch classified',
 					signalClass: 'reversal',
+				}),
+				['telegram'],
+			);
+		});
+
+		it('preserves chart inputs including timeframe across batch replay items', async () => {
+			const chartBars = [
+				{ open: 100, high: 102, low: 99, close: 101 },
+				{ open: 101, high: 103, low: 100, close: 102 },
+			];
+			alertStorageService.getAlertById.mockResolvedValueOnce({
+				id: 'alert-batch-chart',
+				text: 'BINANCE:BTCUSDT (4h) COMPRA',
+				timeframe: '4h',
+				chartBars,
+				chartSymbol: 'BTCUSDT',
+			});
+
+			await request(app)
+				.post('/api/alerts/batch/replay')
+				.set('x-api-key', 'test-key')
+				.set('idempotency-key', 'batch-chart-key')
+				.send({ alertIds: ['alert-batch-chart'], channels: ['telegram'] })
+				.expect(200);
+
+			expect(mockNotificationManager.sendToChannels).toHaveBeenCalledWith(
+				expect.objectContaining({
+					text: 'BINANCE:BTCUSDT (4h) COMPRA',
+					timeframe: '4h',
+					chartBars,
+					chartSymbol: 'BTCUSDT',
 				}),
 				['telegram'],
 			);

@@ -78,7 +78,7 @@ describe('TelegramService inline reply_markup', () => {
 		const fallbackBot = {
 			telegram: {
 				sendMessage: jest.fn()
-					.mockRejectedValueOnce({ description: "Bad Request: can't parse entities" })
+					.mockRejectedValueOnce({ description: 'Bad Request: can\'t parse entities' })
 					.mockResolvedValueOnce({ message_id: 13 }),
 			},
 		};

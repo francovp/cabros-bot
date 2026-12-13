@@ -1,3 +1,4 @@
+/* global saveEnv, restoreEnv */
 'use strict';
 
 const crypto = require('crypto');
@@ -402,6 +403,34 @@ describe('BinanceOrderService', () => {
 		});
 	});
 
+	it.each(['IOC', 'FOK'])('rejects BRACKET_LIMIT timeInForce %s because its entry or protective stop could expire', async (timeInForce) => {
+		const client = {
+			getExchangeInfo: jest.fn().mockResolvedValue(exchangeInfo({
+				orderTypes: ['LIMIT', 'LIMIT_MAKER', 'STOP_LOSS_LIMIT'],
+			})),
+		};
+		const createClient = jest.fn(() => client);
+		const service = createServiceWithDefaultControl({ createClient });
+
+		await expect(service.placeOrder({
+			symbol: 'BTCUSDT',
+			side: 'BUY',
+			type: 'BRACKET_LIMIT',
+			quantity: '0.2',
+			price: '100',
+			stopPrice: '90',
+			stopLimitPrice: '89',
+			takeProfitPrice: '110',
+			timeInForce,
+		})).rejects.toMatchObject({
+			code: 'INVALID_ORDER_REQUEST',
+			statusCode: 400,
+			message: expect.stringContaining('GTC'),
+		});
+
+		expect(createClient).not.toHaveBeenCalled();
+	});
+
 	it('reserves and submits a live OTOCO list once with deterministic component IDs', async () => {
 		const storage = {
 			getReservation: jest.fn().mockResolvedValue(null),
@@ -513,6 +542,340 @@ describe('BinanceOrderService', () => {
 		expect(result).toMatchObject({ success: true, orderList: { orderListId: 77 } });
 		expect(client.getOCO).toHaveBeenCalledWith({ origClientOrderId: storage.reserve.mock.calls[0][0].listClientOrderId });
 		expect(client.submitNewOrderListOTOCO).not.toHaveBeenCalled();
+	});
+
+	it('rejects bracket idempotency replays that change provenance', async () => {
+		let reservation = null;
+		const storage = {
+			getReservation: jest.fn(async () => reservation && { ...reservation }),
+			reserve: jest.fn(async (input) => {
+				reservation = {
+					keyHash: 'e'.repeat(64),
+					state: 'RESERVED',
+					...input,
+				};
+				return { outcome: 'reserved', ...reservation };
+			}),
+			recordOrderList: jest.fn(async () => { reservation.state = 'SUBMITTED'; }),
+			updateReservation: jest.fn().mockResolvedValue({}),
+		};
+		const client = {
+			getExchangeInfo: jest.fn().mockResolvedValue(exchangeInfo({
+				orderTypes: ['LIMIT', 'LIMIT_MAKER', 'STOP_LOSS_LIMIT'],
+			})),
+			submitNewOrderListOTOCO: jest.fn().mockImplementation(async (params) => ({
+				orderListId: 88,
+				symbol: params.symbol,
+				listClientOrderId: params.listClientOrderId,
+				listOrderStatus: 'EXECUTING',
+				orders: [],
+				orderReports: [],
+			})),
+			getOCO: jest.fn(),
+		};
+		const service = createServiceWithDefaultControl({
+			createClient: () => client,
+			bracketOrderStorageService: storage,
+		});
+		const request = {
+			symbol: 'BTCUSDT',
+			side: 'BUY',
+			type: 'BRACKET_LIMIT',
+			quantity: '0.2',
+			price: '100',
+			stopPrice: '90',
+			stopLimitPrice: '89',
+			takeProfitPrice: '110',
+			timeInForce: 'GTC',
+			dryRun: false,
+			origin: 'auto_trade',
+			setupType: 'breakout',
+		};
+
+		await service.placeOrder(request, { idempotencyKey: 'bracket-provenance-key' });
+
+		await expect(service.placeOrder({ ...request, origin: 'manual' }, { idempotencyKey: 'bracket-provenance-key' }))
+			.rejects.toMatchObject({ code: 'BINANCE_ORDER_CONFLICT', statusCode: 409 });
+		await expect(service.placeOrder({ ...request, setupType: 'pullback' }, { idempotencyKey: 'bracket-provenance-key' }))
+			.rejects.toMatchObject({ code: 'BINANCE_ORDER_CONFLICT', statusCode: 409 });
+
+		expect(client.getOCO).not.toHaveBeenCalled();
+		expect(client.submitNewOrderListOTOCO).toHaveBeenCalledTimes(1);
+	});
+
+	it('reconciles legacy bracket reservations without changing stored provenance', async () => {
+		const idempotencyKey = 'legacy-bracket-provenance-key';
+		const request = {
+			symbol: 'BTCUSDT',
+			side: 'BUY',
+			type: 'BRACKET_LIMIT',
+			quantity: '0.2',
+			price: '100',
+			stopPrice: '90',
+			stopLimitPrice: '89',
+			takeProfitPrice: '110',
+			timeInForce: 'GTC',
+			dryRun: false,
+			origin: 'auto_trade',
+			setupType: 'breakout',
+		};
+		const legacyFingerprint = crypto.createHash('sha256').update([
+			request.symbol,
+			request.side,
+			request.type,
+			request.quantity,
+			request.price,
+			request.stopPrice,
+			request.stopLimitPrice,
+			request.takeProfitPrice,
+			request.timeInForce,
+			request.alertId || '',
+		].join(':')).digest('hex');
+		const legacyListClientOrderId = `cb_${crypto.createHash('sha256')
+			.update(`cabros-binance-bracket:${idempotencyKey}:${legacyFingerprint}:list`)
+			.digest('hex')
+			.slice(0, 32)}`;
+		const storedRequest = {
+			symbol: request.symbol,
+			side: request.side,
+			type: request.type,
+			quantity: request.quantity,
+			price: request.price,
+			stopPrice: request.stopPrice,
+			stopLimitPrice: request.stopLimitPrice,
+			takeProfitPrice: request.takeProfitPrice,
+			timeInForce: request.timeInForce,
+			origin: request.origin,
+			setupType: request.setupType,
+		};
+		const reservation = {
+			keyHash: 'd'.repeat(64),
+			requestFingerprint: legacyFingerprint,
+			listClientOrderId: legacyListClientOrderId,
+			symbol: request.symbol,
+			environment: 'testnet',
+			state: 'SUBMITTED',
+		};
+		const orderList = {
+			orderListId: 90,
+			symbol: request.symbol,
+			listClientOrderId: legacyListClientOrderId,
+			listOrderStatus: 'EXECUTING',
+			orders: [],
+			orderReports: [],
+		};
+		const storage = {
+			getReservation: jest.fn(async () => ({ ...reservation })),
+			getBracketOrder: jest.fn().mockResolvedValue({ request: storedRequest }),
+			recordOrderList: jest.fn().mockResolvedValue({ request: storedRequest }),
+			updateReservation: jest.fn().mockResolvedValue({}),
+		};
+		const client = {
+			getOCO: jest.fn().mockResolvedValue(orderList),
+			submitNewOrderListOTOCO: jest.fn(),
+		};
+		const service = createServiceWithDefaultControl({
+			createClient: () => client,
+			bracketOrderStorageService: storage,
+		});
+
+		await expect(service.placeOrder(request, { idempotencyKey })).resolves.toMatchObject({
+			success: true,
+			origin: 'auto_trade',
+			setupType: 'breakout',
+		});
+		expect(client.getOCO).toHaveBeenCalledWith({ origClientOrderId: legacyListClientOrderId });
+		expect(storage.recordOrderList).toHaveBeenCalledWith(expect.objectContaining({
+			request: storedRequest,
+			requestFingerprint: legacyFingerprint,
+		}));
+
+		await expect(service.placeOrder({ ...request, origin: 'manual' }, { idempotencyKey }))
+			.rejects.toMatchObject({ code: 'BINANCE_ORDER_CONFLICT', statusCode: 409 });
+		await expect(service.placeOrder({ ...request, setupType: 'pullback' }, { idempotencyKey }))
+			.rejects.toMatchObject({ code: 'BINANCE_ORDER_CONFLICT', statusCode: 409 });
+
+		storage.getBracketOrder.mockResolvedValue(null);
+		const requestWithoutProvenance = { ...request };
+		delete requestWithoutProvenance.origin;
+		delete requestWithoutProvenance.setupType;
+		await expect(service.placeOrder(requestWithoutProvenance, { idempotencyKey }))
+			.rejects.toMatchObject({ code: 'BINANCE_ORDER_CONFLICT', statusCode: 409 });
+		expect(client.getOCO).toHaveBeenCalledTimes(1);
+		expect(client.submitNewOrderListOTOCO).not.toHaveBeenCalled();
+	});
+
+	it('allows existing non-GTC bracket reservations to be reconciled while rejecting new submissions', async () => {
+		const idempotencyKey = 'legacy-ioc-bracket-key';
+		const request = {
+			symbol: 'BTCUSDT',
+			side: 'BUY',
+			type: 'BRACKET_LIMIT',
+			quantity: '0.2',
+			price: '100',
+			stopPrice: '90',
+			stopLimitPrice: '89',
+			takeProfitPrice: '110',
+			timeInForce: 'IOC',
+			dryRun: false,
+		};
+		const legacyFingerprint = crypto.createHash('sha256').update([
+			request.symbol,
+			request.side,
+			request.type,
+			request.quantity,
+			request.price,
+			request.stopPrice,
+			request.stopLimitPrice,
+			request.takeProfitPrice,
+			request.timeInForce,
+			'',
+		].join(':')).digest('hex');
+		const legacyListClientOrderId = `cb_${crypto.createHash('sha256')
+			.update(`cabros-binance-bracket:${idempotencyKey}:${legacyFingerprint}:list`)
+			.digest('hex')
+			.slice(0, 32)}`;
+		const storedRequest = {
+			symbol: request.symbol,
+			side: request.side,
+			type: request.type,
+			quantity: request.quantity,
+			price: request.price,
+			stopPrice: request.stopPrice,
+			stopLimitPrice: request.stopLimitPrice,
+			takeProfitPrice: request.takeProfitPrice,
+			timeInForce: request.timeInForce,
+		};
+		const reservation = {
+			keyHash: 'f'.repeat(64),
+			requestFingerprint: legacyFingerprint,
+			listClientOrderId: legacyListClientOrderId,
+			symbol: request.symbol,
+			environment: 'testnet',
+			state: 'SUBMITTED',
+		};
+		const orderList = {
+			orderListId: 91,
+			symbol: request.symbol,
+			listClientOrderId: legacyListClientOrderId,
+			listOrderStatus: 'EXECUTING',
+			orders: [],
+			orderReports: [],
+		};
+		const storage = {
+			getReservation: jest.fn()
+				.mockResolvedValueOnce(null)
+				.mockResolvedValue({ ...reservation }),
+			getBracketOrder: jest.fn().mockResolvedValue({ request: storedRequest }),
+			recordOrderList: jest.fn().mockResolvedValue({ request: storedRequest }),
+			updateReservation: jest.fn().mockResolvedValue({}),
+		};
+		const client = {
+			getOCO: jest.fn().mockResolvedValue(orderList),
+			submitNewOrderListOTOCO: jest.fn(),
+		};
+		const createClient = jest.fn(() => client);
+		const service = createServiceWithDefaultControl({
+			createClient,
+			bracketOrderStorageService: storage,
+		});
+
+		// 1. Without reservation: rejected before client initialization or submission
+		await expect(service.placeOrder(request, { idempotencyKey })).rejects.toMatchObject({
+			code: 'INVALID_ORDER_REQUEST',
+			statusCode: 400,
+			message: expect.stringContaining('GTC'),
+		});
+		expect(createClient).not.toHaveBeenCalled();
+		expect(client.getOCO).not.toHaveBeenCalled();
+		expect(client.submitNewOrderListOTOCO).not.toHaveBeenCalled();
+
+		// 2. With matching existing reservation: successfully reconciled
+		await expect(service.placeOrder(request, { idempotencyKey })).resolves.toMatchObject({
+			success: true,
+			dryRun: false,
+			orderList: expect.objectContaining({ orderListId: 91 }),
+		});
+		expect(createClient).toHaveBeenCalledTimes(1);
+		expect(client.getOCO).toHaveBeenCalledWith({ origClientOrderId: legacyListClientOrderId });
+		expect(client.submitNewOrderListOTOCO).not.toHaveBeenCalled();
+	});
+
+	it('allows a bracket idempotency key to retry after the kill switch blocks pre-submit', async () => {
+		let reservation = null;
+		let pauseChecks = 0;
+		const storage = {
+			getReservation: jest.fn(async () => reservation && { ...reservation }),
+			reserve: jest.fn(async (input) => {
+				if (reservation?.state === 'ABORTED_BEFORE_SUBMIT') {
+					reservation.state = 'RESERVED';
+					reservation.updatedAt = new Date();
+					return { outcome: 'reserved', ...reservation };
+				}
+				reservation = {
+					keyHash: 'f'.repeat(64),
+					state: 'RESERVED',
+					...input,
+				};
+				return { outcome: 'reserved', ...reservation };
+			}),
+			recordOrderList: jest.fn(async () => { reservation.state = 'SUBMITTED'; }),
+			updateReservation: jest.fn(async ({ state }) => {
+				reservation.state = state;
+				return { state };
+			}),
+		};
+		const controlService = {
+			async getPauseState() {
+				pauseChecks += 1;
+				const paused = pauseChecks === 3;
+				return {
+					paused,
+					unavailable: false,
+					isBlocked() { return this.paused; },
+				};
+			},
+		};
+		const client = {
+			getExchangeInfo: jest.fn().mockResolvedValue(exchangeInfo({
+				orderTypes: ['LIMIT', 'LIMIT_MAKER', 'STOP_LOSS_LIMIT'],
+			})),
+			submitNewOrderListOTOCO: jest.fn().mockImplementation(async (params) => ({
+				orderListId: 89,
+				symbol: params.symbol,
+				listClientOrderId: params.listClientOrderId,
+				listOrderStatus: 'EXECUTING',
+				orders: [],
+				orderReports: [],
+			})),
+		};
+		const service = createBinanceOrderService({
+			createClient: () => client,
+			controlService,
+			bracketOrderStorageService: storage,
+		});
+		const request = {
+			symbol: 'BTCUSDT',
+			side: 'BUY',
+			type: 'BRACKET_LIMIT',
+			quantity: '0.2',
+			price: '100',
+			stopPrice: '90',
+			stopLimitPrice: '89',
+			takeProfitPrice: '110',
+			timeInForce: 'GTC',
+			dryRun: false,
+		};
+
+		await expect(service.placeOrder(request, { idempotencyKey: 'retry-blocked-bracket' }))
+			.rejects.toMatchObject({ code: 'TRADING_PAUSED', statusCode: 503 });
+		expect(reservation.state).toBe('ABORTED_BEFORE_SUBMIT');
+		expect(client.submitNewOrderListOTOCO).not.toHaveBeenCalled();
+
+		await expect(service.placeOrder(request, { idempotencyKey: 'retry-blocked-bracket' }))
+			.resolves.toMatchObject({ success: true, orderList: { orderListId: 89 } });
+
+		expect(client.submitNewOrderListOTOCO).toHaveBeenCalledTimes(1);
 	});
 
 	it('reconciles an existing bracket before applying changed symbol and notional gates', async () => {
@@ -2958,6 +3321,33 @@ describe('BinanceOrderService', () => {
 				maxSlippageBps: 0,
 			})).rejects.toMatchObject({ code: 'INVALID_ORDER_REQUEST', statusCode: 400 });
 		});
+
+		it('rejects contingent orders outside the preview contract before querying Binance', async () => {
+			const client = {
+				getExchangeInfo: jest.fn().mockResolvedValue(exchangeInfo({
+					orderTypes: ['MARKET', 'LIMIT', 'STOP_LOSS_LIMIT'],
+				})),
+				getAvgPrice: jest.fn().mockResolvedValue({ price: '100' }),
+			};
+			const service = createServiceWithDefaultControl({ createClient: () => client });
+
+			await expect(service.previewOrder({
+				symbol: 'BTCUSDT',
+				side: 'BUY',
+				type: 'STOP_LOSS_LIMIT',
+				quantity: '0.1',
+				price: '89',
+				stopPrice: '90',
+				timeInForce: 'GTC',
+			})).rejects.toMatchObject({
+				code: 'INVALID_ORDER_REQUEST',
+				statusCode: 400,
+				message: expect.stringContaining('MARKET and LIMIT'),
+			});
+
+			expect(client.getExchangeInfo).not.toHaveBeenCalled();
+			expect(client.getAvgPrice).not.toHaveBeenCalled();
+		});
 	});
 
 	describe('asset derivation', () => {
@@ -3811,6 +4201,153 @@ describe('BinanceOrderService', () => {
 				unavailable: true,
 				blocked: true,
 			});
+		});
+	});
+
+	describe('SELL sizing and protective order cleanup (#1495)', () => {
+		it('uses MARKET_LOT_SIZE when orderType is MARKET and falls back to LOT_SIZE when stepSize is zero', () => {
+			const filtersWithMarket = new Map([
+				['LOT_SIZE', { filterType: 'LOT_SIZE', minQty: '0.0001', maxQty: '100', stepSize: '0.0001' }],
+				['MARKET_LOT_SIZE', { filterType: 'MARKET_LOT_SIZE', minQty: '0.001', maxQty: '10', stepSize: '0.01' }],
+			]);
+			const marketRes = sellableQuantity({
+				symbol: 'BTCUSDT',
+				freeBalance: '0.1299',
+				filters: filtersWithMarket,
+				orderType: 'MARKET',
+			});
+			expect(marketRes.sellable).toBe(true);
+			expect(marketRes.quantity).toBe('0.12');
+
+			const filtersZeroMarket = new Map([
+				['LOT_SIZE', { filterType: 'LOT_SIZE', minQty: '0.0001', maxQty: '100', stepSize: '0.001' }],
+				['MARKET_LOT_SIZE', { filterType: 'MARKET_LOT_SIZE', minQty: '0', maxQty: '0.05', stepSize: '0.00000000' }],
+			]);
+			const fallbackRes = sellableQuantity({
+				symbol: 'BTCUSDT',
+				freeBalance: '0.1299',
+				filters: filtersZeroMarket,
+				orderType: 'MARKET',
+			});
+			expect(fallbackRes.sellable).toBe(true);
+			expect(fallbackRes.exceedsMaxQty).toBe(true);
+			expect(fallbackRes.quantity).toBe('0.05');
+			expect(fallbackRes.maxQty).toBe('0.05');
+		});
+
+		it('honors NOTIONAL.applyMinToMarket=false and MIN_NOTIONAL.applyToMarket=false for MARKET orders', () => {
+			const notionalNoMarketMin = new Map([
+				['LOT_SIZE', { filterType: 'LOT_SIZE', minQty: '0.0001', maxQty: '100', stepSize: '0.0001' }],
+				['NOTIONAL', { filterType: 'NOTIONAL', minNotional: '100', applyMinToMarket: false, maxNotional: '1000', applyMaxToMarket: true }],
+			]);
+			const res1 = sellableQuantity({
+				symbol: 'BTCUSDT',
+				freeBalance: '0.001',
+				price: '50000',
+				filters: notionalNoMarketMin,
+				orderType: 'MARKET',
+			});
+			expect(res1.sellable).toBe(true);
+			expect(res1.minNotional).toBeNull();
+			expect(res1.minNotionalApplies).toBe(false);
+			expect(res1.belowMinNotional).toBe(false);
+
+			const minNotionalNoMarket = new Map([
+				['LOT_SIZE', { filterType: 'LOT_SIZE', minQty: '0.0001', maxQty: '100', stepSize: '0.0001' }],
+				['MIN_NOTIONAL', { filterType: 'MIN_NOTIONAL', minNotional: '100', applyToMarket: false }],
+			]);
+			const res2 = sellableQuantity({
+				symbol: 'BTCUSDT',
+				freeBalance: '0.001',
+				price: '50000',
+				filters: minNotionalNoMarket,
+				orderType: 'MARKET',
+			});
+			expect(res2.sellable).toBe(true);
+			expect(res2.minNotional).toBeNull();
+			expect(res2.minNotionalApplies).toBe(false);
+			expect(res2.belowMinNotional).toBe(false);
+		});
+
+		it('cancels open SELL protective orders and ignores already-terminal OCO siblings', async () => {
+			process.env.ENABLE_BINANCE_TRADING = 'true';
+			process.env.BINANCE_API_KEY = 'k';
+			process.env.BINANCE_API_SECRET = 's';
+			process.env.BINANCE_TRADING_ALLOWED_SYMBOLS = 'BTCUSDT';
+
+			const getOpenOrders = jest.fn().mockResolvedValue([
+				{ symbol: 'BTCUSDT', orderId: 101, side: 'SELL', type: 'STOP_LOSS_LIMIT', orderListId: 55 },
+				{ symbol: 'BTCUSDT', orderId: 102, side: 'SELL', type: 'LIMIT_MAKER', orderListId: 55 },
+				{ symbol: 'BTCUSDT', orderId: 103, side: 'BUY', type: 'LIMIT', orderListId: -1 },
+				{ symbol: 'BTCUSDT', orderId: 104, side: 'SELL', type: 'LIMIT', orderListId: -1 },
+			]);
+			const cancelOrder = jest.fn()
+				.mockResolvedValueOnce({ symbol: 'BTCUSDT', orderId: 101, status: 'CANCELED' })
+				.mockRejectedValueOnce(Object.assign(new Error('Unknown order sent.'), { code: -2011 }));
+
+			const service = createBinanceOrderService({
+				createClient: () => ({ getOpenOrders, cancelOrder }),
+			});
+
+			const result = await service.cancelOpenProtectiveOrders('BTCUSDT');
+			expect(result.cancelled).toBe(1);
+			expect(cancelOrder).toHaveBeenCalledTimes(2);
+			expect(cancelOrder).toHaveBeenCalledWith({ symbol: 'BTCUSDT', orderId: 101 });
+			expect(cancelOrder).toHaveBeenCalledWith({ symbol: 'BTCUSDT', orderId: 102 });
+		});
+
+		it('blocks cancelOpenProtectiveOrders when runtime kill-switch is paused', async () => {
+			process.env.ENABLE_BINANCE_TRADING = 'true';
+			process.env.BINANCE_API_KEY = 'k';
+			process.env.BINANCE_API_SECRET = 's';
+			process.env.BINANCE_TRADING_ALLOWED_SYMBOLS = 'BTCUSDT';
+
+			const getOpenOrders = jest.fn();
+			const cancelOrder = jest.fn();
+			const service = createBinanceOrderService({
+				createClient: () => ({ getOpenOrders, cancelOrder }),
+				controlService: {
+					getPauseState: async () => ({
+						paused: true,
+						pausedBy: 'operator',
+						pausedReason: 'kill-switch',
+						storage: 'memory',
+						isBlocked: () => true,
+					}),
+				},
+			});
+
+			await expect(service.cancelOpenProtectiveOrders('BTCUSDT')).rejects.toMatchObject({
+				code: 'TRADING_PAUSED',
+			});
+			expect(getOpenOrders).not.toHaveBeenCalled();
+			expect(cancelOrder).not.toHaveBeenCalled();
+		});
+
+		it('rechecks trading pause before each protective order cancellation', async () => {
+			process.env.ENABLE_BINANCE_TRADING = 'true';
+			process.env.BINANCE_API_KEY = 'k';
+			process.env.BINANCE_API_SECRET = 's';
+			process.env.BINANCE_TRADING_ALLOWED_SYMBOLS = 'BTCUSDT';
+
+			const getOpenOrders = jest.fn().mockResolvedValue([
+				{ symbol: 'BTCUSDT', orderId: 201, side: 'SELL', type: 'STOP_LOSS_LIMIT', orderListId: -1 },
+			]);
+			const cancelOrder = jest.fn();
+			const getPauseState = jest.fn()
+				.mockResolvedValueOnce({ paused: false, isBlocked: () => false })
+				.mockResolvedValueOnce({ paused: true, pausedBy: 'operator', pausedReason: 'mid-flight', isBlocked: () => true });
+
+			const service = createBinanceOrderService({
+				createClient: () => ({ getOpenOrders, cancelOrder }),
+				controlService: { getPauseState },
+			});
+
+			await expect(service.cancelOpenProtectiveOrders('BTCUSDT')).rejects.toMatchObject({
+				code: 'TRADING_PAUSED',
+			});
+			expect(getOpenOrders).toHaveBeenCalledTimes(1);
+			expect(cancelOrder).not.toHaveBeenCalled();
 		});
 	});
 });

@@ -4,6 +4,7 @@ const sentryService = require('../../src/services/monitoring/SentryService');
 const { notificationRedriveService } = require('../../src/services/notification/NotificationRedriveService');
 const { deliveryMetricsService } = require('../../src/services/notification/DeliveryMetricsService');
 const { waitForBackgroundTasks, resetForTesting } = require('../../src/lib/backgroundTaskTracker');
+const { adminPagingDeduplicator } = require('../../src/services/notification/adminPagingDeduplicator');
 
 describe('NotificationManager admin failure notifications', () => {
 	const originalAdminChatId = process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID;
@@ -12,6 +13,7 @@ describe('NotificationManager admin failure notifications', () => {
 	const originalFetch = global.fetch;
 
 	afterEach(() => {
+		adminPagingDeduplicator.reset();
 		resetForTesting();
 		jest.restoreAllMocks();
 		if (originalFetch === undefined) {
@@ -192,29 +194,36 @@ describe('NotificationManager admin failure notifications', () => {
 	});
 
 	it('times each channel individually when calculating fallback durationMs', async () => {
-		const fastTelegram = {
-			name: 'telegram',
-			isEnabled: jest.fn(() => true),
-			send: jest.fn().mockImplementation(() => new Promise((resolve) => {
-				setTimeout(() => resolve({ success: true, channel: 'telegram' }), 10);
-			})),
-		};
-		const slowWhatsapp = {
-			name: 'whatsapp',
-			isEnabled: jest.fn(() => true),
-			send: jest.fn().mockImplementation(() => new Promise((resolve) => {
-				setTimeout(() => resolve({ success: true, channel: 'whatsapp' }), 60);
-			})),
-		};
-		const manager = new NotificationManager(fastTelegram, slowWhatsapp);
+		jest.useFakeTimers();
+		try {
+			const fastTelegram = {
+				name: 'telegram',
+				isEnabled: jest.fn(() => true),
+				send: jest.fn().mockImplementation(() => new Promise((resolve) => {
+					setTimeout(() => resolve({ success: true, channel: 'telegram' }), 10);
+				})),
+			};
+			const slowWhatsapp = {
+				name: 'whatsapp',
+				isEnabled: jest.fn(() => true),
+				send: jest.fn().mockImplementation(() => new Promise((resolve) => {
+					setTimeout(() => resolve({ success: true, channel: 'whatsapp' }), 60);
+				})),
+			};
+			const manager = new NotificationManager(fastTelegram, slowWhatsapp);
 
-		const results = await manager.sendToAll({ text: 'Timing test' });
-		const telegramResult = results.find((r) => r.channel === 'telegram');
-		const whatsappResult = results.find((r) => r.channel === 'whatsapp');
+			const sendPromise = manager.sendToAll({ text: 'Timing test' });
+			await jest.advanceTimersByTimeAsync(70);
+			const results = await sendPromise;
+			const telegramResult = results.find((r) => r.channel === 'telegram');
+			const whatsappResult = results.find((r) => r.channel === 'whatsapp');
 
-		expect(telegramResult.durationMs).toBeLessThan(whatsappResult.durationMs);
-		expect(telegramResult.durationMs).toBeLessThan(50);
-		expect(whatsappResult.durationMs).toBeGreaterThanOrEqual(50);
+			expect(telegramResult.durationMs).toBeLessThan(whatsappResult.durationMs);
+			expect(telegramResult.durationMs).toBeLessThan(50);
+			expect(whatsappResult.durationMs).toBeGreaterThanOrEqual(50);
+		} finally {
+			jest.useRealTimers();
+		}
 	});
 
 	it('returns delivery results without waiting for the admin notification', async () => {
@@ -615,6 +624,91 @@ describe('NotificationManager admin failure notifications', () => {
 			expect(recordSpy).not.toHaveBeenCalled();
 			recordSpy.mockRestore();
 			notificationRedriveService.resetForTesting();
+		});
+
+		describe('market-calendar delivery gate', () => {
+			const originalCalendarFlag = process.env.ENABLE_MARKET_CALENDAR_GATING;
+			const FIXED_HOLIDAY = new Date(Date.UTC(2026, 6, 3, 18, 0)); // 14:00 ET observed Independence Day
+
+			afterEach(() => {
+				if (originalCalendarFlag === undefined) {
+					delete process.env.ENABLE_MARKET_CALENDAR_GATING;
+				} else {
+					process.env.ENABLE_MARKET_CALENDAR_GATING = originalCalendarFlag;
+				}
+			});
+
+			it('sendToChannels suppresses on a holiday and records one dead letter', async () => {
+				process.env.ENABLE_MARKET_CALENDAR_GATING = 'true';
+				process.env.ENABLE_NOTIFICATION_REDRIVE = 'true';
+				process.env.BOT_TOKEN = 'configured-token';
+
+				const recordSpy = jest.spyOn(notificationRedriveService, 'recordDeliveryResults');
+				const telegramService = {
+					name: 'telegram',
+					isEnabled: jest.fn(() => true),
+					send: jest.fn(),
+				};
+
+				const manager = new NotificationManager(telegramService);
+				notificationRedriveService.resetForTesting();
+
+				const results = await manager.sendToChannels(
+					{ text: 'NASDAQ:NVDA BUY', exchange: 'NASDAQ' },
+					['telegram'],
+					{ timestamp: FIXED_HOLIDAY },
+				);
+				await waitForBackgroundTasks();
+
+				expect(results).toEqual([{
+					channel: 'telegram',
+					success: false,
+					error: 'market_holiday',
+					errorCode: 'market_holiday',
+					skipped: true,
+				}]);
+				expect(telegramService.send).not.toHaveBeenCalled();
+				expect(recordSpy).toHaveBeenCalledTimes(1);
+				recordSpy.mockRestore();
+				notificationRedriveService.resetForTesting();
+			});
+
+			it('does not re-record a dead letter when a redrive replay is suppressed', async () => {
+				process.env.ENABLE_MARKET_CALENDAR_GATING = 'true';
+				process.env.ENABLE_NOTIFICATION_REDRIVE = 'true';
+				process.env.BOT_TOKEN = 'configured-token';
+
+				const recordSpy = jest.spyOn(notificationRedriveService, 'recordDeliveryResults');
+				const telegramService = {
+					name: 'telegram',
+					isEnabled: jest.fn(() => true),
+					send: jest.fn(),
+				};
+
+				const manager = new NotificationManager(telegramService);
+				notificationRedriveService.resetForTesting();
+
+				const results = await manager.sendToChannels(
+					{ text: 'NASDAQ:NVDA BUY', enriched: true, enrichmentData: { exchange: 'NASDAQ' } },
+					['telegram'],
+					{ timestamp: FIXED_HOLIDAY, isRedrive: true },
+				);
+				await waitForBackgroundTasks();
+
+				// The gate must still evaluate on replay (holding the alert) but
+				// must not write a fresh dead letter / reset backoff.
+				expect(results).toEqual([{
+					channel: 'telegram',
+					success: false,
+					error: 'market_holiday',
+					errorCode: 'market_holiday',
+					skipped: true,
+				}]);
+				expect(telegramService.send).not.toHaveBeenCalled();
+				expect(recordSpy).not.toHaveBeenCalled();
+				recordSpy.mockRestore();
+				notificationRedriveService.resetForTesting();
+			});
 		});
 
 		it('sends admin alert when telegram broadcast channel is disabled but bot is eligible for admin delivery', async () => {
@@ -1397,5 +1491,37 @@ describe('NotificationManager delivery health counters', () => {
 		manager.recordDeliveryOutcome('', true);
 
 		expect(manager.getDeliveryHealth()).toEqual({});
+	});
+
+	it('sendAdminPage fails open without rejecting on missing, invalid, or throwing calls', async () => {
+		process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID = '-100-admin';
+		const telegramService = {
+			name: 'telegram',
+			isEnabled: jest.fn(() => true),
+			isConfigured: jest.fn(() => true),
+			send: jest.fn().mockRejectedValue(null),
+		};
+		const whatsappService = {
+			name: 'whatsapp',
+			isEnabled: jest.fn(() => true),
+			isConfigured: jest.fn(() => true),
+			send: jest.fn().mockRejectedValue('boom'),
+		};
+		const manager = new NotificationManager(telegramService, whatsappService);
+
+		for (const invalid of [undefined, null, 'bad', 123, { message: null }, { message: '   ' }]) {
+			await expect(manager.sendAdminPage(invalid)).resolves.toEqual({
+				delivered: false,
+				channel: null,
+				attempts: [],
+			});
+		}
+		expect(telegramService.send).not.toHaveBeenCalled();
+		expect(whatsappService.send).not.toHaveBeenCalled();
+
+		const outcome = await manager.sendAdminPage({ message: 'Remote Config degraded', pageType: 'remote-config-degraded' });
+		expect(outcome.delivered).toBe(false);
+		expect(outcome.channel).toBeNull();
+		expect(outcome.attempts).toHaveLength(2);
 	});
 });

@@ -72,7 +72,7 @@ describe('detect-unused-features capabilities fetch', () => {
 		expect(skill).toContain('comm -23');
 		expect(skill).toContain('K_SERVICE|K_REVISION');
 		expect(skill).toContain('#?[[:space:]]*[A-Z]');
-		expect(skill).toContain("rg -l 'process\\.env\\[' src");
+		expect(skill).toContain('rg -l \'process\\.env\\[\' src');
 		expect(skill).toContain('envVar:[[:space:]]*');
 		expect(skill).toContain('print_status_object featureFlags');
 		expect(skill).toContain('print_status_object dependencies');

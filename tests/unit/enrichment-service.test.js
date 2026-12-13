@@ -68,6 +68,31 @@ describe('EnrichmentService (Phase 8 - US6)', () => {
 			const service = new EnrichmentService();
 			expect(service.isEnabled()).toBe(false);
 		});
+
+		it('should honor Remote Config override for ENABLE_LLM_ALERT_ENRICHMENT over env fallback', () => {
+			const remoteConfigService = require('../../src/services/remoteConfig/RemoteConfigService');
+			const { resetRemoteOverrideCacheForTesting } = require('../../src/services/remoteConfig/resolveRemoteOverride');
+			resetRemoteOverrideCacheForTesting();
+			azureAiClient.getAzureAIClient.mockReturnValue({
+				validate: jest.fn().mockReturnValue(true),
+			});
+
+			try {
+				process.env.ENABLE_FIREBASE_REMOTE_CONFIG = 'true';
+				process.env.ENABLE_LLM_ALERT_ENRICHMENT = 'false';
+				remoteConfigService._setRemoteOverridesForTesting({ ENABLE_LLM_ALERT_ENRICHMENT: true }, Date.now());
+				const service = new EnrichmentService();
+				expect(service.isEnabled()).toBe(true);
+
+				process.env.ENABLE_LLM_ALERT_ENRICHMENT = 'true';
+				remoteConfigService._setRemoteOverridesForTesting({ ENABLE_LLM_ALERT_ENRICHMENT: false }, Date.now());
+				expect(service.isEnabled()).toBe(false);
+				expect(service.validate()).toBe(true);
+			} finally {
+				remoteConfigService._resetForTesting();
+				resetRemoteOverrideCacheForTesting();
+			}
+		});
 	});
 
 	describe('buildEnrichmentPrompt', () => {

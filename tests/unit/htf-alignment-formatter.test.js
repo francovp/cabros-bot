@@ -644,7 +644,7 @@ describe('HTF Alignment Formatter (Issue #635)', () => {
 			};
 
 			const output = formatter.formatWebhookAlert(enriched);
-			expect(output).toContain('Sentiment: BULLISH 🚀 \\(0\\.85\\)');
+			expect(output).toContain('Sentimiento: ALCISTA 🚀 \\(0\\.85\\)');
 			expect(output).toContain('📈 HTF: ALINEADO \\(net \\+2\\) · Divergentes: 15m');
 		});
 
@@ -659,8 +659,8 @@ describe('HTF Alignment Formatter (Issue #635)', () => {
 
 			const output = formatter.formatWebhookAlert(enriched);
 			expect(output).not.toContain('HTF:');
-			expect(output).toContain('Sentiment: BULLISH 🚀 \\(0\\.85\\)');
-			expect(output).toContain('*Technical Levels*');
+			expect(output).toContain('Sentimiento: ALCISTA 🚀 \\(0\\.85\\)');
+			expect(output).toContain('Soporte: 65,000');
 		});
 	});
 
@@ -683,7 +683,7 @@ describe('HTF Alignment Formatter (Issue #635)', () => {
 			};
 
 			const output = await formatter.formatWebhookAlert(enriched);
-			expect(output).toContain('Sentiment: BEARISH 🔻 (-0.75)');
+			expect(output).toContain('Sentimiento: BAJISTA 🔻 (-0.75)');
 			expect(output).toContain('📈 HTF: ALINEADO (net -3) · Divergentes: 1D');
 		});
 
@@ -698,8 +698,8 @@ describe('HTF Alignment Formatter (Issue #635)', () => {
 
 			const output = await formatter.formatWebhookAlert(enriched);
 			expect(output).not.toContain('HTF:');
-			expect(output).toContain('Sentiment: BEARISH 🔻 (-0.75)');
-			expect(output).toContain('*Technical Levels*');
+			expect(output).toContain('Sentimiento: BAJISTA 🔻 (-0.75)');
+			expect(output).toContain('Soporte: 65,000');
 		});
 	});
 });

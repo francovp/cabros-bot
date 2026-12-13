@@ -1,0 +1,43 @@
+{
+  "original_text": "BINANCE:BTCUSDT (1h) pasó a señal de COMPRA",
+  "signalClass": "breakout",
+  "sentiment": "BULLISH",
+  "sentiment_score": 0.78,
+  "current_price": 85200.5,
+  "priceSource": "tradingview-mcp",
+  "price_data": {
+    "current_price": 85200.5,
+    "change_percent": 2.4,
+    "timestamp": "2026-12-01T12:00:00Z"
+  },
+  "setup_type": "breakout",
+  "invalidation_level": 83070.49,
+  "target_level": 89460.52,
+  "risk_reward_ratio": 2,
+  "levelsSource": "tradingview-mcp",
+  "technical_levels": {
+    "supports": ["83,500", "81,200"],
+    "resistances": ["88,900", "91,000"]
+  },
+  "insights": [
+    "Señal detectada: COMPRA para BTCUSDT en 1h (BINANCE)",
+    "Precio actual: 85200.5 (+2.40%)",
+    "RSI 64.2 (neutral) · ADX 31.5 (strong)",
+    "Tendencia bullish · Bollinger upper · Momentum bullish · Rating 6",
+    "Volume confirms: YES (1.85x avg)",
+    "Multi-timeframe: bullish (3/4)"
+  ],
+  "multiTimeframeData": {
+    "alignment": {
+      "net_score": 2,
+      "divergent_timeframes": ["15m"]
+    }
+  },
+  "extraText": "*Grounding*: `tradingview-mcp`",
+  "tokenUsage": {
+    "inputTokens": 450,
+    "outputTokens": 120,
+    "totalTokens": 570,
+    "totalCost": 0.0012
+  }
+}

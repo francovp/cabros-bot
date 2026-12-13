@@ -1,7 +1,9 @@
 /* global AbortController */
 
+const { resolveRemoteOverride } = require('../../../../services/remoteConfig/resolveRemoteOverride');
 const { sendErrorFrom } = require('../../../../lib/errorEnvelope');
 const { tradingViewMcpService } = require('../../../../services/tradingview/TradingViewMcpService');
+const { nativeMarketAnalysisService } = require('../../../../services/marketData/NativeMarketAnalysisService');
 const { resolveRequestId } = require('../../../../lib/requestDeadline');
 const {
 	MarketScannerRequestError,
@@ -25,6 +27,8 @@ const {
 const { enrichScannerItemsWithTrendConfluence } = require('../../../../services/tradingview/marketScannerConfluence');
 const { getRuntimeConfig } = require('../../../../services/remoteConfig/RemoteConfigService');
 const alertStorageService = require('../../../../services/storage/AlertStorageService');
+const { resolveDryRunCost, hasUnrecognisedCostFlag } = require('../../../../lib/dryRunRequest');
+const costEstimationService = require('../../../../services/cost/CostEstimationService');
 const {
 	classifyScannerError,
 	emptyScannerErrorCategoryCounts,
@@ -67,8 +71,43 @@ function postMarketScannerAlert(botOrGetter) {
 			const requestSpan = sentryService.getActiveSpan();
 			const routing = parseNotificationRouting(req.body);
 			const parsed = parseMarketScannerRequest(req);
+			if (hasUnrecognisedCostFlag(req)) {
+				return sendErrorFrom(res, 400, {
+					code: 'INVALID_REQUEST',
+					error: 'Unrecognised dryRun/estimate value. Supported: true, false, cost, or estimate.',
+					requestId,
+				});
+			}
+			if (resolveDryRunCost(req) && !costEstimationService.isEnabled()) {
+				return sendErrorFrom(res, 404, {
+					code: 'FEATURE_DISABLED',
+					error: 'Cost estimation is disabled. Set ENABLE_DRY_RUN_COST=true to enable.',
+					requestId,
+				});
+			}
+			if (resolveDryRunCost(req) && costEstimationService.isEnabled()) {
+				const costEstimate = costEstimationService.estimate({
+					operation: 'market-scanner-alert',
+					symbols: parsed.scans,
+					body: { ...req.body, scans: parsed.scans, limit: parsed.limit, includeMultiTimeframe: parsed.includeMultiTimeframe },
+				});
+				return res.status(200).json({
+					success: true,
+					dryRun: 'cost',
+					costEstimate,
+					tokensIn: costEstimate.tokensIn,
+					tokensOut: costEstimate.tokensOut,
+					estimatedTotalTokens: costEstimate.estimatedTotalTokens,
+					estimatedCostUsd: costEstimate.estimatedCostUsd,
+					scanResults: [],
+					summary: buildSummary([], []),
+					requestId,
+					processingTimeMs: Math.max(0, Date.now() - startTime),
+				});
+			}
 			const timeoutMs = getMarketScannerTimeoutMs();
-			const mcpUnavailable = getMcpUnavailableReason();
+			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+			const mcpUnavailable = useNative ? null : getMcpUnavailableReason();
 			if (mcpUnavailable) {
 				const scanResults = buildSkippedScanResults(parsed.scans, mcpUnavailable);
 				console.debug(`[MarketScanner] ${mcpUnavailable}`);
@@ -274,7 +313,13 @@ async function runScans(parsed, options = {}) {
 				scanOptions.signal = signal;
 			}
 
-			const result = await tradingViewMcpService.callScanTool(scanType, args, scanOptions);
+			const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+			const result = useNative
+				? await nativeMarketAnalysisService.runScanner(scanType, args, scanOptions)
+				: await tradingViewMcpService.callScanTool(scanType, args, scanOptions);
+			if (result && result.supported === false) {
+				throw new Error(result.reason || `Unsupported scanner: ${scanType}`);
+			}
 			const items = Array.isArray(result) ? result : (result && Array.isArray(result.result) ? result.result : []);
 			let enrichedItems = items;
 			if (parsed.includeMultiTimeframe === true) {
@@ -379,11 +424,12 @@ function compactScanResults(results, includeScores = false) {
 		};
 
 		if (includeScores && Array.isArray(result.items) && result.items.length > 0) {
-			compact.scores = prepareMarketScannerItems(result, true).map((item) => ({
+			compact.scores = prepareMarketScannerItems(result, true, resolvePositionSizingOptions()).map((item) => ({
 				symbol: item.symbol,
 				score: item._score,
 				reason: item._scoreReason,
 				...(item._trendConfluence ? { trendConfluence: item._trendConfluence } : {}),
+				...(item._positionSizing ? { positionSizing: item._positionSizing } : {}),
 			}));
 		}
 
@@ -409,7 +455,36 @@ function buildSummary(scanResults, deliveryResults) {
 	};
 }
 
+function resolvePositionSizingOptions() {
+	const runtimeConfig = getRuntimeConfig();
+	const atrMultiplier = parsePositiveEnvFloat(runtimeConfig.SCANNER_ATR_MULTIPLIER);
+	const accountRiskPct = parsePositiveEnvFloat(runtimeConfig.SCANNER_ACCOUNT_RISK_PCT);
+	const options = {};
+	if (atrMultiplier !== null) {
+		options.atrMultiplier = atrMultiplier;
+	}
+	if (accountRiskPct !== null) {
+		options.accountRiskPct = accountRiskPct;
+	}
+	return options;
+}
+
+function parsePositiveEnvFloat(value) {
+	if ((typeof value !== 'string' && typeof value !== 'number') || (typeof value === 'string' && value.trim() === '')) {
+		return null;
+	}
+	const numeric = Number(value);
+	if (!Number.isFinite(numeric) || numeric <= 0) {
+		return null;
+	}
+	return numeric;
+}
+
 function getMarketScannerTimeoutMs() {
+	const remoteTimeout = resolveRemoteOverride('MARKET_SCANNER_TIMEOUT_MS');
+	if (remoteTimeout !== undefined) {
+		return remoteTimeout;
+	}
 	const parsedTimeout = parseInt(process.env.MARKET_SCANNER_TIMEOUT_MS || `${DEFAULT_SCANNER_TIMEOUT_MS}`, 10);
 
 	if (!Number.isFinite(parsedTimeout) || parsedTimeout <= 0) {

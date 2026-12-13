@@ -8,9 +8,58 @@ const remoteConfigService = require('../remoteConfig/RemoteConfigService');
 const { trackBackgroundTask } = require('../../lib/backgroundTaskTracker');
 const { notificationRedriveService } = require('./NotificationRedriveService');
 const { deliveryMetricsService } = require('./DeliveryMetricsService');
+const { snoozeService } = require('./SnoozeService');
+const { adminPagingDeduplicator } = require('./adminPagingDeduplicator');
 const { chatPreferenceService } = require('../preferences/ChatPreferenceService');
 const NotificationChannel = require('./NotificationChannel');
 const { registerAdminPagingManager } = require('./adminPagingStatus');
+const {
+	deliveryHealthIncidentService,
+	classifyDeliveryHealthState,
+} = require('../storage/DeliveryHealthIncidentService');
+const { evaluateDeliveryGate } = require('../marketCalendar/notificationGate');
+const {
+	globalAlertBudget,
+	notifyAdminBudgetExceeded,
+} = require('../notifications/globalAlertBudget');
+
+function buildBudgetRejectedResult(channelName, reservation) {
+	return {
+		success: false,
+		channel: channelName,
+		error: `Global alert budget exceeded: ${reservation.used}/${reservation.capacity} in last 24h`,
+		statusCode: 429,
+		errorCode: 'ALERT_BUDGET_EXCEEDED',
+		errorCategory: 'budget_exceeded',
+		attemptCount: 0,
+		durationMs: 0,
+		budget: {
+			enabled: true,
+			used: reservation.used,
+			capacity: reservation.capacity,
+			remaining: reservation.remaining,
+			resetAt: reservation.resetAt,
+		},
+	};
+}
+
+function isBudgetRejection(result) {
+	return result && result.errorCode === 'ALERT_BUDGET_EXCEEDED';
+}
+
+function tagBudgetSpanAttributes(span, reservation) {
+	if (!span || typeof span.setAttribute !== 'function') {
+		return;
+	}
+	try {
+		span.setAttribute('alert.budget.enabled', reservation.allowed !== false || reservation.used > 0);
+		span.setAttribute('alert.budget.used', reservation.used);
+		span.setAttribute('alert.budget.capacity', reservation.capacity);
+		span.setAttribute('alert.budget.remaining', reservation.remaining);
+	} catch (_error) {
+		// Fail-open: never break delivery on Sentry attribute errors.
+	}
+}
 
 const DEFAULT_ZERO_CHANNEL_ALERT_COOLDOWN_MS = 300000;
 
@@ -105,11 +154,63 @@ class NotificationManager {
 	}
 
 	/**
-	 * Record one channel's settled delivery result for process-local status reporting.
+	 * Resolve the effective idempotency key for a dispatch, preferring
+	 * the per-channel key on the alert (set by the redrive dispatcher) and
+	 * falling back to the alert/options level key. Returns undefined when no
+	 * dedupe key is supplied so callers can include `idempotencyKey: undefined`
+	 * in their `SendResult` without forcing consumers to filter.
+	 *
+	 * @param {Object} alert - The alert object being dispatched
+	 * @param {Object} [options] - Dispatch options from the caller
+	 * @returns {string|undefined}
+	 */
+	resolveIdempotencyKey(alert, options = {}) {
+		if (alert && typeof alert === 'object') {
+			if (typeof alert.idempotencyKey === 'string' && alert.idempotencyKey.length > 0) {
+				return alert.idempotencyKey;
+			}
+			const channelKeys = alert.idempotencyKeysByChannel;
+			if (channelKeys && typeof channelKeys === 'object') {
+				for (const [channelName, value] of Object.entries(channelKeys)) {
+					if (typeof value === 'string' && value.length > 0) {
+						return value;
+					}
+				}
+			}
+		}
+
+		if (options && typeof options === 'object' && typeof options.idempotencyKey === 'string' && options.idempotencyKey.length > 0) {
+			return options.idempotencyKey;
+		}
+
+		return undefined;
+	}
+
+	/**
+	 * Build a partial `SendResult` shell that exposes the dispatch-level
+	 * idempotency key. Channel `send()` implementations merge their own fields
+	 * into this shell via spread, so the dedupe key survives any channel
+	 * implementation that ignores it.
+	 *
+	 * @param {string} channelName - Channel name (e.g. `telegram`, `whatsapp`)
+	 * @param {string|undefined} idempotencyKey - Effective idempotency key
+	 * @returns {{ channel: string, idempotencyKey: string|undefined }}
+	 */
+	buildSendResultShell(channelName, idempotencyKey) {
+		return {
+			channel: channelName,
+			idempotencyKey,
+		};
+	}
+
+	/**
+	 * Record one channel's settled delivery result for process-local status reporting
+	 * and durable incident timeline tracking.
 	 * @param {string} channelName
 	 * @param {boolean} success
+	 * @param {string} [reasonCategory]
 	 */
-	recordDeliveryOutcome(channelName, success) {
+	recordDeliveryOutcome(channelName, success, reasonCategory) {
 		if (typeof channelName !== 'string' || channelName.length === 0) {
 			return;
 		}
@@ -132,6 +233,14 @@ class NotificationManager {
 			updated.lastFailureAt = now;
 		}
 		this.deliveryHealth.set(channelName, updated);
+
+		const observedState = classifyDeliveryHealthState(updated);
+		Promise.resolve(deliveryHealthIncidentService.recordObservation({
+			component: `delivery:${channelName}`,
+			state: observedState,
+			reasonCategory: success === true ? 'RECOVERED' : (reasonCategory || 'PROVIDER_ERROR'),
+			observedAt: new Date(now).toISOString(),
+		})).catch(() => {});
 	}
 
 	/**
@@ -187,6 +296,17 @@ class NotificationManager {
 			bucket.failure += 1;
 		}
 		state.byChannel.set(key, bucket);
+
+		const pagingObservedState = state.consecutiveFailures > 0
+			? 'degraded'
+			: (state.successes > 0 ? 'healthy' : 'unknown');
+		Promise.resolve(deliveryHealthIncidentService.recordObservation({
+			component: 'admin-paging',
+			state: pagingObservedState,
+			reasonCategory: outcome.success ? 'RECOVERED' : (outcome.category || 'PROVIDER_ERROR'),
+			channelHint: channelName,
+			observedAt: now,
+		})).catch(() => {});
 	}
 
 	/**
@@ -286,6 +406,33 @@ class NotificationManager {
    * Validate all notification channels on startup
    * @returns {Promise<Array>} Array of validation results
    */
+	/**
+	 * Return the snooze short-circuit results for the requested channel set.
+	 * If the snooze is active for a subset of the requested channels, only those
+	 * channels are short-circuited and the rest continue to dispatch.
+	 *
+	 * @param {string[]} channelNames - List of channel names being dispatched.
+	 * @returns {Array<{channel: string, success: boolean, category: string, snoozedUntil: string, error: string}>}
+	 */
+	_getSnoozedResults(channelNames) {
+		const snoozedResults = [];
+		for (const chName of channelNames) {
+			if (snoozeService.isSnoozed(chName)) {
+				const active = snoozeService.getActive();
+				snoozedResults.push({
+					channel: chName,
+					success: false,
+					category: 'SNOOZED',
+					snoozedUntil: active && active.expiresAt
+						? new Date(active.expiresAt).toISOString()
+						: null,
+					error: 'Notification channel is currently snoozed by operator',
+				});
+			}
+		}
+		return snoozedResults;
+	}
+
 	async validateAll() {
 		const channelsArray = Array.from(this.channels.entries());
 		const validationPromises = channelsArray.map(async ([name, channel]) => {
@@ -304,20 +451,20 @@ class NotificationManager {
 		return await Promise.all(validationPromises);
 	}
 
-		/**
+	/**
    * Get per-channel runtime health (Discord health, future channel telemetry).
    * Channels without a getStatus() method are skipped.
    * @returns {Object<string, Object|null>}
    */
-		getChannelStatuses() {
-			const statuses = {};
-			for (const [name, channel] of this.channels.entries()) {
-				if (channel && typeof channel.getStatus === 'function') {
-					statuses[name] = channel.getStatus();
-				}
+	getChannelStatuses() {
+		const statuses = {};
+		for (const [name, channel] of this.channels.entries()) {
+			if (channel && typeof channel.getStatus === 'function') {
+				statuses[name] = channel.getStatus();
 			}
-			return statuses;
 		}
+		return statuses;
+	}
 
 	/**
    * Get list of enabled channel names
@@ -400,6 +547,21 @@ class NotificationManager {
 	}
 
 	/**
+	 * Public non-recursive operator paging entrypoint for internal services.
+	 * Fail-open: never throws and never rejects.
+	 * @param {Object} params
+	 * @param {string} params.message - Plain-text page body
+	 * @param {string} params.pageType - Page identifier used for telemetry only
+	 * @param {string} [params.pagingFingerprint] - Optional precomputed deduplication fingerprint
+	 * @param {boolean} [params.dedupChecked=false] - Whether caller already enforced cooldown/dedup
+	 * @returns {Promise<{delivered: boolean, channel: string|null, attempts: Array}>}
+	 */
+	sendAdminPage(params = {}) {
+		const safeParams = params && typeof params === 'object' ? params : {};
+		return this._dispatchAdminPage(safeParams);
+	}
+
+	/**
 	 * Deliver an operator page over the non-recursive admin path.
 	 *
 	 * Primary destination is the Telegram admin chat. When that page cannot be delivered,
@@ -414,81 +576,94 @@ class NotificationManager {
 	 * @param {string} params.pageType - Page identifier used for telemetry only
 	 * @returns {Promise<{delivered: boolean, channel: string|null, attempts: Array<{channel: string, success: boolean, error?: string, category?: string, attemptCount?: number, statusCode?: number|null}>}>}
 	 */
-	async _dispatchAdminPage({ message, pageType }) {
+	async _dispatchAdminPage(params = {}) {
+		const { message, pageType, pagingFingerprint, dedupChecked } =
+			params && typeof params === 'object' ? params : {};
 		const attempts = [];
-		const adminChatId = process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID;
-		const telegramService = this.channels.get('telegram');
-
-		if (adminChatId && this.isTelegramAdminDeliveryEligible(telegramService)) {
-			const startedAt = Date.now();
-			let result;
-			try {
-				result = await telegramService.send({
-					text: message,
-					telegramChatId: adminChatId,
-				});
-			} catch (error) {
-				result = { success: false, error: error.message };
-			}
-			const normalized = this._normalizeAdminAttempt('telegram', result, Date.now() - startedAt);
-			attempts.push(normalized);
-			this._recordAdminPagingAttempt(pageType, 'telegram', normalized);
-			if (normalized.success) {
-				console.info(`[NotificationManager] Admin ${pageType} notification sent via telegram`);
-				return { delivered: true, channel: 'telegram', attempts };
-			}
-			console.error(`[NotificationManager] Admin ${pageType} notification failed on telegram: ${normalized.error}`);
-		} else {
-			const reason = !adminChatId ? 'admin chat is not configured' : 'telegram is not eligible for admin delivery';
-			console.warn(`[NotificationManager] ${reason}; admin ${pageType} notification falling back to alternate channels`);
-			// Deliberately NOT recorded as a channel attempt. Nothing was sent to
-			// telegram, so counting it as a failure made consecutiveFailures - the
-			// documented signal for uptime monitoring to page on - climb without bound
-			// for an operator who never configured admin paging, and asserted in
-			// byChannel that telegram was tried N times when it was tried zero times.
-			// That is the phantom-alarm failure this work set out to prevent.
+		if (typeof message !== 'string' || message.trim().length === 0) {
+			return { delivered: false, channel: null, attempts };
 		}
 
-		for (const channel of this.getAdminPagingFallbackChannels()) {
-			const startedAt = Date.now();
-			let result;
-			try {
-				result = await channel.send({ text: message });
-			} catch (error) {
-				result = { success: false, error: error.message };
+		try {
+			const adminChatId = process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID;
+			const telegramService = this.channels.get('telegram');
+
+			if (adminChatId && this.isTelegramAdminDeliveryEligible(telegramService)) {
+				const startedAt = Date.now();
+				let result;
+				try {
+					result = await telegramService.send({
+						text: message,
+						telegramChatId: adminChatId,
+						pagingFingerprint,
+						dedupChecked,
+					});
+				} catch (error) {
+					result = { success: false, error: error?.message || String(error) };
+				}
+				const normalized = this._normalizeAdminAttempt('telegram', result, Date.now() - startedAt);
+				attempts.push(normalized);
+				this._recordAdminPagingAttempt(pageType, 'telegram', normalized);
+				if (normalized.success) {
+					console.info(`[NotificationManager] Admin ${pageType} notification sent via telegram`);
+					return { delivered: true, channel: 'telegram', attempts };
+				}
+				console.error(`[NotificationManager] Admin ${pageType} notification failed on telegram: ${normalized.error}`);
+			} else {
+				const reason = !adminChatId ? 'admin chat is not configured' : 'telegram is not eligible for admin delivery';
+				console.warn(`[NotificationManager] ${reason}; admin ${pageType} notification falling back to alternate channels`);
+				// Deliberately NOT recorded as a channel attempt. Nothing was sent to
+				// telegram, so counting it as a failure made consecutiveFailures - the
+				// documented signal for uptime monitoring to page on - climb without bound
+				// for an operator who never configured admin paging, and asserted in
+				// byChannel that telegram was tried N times when it was tried zero times.
+				// That is the phantom-alarm failure this work set out to prevent.
 			}
-			const normalized = this._normalizeAdminAttempt(channel.name, result, Date.now() - startedAt);
-			attempts.push(normalized);
-			this._recordAdminPagingAttempt(pageType, channel.name, normalized);
-			if (normalized.success) {
-				console.info(`[NotificationManager] Admin ${pageType} notification delivered via fallback channel ${channel.name}`);
-				return { delivered: true, channel: channel.name, attempts };
+
+			for (const channel of this.getAdminPagingFallbackChannels()) {
+				const startedAt = Date.now();
+				let result;
+				try {
+					result = await channel.send({ text: message });
+				} catch (error) {
+					result = { success: false, error: error?.message || String(error) };
+				}
+				const normalized = this._normalizeAdminAttempt(channel.name, result, Date.now() - startedAt);
+				attempts.push(normalized);
+				this._recordAdminPagingAttempt(pageType, channel.name, normalized);
+				if (normalized.success) {
+					console.info(`[NotificationManager] Admin ${pageType} notification delivered via fallback channel ${channel.name}`);
+					return { delivered: true, channel: channel.name, attempts };
+				}
+				console.error(`[NotificationManager] Admin ${pageType} notification failed on fallback channel ${channel.name}: ${normalized.error}`);
 			}
-			console.error(`[NotificationManager] Admin ${pageType} notification failed on fallback channel ${channel.name}: ${normalized.error}`);
+
+			// Every operator destination is unavailable. Make the blackout visible in Sentry so
+			// sustained failure is not only in process logs.
+			sentryService.captureExternalFailure({
+				channel: 'admin-paging',
+				feature: 'admin-paging',
+				external: {
+					provider: 'admin-paging',
+					attemptCount: attempts.length,
+					durationMs: attempts.reduce((total, attempt) => total + (attempt.durationMs || 0), 0),
+					lastErrorMessage: attempts
+						.map(attempt => `${attempt.channel}: ${attempt.error || 'Unknown error'}`)
+						.join('; '),
+					lastErrorCode: 'ADMIN_PAGING_UNDELIVERABLE',
+				},
+				extra: {
+					page_type: pageType,
+					attempted_channels: attempts.map(attempt => attempt.channel).join(','),
+				},
+			});
+			console.error(`[NotificationManager] Admin ${pageType} notification undeliverable on every operator channel`);
+
+			return { delivered: false, channel: null, attempts };
+		} catch (unexpectedError) {
+			console.warn('[NotificationManager] Unexpected admin paging failure:', unexpectedError?.message || String(unexpectedError));
+			return { delivered: false, channel: null, attempts };
 		}
-
-		// Every operator destination is unavailable. Make the blackout visible in Sentry so
-		// sustained failure is not only in process logs.
-		sentryService.captureExternalFailure({
-			channel: 'admin-paging',
-			feature: 'admin-paging',
-			external: {
-				provider: 'admin-paging',
-				attemptCount: attempts.length,
-				durationMs: attempts.reduce((total, attempt) => total + (attempt.durationMs || 0), 0),
-				lastErrorMessage: attempts
-					.map(attempt => `${attempt.channel}: ${attempt.error || 'Unknown error'}`)
-					.join('; '),
-				lastErrorCode: 'ADMIN_PAGING_UNDELIVERABLE',
-			},
-			extra: {
-				page_type: pageType,
-				attempted_channels: attempts.map(attempt => attempt.channel).join(','),
-			},
-		});
-		console.error(`[NotificationManager] Admin ${pageType} notification undeliverable on every operator channel`);
-
-		return { delivered: false, channel: null, attempts };
 	}
 
 	/**
@@ -548,7 +723,30 @@ class NotificationManager {
 			...(requestId ? [`Request ID: ${requestId}`] : []),
 		].join('\n');
 
-		await this._dispatchAdminPage({ message, pageType: 'delivery-failure' });
+		const failedChannels = failures.map(result => result.channel).filter(Boolean).sort().join(',');
+		const primaryFailure = failures[0] || {};
+		const category = primaryFailure.category || (failures.some(f => f.statusCode === 429) ? 'RATE_LIMITED' : 'PROVIDER_ERROR');
+		const errorCode = primaryFailure.statusCode || primaryFailure.errorCode || (primaryFailure.error ? String(primaryFailure.error).slice(0, 30) : 'unknown');
+
+		const deduplicator = this.adminPagingDeduplicator || adminPagingDeduplicator;
+		const fingerprint = deduplicator.computeFingerprint({
+			category,
+			channel: failedChannels,
+			requestId: requestId || 'none',
+			errorCode,
+		});
+
+		if (deduplicator.shouldSuppress(fingerprint)) {
+			console.info(`[NotificationManager] Admin delivery failure notification suppressed by deduplicator: ${fingerprint}`);
+			return;
+		}
+
+		await this._dispatchAdminPage({
+			message,
+			pageType: 'delivery-failure',
+			pagingFingerprint: fingerprint,
+			dedupChecked: true,
+		});
 	}
 
 	async notifyAdminOfZeroChannels(alert, options = {}) {
@@ -609,6 +807,41 @@ class NotificationManager {
 			return [];
 		}
 
+		// Market-calendar delivery gate: opt-in suppression when the alert's
+		// resolved exchange is closed (full-day holiday, half-day outside
+		// window, weekend, or weekday outside any session window). Routes the
+		// alert to the dead-letter queue with a structured `reason` for audit
+		// and replay. Fail-open when disabled, missing exchange, or classifier
+		// error. The gate still evaluates on redrive replays (holding the
+		// alert) but never writes a fresh dead letter for them, so replay
+		// cannot reset backoff/attempts.
+		const gate = evaluateDeliveryGate(alert, options);
+		if (gate.suppress) {
+			console.info('[NotificationManager] Suppressed by market calendar', gate.reason, gate.sessionState && gate.sessionState.state);
+			if (!options.isRedrive && notificationRedriveService.isEnabled()) {
+				trackBackgroundTask(notificationRedriveService.recordDeliveryResults(
+					{ ...alert, _marketCalendarGate: { suppress: true, reason: gate.reason, sessionState: gate.sessionState, exchange: gate.exchange } },
+					channelNames.map((name) => ({
+						channel: name,
+						success: false,
+						error: gate.reason,
+						errorCode: gate.reason,
+						skipped: true,
+					})),
+					options,
+				)).catch((error) => {
+					console.warn('[NotificationManager] Failed to record market-calendar dead-letter:', error.message);
+				});
+			}
+			return channelNames.map((name) => ({
+				channel: name,
+				success: false,
+				error: gate.reason,
+				errorCode: gate.reason,
+				skipped: true,
+			}));
+		}
+
 		const channels = channelNames
 			.map(name => {
 				const ch = this.channels.get(name);
@@ -645,6 +878,39 @@ class NotificationManager {
 		const enabledChannels = Array.from(this.channels.values()).filter((ch) => ch.isEnabled());
 		const startTime = Date.now();
 
+		// Market-calendar delivery gate: opt-in suppression when the alert's
+		// resolved exchange is closed (full-day holiday, half-day outside
+		// window, weekend, or weekday outside any session window). Routes the
+		// alert to the dead-letter queue with a structured `reason` for audit
+		// and replay. Fail-open when disabled, missing exchange, or classifier
+		// error.
+		const gate = evaluateDeliveryGate(alert, options);
+		if (gate.suppress) {
+			console.info('[NotificationManager] Suppressed by market calendar', gate.reason, gate.sessionState && gate.sessionState.state);
+			const candidateChannels = enabledChannels.length > 0
+				? enabledChannels.map((ch) => ch.name)
+				: Array.from(this.channels.keys());
+			const syntheticResults = candidateChannels.map((channelName) => ({
+				channel: channelName,
+				success: false,
+				error: gate.reason,
+				errorCode: gate.reason,
+				skipped: true,
+			}));
+			if (!options.isRedrive && notificationRedriveService.isEnabled()) {
+				trackBackgroundTask(
+					notificationRedriveService.recordDeliveryResults(
+						{ ...alert, _marketCalendarGate: { suppress: true, reason: gate.reason, sessionState: gate.sessionState, exchange: gate.exchange } },
+						syntheticResults,
+						options,
+					),
+				).catch((error) => {
+					console.warn('[NotificationManager] Failed to record market-calendar dead-letter:', error.message);
+				});
+			}
+			return syntheticResults;
+		}
+
 		if (enabledChannels.length === 0) {
 			if (this.isIntentionalApiOnly()) {
 				console.debug('[NotificationManager] No notification channels enabled (intentional API-only mode)');
@@ -678,9 +944,9 @@ class NotificationManager {
 				http: httpContext,
 			});
 
-		const isRedriveIneligible = this._isRedriveIneligible(alert, options);
+			const isRedriveIneligible = this._isRedriveIneligible(alert, options);
 
-		if (!isRedriveIneligible && notificationRedriveService.isEnabled()) {
+			if (!isRedriveIneligible && notificationRedriveService.isEnabled()) {
 				const candidateChannels = this.getConfiguredChannels();
 				if (candidateChannels.length > 0) {
 					const syntheticResults = candidateChannels.map(channelName => ({
@@ -719,6 +985,20 @@ class NotificationManager {
 		} = context;
 		const isSpecificDispatch = dispatchType === 'specific';
 		const { parentSpan } = options;
+
+		// Snooze short-circuit: if a snooze is active for any of the requested
+		// channels, surface SNOOZED SendResults for those channels and let the
+		// remaining channels dispatch normally.
+		const snoozedResults = this._getSnoozedResults(channels.map((ch) => ch.name));
+		if (snoozedResults.length === channels.length) {
+			console.info('[NotificationManager] All requested channels are snoozed; short-circuiting dispatch');
+			return snoozedResults;
+		}
+		let dispatchChannels = channels;
+		if (snoozedResults.length > 0) {
+			const snoozedSet = new Set(snoozedResults.map((r) => r.channel));
+			dispatchChannels = channels.filter((ch) => !snoozedSet.has(ch.name));
+		}
 		console.debug(
 			'[NotificationManager] Sending alert to',
 			channels.length,
@@ -741,7 +1021,7 @@ class NotificationManager {
 
 		let results;
 		try {
-			const sendPromises = channels.map((ch) => {
+			const sendPromises = dispatchChannels.map((ch) => {
 				const sendSpan = sentryService.startInactiveSpan({
 					name: `notification.send.${ch.name}`,
 					op: 'notification.send',
@@ -767,6 +1047,32 @@ class NotificationManager {
 								filterReason: prefCheck.reason,
 							};
 						}
+
+						if (!options.dryRun) {
+							const reservation = globalAlertBudget.reserve();
+							tagBudgetSpanAttributes(sendSpan, reservation);
+							if (!reservation.allowed) {
+								console.warn(`[NotificationManager] ${ch.name} blocked: global alert budget exceeded (${reservation.used}/${reservation.capacity})`);
+								sentryService.captureExternalFailure({
+									channel: ch.name,
+									external: {
+										provider: 'global-alert-budget',
+										attemptCount: 0,
+										durationMs: 0,
+										lastErrorMessage: `ALERT_BUDGET_EXCEEDED (${reservation.used}/${reservation.capacity})`,
+										lastErrorCode: 'ALERT_BUDGET_EXCEEDED',
+									},
+								});
+								trackBackgroundTask(notifyAdminBudgetExceeded({
+									used: reservation.used,
+									capacity: reservation.capacity,
+									resetAt: reservation.resetAt,
+									telegramService: this.channels.get('telegram'),
+								})).catch(() => {});
+								return buildBudgetRejectedResult(ch.name, reservation);
+							}
+						}
+
 						const channelSignal = options.signalByChannel?.[ch.name];
 						let signal = options.signal;
 						if (isSpecificDispatch) {
@@ -785,7 +1091,7 @@ class NotificationManager {
 					})
 					.then((value) => {
 						if (!value?.skipped) {
-							this.recordDeliveryOutcome(ch.name, value?.success === true);
+							this.recordDeliveryOutcome(ch.name, value?.success === true, value?.category);
 						}
 						return {
 							value,
@@ -793,7 +1099,7 @@ class NotificationManager {
 						};
 					})
 					.catch((error) => {
-						this.recordDeliveryOutcome(ch.name, false);
+						this.recordDeliveryOutcome(ch.name, false, error?.category || 'PROVIDER_ERROR');
 						return Promise.reject({
 							error,
 							durationMs: Date.now() - channelStartTime,
@@ -812,7 +1118,12 @@ class NotificationManager {
 		const totalDurationMs = Date.now() - startTime;
 
 		const formattedResults = results.map((r, idx) => {
-			const chName = channels[idx] ? channels[idx].name : 'unknown';
+			const chName = dispatchChannels[idx] ? dispatchChannels[idx].name : 'unknown';
+			const channelKey = this.resolveIdempotencyKey(alert, {
+				...options,
+				idempotencyKey: alert?.idempotencyKeysByChannel?.[chName] || options.idempotencyKey,
+			});
+			const shell = this.buildSendResultShell(chName, channelKey);
 			if (r.status === 'fulfilled') {
 				const val = r.value && r.value.value;
 				const fallbackDuration = (r.value && typeof r.value.durationMs === 'number')
@@ -821,8 +1132,9 @@ class NotificationManager {
 
 				if (val && typeof val === 'object') {
 					const item = {
-						channel: chName,
+						...shell,
 						...val,
+						idempotencyKey: val.idempotencyKey ?? shell.idempotencyKey,
 					};
 					if (typeof item.durationMs !== 'number' || !Number.isFinite(item.durationMs) || item.durationMs < 0) {
 						item.durationMs = fallbackDuration;
@@ -830,8 +1142,8 @@ class NotificationManager {
 					return item;
 				}
 				return {
+					...shell,
 					success: false,
-					channel: chName,
 					error: 'Channel returned empty response',
 					durationMs: fallbackDuration,
 				};
@@ -843,8 +1155,8 @@ class NotificationManager {
 				: Math.max(Date.now() - startTime, 0);
 
 			return {
+				...shell,
 				success: false,
-				channel: chName,
 				error: (reasonErr && (reasonErr.message || String(reasonErr))) || 'Unknown error',
 				durationMs: fallbackDuration,
 			};
@@ -862,7 +1174,7 @@ class NotificationManager {
 			} : (correlationId ? { requestId: correlationId } : undefined));
 
 		for (const result of formattedResults) {
-			if (result && !result.success && result.error) {
+			if (result && !result.success && result.error && !isBudgetRejection(result)) {
 				const providerMap = {
 					telegram: 'telegram-api',
 					whatsapp: 'whatsapp-greenapi',
@@ -887,7 +1199,7 @@ class NotificationManager {
 		const isRedriveIneligible = this._isRedriveIneligible(alert, options);
 
 		if (!isRedriveIneligible && notificationRedriveService.isEnabled()) {
-			const failedResults = formattedResults.filter(result => result && !result.success);
+			const failedResults = formattedResults.filter(result => result && !result.success && !isBudgetRejection(result));
 			if (failedResults.length > 0) {
 				trackBackgroundTask(notificationRedriveService.recordDeliveryResults(alert, formattedResults, options)).catch((error) => {
 					console.warn('[NotificationManager] Failed to record dead-letters for redrive:', error.message);
@@ -895,20 +1207,29 @@ class NotificationManager {
 			}
 		}
 
-		trackBackgroundTask(this.notifyAdminOfFailures(alert, formattedResults, options)).catch((error) => {
-			console.error('[NotificationManager] Unexpected admin notification failure:', error.message);
-		});
+		const realFailures = formattedResults.filter(result => result && !result.success && !isBudgetRejection(result));
+		if (realFailures.length > 0) {
+			trackBackgroundTask(this.notifyAdminOfFailures(alert, formattedResults, options)).catch((error) => {
+				console.error('[NotificationManager] Unexpected admin notification failure:', error.message);
+			});
+		}
 
 		this._recordDeliveryMetrics(formattedResults, totalDurationMs);
 
-		console.info('[NotificationManager] Delivery results:', JSON.stringify(formattedResults.map(r => ({
+		// Merge in any SNOOZED results for channels we short-circuited before dispatch.
+		const finalResults = snoozedResults.length > 0
+			? [...snoozedResults, ...formattedResults]
+			: formattedResults;
+
+		console.info('[NotificationManager] Delivery results:', JSON.stringify(finalResults.map(r => ({
 			channel: r ? r.channel : 'unknown',
 			success: r ? r.success : false,
+			category: r ? r.category : undefined,
 			messageId: r ? r.messageId : undefined,
 			error: r ? r.error : undefined,
 		}))));
 
-		return formattedResults;
+		return finalResults;
 	}
 
 	async _evaluateChatPreferences(channel, alert, options = {}) {

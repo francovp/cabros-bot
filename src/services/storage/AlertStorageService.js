@@ -34,6 +34,7 @@ const { resolveRemoteOverride } = require('../remoteConfig/resolveRemoteOverride
 const { trackBackgroundTask } = require('../../lib/backgroundTaskTracker');
 const { fireAndForget } = require('../../lib/fireAndForget');
 const { firestoreWriteMetricsService } = require('./FirestoreWriteMetricsService');
+const { getCalibratedRiskMetadata } = require('../prompts/promptRiskMetadata');
 const {
 	classifyFirestoreError,
 	describeFirestoreErrorCategory,
@@ -125,7 +126,7 @@ const MAX_DECISION_TEXT_LENGTH = 1000;
 const MAX_DECISION_GATE_COUNT = 16;
 // Closed enum: a suppression reason is only persisted for a marker this build
 // can produce, so an unexpected string can never widen the stored document shape.
-const VALID_SUPPRESSION_REASONS = new Set(['cross_timeframe_duplicate']);
+const VALID_SUPPRESSION_REASONS = new Set(['cross_timeframe_duplicate', 'negative_expectancy']);
 const FEATURE_TAGS = ['grounding', 'news-analysis', 'expanded-analysis', 'scanner', 'enrichment'];
 const MAX_PERSISTED_SYMBOLS_PER_BATCH = 200;
 
@@ -293,14 +294,17 @@ function canInitializeFirestore() {
 	}
 
 	return isEnabled()
+		|| process.env.ENABLE_FIRESTORE_DIGEST_RUNS === 'true'
 		|| process.env.ENABLE_AUTO_TRADE === 'true'
 		|| process.env.ENABLE_FIRESTORE_SCANNER_PRESETS === 'true'
+		|| process.env.ENABLE_FIRESTORE_WATCHLIST === 'true'
 		|| process.env.ENABLE_FIRESTORE_JOB_STORAGE === 'true'
 		|| process.env.ENABLE_SIGNAL_OUTCOME_TRACKING === 'true'
 		|| process.env.ENABLE_FIREBASE_REMOTE_CONFIG === 'true'
 		|| process.env.ENABLE_NOTIFICATION_REDRIVE === 'true'
 		|| process.env.ENABLE_USER_PRICE_ALERTS === 'true'
 		|| process.env.ENABLE_NEWS_MONITOR_SCHEDULER === 'true'
+		|| process.env.ENABLE_CHAT_SUBSCRIPTION_SCHEDULER === 'true'
 		|| process.env.ENABLE_BINANCE_ORDER_AUDIT === 'true'
 		|| process.env.ENABLE_FIRESTORE_NEWS_ANALYSIS === 'true'
 		|| process.env.ENABLE_TOKEN_COST_BUDGET === 'true'
@@ -420,6 +424,9 @@ function formatAlertDocument(doc, options = {}) {
 	if (data.traderIntent && typeof data.traderIntent === 'object') {
 		docObj.traderIntent = data.traderIntent;
 	}
+	if (Array.isArray(data.chartBars)) docObj.chartBars = data.chartBars;
+	if (typeof data.chartSymbol === 'string' && data.chartSymbol.trim()) docObj.chartSymbol = data.chartSymbol;
+	if (typeof data.timeframe === 'string' && data.timeframe.trim()) docObj.timeframe = data.timeframe;
 	if (includeEnrichmentSummary) {
 		docObj.enrichmentSummary = docObj.enrichmentData;
 	}
@@ -440,9 +447,18 @@ function formatAlertDocument(doc, options = {}) {
 	}
 	if (data.suppressedRepeat === true) {
 		docObj.suppressedRepeat = true;
-		if (VALID_SUPPRESSION_REASONS.has(data.suppressionReason)) {
-			docObj.suppressionReason = data.suppressionReason;
+	}
+	if (data.flipContext && typeof data.flipContext === 'object') {
+		const sanitizedFlipContext = sanitizeFlipContext(data.flipContext);
+		if (sanitizedFlipContext) {
+			docObj.flipContext = sanitizedFlipContext;
 		}
+	}
+	if (data.suppressedOutcome === true) {
+		docObj.suppressedOutcome = true;
+	}
+	if ((data.suppressedRepeat === true || data.suppressedOutcome === true) && VALID_SUPPRESSION_REASONS.has(data.suppressionReason)) {
+		docObj.suppressionReason = data.suppressionReason;
 	}
 	if (isDecisionAuditEnabled()) {
 		const decision = sanitizeDecisionAudit(data.decision);
@@ -514,6 +530,39 @@ function formatAlertDocument(doc, options = {}) {
 function getNumericValue(value) {
 	const numeric = Number(value);
 	return Number.isFinite(numeric) ? numeric : 0;
+}
+
+function sanitizeFlipContext(flipContext) {
+	if (!flipContext || typeof flipContext !== 'object' || Array.isArray(flipContext)) {
+		return null;
+	}
+	const direction = ['BUY', 'SELL'].includes(flipContext.previousDirection)
+		? flipContext.previousDirection
+		: null;
+	const previousAt = typeof flipContext.previousAt === 'string' && flipContext.previousAt.trim()
+		? flipContext.previousAt.trim()
+		: null;
+	const hoursDelta = typeof flipContext.hoursDelta === 'number' && Number.isFinite(flipContext.hoursDelta) && flipContext.hoursDelta >= 0
+		? Math.round(flipContext.hoursDelta * 10) / 10
+		: null;
+	if (!direction || !previousAt || hoursDelta === null) {
+		return null;
+	}
+	const sanitized = {
+		previousDirection: direction,
+		previousAt,
+		hoursDelta,
+	};
+	if (typeof flipContext.timeframe === 'string' && flipContext.timeframe.trim()) {
+		sanitized.timeframe = flipContext.timeframe.trim();
+	}
+	if (typeof flipContext.exchange === 'string' && flipContext.exchange.trim()) {
+		sanitized.exchange = flipContext.exchange.trim();
+	}
+	if (typeof flipContext.symbol === 'string' && flipContext.symbol.trim()) {
+		sanitized.symbol = flipContext.symbol.trim();
+	}
+	return sanitized;
 }
 
 function normalizePromptProvenance(provenance) {
@@ -858,10 +907,11 @@ function getPromptProvenanceGroup(coverage, provenance) {
 }
 
 function recordRiskMetadataCoverageByProvenance(coverage, enrichmentData, side) {
-	recordRiskMetadataCoverage(coverage, enrichmentData, side);
 	const provenance = normalizePromptProvenance(enrichmentData && enrichmentData.promptProvenance);
+	const calibratedData = getCalibratedRiskMetadata(enrichmentData);
+	recordRiskMetadataCoverage(coverage, calibratedData, side);
 	const group = getPromptProvenanceGroup(coverage, provenance);
-	recordRiskMetadataCoverage(group, enrichmentData, side);
+	recordRiskMetadataCoverage(group, calibratedData, side);
 }
 
 function finalizeRiskMetadataCoverageByProvenance(coverage) {
@@ -1400,6 +1450,19 @@ function extractAlertSymbol(data) {
 	return result.symbol;
 }
 
+function collectFlipRate(bucket, flipContext) {
+	if (!bucket) return;
+	bucket.totalAlerts += 1;
+	if (flipContext && typeof flipContext === 'object'
+		&& ['BUY', 'SELL'].includes(flipContext.previousDirection)) {
+		bucket.flippedAlerts += 1;
+		bucket.byPreviousDirection[flipContext.previousDirection] += 1;
+	}
+	bucket.flipRatePercent = bucket.totalAlerts > 0
+		? Number(((bucket.flippedAlerts / bucket.totalAlerts) * 100).toFixed(2))
+		: 0;
+}
+
 function addTokenUsage(totals, tokenUsage) {
 	if (!tokenUsage || typeof tokenUsage !== 'object') {
 		return;
@@ -1560,7 +1623,7 @@ function addDeliverySummary(summary, deliveryResults) {
 	}
 
 	for (const result of deliveryResults) {
-		if (!result || typeof result !== 'object') {
+		if (!result || typeof result !== 'object' || result.skipped) {
 			continue;
 		}
 
@@ -1588,7 +1651,7 @@ function addBucketDeliverySummary(bucket, deliveryResults) {
 	}
 
 	for (const result of deliveryResults) {
-		if (!result || typeof result !== 'object') {
+		if (!result || typeof result !== 'object' || result.skipped) {
 			continue;
 		}
 
@@ -1615,7 +1678,7 @@ function summarizeDeliveryResults(deliveryResults) {
 		return [];
 	}
 
-	return deliveryResults.map((result) => ({
+	return deliveryResults.filter((result) => result && !result.skipped).map((result) => ({
 		channel: typeof result.channel === 'string' ? result.channel : null,
 		success: Boolean(result.success),
 		messageId: typeof result.messageId === 'string' ? result.messageId : null,
@@ -1708,6 +1771,21 @@ function formatExportRecord(doc, { includeText, includeEnrichment, includeDecisi
 	}
 	if (typeof data.dedupStatus === 'string') {
 		record.dedupStatus = data.dedupStatus;
+	}
+	if (data.suppressedRepeat === true) {
+		record.suppressedRepeat = true;
+	}
+	if (data.flipContext && typeof data.flipContext === 'object') {
+		const sanitizedExportFlipContext = sanitizeFlipContext(data.flipContext);
+		if (sanitizedExportFlipContext) {
+			record.flipContext = sanitizedExportFlipContext;
+		}
+	}
+	if (data.suppressedOutcome === true) {
+		record.suppressedOutcome = true;
+	}
+	if ((data.suppressedRepeat === true || data.suppressedOutcome === true) && VALID_SUPPRESSION_REASONS.has(data.suppressionReason)) {
+		record.suppressionReason = data.suppressionReason;
 	}
 
 	if (data.enrichmentData && typeof data.enrichmentData === 'object') {
@@ -2189,8 +2267,8 @@ function emitAlertDeliveryEvents(params, alertId = null) {
 	if (!params) return;
 	try {
 		const deliveryResults = params.deliveryResults || [];
-		const successful = deliveryResults.filter((r) => r && r.success);
-		const failed = deliveryResults.filter((r) => r && !r.success);
+		const successful = deliveryResults.filter((r) => r && r.success && !r.skipped);
+		const failed = deliveryResults.filter((r) => r && !r.success && !r.skipped);
 
 		if (successful.length > 0) {
 			adminSseService.broadcast('alert-delivered', {
@@ -2275,6 +2353,7 @@ async function saveAlertInternal(params = {}) {
 		tradingViewEnrichmentStatus,
 		outcomeAnnotation,
 		suppressedRepeat,
+		suppressedOutcome,
 		suppressionReason,
 		burstAggregateId,
 		burstSignalCount,
@@ -2297,7 +2376,11 @@ async function saveAlertInternal(params = {}) {
 		session,
 		decision,
 		traderIntent,
+		chartBars,
+		chartSymbol,
+		timeframe: chartTimeframe,
 		alertId: providedAlertId,
+		flipContext,
 	} = params;
 	if (!isEnabled()) {
 		emitAlertDeliveryEvents(params, null);
@@ -2359,6 +2442,29 @@ async function saveAlertInternal(params = {}) {
 		};
 		const sanitizedTraderIntent = validateTraderIntent(traderIntent);
 		if (sanitizedTraderIntent) document.traderIntent = sanitizedTraderIntent;
+		// Chart inputs are bounded and normalized so replay can re-render the
+		// same PNG instead of silently falling back to text-only delivery.
+		if (Array.isArray(chartBars)) {
+			const sanitizedBars = chartBars
+				.filter((bar) => bar && typeof bar === 'object'
+					&& [bar.open, bar.high, bar.low, bar.close].every((v) => Number.isFinite(Number(v))))
+				.map((bar) => {
+					const entry = {
+						open: Number(bar.open), high: Number(bar.high), low: Number(bar.low), close: Number(bar.close),
+					};
+					const volume = Number(bar.volume);
+					if (Number.isFinite(volume) && volume >= 0) entry.volume = volume;
+					return entry;
+				})
+				.slice(-60);
+			if (sanitizedBars.length >= 2) document.chartBars = sanitizedBars;
+		}
+		if (typeof chartSymbol === 'string' && chartSymbol.trim()) {
+			document.chartSymbol = chartSymbol.trim().toUpperCase().slice(0, 20);
+		}
+		if (typeof chartTimeframe === 'string' && chartTimeframe.trim()) {
+			document.timeframe = chartTimeframe.trim().slice(0, 20);
+		}
 		const collectedTelegramMessageIds = new Set();
 		if (Array.isArray(params.telegramMessageIds)) {
 			for (const mid of params.telegramMessageIds) {
@@ -2403,6 +2509,9 @@ async function saveAlertInternal(params = {}) {
 				sampleSize: typeof outcomeAnnotation.sampleSize === 'number' && Number.isFinite(outcomeAnnotation.sampleSize)
 					? outcomeAnnotation.sampleSize
 					: null,
+				expectancySampleCount: typeof outcomeAnnotation.expectancySampleCount === 'number' && Number.isFinite(outcomeAnnotation.expectancySampleCount)
+					? outcomeAnnotation.expectancySampleCount
+					: null,
 				hitRatePercent: typeof outcomeAnnotation.hitRatePercent === 'number' && Number.isFinite(outcomeAnnotation.hitRatePercent)
 					? outcomeAnnotation.hitRatePercent
 					: null,
@@ -2415,6 +2524,8 @@ async function saveAlertInternal(params = {}) {
 				totalLosses: typeof outcomeAnnotation.totalLosses === 'number' && Number.isFinite(outcomeAnnotation.totalLosses)
 					? outcomeAnnotation.totalLosses
 					: null,
+				suppressed: typeof outcomeAnnotation.suppressed === 'boolean' ? outcomeAnnotation.suppressed : false,
+				suppressionReason: typeof outcomeAnnotation.suppressionReason === 'string' ? outcomeAnnotation.suppressionReason : null,
 				summary: typeof outcomeAnnotation.summary === 'string' ? outcomeAnnotation.summary : null,
 			});
 			if (sanitizedAnnotation && Object.keys(sanitizedAnnotation).length > 0) {
@@ -2424,9 +2535,17 @@ async function saveAlertInternal(params = {}) {
 		if (suppressedRepeat === true) {
 			document.suppressedRepeat = true;
 			document.deliveryResults = [];
-			if (VALID_SUPPRESSION_REASONS.has(suppressionReason)) {
-				document.suppressionReason = suppressionReason;
-			}
+		}
+		const sanitizedFlipContext = sanitizeFlipContext(flipContext);
+		if (sanitizedFlipContext) {
+			document.flipContext = sanitizedFlipContext;
+		}
+		if (suppressedOutcome === true) {
+			document.suppressedOutcome = true;
+			document.deliveryResults = [];
+		}
+		if ((suppressedRepeat === true || suppressedOutcome === true) && VALID_SUPPRESSION_REASONS.has(suppressionReason)) {
+			document.suppressionReason = suppressionReason;
 		}
 		applyBurstAggregationMarkers(document, burstAggregateId, burstSignalCount);
 		const normalizedProcessingTimeMs = normalizeProcessingTimeMs(processingTimeMs);
@@ -2695,7 +2814,7 @@ async function findAlertByTelegramMessageId(messageId) {
 		}
 		return formatAlertDocument(snapshot.docs[0]);
 	} catch (error) {
-		logger.warn(`[AlertStorageService] findAlertByTelegramMessageId failed: ${error.message}`);
+		console.warn(`[AlertStorageService] findAlertByTelegramMessageId failed: ${error.message}`);
 		return null;
 	}
 }
@@ -2788,7 +2907,7 @@ async function updateAlertReactions(alertId, reactionData = {}) {
 		}
 		return true;
 	} catch (error) {
-		logger.warn(`[AlertStorageService] updateAlertReactions failed: ${error.message}`);
+		console.warn(`[AlertStorageService] updateAlertReactions failed: ${error.message}`);
 		return false;
 	}
 }
@@ -2903,7 +3022,7 @@ async function getTopSetupsByReactions({ symbol, days = 7, limit = 3 } = {}) {
 
 		return results.slice(0, effectiveLimit);
 	} catch (error) {
-		logger.warn(`[AlertStorageService] getTopSetupsByReactions failed: ${error.message}`);
+		console.warn(`[AlertStorageService] getTopSetupsByReactions failed: ${error.message}`);
 		return [];
 	}
 }
@@ -3648,6 +3767,12 @@ async function summarizeAlerts({ from, to, limit, source, enriched, symbol, even
 					unknownModels: [],
 				},
 			},
+			flipRate: {
+				totalAlerts: 0,
+				flippedAlerts: 0,
+				flipRatePercent: 0,
+				byPreviousDirection: { BUY: 0, SELL: 0 },
+			},
 		},
 		delivery: {
 			totalSuccess: 0,
@@ -3780,6 +3905,7 @@ async function summarizeAlerts({ from, to, limit, source, enriched, symbol, even
 		addFeatureCostSummary(summary.costByFeature, data, batchState);
 		addDeliverySummary(summary.delivery, data.deliveryResults);
 		collectLatency(processingLatencySamples, data.processingTimeMs ?? data.processing_time_ms);
+		collectFlipRate(summary.enrichment.flipRate, data.flipContext);
 
 		if (data.source === 'market-scanner') {
 			summary.scanner.totalRuns += 1;

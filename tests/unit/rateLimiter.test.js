@@ -102,46 +102,46 @@ describe('Rate Limiter Middleware', () => {
 	});
 
 	test.each(['', '0', '-1', 'NaN', 'Infinity', '1.5', '100abc'])
-		('uses the safe max default for invalid RATE_LIMIT_MAX=%s', (value) => {
-			process.env.RATE_LIMIT_MAX = value;
+	('uses the safe max default for invalid RATE_LIMIT_MAX=%s', (value) => {
+		process.env.RATE_LIMIT_MAX = value;
 
-			for (let i = 0; i < 100; i++) {
-				rateLimiter(req, res, next);
-			}
+		for (let i = 0; i < 100; i++) {
+			rateLimiter(req, res, next);
+		}
 
+		const resBlocked = httpMocks.createResponse();
+		const nextBlocked = jest.fn();
+		rateLimiter(req, resBlocked, nextBlocked);
+
+		expect(nextBlocked).not.toHaveBeenCalled();
+		expect(resBlocked.statusCode).toBe(429);
+	});
+
+	test.each(['', '0', '-1', 'NaN', 'Infinity', '1.5', '100abc'])
+	('uses the safe window default for invalid RATE_LIMIT_WINDOW_MS=%s', (value) => {
+		const realNow = Date.now;
+		const mockTime = 1000000;
+		Date.now = jest.fn(() => mockTime);
+		process.env.RATE_LIMIT_MAX = '1';
+		process.env.RATE_LIMIT_WINDOW_MS = value;
+
+		try {
+			rateLimiter(req, res, next);
 			const resBlocked = httpMocks.createResponse();
 			const nextBlocked = jest.fn();
 			rateLimiter(req, resBlocked, nextBlocked);
 
 			expect(nextBlocked).not.toHaveBeenCalled();
 			expect(resBlocked.statusCode).toBe(429);
-		});
-
-	test.each(['', '0', '-1', 'NaN', 'Infinity', '1.5', '100abc'])
-		('uses the safe window default for invalid RATE_LIMIT_WINDOW_MS=%s', (value) => {
-			const realNow = Date.now;
-			let mockTime = 1000000;
-			Date.now = jest.fn(() => mockTime);
-			process.env.RATE_LIMIT_MAX = '1';
-			process.env.RATE_LIMIT_WINDOW_MS = value;
-
-			try {
-				rateLimiter(req, res, next);
-				const resBlocked = httpMocks.createResponse();
-				const nextBlocked = jest.fn();
-				rateLimiter(req, resBlocked, nextBlocked);
-
-				expect(nextBlocked).not.toHaveBeenCalled();
-				expect(resBlocked.statusCode).toBe(429);
-				expect(JSON.parse(resBlocked._getData()).retryAfterSeconds).toBe(900);
-			} finally {
-				Date.now = realNow;
-			}
-		});
+			expect(JSON.parse(resBlocked._getData()).retryAfterSeconds).toBe(900);
+		} finally {
+			Date.now = realNow;
+		}
+	});
 
 	test('preserves valid custom max and window settings', () => {
 		const realNow = Date.now;
-		let mockTime = 1000000;
+		const mockTime = 1000000;
 		Date.now = jest.fn(() => mockTime);
 		process.env.RATE_LIMIT_MAX = '2';
 		process.env.RATE_LIMIT_WINDOW_MS = '5000';
@@ -461,7 +461,7 @@ describe('Rate Limiter Middleware', () => {
 	});
 	test('emits X-RateLimit-Limit / X-RateLimit-Remaining / X-RateLimit-Reset on successful requests', () => {
 		const realNow = Date.now;
-		let mockTime = 1_000_000;
+		const mockTime = 1_000_000;
 		Date.now = jest.fn(() => mockTime);
 		process.env.RATE_LIMIT_MAX = '5';
 		process.env.RATE_LIMIT_WINDOW_MS = '60000';
@@ -473,7 +473,7 @@ describe('Rate Limiter Middleware', () => {
 			expect(res.getHeader('X-RateLimit-Limit')).toBe('5');
 			expect(res.getHeader('X-RateLimit-Remaining')).toBe('4');
 			expect(res.getHeader('X-RateLimit-Reset')).toBe(
-				String(Math.ceil((mockTime + 60000) / 1000))
+				String(Math.ceil((mockTime + 60000) / 1000)),
 			);
 		} finally {
 			Date.now = realNow;
@@ -482,7 +482,7 @@ describe('Rate Limiter Middleware', () => {
 
 	test('emits X-RateLimit-* headers on throttled 429 responses alongside Retry-After', () => {
 		const realNow = Date.now;
-		let mockTime = 1_000_000;
+		const mockTime = 1_000_000;
 		Date.now = jest.fn(() => mockTime);
 		process.env.RATE_LIMIT_MAX = '1';
 		process.env.RATE_LIMIT_WINDOW_MS = '60000';
@@ -496,7 +496,7 @@ describe('Rate Limiter Middleware', () => {
 			expect(resBlocked.getHeader('X-RateLimit-Limit')).toBe('1');
 			expect(resBlocked.getHeader('X-RateLimit-Remaining')).toBe('0');
 			expect(resBlocked.getHeader('X-RateLimit-Reset')).toBe(
-				String(Math.ceil((mockTime + 60000) / 1000))
+				String(Math.ceil((mockTime + 60000) / 1000)),
 			);
 			expect(resBlocked.getHeader('Retry-After')).toBeDefined();
 		} finally {
@@ -506,7 +506,7 @@ describe('Rate Limiter Middleware', () => {
 
 	test('decrements X-RateLimit-Remaining across sequential requests within the window', () => {
 		const realNow = Date.now;
-		let mockTime = 1_000_000;
+		const mockTime = 1_000_000;
 		Date.now = jest.fn(() => mockTime);
 		process.env.RATE_LIMIT_MAX = '10';
 		process.env.RATE_LIMIT_WINDOW_MS = '60000';
@@ -529,7 +529,7 @@ describe('Rate Limiter Middleware', () => {
 
 	test('isolates X-RateLimit-* headers between ordinary and webhook buckets', () => {
 		const realNow = Date.now;
-		let mockTime = 1_000_000;
+		const mockTime = 1_000_000;
 		Date.now = jest.fn(() => mockTime);
 		process.env.RATE_LIMIT_MAX = '5';
 		process.env.RATE_LIMIT_WINDOW_MS = '60000';
@@ -540,9 +540,9 @@ describe('Rate Limiter Middleware', () => {
 			expect(res.getHeader('X-RateLimit-Limit')).toBe('5');
 			expect(res.getHeader('X-RateLimit-Remaining')).toBe('4');
 
-		const webhookReq = httpMocks.createRequest({
+			const webhookReq = httpMocks.createRequest({
 				method: 'POST',
-			url: '/api/webhook/volume-confirmation',
+				url: '/api/webhook/volume-confirmation',
 				ip: '127.0.0.1',
 			});
 			const webhookRes = httpMocks.createResponse();

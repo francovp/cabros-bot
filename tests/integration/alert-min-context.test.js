@@ -134,12 +134,14 @@ describe('Alert Min Context Integration (GH-581 / CB-269)', () => {
 
 		const telegramPayload = mockTelegramSendMessage.mock.calls[0][1];
 		// Should contain the provisional levels and provenance
-		expect(telegramPayload).toContain('Entry');
+		expect(telegramPayload).toContain('Referencia: 100');
+		expect(telegramPayload).toContain('Plan: provisional');
+		expect(telegramPayload).toContain('R/R: 2');
+		expect(telegramPayload).not.toContain('Entrada:');
 		expect(telegramPayload).toContain('100');
-		expect(telegramPayload).toContain('Invalidation');
-		expect(telegramPayload).toContain('Target');
-		expect(telegramPayload).toContain('Levels provisional');
-		expect(telegramPayload).toContain('fuente_precio: binance');
+		expect(telegramPayload).toContain('Invalidez: 97\\.5');
+		expect(telegramPayload).toContain('Objetivo: 105');
+		expect(telegramPayload).toContain('Plan: provisional');
 	});
 
 	it('emits sin datos tecnicos annotation when no price source is reachable', async () => {
@@ -158,7 +160,6 @@ describe('Alert Min Context Integration (GH-581 / CB-269)', () => {
 
 		const telegramPayload = mockTelegramSendMessage.mock.calls[0][1];
 		expect(telegramPayload).toContain('sin datos tecnicos');
-		expect(telegramPayload).toContain('fuente_precio: ninguno');
 	});
 
 	it('does not annotate when MCP enrichment already produced complete risk + price', async () => {
@@ -214,5 +215,42 @@ describe('Alert Min Context Integration (GH-581 / CB-269)', () => {
 		expect(telegramPayload).not.toContain('sin datos tecnicos');
 		expect(telegramPayload).not.toContain('Levels provisional');
 		expect(telegramPayload).not.toContain('fuente_precio:');
+	});
+
+	it('propagates derived-quote levelsSource when minAlertContext fills missing risk levels on partial enrichment', async () => {
+		tradingViewMcpService.enrichFromAlertText.mockResolvedValue({
+			original_text: 'BINANCE:BTCUSDT(240) pasó a señal de COMPRA',
+			sentiment: 'BULLISH',
+			sentiment_score: 0.65,
+			insights: ['Partial Gemini enrichment without levels.'],
+			current_price: 100,
+			priceSource: 'gemini-grounding',
+			levelsSource: 'gemini-grounding',
+			sources: [],
+		});
+		deriveFallbackTradePlan.mockResolvedValue({
+			symbol: 'BTCUSDT',
+			exchange: 'BINANCE',
+			timeframe: '4h',
+			side: 'BUY',
+			current_price: 100,
+			price_data: { current_price: 100, source: 'binance' },
+			invalidation_level: 97.5,
+			target_level: 105,
+			risk_reward_ratio: 2,
+			setup_type: 'trend_continuation',
+			levelsSource: 'derived-quote',
+		});
+
+		const response = await request(app)
+			.post('/api/webhook/alert?useTradingViewData=true')
+			.set('x-api-key', 'test-key')
+			.send({ text: 'BINANCE:BTCUSDT(240) pasó a señal de COMPRA' })
+			.expect(200);
+
+		expect(response.body.success).toBe(true);
+		const telegramPayload = mockTelegramSendMessage.mock.calls[0][1];
+		expect(telegramPayload).toContain('Plan: provisional');
+		expect(telegramPayload).toContain('R/R: 2');
 	});
 });

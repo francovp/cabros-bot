@@ -199,6 +199,32 @@ function validateDiscordWebhookOverride(field, value) {
 	return value;
 }
 
+function validateIdempotencyKeyOverride(value) {
+	if (value === undefined || value === null) {
+		return undefined;
+	}
+
+	if (typeof value !== 'string') {
+		throw new NotificationRoutingValidationError('"idempotencyKey" must be a non-empty string if provided', {
+			field: 'idempotencyKey',
+		});
+	}
+
+	const trimmed = value.trim();
+	if (trimmed.length === 0) {
+		return undefined;
+	}
+
+	// Reasonable upper bound to keep dedupe keys bounded and log-friendly.
+	if (trimmed.length > 256) {
+		throw new NotificationRoutingValidationError('"idempotencyKey" must be at most 256 characters', {
+			field: 'idempotencyKey',
+		});
+	}
+
+	return trimmed;
+}
+
 function normalizeSymbolRouteKey(rawKey) {
 	if (typeof rawKey !== 'string') {
 		throw new NotificationRoutingValidationError('"symbolRoutes" keys must be non-empty symbol strings', {
@@ -266,7 +292,7 @@ function escapeRegExp(value) {
  * @param {Object} symbolRoutes - Normalized `symbolRoutes` map from parseNotificationRouting.
  * @returns {Array<{symbol: string, channels: string[]|undefined}>} Ordered, deduplicated matches.
  */
-function resolveSymbolRouteDispatches(text, symbolRoutes, routing = {}) {
+function resolveSymbolRouteDispatches(text, symbolRoutes, routing = {}, includeRouteKeys = false) {
 	if (!symbolRoutes) {
 		return null;
 	}
@@ -316,7 +342,8 @@ function resolveSymbolRouteDispatches(text, symbolRoutes, routing = {}) {
 	);
 
 	const dispatches = [];
-	const seen = new Set();
+	const dispatchByKey = new Map();
+	const referenceSets = new Map();
 	let match;
 	while ((match = combined.exec(text)) !== null) {
 		const referenceKey = match.groups?.qualified || match.groups?.bare;
@@ -325,16 +352,28 @@ function resolveSymbolRouteDispatches(text, symbolRoutes, routing = {}) {
 			combined.lastIndex += 1;
 			continue;
 		}
-		if (seen.has(referenceKey)) {
+		const bareExchange = match.groups?.bare
+			? text.slice(Math.max(0, match.index - 17), match.index).match(/([A-Za-z][A-Za-z0-9_]{1,15}):$/)?.[1]
+			: null;
+		const matchedReference = bareExchange ? `${bareExchange}:${referenceKey}` : referenceKey;
+		const existing = dispatchByKey.get(referenceKey);
+		if (existing) {
+			if (includeRouteKeys && !referenceSets.get(referenceKey).has(matchedReference)) {
+				referenceSets.get(referenceKey).add(matchedReference);
+				existing.references.push(matchedReference);
+			}
 			continue;
 		}
-		seen.add(referenceKey);
-		dispatches.push({
+		const dispatch = {
+			...(includeRouteKeys ? { routeKey: referenceKey, references: [matchedReference] } : {}),
 			// Report the bare symbol (`NVDA`) even for an exchange-qualified route key
 			// (`NASDAQ:NVDA`) so delivery results stay readable and stable.
 			symbol: referenceKey.includes(':') ? referenceKey.split(':').pop() : referenceKey,
 			channels: symbolRoutes[referenceKey].channels || routing.channels,
-		});
+		};
+		dispatchByKey.set(referenceKey, dispatch);
+		if (includeRouteKeys) referenceSets.set(referenceKey, new Set([matchedReference]));
+		dispatches.push(dispatch);
 	}
 
 	return dispatches.length > 0 ? dispatches : null;
@@ -368,6 +407,7 @@ function parseNotificationRouting(raw = {}, options = {}) {
 			telegramThreadId: undefined,
 			whatsappChatId: undefined,
 			discordWebhookUrl: undefined,
+			idempotencyKey: undefined,
 			symbolRoutes: undefined,
 		};
 	}
@@ -396,6 +436,7 @@ function parseNotificationRouting(raw = {}, options = {}) {
 		telegramThreadId: validateThreadIdOverride('telegramThreadId', rawThreadId),
 		whatsappChatId,
 		discordWebhookUrl: validateDiscordWebhookOverride('discordWebhookUrl', raw.discordWebhookUrl),
+		idempotencyKey: validateIdempotencyKeyOverride(raw.idempotencyKey),
 		symbolRoutes: normalizeSymbolRoutes(raw.symbolRoutes),
 	};
 }
@@ -451,6 +492,10 @@ async function sendWithNotificationRouting(notificationManager, alert, routing =
 			}));
 		}));
 		return results.flat();
+	}
+
+	if (routing.idempotencyKey) {
+		alertPayload.idempotencyKey = routing.idempotencyKey;
 	}
 
 	if (routing.channels) {

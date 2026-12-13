@@ -436,6 +436,7 @@ class JobQueue {
 				thresholdMs: 900000,
 				pagedAt: null,
 				lastRecoveryAt: null,
+				isLeaseHolder: false,
 			},
 		};
 	}
