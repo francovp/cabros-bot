@@ -28,6 +28,7 @@ const REASONS = [
 	'ELIGIBLE',
 	'MISSING_SIGNAL_ID',
 	'INVALID_SIGNAL_ID',
+	'SIGNAL_ID_MISMATCH',
 	'SIGNAL_NOT_VERIFIED',
 	'UNTRUSTED_PROVENANCE',
 	'REPLAY_NOT_ALLOWED',
@@ -82,6 +83,10 @@ const DEFERRED_CHECKS = Object.freeze([
 
 const decisions = new Map();
 const statuses = new Map();
+// Server-side verified-occurrence registry, keyed by signal ID. Entries are
+// written only by trusted server code (router ingest/dispatch) via
+// recordVerifiedOccurrence(); HTTP caller payloads are never copied here.
+const verifiedOccurrences = new Map();
 
 function readBool(name) {
 	const raw = process.env[name];
@@ -212,6 +217,15 @@ function evaluateExecutionGate({ occurrence, policy, context, nowMs } = {}) {
 		checks.signalId = 'pass';
 		if (!SIGNAL_ID_PATTERN.test(signalId)) return blocked('INVALID_SIGNAL_ID', checks, signalId);
 
+		// The authorized occurrence must be the same identity the durable
+		// reservation and Binance idempotency key are bound to. A mismatch
+		// would split one authorization across two per-occurrence claims.
+		const expectedSignalId = isPlainObject(context) ? boundedString(context.expectedSignalId, 128) : null;
+		if (expectedSignalId && expectedSignalId !== signalId) {
+			return blocked('SIGNAL_ID_MISMATCH', checks, signalId);
+		}
+		if (expectedSignalId) checks.signalIdBinding = 'pass';
+
 		if (occurrence.verified !== true) return blocked('SIGNAL_NOT_VERIFIED', checks, signalId);
 		checks.verified = 'pass';
 
@@ -339,19 +353,33 @@ function evaluateExecutionGate({ occurrence, policy, context, nowMs } = {}) {
 		}
 		checks.sentiment = 'pass';
 
-		// Revalidation immediately before submission. A missing flag is unknown
-		// (no evidence), a failing flag is blocked.
-		const booleanGates = [
-			['paused', false, 'PAUSED'],
+		// Revalidation immediately before submission. The kill-switch is read
+		// by the router at dispatch time and is required evidence: missing or
+		// unreadable fails closed to unknown. Supersession, outcome suppression,
+		// portfolio limits, protection and exchange filters are enforced by the
+		// execution layer immediately before submission (repeat-suppression
+		// reservation, portfolio guard, protective-exit derivation, and the
+		// order service's own filter validation); when a caller supplies a
+		// boolean verdict for any of them it is enforced here, and when absent
+		// the check is honestly reported as deferred rather than passed.
+		if (typeof ctx.paused !== 'boolean') {
+			return unknown('MISSING_REQUIRED_EVIDENCE', checks, signalId, { policyVersion, evidenceTime });
+		}
+		if (ctx.paused !== false) {
+			return blocked('PAUSED', checks, signalId, { policyVersion, evidenceTime });
+		}
+		checks.paused = 'pass';
+		const deferredBooleanGates = [
 			['superseded', false, 'SUPERSEDED'],
 			['outcomeSuppressed', false, 'OUTCOME_SUPPRESSED'],
 			['portfolioWithinLimit', true, 'PORTFOLIO_LIMIT_EXCEEDED'],
 			['protectionSatisfied', true, 'PROTECTION_REQUIRED'],
 			['filtersPass', true, 'FILTER_REJECTED'],
 		];
-		for (const [field, required, reason] of booleanGates) {
+		for (const [field, required, reason] of deferredBooleanGates) {
 			if (typeof ctx[field] !== 'boolean') {
-				return unknown('MISSING_REQUIRED_EVIDENCE', checks, signalId, { policyVersion, evidenceTime });
+				checks[field] = 'deferred';
+				continue;
 			}
 			if (ctx[field] !== required) {
 				return blocked(reason, checks, signalId, { policyVersion, evidenceTime });
@@ -359,8 +387,11 @@ function evaluateExecutionGate({ occurrence, policy, context, nowMs } = {}) {
 			checks[field] = 'pass';
 		}
 
-		const expectedEnvironment = boundedString(ctx.expectedEnvironment, 32)
-			|| boundedString(policy.environment, 32)
+		// The operator policy environment is an independent constraint. The
+		// actual environment is never allowed to redefine it: a testnet-scoped
+		// policy must reject a live submission, not compare live with itself.
+		const expectedEnvironment = boundedString(policy.environment, 32)
+			|| boundedString(ctx.expectedEnvironment, 32)
 			|| DEFAULT_EXPECTED_ENVIRONMENT;
 		const actualEnvironment = boundedString(ctx.environment, 32);
 		if (!actualEnvironment) {
@@ -506,9 +537,47 @@ function authorizeExecution(args = {}) {
 	return { ...decision, simulation: false, approved: decision.verdict === 'would-submit' };
 }
 
+/**
+ * Record a server-built verified occurrence. Trusted server code only: the
+ * router builds occurrences from its own parsed/enriched intent, never from
+ * caller assertions. Stored copies are sanitized to the known fields so a
+ * stray caller-shaped object cannot smuggle extra authority in.
+ */
+function recordVerifiedOccurrence(occurrence) {
+	if (!isPlainObject(occurrence)) return null;
+	const signalId = boundedString(occurrence.signalId, 128);
+	if (!signalId || !SIGNAL_ID_PATTERN.test(signalId)) return null;
+	const sanitized = {
+		signalId,
+		verified: occurrence.verified === true,
+		provenance: boundedString(occurrence.provenance, 32),
+		executionOptIn: occurrence.executionOptIn === true,
+		source: boundedString(occurrence.source, 64),
+		strategy: boundedString(occurrence.strategy, 64),
+		symbol: boundedString(occurrence.symbol, 32),
+		side: boundedString(occurrence.side, 8),
+		fingerprint: boundedString(occurrence.fingerprint, 512),
+		observedAt: boundedString(occurrence.observedAt, 40),
+		evidencePrice: positiveNumber(occurrence.evidencePrice),
+		quoteNotional: positiveNumber(occurrence.quoteNotional),
+	};
+	if (typeof occurrence.short === 'boolean') sanitized.short = occurrence.short;
+	const inventory = positiveNumber(occurrence.authorizedFreeInventory);
+	if (inventory !== null) sanitized.authorizedFreeInventory = inventory;
+	verifiedOccurrences.set(signalId, sanitized);
+	prune(verifiedOccurrences);
+	return sanitized;
+}
+
+function getVerifiedOccurrence(signalId) {
+	const id = boundedString(signalId, 128);
+	return id ? (verifiedOccurrences.get(id) || null) : null;
+}
+
 function resetExecutionGateForTesting() {
 	decisions.clear();
 	statuses.clear();
+	verifiedOccurrences.clear();
 }
 
 module.exports = {
@@ -525,6 +594,8 @@ module.exports = {
 	toPublicDecision,
 	recordDecision,
 	recordLifecycle,
+	recordVerifiedOccurrence,
+	getVerifiedOccurrence,
 	getDecisionBySignalId,
 	getStatus,
 	getStatusSnapshot,

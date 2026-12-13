@@ -1486,31 +1486,11 @@ describe('routeAlertToOrder', () => {
 });
 
 describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
-	function verifiedOccurrence(overrides = {}) {
-		const alert = buyAlert();
-		const parsed = buyParsed();
-		const intent = deriveOrderIntent({ alert, parsed, config: getAutoTradeConfig() });
-		return {
-			signalId: 'gate-signal-1',
-			verified: true,
-			provenance: 'original-webhook',
-			executionOptIn: true,
-			source: 'webhook',
-			strategy: 'breakout',
-			symbol: 'BTCUSDT',
-			side: 'BUY',
-			fingerprint: buildExecutionFingerprint({ parsed, order: intent.order, binanceConfig: mockConfig }),
-			observedAt: new Date(Date.now() - 1000).toISOString(),
-			evidencePrice: 50000,
-			quoteNotional: 25,
-			superseded: false,
-			outcomeSuppressed: false,
-			portfolioWithinLimit: true,
-			protectionSatisfied: true,
-			filtersPass: true,
-			...overrides,
-		};
-	}
+	// The occurrence is built server-side by the router from the parsed,
+	// enriched intent; tests only forward the server-observed opt-in/strategy
+	// signals, mirroring the alert handler. Caller-supplied occurrence
+	// assertions are ignored by design (see reviewer finding on PR #1609).
+	const GATE_PARAMS = { executionOptIn: true, strategy: 'breakout' };
 
 	function enableGate() {
 		process.env.ENABLE_AUTO_TRADE_POLICY_GATE = 'true';
@@ -1543,7 +1523,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		// dry-run is the default — the gate must short-circuit before placeOrder.
 		const result = await routeAlertToOrder({
 			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
-			signalOccurrence: verifiedOccurrence(),
+			...GATE_PARAMS,
 		});
 		expect(result.executed).toBe(false);
 		expect(result.reason).toBe('SIMULATION_ONLY');
@@ -1555,36 +1535,72 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		expect(gate.getStatus('gate-signal-1')).toBeNull();
 	});
 
-	it('blocks live execution for a missing or unverified signal occurrence', async () => {
+	it('blocks live execution without a server-observed execution opt-in', async () => {
 		enableGate();
 		enableLiveAutoTrade();
+		// No executionOptIn forwarded by the handler: the server-built
+		// occurrence carries executionOptIn=false regardless of any
+		// caller-supplied assertions (which are never read).
 		const missing = await routeAlertToOrder({
 			alert: buyAlert(), parsed: buyParsed(), signalId: 'bar-123', requestId: 'r1',
 		});
-		expect(missing).toMatchObject({ executed: false, reason: 'MISSING_SIGNAL_ID' });
+		expect(missing).toMatchObject({ executed: false, reason: 'NO_EXECUTION_OPT_IN' });
 		expect(missing.policyGate).toMatchObject({ verdict: 'blocked', approved: false });
 		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
-		expect(mockPlaceOrder).not.toHaveBeenCalled();
-
-		const unverified = await routeAlertToOrder({
-			alert: buyAlert(), parsed: buyParsed(), signalId: 'bar-124', requestId: 'r2',
-			signalOccurrence: verifiedOccurrence({ verified: false }),
-		});
-		expect(unverified.reason).toBe('SIGNAL_NOT_VERIFIED');
 		expect(mockPlaceOrder).not.toHaveBeenCalled();
 		expect(gate.getStatus('bar-123')).toMatchObject({ verdict: 'blocked', state: 'blocked' });
 	});
 
 	it('blocks live execution when the operator policy rejects the occurrence', async () => {
 		enableGate();
+		// Policy allows only ETHUSDT; the server-built occurrence is BTCUSDT.
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			...JSON.parse(process.env.AUTO_TRADE_POLICY_JSON),
+			symbols: ['ETHUSDT'],
+		});
 		enableLiveAutoTrade();
 		const result = await routeAlertToOrder({
 			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
-			signalOccurrence: verifiedOccurrence({ symbol: 'DOGEUSDT' }),
+			...GATE_PARAMS,
 		});
 		expect(result.reason).toBe('SYMBOL_NOT_ALLOWED');
 		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
 		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it('binds the policy cap to the actual submitted notional, not a declared amount', async () => {
+		enableGate();
+		// Router derives a 100 quote notional; policy caps at 50.
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			...JSON.parse(process.env.AUTO_TRADE_POLICY_JSON),
+			maxNotional: 50,
+		});
+		enableLiveAutoTrade();
+		const result = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			...GATE_PARAMS,
+		});
+		expect(result.reason).toBe('NOTIONAL_EXCEEDS_CAP');
+		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it('ignores caller-supplied occurrence assertions entirely', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		mockPlaceOrder.mockResolvedValue({
+			success: true, dryRun: false, environment: 'testnet', order: { orderId: 779 },
+		});
+		// A fabricated body occurrence claiming verified=false / replay must
+		// have no effect: authority comes from the server-built occurrence.
+		const result = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			...GATE_PARAMS,
+			signalOccurrence: { verified: false, provenance: 'replay', executionOptIn: false },
+		});
+		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
+		await waitForBackgroundTasks();
+		expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
 	});
 
 	it('blocks live execution when the kill-switch is engaged between evaluation and dispatch', async () => {
@@ -1593,7 +1609,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		mockGetPauseState.mockResolvedValue({ paused: true, unavailable: false });
 		const result = await routeAlertToOrder({
 			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
-			signalOccurrence: verifiedOccurrence(),
+			...GATE_PARAMS,
 		});
 		expect(result.reason).toBe('PAUSED');
 		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
@@ -1608,7 +1624,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		});
 		const result = await routeAlertToOrder({
 			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
-			signalOccurrence: verifiedOccurrence(),
+			...GATE_PARAMS,
 		});
 		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
 		await waitForBackgroundTasks();
@@ -1635,15 +1651,14 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 				? { state: 'reserved', id: 'res-race' }
 				: { state: 'duplicate', status: 'pending' };
 		});
-		const occurrence = verifiedOccurrence();
 		const [first, second] = await Promise.all([
 			routeAlertToOrder({
 				alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
-				signalOccurrence: occurrence,
+				...GATE_PARAMS,
 			}),
 			routeAlertToOrder({
 				alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r2',
-				signalOccurrence: occurrence,
+				...GATE_PARAMS,
 			}),
 		]);
 		const reasons = [first.reason, second.reason].sort();

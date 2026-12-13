@@ -172,6 +172,15 @@ describe('AutoTradeExecutionGate — missing or unverified signal ID', () => {
 		expect(evaluate({ occurrence: occurrence({ provenance: undefined }) }).reason).toBe('UNTRUSTED_PROVENANCE');
 	});
 
+	it('blocks when the occurrence ID differs from the reservation-bound ID', () => {
+		const decision = evaluate({
+			occurrence: occurrence({ signalId: 'sig-other' }),
+			context: context({ expectedSignalId: 'sig-btc-001' }),
+		});
+		expect(decision.verdict).toBe('blocked');
+		expect(decision.reason).toBe('SIGNAL_ID_MISMATCH');
+	});
+
 	it('blocks an occurrence without explicit execution opt-in', () => {
 		expect(evaluate({ occurrence: occurrence({ executionOptIn: false }) }).reason).toBe('NO_EXECUTION_OPT_IN');
 	});
@@ -230,6 +239,17 @@ describe('AutoTradeExecutionGate — policy rejection', () => {
 
 	it('blocks excessive quote drift', () => {
 		expect(evaluate({ context: context({ currentPrice: 60000 }) }).reason).toBe('QUOTE_DRIFT_EXCEEDED');
+	});
+
+	it('never lets the actual environment redefine the policy environment', () => {
+		// Policy is testnet-scoped; a context claiming the expected environment
+		// is also live must not authorize a live submission.
+		const decision = evaluate({
+			policy: policy({ environment: 'testnet' }),
+			context: context({ environment: 'live', expectedEnvironment: 'live' }),
+		});
+		expect(decision.verdict).toBe('blocked');
+		expect(decision.reason).toBe('ENVIRONMENT_MISMATCH');
 	});
 
 	it('blocks an environment mismatch, portfolio limit, missing protection and failed filters', () => {
@@ -318,6 +338,21 @@ describe('AutoTradeExecutionGate — scoped status by signal ID', () => {
 		}
 		expect(() => GATE.recordLifecycle('sig-life', 'bogus')).not.toThrow();
 		expect(GATE.getStatus('sig-life').state).toBe('indeterminate');
+	});
+
+	it('resolves occurrences only from the server-side registry', () => {
+		expect(GATE.getVerifiedOccurrence('sig-btc-001')).toBeNull();
+		const stored = GATE.recordVerifiedOccurrence({
+			...occurrence(),
+			alertText: 'must not be stored',
+			chatId: '12345@g.us',
+		});
+		expect(stored).toMatchObject({ signalId: 'sig-btc-001', verified: true });
+		expect(stored).not.toHaveProperty('alertText');
+		expect(stored).not.toHaveProperty('chatId');
+		expect(GATE.getVerifiedOccurrence('sig-btc-001')).toEqual(stored);
+		expect(GATE.recordVerifiedOccurrence({ signalId: 'bad id!' })).toBeNull();
+		expect(GATE.recordVerifiedOccurrence(null)).toBeNull();
 	});
 
 	it('bounds the status store and returns null for unknown IDs', () => {

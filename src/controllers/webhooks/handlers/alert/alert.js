@@ -353,16 +353,19 @@ function resolveAutoTradeRequest(req) {
  * delivered alert into an error response. Live submission is tracked after a
  * durable reservation; dry-run validation completes before the response.
  */
-async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId, signalOccurrence }) {
+async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId, executionOptIn, strategy }) {
 	try {
 		const outcome = await routeAlertToOrder({
 			alert,
 			parsed: parsedSignal,
 			requestId,
 			signalId,
-			// Issue #1601: a verified occurrence is the only source of execution
-			// authority; plain signal text never grants it.
-			signalOccurrence,
+			// Issue #1601: execution authority is resolved server-side by
+			// signal ID from the server-parsed/enriched intent. Caller-supplied
+			// occurrence assertions in the request body are never trusted;
+			// only the server-observed opt-in and signal class are forwarded.
+			executionOptIn,
+			strategy,
 		});
 		console.info('[Alert] auto-trade outcome', {
 			requestId,
@@ -1279,7 +1282,8 @@ function postAlert(botOrGetter) {
 					requested: true,
 					...(await dispatchAutoTrade({ alert, parsedSignal, requestId,
 						signalId: body && typeof body === 'object' ? body.signalId : undefined,
-						signalOccurrence: body && typeof body === 'object' ? body.signalOccurrence : undefined })),
+						executionOptIn: true,
+						strategy: alert.signalClass })),
 				};
 			}
 

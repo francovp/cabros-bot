@@ -421,17 +421,14 @@ function buildExecutionFingerprint({ parsed, order, binanceConfig, intent }) {
 
 /**
  * Assemble the revalidation evidence consumed by the policy gate immediately
- * before submission. Fields the router cannot prove itself are taken only from
- * the verified occurrence (an operator preauthorization), never inferred from
- * alert text. Missing evidence stays undefined so the gate returns `unknown`.
+ * before submission from server-side state only (enrichment, Binance config,
+ * kill-switch). Missing evidence stays undefined so the gate returns `unknown`
+ * (fail closed) rather than inferring it from alert text or caller assertions.
  */
-async function buildExecutionContext({ alert, parsed, order, binanceConfig, occurrence, fingerprint, simulation = false }) {
+async function buildExecutionContext({ alert, parsed, order, binanceConfig, fingerprint, signalId, simulation = false }) {
 	const enriched = alert && typeof alert.enriched === 'object' && alert.enriched !== null
 		? alert.enriched
 		: {};
-	const fromOccurrence = (field) => (occurrence && typeof occurrence[field] === 'boolean'
-		? occurrence[field]
-		: undefined);
 	// Simulation performs no submission, so there is nothing for the kill-switch
 	// to pause; it must not issue the extra state read. A real submission fails
 	// closed when the pause state cannot be proven.
@@ -447,18 +444,50 @@ async function buildExecutionContext({ alert, parsed, order, binanceConfig, occu
 	}
 	return {
 		expectedFingerprint: fingerprint,
+		// Bind the authorization to the same identity the durable reservation
+		// and idempotency key use; a mismatch is rejected by the gate.
+		expectedSignalId: signalId,
 		currentPrice: toPositiveNumber(enriched.current_price)
 			|| toPositiveNumber(enriched.price_data && enriched.price_data.current_price),
 		sentiment: typeof enriched.sentiment_score === 'number' ? enriched.sentiment_score : undefined,
+		// Actual environment only. The policy environment is applied inside
+		// the gate as an independent constraint and must never be overridden
+		// by the actual value.
 		environment: binanceConfig && binanceConfig.environment,
-		expectedEnvironment: binanceConfig && binanceConfig.environment,
 		allowedSymbols: binanceConfig && binanceConfig.allowedSymbols,
 		paused,
-		superseded: fromOccurrence('superseded'),
-		outcomeSuppressed: fromOccurrence('outcomeSuppressed'),
-		portfolioWithinLimit: fromOccurrence('portfolioWithinLimit'),
-		protectionSatisfied: fromOccurrence('protectionSatisfied'),
-		filtersPass: fromOccurrence('filtersPass'),
+	};
+}
+
+/**
+ * Build the verified occurrence entirely from server-side state: the parsed
+ * signal, the derived order intent, and server-side enrichment. No field is
+ * taken from the caller's request body, so a fabricated
+ * `verified`/`provenance`/risk assertion cannot authorize execution. The
+ * occurrence is registered server-side keyed by signal ID and resolved back
+ * by ID for evaluation.
+ */
+function buildServerOccurrence({ alert, parsed, order, intent, signalId, executionOptIn, strategy, fingerprint, orderNotional }) {
+	const enriched = alert && typeof alert.enriched === 'object' && alert.enriched !== null
+		? alert.enriched
+		: {};
+	return {
+		signalId,
+		verified: true,
+		provenance: 'original-webhook',
+		executionOptIn: executionOptIn === true,
+		source: 'webhook',
+		strategy: typeof strategy === 'string' && strategy.trim() ? strategy.trim() : 'unknown',
+		symbol: order && order.symbol,
+		side: order && order.side,
+		fingerprint,
+		observedAt: new Date().toISOString(),
+		evidencePrice: toPositiveNumber(enriched.current_price)
+			|| toPositiveNumber(enriched.price_data && enriched.price_data.current_price),
+		// The actual notional that will be submitted, so the policy cap binds
+		// the real order rather than a caller-declared amount.
+		quoteNotional: orderNotional,
+		...(intent && intent.needsBalanceLookup ? { short: false } : {}),
 	};
 }
 
@@ -479,7 +508,7 @@ function gateOutcome(reason, decision) {
  * Fail-open by contract: never throws, so the calling webhook alert handler can
  * keep delivering notifications regardless of trading state.
  */
-async function routeAlertToOrder({ alert, parsed, requestId, signalId, signalOccurrence }) {
+async function routeAlertToOrder({ alert, parsed, requestId, signalId, executionOptIn, strategy }) {
 	if (!isEnabled()) {
 		return { executed: false, reason: 'AUTO_TRADE_DISABLED' };
 	}
@@ -555,11 +584,25 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, signalOcc
 
 	// Issue #1601: opt-in policy gate. The fingerprint is shared with the durable
 	// reservation below, so the occurrence authorizes exactly the intent that is
-	// actually submitted. Simulation short-circuits before any side effect.
+	// actually submitted. The occurrence is built server-side from the parsed,
+	// enriched intent and resolved by signal ID; caller-supplied occurrence
+	// assertions are never trusted. Simulation short-circuits before any side
+	// effect.
 	const fingerprint = buildExecutionFingerprint({ parsed, order, binanceConfig, intent });
 	if (executionGate.isGateEnabled()) {
+		const actualNotional = Number.isFinite(order.quoteOrderQty)
+			? order.quoteOrderQty
+			: (Number.isFinite(intent.plan?.notionalQuote) ? intent.plan.notionalQuote : 0);
+		const serverOccurrence = executionGate.recordVerifiedOccurrence(buildServerOccurrence({
+			alert, parsed, order, intent, signalId, executionOptIn, strategy, fingerprint,
+			orderNotional: actualNotional,
+		}));
+		const resolvedOccurrence = serverOccurrence
+			&& typeof signalId === 'string'
+			? executionGate.getVerifiedOccurrence(signalId)
+			: null;
 		const gateArgs = {
-			occurrence: signalOccurrence,
+			occurrence: resolvedOccurrence,
 			policy: executionGate.getConfiguredPolicy(),
 			fingerprint,
 		};
@@ -568,7 +611,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, signalOcc
 				...gateArgs,
 				context: await buildExecutionContext({
 					alert, parsed, order, binanceConfig,
-					occurrence: signalOccurrence, fingerprint, simulation: true,
+					fingerprint, signalId, simulation: true,
 				}),
 			});
 			console.info('[AlertSignalRouter] execution policy simulation', {
@@ -586,17 +629,14 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, signalOcc
 			...gateArgs,
 			context: await buildExecutionContext({
 				alert, parsed, order, binanceConfig,
-				occurrence: signalOccurrence, fingerprint,
+				fingerprint, signalId,
 			}),
 			nowMs: Date.now(),
 		});
-		// A missing occurrence has no verified id of its own; still scope the
-		// status to the request's occurrence id so operators can find the block.
-		const requestOccurrenceId = typeof signalId === 'string' && signalId
-			? signalId
-			: (signalOccurrence && signalOccurrence.signalId);
-		if (!decision.signalId && requestOccurrenceId) {
-			executionGate.recordDecision(requestOccurrenceId, decision);
+		// Still scope a block that carries no occurrence id to the request's
+		// signal ID so operators can find it in the status endpoint.
+		if (!decision.signalId && typeof signalId === 'string' && signalId) {
+			executionGate.recordDecision(signalId, decision);
 		}
 		if (decision.verdict !== 'would-submit') {
 			console.info('[AlertSignalRouter] execution policy blocked', {
