@@ -45,6 +45,7 @@ const MAX_SYMBOLS = 50;
 const SCAN_PAGE_SIZE = 100;
 const MAX_SCAN_PAGES = 10;
 const SWEEP_LIMIT = 50;
+const MAX_ACTIVE_SERIES_SIGNALS = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SYMBOL_PATTERN = /^[A-Z0-9._/-]{1,30}$/;
 
@@ -142,7 +143,7 @@ function normalizeTimeframe(raw) {
 		if (unit === 'm') {
 			// 'm' alone means minutes in TradingView notation unless the
 			// value is exactly the monthly alias used by outcome windows.
-			return trimmed.toUpperCase() === '1M' ? '1M' : `${match[1]}m`;
+			return trimmed === '1M' ? '1M' : `${match[1]}m`;
 		}
 		return `${match[1]}${unit}`;
 	}
@@ -463,7 +464,10 @@ class WatchlistFeedService {
 						.where('status', '==', 'active')
 						.orderBy('seq', 'desc')
 						.orderBy(documentIdOrderField(), 'desc')
-						.limit(20));
+						.limit(MAX_ACTIVE_SERIES_SIGNALS + 1));
+					if (snap.docs.length > MAX_ACTIVE_SERIES_SIGNALS) {
+						throw new Error('Watchlist series exceeds transaction capacity');
+					}
 					const supersededEntries = (snap && Array.isArray(snap.docs) ? snap.docs : [])
 						.map((doc) => ({ id: doc.id, data: doc.data() || {} }))
 						.filter((entry) => entry.data.side === opposite
@@ -629,9 +633,11 @@ class WatchlistFeedService {
 					const counterSnap = await tx.get(counterRef);
 					let seq = counterSnap && counterSnap.exists ? (Number(counterSnap.data().seq) || 0) : 0;
 					const expiring = [];
-					for (const doc of docs) {
+					const snapshots = await Promise.all(docs.map((doc) => tx.get(signalsCol.doc(doc.id))));
+					for (let i = 0; i < docs.length; i += 1) {
+						const doc = docs[i];
 
-						const snapDoc = await tx.get(signalsCol.doc(doc.id));
+						const snapDoc = snapshots[i];
 						if (!snapDoc || !snapDoc.exists) continue;
 						const data = snapDoc.data() || {};
 						if (data.status !== 'active') continue;
