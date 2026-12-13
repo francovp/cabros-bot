@@ -815,6 +815,14 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 						return;
 					}
 
+					// The quantity is part of the policy-approved fingerprint. Abort before
+					// cancelling protection if refreshed balances change that intent.
+					if (executionGate.isGateEnabled() && preCheckSellable?.sellable
+						&& String(preCheckSellable.quantity) !== String(order.quantity)) {
+						await failLivePreSubmit('INPUTS_CHANGED');
+						return;
+					}
+
 					const freeBal = toPositiveNumber(preCheckSellable?.freeBalance) || 0;
 					const lockedBal = toPositiveNumber(preCheckSellable?.lockedBalance) || 0;
 					const totalBal = freeBal + lockedBal;
@@ -918,6 +926,10 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 						return;
 					}
 
+					if (executionGate.isGateEnabled() && String(sellable.quantity) !== String(order.quantity)) {
+						await failLivePreSubmit('INPUTS_CHANGED');
+						return;
+					}
 					order.quantity = sellable.quantity;
 				}
 
