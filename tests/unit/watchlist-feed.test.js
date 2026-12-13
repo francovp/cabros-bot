@@ -146,6 +146,7 @@ function createInMemoryFirestore() {
 			};
 			const tx = {
 				get: async (refOrQuery) => {
+					if (writes.size) throw new Error('Firestore transactions require all reads before writes');
 					if (refOrQuery && refOrQuery._isQuery) {
 						recordRead(refOrQuery._col);
 						return refOrQuery.get();
@@ -550,6 +551,55 @@ describe('WatchlistFeedService (#1599)', () => {
 		// Fresh snapshot no longer lists it as active.
 		const fresh = await later.listFeed({ symbols: ['BTCUSDT'] });
 		expect(fresh.events).toEqual([]);
+	});
+
+	it('supersedes every opposite active signal even beyond the query page', async () => {
+		const { db } = createInMemoryFirestore();
+		const publisher = makeService(db, T0);
+		for (let i = 0; i < 21; i += 1) {
+			await publisher.publishSignal(webhookSignal({ signalId: `buy-${i}`, direction: 'buy' }));
+		}
+		await publisher.publishSignal(webhookSignal({ signalId: 'sell', direction: 'sell' }));
+		const snapshot = await publisher.listFeed({ symbols: ['BTCUSDT'] });
+		expect(snapshot.events.map((event) => event.signalId)).toEqual(['sell']);
+	});
+
+	it('fails safely when a series exceeds the bounded transaction capacity', async () => {
+		const { db, storeFor } = createInMemoryFirestore();
+		const publisher = makeService(db, T0);
+		for (let i = 0; i < 201; i += 1) {
+			storeFor('watchlistSignals').set(`existing-${i}`, {
+				seriesKey: 'webhook-signal:binance:BTCUSDT:4h', status: 'active',
+				side: 'buy', seq: i + 1, expiresAtMs: T0 + 3600000,
+			});
+		}
+		const result = await publisher.publishSignal(webhookSignal({ signalId: 'overflow', direction: 'sell' }));
+		expect(result).toMatchObject({ published: false, reason: 'persistence_unavailable' });
+		expect(storeFor('watchlistSignals').has('overflow')).toBe(false);
+		expect(storeFor('watchlistSignalEvents').size).toBe(0);
+	});
+
+	it('treats lowercase 1m as one minute and uppercase 1M as one month', async () => {
+		const { db } = createInMemoryFirestore();
+		const publisher = makeService(db, T0);
+		await publisher.publishSignal(webhookSignal({ signalId: 'minute', timeframe: '1m' }));
+		await publisher.publishSignal(webhookSignal({ signalId: 'month', timeframe: '1M' }));
+		const snapshot = await publisher.listFeed({ symbols: ['BTCUSDT'] });
+		const events = Object.fromEntries(snapshot.events.map((event) => [event.signalId, event]));
+		expect(events.minute.expiresAt).toBe(new Date(T0 + 60 * 1000).toISOString());
+		expect(events.month.expiresAt).toBe(new Date(T0 + 30 * 24 * 3600 * 1000).toISOString());
+	});
+
+	it('expires multiple signals in one Firestore transaction', async () => {
+		const { db } = createInMemoryFirestore();
+		const publisher = makeService(db, T0);
+		await publisher.publishSignal(webhookSignal({ signalId: 'first', timeframe: '5m' }));
+		await publisher.publishSignal(webhookSignal({ signalId: 'second', timeframe: '5m' }));
+		const snapshot = await publisher.listFeed({ symbols: ['BTCUSDT'] });
+		const later = makeService(db, T0 + 6 * 60 * 1000);
+		const resumed = await later.listFeed({ cursor: snapshot.nextCursor, symbols: ['BTCUSDT'] });
+		expect(resumed.events.filter((event) => event.kind === 'expired').map((event) => event.signalId).sort())
+			.toEqual(['first', 'second']);
 	});
 
 	it('rejects malformed and expired cursors with coded errors', async () => {
