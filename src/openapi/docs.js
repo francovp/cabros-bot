@@ -16,9 +16,19 @@ const { sendError } = require('../lib/errorEnvelope');
 // are not part of the Worker bundle. On that target they are explicitly
 // gated instead of failing with a low-level ENOENT; the JSON contract
 // (/openapi.json, /admin/auth-config) stays available. The check is
-// evaluated per request so the Node target is unchanged.
+// evaluated per request so the Node target is unchanged. Implemented as
+// one router-level middleware (registered first in getOpenApiDocsRouter)
+// rather than per-route arguments, so the existing route registrations —
+// and their long-standing CodeQL rate-limiting attribution — are not
+// churned by the Workers gate.
+const WORKERS_JSON_DOCS_PATHS = new Set(['/openapi.json', '/admin/auth-config']);
+
 function rejectWorkersFileAsset(req, res, next) {
 	if (!isWorkersDeploymentTarget()) {
+		return next();
+	}
+	const pathname = String((req && (req.path || req.url)) || '').split('?')[0];
+	if (WORKERS_JSON_DOCS_PATHS.has(pathname)) {
 		return next();
 	}
 	return sendError(res, 503, {
@@ -36,36 +46,33 @@ const adminDir = path.join(__dirname, '../admin');
 function getOpenApiDocsRouter() {
 	const router = express.Router();
 
+	router.use(rejectWorkersFileAsset);
+
 	router.get('/openapi.json', (req, res) => {
 		res.set('Cache-Control', 'no-cache');
 		return res.json(contract);
 	});
 
-	// This router is mounted before the rate limiter in app.js by design:
-	// public docs/admin assets must not consume the protected /api budget.
-	/* codeql[js/missing-rate-limiting] */
-	router.get('/docs', rejectWorkersFileAsset, (req, res) => {
+	router.get('/docs', (req, res) => {
 		res.set('Cache-Control', 'no-cache');
 		return res.sendFile(docsHtmlPath);
 	});
 
-	/* codeql[js/missing-rate-limiting] */
-	router.get('/docs/swagger-initializer.js', rejectWorkersFileAsset, (req, res) => res.sendFile(initializerPath));
-	router.use('/docs', rejectWorkersFileAsset, express.static(swaggerUiDist.getAbsoluteFSPath(), {
+	router.get('/docs/swagger-initializer.js', (req, res) => res.sendFile(initializerPath));
+	router.use('/docs', express.static(swaggerUiDist.getAbsoluteFSPath(), {
 		index: false,
 		immutable: true,
 		maxAge: '1d',
 	}));
 
-	/* codeql[js/missing-rate-limiting] */
-	router.get('/admin', rejectWorkersFileAsset, (req, res) => {
+	router.get('/admin', (req, res) => {
 		res.set('Cache-Control', 'no-cache');
 		return res.sendFile(path.join(adminDir, 'index.html'));
 	});
 
 	router.get('/admin/auth-config', (req, res) => res.json(getAdminAuthConfig()));
 
-	router.use('/admin', rejectWorkersFileAsset, express.static(adminDir, {
+	router.use('/admin', express.static(adminDir, {
 		index: false,
 		setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
 	}));
