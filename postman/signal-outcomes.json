@@ -34,7 +34,7 @@
 							"type": "text"
 						}
 					],
-					"description": "Lists bounded, chronological terminal signal outcome window changes (1h, 4h, 1D, 1W) for evaluated and unavailable results. Accepts OUTCOME_CHANGES_API_KEY or admin.viewer credentials.",
+					"description": "Lists bounded, chronological terminal signal outcome window changes (1h, 4h, 1D, 1W) for evaluated and unavailable results. An empty filtered page may still advance nextCursor past inspected non-matching records; save nextCursor after successfully processing each page, including empty pages, to resume from the last inspected record. The cursor never passes the first matching event that was not returned (the hasMore lookahead), which arrives on the next poll. Accepts OUTCOME_CHANGES_API_KEY or admin.viewer credentials.",
 					"url": {
 						"raw": "{{baseUrl}}/api/outcomes/changes?limit=50&exchange=BINANCE&symbol=BTCUSDT",
 						"host": [
@@ -67,6 +67,12 @@
 						"status": "OK",
 						"code": 200,
 						"body": "{\n  \"changes\": [\n    {\n      \"eventId\": \"outcome-doc-1:1D\",\n      \"outcomeId\": \"outcome-doc-1\",\n      \"exchange\": \"BINANCE\",\n      \"symbol\": \"BTCUSDT\",\n      \"horizon\": \"1D\",\n      \"state\": \"evaluated\",\n      \"recordedAt\": \"2026-12-10T10:00:00.000Z\",\n      \"receivedAt\": \"2026-12-09T10:00:00.000Z\",\n      \"price\": 98500,\n      \"return\": 2.15\n    }\n  ],\n  \"count\": 1,\n  \"hasMore\": false,\n  \"nextCursor\": \"eyJ2IjoxLCJyZWNvcmRlZEF0IjoiMjAyNi0xMi0xMFQxMDowMDowMC4wMDBaIiwiaWQiOiJvdXRjb21lLWRvYy0xOjFEIn0\",\n  \"retentionDays\": 365,\n  \"filters\": {\n    \"exchange\": \"BINANCE\",\n    \"symbol\": \"BTCUSDT\"\n  }\n}"
+					},
+					{
+						"name": "200 Empty Filtered Page (cursor advances)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"changes\": [],\n  \"count\": 0,\n  \"hasMore\": false,\n  \"nextCursor\": \"eyJ2IjoxLCJyZWNvcmRlZEF0IjoiMjAyNi0xMi0xMFQxMDowMDowMC4wMDBaIiwiaWQiOiJvdXRjb21lLWRvYy0xOjFEIn0\",\n  \"retentionDays\": 365,\n  \"filters\": {\n    \"exchange\": \"BINANCE\",\n    \"symbol\": \"BTCUSDT\"\n  }\n}"
 					},
 					{
 						"name": "400 Invalid Cursor",
@@ -124,7 +130,7 @@
 							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
 						}
 					],
-					"description": "Lists bounded, chronological terminal signal outcome window changes with X-Request-Id correlation header.",
+					"description": "Lists bounded, chronological terminal signal outcome window changes with X-Request-Id correlation header. An empty filtered page may still advance nextCursor past inspected non-matching records; save nextCursor after successfully processing each page, including empty pages, to resume from the last inspected record. The cursor never passes the first matching event that was not returned (the hasMore lookahead), which arrives on the next poll.",
 					"url": {
 						"raw": "{{baseUrl}}/api/outcomes/changes",
 						"host": [
