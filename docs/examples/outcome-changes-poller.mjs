@@ -7,6 +7,9 @@
  * - Pages forward through new terminal outcome changes.
  * - Deduplicates by eventId so retries/restarts never emit duplicate notifications.
  * - Persists the updated cursor ONLY after notification/processing succeeds.
+ * - An empty page can still advance nextCursor past inspected non-matching
+ *   records; save it after the page is processed so restarts do not reread that
+ *   tail. The cursor never passes an unreturned match, which arrives next poll.
  */
 
 import fs from 'node:fs/promises';
