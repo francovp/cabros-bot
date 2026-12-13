@@ -342,13 +342,16 @@ function resolveAutoTradeRequest(req) {
  * delivered alert into an error response. Live submission is tracked after a
  * durable reservation; dry-run validation completes before the response.
  */
-async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId }) {
+async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId, signalOccurrence }) {
 	try {
 		const outcome = await routeAlertToOrder({
 			alert,
 			parsed: parsedSignal,
 			requestId,
 			signalId,
+			// Issue #1601: a verified occurrence is the only source of execution
+			// authority; plain signal text never grants it.
+			signalOccurrence,
 		});
 		console.info('[Alert] auto-trade outcome', {
 			requestId,
@@ -361,6 +364,8 @@ async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId }) {
 			...(outcome && outcome.symbol ? { symbol: outcome.symbol } : {}),
 			...(outcome && outcome.dryRun !== undefined ? { dryRun: outcome.dryRun } : {}),
 			...(outcome && outcome.orderId ? { orderId: outcome.orderId } : {}),
+			...(outcome && outcome.policyGate ? { policyGate: outcome.policyGate } : {}),
+			...(outcome && outcome.simulated ? { simulated: outcome.simulated } : {}),
 		};
 	} catch (error) {
 		console.warn('[Alert] auto-trade bridge failed (fail-open)', {
@@ -1065,7 +1070,8 @@ function postAlert(botOrGetter) {
 				autoTrade = {
 					requested: true,
 					...(await dispatchAutoTrade({ alert, parsedSignal, requestId,
-						signalId: body && typeof body === 'object' ? body.signalId : undefined })),
+						signalId: body && typeof body === 'object' ? body.signalId : undefined,
+						signalOccurrence: body && typeof body === 'object' ? body.signalOccurrence : undefined })),
 				};
 			}
 

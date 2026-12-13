@@ -5,6 +5,11 @@ jest.mock('binance', () => ({ MainClient: jest.fn() }));
 const mockPlaceOrder = jest.fn();
 const mockReserveAutoTrade = jest.fn();
 const mockFinishAutoTrade = jest.fn();
+const mockGetPauseState = jest.fn();
+
+jest.mock('../../src/services/trading/TradingControlService', () => ({
+	getPauseState: (...args) => mockGetPauseState(...args),
+}));
 
 jest.mock('../../src/services/trading/AutoTradeReservationService', () => ({
 	reserveAutoTrade: (...args) => mockReserveAutoTrade(...args),
@@ -26,9 +31,11 @@ const {
 	routeAlertToOrder,
 	deriveOrderIntent,
 	buildAutoTradeKey,
+	buildExecutionFingerprint,
 	getAutoTradeConfig,
 	__resetForTesting,
 } = require('../../src/services/trading/AlertSignalRouter');
+const gate = require('../../src/services/trading/AutoTradeExecutionGate');
 const { waitForBackgroundTasks } = require('../../src/lib/backgroundTaskTracker');
 
 const TRADING_ENV_KEYS = [
@@ -38,6 +45,8 @@ const TRADING_ENV_KEYS = [
 	'AUTO_TRADE_MIN_ABS_SENTIMENT',
 	'AUTO_TRADE_COOLDOWN_BARS',
 	'ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION',
+	'ENABLE_AUTO_TRADE_POLICY_GATE',
+	'AUTO_TRADE_POLICY_JSON',
 	'ENABLE_BINANCE_TRADING',
 	'BINANCE_API_KEY',
 	'BINANCE_API_SECRET',
@@ -65,7 +74,9 @@ beforeEach(() => {
 	mockPlaceOrder.mockReset();
 	mockReserveAutoTrade.mockReset();
 	mockFinishAutoTrade.mockReset();
-	mockReserveAutoTrade.mockResolvedValue({ state: 'reserved' });
+	mockGetPauseState.mockReset();
+	mockGetPauseState.mockResolvedValue({ paused: false, unavailable: false });
+	mockReserveAutoTrade.mockResolvedValue({ state: 'reserved', id: 'res-1' });
 	mockFinishAutoTrade.mockResolvedValue(true);
 	mockPlaceOrder.mockResolvedValue({
 		success: true,
@@ -74,6 +85,7 @@ beforeEach(() => {
 		order: { orderId: 111, symbol: 'BTCUSDT', side: 'BUY', status: 'FILLED' },
 	});
 	__resetForTesting();
+	gate.resetExecutionGateForTesting();
 });
 
 afterEach(() => {
@@ -482,5 +494,174 @@ describe('routeAlertToOrder', () => {
 				errorCode: 'BINANCE_ORDER_STATUS_UNKNOWN',
 			}),
 		);
+	});
+});
+
+describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
+	function verifiedOccurrence(overrides = {}) {
+		const alert = buyAlert();
+		const parsed = buyParsed();
+		const intent = deriveOrderIntent({ alert, parsed, config: getAutoTradeConfig() });
+		return {
+			signalId: 'gate-signal-1',
+			verified: true,
+			provenance: 'original-webhook',
+			executionOptIn: true,
+			source: 'webhook',
+			strategy: 'breakout',
+			symbol: 'BTCUSDT',
+			side: 'BUY',
+			fingerprint: buildExecutionFingerprint({ parsed, order: intent.order, binanceConfig: mockConfig }),
+			observedAt: new Date(Date.now() - 1000).toISOString(),
+			evidencePrice: 50000,
+			quoteNotional: 25,
+			superseded: false,
+			outcomeSuppressed: false,
+			portfolioWithinLimit: true,
+			protectionSatisfied: true,
+			filtersPass: true,
+			...overrides,
+		};
+	}
+
+	function enableGate() {
+		process.env.ENABLE_AUTO_TRADE_POLICY_GATE = 'true';
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			version: 'operator-v2',
+			sources: ['webhook'],
+			strategies: ['breakout'],
+			symbols: ['BTCUSDT'],
+			sides: ['BUY'],
+			maxNotional: 100,
+			maxAgeMs: 60000,
+			maxPriceDriftPct: 2,
+		});
+	}
+
+	it('leaves the existing path byte-for-byte unchanged while the gate is off', async () => {
+		enableLiveAutoTrade();
+		const result = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'bar-123', requestId: 'r1',
+		});
+		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
+		expect(result).not.toHaveProperty('policyGate');
+		expect(result).not.toHaveProperty('simulated');
+		expect(mockReserveAutoTrade).toHaveBeenCalledTimes(1);
+	});
+
+	it('simulates without any order, reservation, cooldown or pause mutation', async () => {
+		enableGate();
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		// dry-run is the default — the gate must short-circuit before placeOrder.
+		const result = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			signalOccurrence: verifiedOccurrence(),
+		});
+		expect(result.executed).toBe(false);
+		expect(result.reason).toBe('SIMULATION_ONLY');
+		expect(result.simulated).toMatchObject({ verdict: 'would-submit', approved: false });
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		expect(mockFinishAutoTrade).not.toHaveBeenCalled();
+		expect(mockGetPauseState).not.toHaveBeenCalled();
+		expect(gate.getStatus('gate-signal-1')).toBeNull();
+	});
+
+	it('blocks live execution for a missing or unverified signal occurrence', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		const missing = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'bar-123', requestId: 'r1',
+		});
+		expect(missing).toMatchObject({ executed: false, reason: 'MISSING_SIGNAL_ID' });
+		expect(missing.policyGate).toMatchObject({ verdict: 'blocked', approved: false });
+		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+		const unverified = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'bar-124', requestId: 'r2',
+			signalOccurrence: verifiedOccurrence({ verified: false }),
+		});
+		expect(unverified.reason).toBe('SIGNAL_NOT_VERIFIED');
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+		expect(gate.getStatus('bar-123')).toMatchObject({ verdict: 'blocked', state: 'blocked' });
+	});
+
+	it('blocks live execution when the operator policy rejects the occurrence', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		const result = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			signalOccurrence: verifiedOccurrence({ symbol: 'DOGEUSDT' }),
+		});
+		expect(result.reason).toBe('SYMBOL_NOT_ALLOWED');
+		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it('blocks live execution when the kill-switch is engaged between evaluation and dispatch', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		mockGetPauseState.mockResolvedValue({ paused: true, unavailable: false });
+		const result = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			signalOccurrence: verifiedOccurrence(),
+		});
+		expect(result.reason).toBe('PAUSED');
+		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it('authorizes an eligible occurrence and records the submitted lifecycle', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		mockPlaceOrder.mockResolvedValue({
+			success: true, dryRun: false, environment: 'testnet', order: { orderId: 777 },
+		});
+		const result = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			signalOccurrence: verifiedOccurrence(),
+		});
+		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
+		await waitForBackgroundTasks();
+		expect(mockReserveAutoTrade).toHaveBeenCalledTimes(1);
+		expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+		expect(mockFinishAutoTrade).toHaveBeenCalledWith(expect.any(Object), 'submitted', { orderId: 777 });
+		expect(gate.getStatus('gate-signal-1')).toMatchObject({
+			verdict: 'would-submit',
+			state: 'submitted',
+			policyVersion: 'operator-v2',
+		});
+	});
+
+	it('submits at most once when immediate and deferred paths race for one occurrence', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		mockPlaceOrder.mockResolvedValue({
+			success: true, dryRun: false, environment: 'testnet', order: { orderId: 888 },
+		});
+		let reservations = 0;
+		mockReserveAutoTrade.mockImplementation(async () => {
+			reservations += 1;
+			return reservations === 1
+				? { state: 'reserved', id: 'res-race' }
+				: { state: 'duplicate', status: 'pending' };
+		});
+		const occurrence = verifiedOccurrence();
+		const [first, second] = await Promise.all([
+			routeAlertToOrder({
+				alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+				signalOccurrence: occurrence,
+			}),
+			routeAlertToOrder({
+				alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r2',
+				signalOccurrence: occurrence,
+			}),
+		]);
+		const reasons = [first.reason, second.reason].sort();
+		expect(reasons).toEqual(['ORDER_PENDING', 'SIGNAL_ALREADY_RESERVED']);
+		await waitForBackgroundTasks();
+		expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+		expect(gate.getStatus('gate-signal-1')).toMatchObject({ state: 'submitted' });
 	});
 });

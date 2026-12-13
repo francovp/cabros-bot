@@ -5087,6 +5087,83 @@
         "x-admin-role": "admin.viewer"
       }
     },
+    "/api/trading/auto-trade/status/{signalId}": {
+      "get": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Read the scoped execution-policy status for a verified signal ID",
+        "description": "Returns the bounded, sanitized gate decision and lifecycle state recorded for one signal ID (blocked, reserved, submitted, partially_filled, filled, rejected or indeterminate where evidenced). Requires admin.viewer or higher. Simulation records no status. This endpoint performs no side effects and never places an order.",
+        "operationId": "getAutoTradeGateStatus",
+        "parameters": [
+          {
+            "name": "signalId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._:-]+$"
+            },
+            "description": "Verified signal occurrence ID."
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped gate status returned",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoTradeGateStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
+      }
+    },
     "/api/trading/binance/pause": {
       "get": {
         "tags": [
@@ -14751,6 +14828,10 @@
             "pattern": "^[A-Za-z0-9._:-]+$",
             "description": "Stable occurrence ID supplied by the signal producer. Required for live auto-trade; reuse the same ID on retries and use a new ID for each new signal occurrence."
           },
+          "signalOccurrence": {
+            "$ref": "#/components/schemas/VerifiedSignalOccurrence",
+            "description": "Verified stored occurrence evaluated by the execution policy gate when ENABLE_AUTO_TRADE_POLICY_GATE is on (issue #1601). Simulation never approves."
+          },
           "traderIntent": {
             "$ref": "#/components/schemas/TraderIntent"
           }
@@ -21969,7 +22050,38 @@
               "SIGNAL_ID_CONFLICT",
               "SIGNAL_ALREADY_RESERVED",
               "ORDER_PENDING",
-              "EXCHANGE_NOT_SUPPORTED"
+              "EXCHANGE_NOT_SUPPORTED",
+              "SIMULATION_ONLY",
+              "MISSING_SIGNAL_ID",
+              "INVALID_SIGNAL_ID",
+              "SIGNAL_NOT_VERIFIED",
+              "UNTRUSTED_PROVENANCE",
+              "REPLAY_NOT_ALLOWED",
+              "TEST_NOT_ALLOWED",
+              "SHADOW_NOT_ALLOWED",
+              "NO_EXECUTION_OPT_IN",
+              "INPUTS_CHANGED",
+              "POLICY_NOT_CONFIGURED",
+              "POLICY_VERSION_UNSUPPORTED",
+              "SOURCE_NOT_ALLOWED",
+              "STRATEGY_NOT_ALLOWED",
+              "SIDE_NOT_ALLOWED",
+              "NOTIONAL_EXCEEDS_CAP",
+              "STALE_EVIDENCE",
+              "QUOTE_DRIFT_EXCEEDED",
+              "SELL_INVENTORY_REQUIRED",
+              "SELL_EXCEEDS_INVENTORY",
+              "SHORTS_NOT_ALLOWED",
+              "SENTIMENT_REJECTED",
+              "PAUSED",
+              "SUPERSEDED",
+              "OUTCOME_SUPPRESSED",
+              "ENVIRONMENT_MISMATCH",
+              "PORTFOLIO_LIMIT_EXCEEDED",
+              "PROTECTION_REQUIRED",
+              "FILTER_REJECTED",
+              "MISSING_REQUIRED_EVIDENCE",
+              "INTERNAL_ERROR"
             ]
           },
           "symbol": {
@@ -21983,11 +22095,263 @@
           "orderId": {
             "type": "integer",
             "description": "Binance order id, present only when executed."
+          },
+          "policyGate": {
+            "$ref": "#/components/schemas/ExecutionGateDecision"
+          },
+          "simulated": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ExecutionGateDecision"
+              }
+            ],
+            "description": "Simulation verdict when ENABLE_AUTO_TRADE_POLICY_GATE is on and AUTO_TRADE_DRY_RUN is true. Simulation never approves execution."
           }
         },
         "required": [
           "requested",
           "executed"
+        ]
+      },
+      "ExecutionGateDecision": {
+        "type": "object",
+        "description": "Sanitized policy-gate verdict for a verified signal occurrence (issue #1601). Contains only closed-enum verdicts/reasons and allow-listed scalars; never alert text, chat ids, credentials or provider payloads.",
+        "additionalProperties": false,
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "would-submit",
+              "blocked",
+              "unknown"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "ELIGIBLE",
+              "MISSING_SIGNAL_ID",
+              "INVALID_SIGNAL_ID",
+              "SIGNAL_NOT_VERIFIED",
+              "UNTRUSTED_PROVENANCE",
+              "REPLAY_NOT_ALLOWED",
+              "TEST_NOT_ALLOWED",
+              "SHADOW_NOT_ALLOWED",
+              "NO_EXECUTION_OPT_IN",
+              "INPUTS_CHANGED",
+              "POLICY_NOT_CONFIGURED",
+              "POLICY_VERSION_UNSUPPORTED",
+              "SOURCE_NOT_ALLOWED",
+              "STRATEGY_NOT_ALLOWED",
+              "SYMBOL_NOT_ALLOWED",
+              "SIDE_NOT_ALLOWED",
+              "NOTIONAL_EXCEEDS_CAP",
+              "STALE_EVIDENCE",
+              "QUOTE_DRIFT_EXCEEDED",
+              "SELL_INVENTORY_REQUIRED",
+              "SELL_EXCEEDS_INVENTORY",
+              "SHORTS_NOT_ALLOWED",
+              "SENTIMENT_REJECTED",
+              "PAUSED",
+              "SUPERSEDED",
+              "OUTCOME_SUPPRESSED",
+              "ENVIRONMENT_MISMATCH",
+              "PORTFOLIO_LIMIT_EXCEEDED",
+              "PROTECTION_REQUIRED",
+              "FILTER_REJECTED",
+              "MISSING_REQUIRED_EVIDENCE",
+              "INTERNAL_ERROR"
+            ]
+          },
+          "signalId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          },
+          "policyVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
+          },
+          "evidenceTime": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO timestamp of the verified occurrence evidence."
+          },
+          "sizingBasis": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Symbol, side and policy-capped notional basis for the decision."
+          },
+          "deferredChecks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Checks revalidated immediately before submission (issue #1601)."
+          },
+          "simulation": {
+            "type": "boolean",
+            "description": "True for simulation decisions; simulation never approves."
+          },
+          "approved": {
+            "type": "boolean",
+            "description": "True only for a would-submit authorization decision; always false for simulation."
+          }
+        },
+        "required": [
+          "verdict",
+          "reason"
+        ]
+      },
+      "VerifiedSignalOccurrence": {
+        "type": "object",
+        "description": "Trusted, verified signal occurrence used as the only source of execution authority (issue #1601). Plain alert text never grants authority.",
+        "additionalProperties": true,
+        "properties": {
+          "signalId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$"
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "provenance": {
+            "type": "string",
+            "description": "Must be original-webhook; replay, test, shadow and assistant provenance are rejected."
+          },
+          "executionOptIn": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ]
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "Fingerprint of the stored intent; must match the intent being submitted."
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "evidencePrice": {
+            "type": "number"
+          },
+          "quoteNotional": {
+            "type": "number"
+          },
+          "superseded": {
+            "type": "boolean"
+          },
+          "outcomeSuppressed": {
+            "type": "boolean"
+          },
+          "portfolioWithinLimit": {
+            "type": "boolean"
+          },
+          "protectionSatisfied": {
+            "type": "boolean"
+          },
+          "filtersPass": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "signalId",
+          "verified",
+          "provenance",
+          "executionOptIn",
+          "fingerprint"
+        ]
+      },
+      "AutoTradeGateStatus": {
+        "type": "object",
+        "description": "Scoped, sanitized lifecycle status for one signal ID (issue #1601). Present only after an authorization decision was recorded.",
+        "additionalProperties": true,
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "signalId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "object",
+            "properties": {
+              "signalId": {
+                "type": "string"
+              },
+              "verdict": {
+                "type": "string",
+                "enum": [
+                  "would-submit",
+                  "blocked",
+                  "unknown"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              },
+              "policyVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "evidenceTime": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "blocked",
+                  "reserved",
+                  "submitted",
+                  "partially_filled",
+                  "filled",
+                  "rejected",
+                  "indeterminate"
+                ]
+              },
+              "decision": {
+                "$ref": "#/components/schemas/ExecutionGateDecision"
+              }
+            }
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "signalId",
+          "status"
         ]
       },
       "NewsMonitorCacheDependency": {

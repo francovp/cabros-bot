@@ -461,3 +461,15 @@ Behavior:
 - When resolved as `placed`: marks status as `submitted`, updates `orderId`, retains repeat suppression cooldown, and audits the mutation.
 - Fully idempotent: repeat calls with identical determinations return `{ success: true, idempotent: true, action: 'already_resolved', reservation }`. Conflicting determinations fail closed with `409 CONFLICT`.
 
+### Automated Spot execution policy gate (issue #1601)
+
+`ENABLE_AUTO_TRADE_POLICY_GATE` (default off, environment-only, excluded from Firebase Remote Config) adds a fail-closed policy gate in front of the existing auto-trade router. When off, behaviour is unchanged. When on, live execution additionally requires a verified stored signal occurrence (`signalOccurrence` on `POST /api/webhook/alert`: trusted `original-webhook` provenance, explicit `executionOptIn`, matching intent fingerprint) and an operator preauthorization in `AUTO_TRADE_POLICY_JSON` (version, sources, strategies, symbols, sides, `maxNotional`, `maxAgeMs`, `maxPriceDriftPct`, environment). Replay, test, shadow, assistant-derived, unverified or changed inputs are rejected; authority is never derived from alert text.
+
+With `AUTO_TRADE_DRY_RUN=true` the gate only simulates: `autoTrade.simulated` returns `would-submit`, `blocked` or `unknown` with a closed-enum reason, evidence time, policy version, sizing basis and checks deferred to execution. Simulation places no order, writes no reservation, mutates no cooldown or pause state, redelivers no alert, and is never an approval. Immediately before a live submission the router revalidates policy, freshness, supersession, quote drift, sentiment, outcome suppression, pause (fail-closed when unreadable), environment, allowlist, portfolio limits and protection requirements. SELL requires proven free inventory and is capped by it; shorts are refused. The existing durable `AutoTradeReservationService` reservation remains the single-writer guard across immediate and deferred paths, and ambiguous outcomes stay indeterminate for reconciliation via `GET`/`POST /api/trading/binance/reconciliation/:reservationId`.
+
+Demo verification: keep `BINANCE_TRADING_ENV=testnet` and `AUTO_TRADE_DRY_RUN=true`, enable the gate with a testnet-scoped policy, send a verified occurrence, and confirm `SIMULATION_ONLY` plus `would-submit`/`blocked` reasons before enabling any live policy. Rollback is `ENABLE_AUTO_TRADE_POLICY_GATE=false` plus a redeploy; recorded decisions are process-local and expire with the process.
+
+### GET /api/trading/auto-trade/status/:signalId
+
+`GET /api/trading/auto-trade/status/:signalId` returns the scoped, sanitized gate decision and lifecycle state for one signal ID (`blocked`, `reserved`, `submitted`, `partially_filled`, `filled`, `rejected` or `indeterminate` where evidenced), behind `admin.viewer` access. Unknown IDs return `404 SIGNAL_NOT_FOUND`; simulation records no status. The response never contains alert text, chat ids, credentials or provider payloads.
+

@@ -1,0 +1,330 @@
+'use strict';
+
+/**
+ * Issue #1601 — gate automated Spot execution by a verified signal ID and policy.
+ *
+ * The gate is fail-closed and side-effect free in simulation. These tests pin
+ * the three required verdicts (allowed / missing-or-unverified signal ID /
+ * policy rejection), the honesty of the returned evidence, and the bounded
+ * status surface keyed by signal ID.
+ */
+
+const GATE = require('../../src/services/trading/AutoTradeExecutionGate');
+
+const ENV_KEYS = ['ENABLE_AUTO_TRADE_POLICY_GATE', 'AUTO_TRADE_POLICY_JSON'];
+
+let savedEnv;
+
+beforeEach(() => {
+	savedEnv = { ...process.env };
+	for (const key of ENV_KEYS) delete process.env[key];
+	GATE.resetExecutionGateForTesting();
+});
+
+afterEach(() => {
+	for (const key of Object.keys(process.env)) {
+		if (!(key in savedEnv)) delete process.env[key];
+	}
+	Object.assign(process.env, savedEnv);
+});
+
+const NOW = Date.parse('2026-12-12T12:00:00.000Z');
+
+function occurrence(overrides = {}) {
+	return {
+		signalId: 'sig-btc-001',
+		verified: true,
+		provenance: 'original-webhook',
+		executionOptIn: true,
+		source: 'webhook',
+		strategy: 'breakout',
+		symbol: 'BTCUSDT',
+		side: 'BUY',
+		fingerprint: 'fingerprint-1',
+		observedAt: new Date(NOW - 1000).toISOString(),
+		evidencePrice: 50000,
+		quoteNotional: 50,
+		...overrides,
+	};
+}
+
+function policy(overrides = {}) {
+	return {
+		version: 'policy-v1',
+		sources: ['webhook'],
+		strategies: ['breakout', 'mean_reversion'],
+		symbols: ['BTCUSDT', 'ETHUSDT'],
+		sides: ['BUY'],
+		maxNotional: 100,
+		maxAgeMs: 60000,
+		maxPriceDriftPct: 2,
+		...overrides,
+	};
+}
+
+function context(overrides = {}) {
+	return {
+		expectedFingerprint: 'fingerprint-1',
+		currentPrice: 50100,
+		paused: false,
+		environment: 'testnet',
+		allowedSymbols: ['BTCUSDT', 'ETHUSDT'],
+		outcomeSuppressed: false,
+		superseded: false,
+		sentiment: 0.8,
+		portfolioWithinLimit: true,
+		protectionSatisfied: true,
+		filtersPass: true,
+		...overrides,
+	};
+}
+
+function evaluate(overrides = {}) {
+	return GATE.evaluateExecutionGate({
+		occurrence: overrides.occurrence === undefined ? occurrence() : overrides.occurrence,
+		policy: overrides.policy === undefined ? policy() : overrides.policy,
+		context: overrides.context === undefined ? context() : overrides.context,
+		nowMs: overrides.nowMs === undefined ? NOW : overrides.nowMs,
+	});
+}
+
+describe('AutoTradeExecutionGate — enablement and defaults', () => {
+	it('is disabled by default and enabled only by explicit opt-in', () => {
+		expect(GATE.isGateEnabled()).toBe(false);
+		process.env.ENABLE_AUTO_TRADE_POLICY_GATE = 'true';
+		expect(GATE.isGateEnabled()).toBe(true);
+		process.env.ENABLE_AUTO_TRADE_POLICY_GATE = 'yes';
+		expect(GATE.isGateEnabled()).toBe(false);
+	});
+
+	it('defaults to a deny-all policy when no operator preauthorization is configured', () => {
+		const configured = GATE.getConfiguredPolicy();
+		expect(configured.version).toBe('v1');
+		expect(configured.sources).toEqual([]);
+		expect(configured.symbols).toEqual([]);
+		expect(configured.sides).toEqual([]);
+	});
+
+	it('reads an operator policy but fails closed on malformed JSON', () => {
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			version: 'operator-v2',
+			sources: ['webhook'],
+			symbols: ['BTCUSDT'],
+			sides: ['BUY'],
+			maxNotional: 25,
+		});
+		expect(GATE.getConfiguredPolicy().version).toBe('operator-v2');
+		process.env.AUTO_TRADE_POLICY_JSON = '{not json';
+		expect(GATE.getConfiguredPolicy().version).toBe('v1');
+	});
+});
+
+describe('AutoTradeExecutionGate — allowed', () => {
+	it('returns would-submit with evidence, policy version, sizing basis and deferred checks', () => {
+		const decision = evaluate();
+		expect(decision.verdict).toBe('would-submit');
+		expect(decision.reason).toBe('ELIGIBLE');
+		expect(decision.signalId).toBe('sig-btc-001');
+		expect(decision.policyVersion).toBe('policy-v1');
+		expect(decision.evidenceTime).toBe(new Date(NOW - 1000).toISOString());
+		expect(decision.sizingBasis).toEqual(expect.objectContaining({
+			symbol: 'BTCUSDT',
+			side: 'BUY',
+			maxNotional: 100,
+		}));
+		expect(decision.deferredChecks).toEqual(expect.arrayContaining(['pause', 'exchange-filters', 'reconciliation']));
+		expect(Object.values(decision.checks)).not.toContain('fail');
+	});
+
+	it('does not echo raw alert text, chat ids or credentials', () => {
+		const decision = evaluate({
+			occurrence: occurrence({ alertText: 'SECRET SIGNAL TEXT', chatId: '12345@g.us' }),
+		});
+		const serialized = JSON.stringify(decision);
+		expect(serialized).not.toContain('SECRET SIGNAL TEXT');
+		expect(serialized).not.toContain('12345@g.us');
+	});
+});
+
+describe('AutoTradeExecutionGate — missing or unverified signal ID', () => {
+	it('blocks a missing signal ID', () => {
+		const decision = evaluate({ occurrence: occurrence({ signalId: undefined }) });
+		expect(decision.verdict).toBe('blocked');
+		expect(decision.reason).toBe('MISSING_SIGNAL_ID');
+	});
+
+	it('blocks a malformed signal ID', () => {
+		const decision = evaluate({ occurrence: occurrence({ signalId: 'bad id with spaces!' }) });
+		expect(decision.verdict).toBe('blocked');
+		expect(decision.reason).toBe('INVALID_SIGNAL_ID');
+	});
+
+	it('blocks an unverified or absent verification flag', () => {
+		expect(evaluate({ occurrence: occurrence({ verified: false }) }).reason).toBe('SIGNAL_NOT_VERIFIED');
+		expect(evaluate({ occurrence: occurrence({ verified: undefined }) }).reason).toBe('SIGNAL_NOT_VERIFIED');
+	});
+
+	it('blocks replay, test, shadow and non-original provenance', () => {
+		expect(evaluate({ occurrence: occurrence({ provenance: 'replay' }) }).reason).toBe('REPLAY_NOT_ALLOWED');
+		expect(evaluate({ occurrence: occurrence({ provenance: 'test' }) }).reason).toBe('TEST_NOT_ALLOWED');
+		expect(evaluate({ occurrence: occurrence({ provenance: 'shadow' }) }).reason).toBe('SHADOW_NOT_ALLOWED');
+		expect(evaluate({ occurrence: occurrence({ provenance: 'assistant' }) }).reason).toBe('UNTRUSTED_PROVENANCE');
+		expect(evaluate({ occurrence: occurrence({ provenance: undefined }) }).reason).toBe('UNTRUSTED_PROVENANCE');
+	});
+
+	it('blocks an occurrence without explicit execution opt-in', () => {
+		expect(evaluate({ occurrence: occurrence({ executionOptIn: false }) }).reason).toBe('NO_EXECUTION_OPT_IN');
+	});
+
+	it('blocks changed inputs (fingerprint mismatch)', () => {
+		expect(evaluate({ occurrence: occurrence({ fingerprint: 'different' }) }).reason).toBe('INPUTS_CHANGED');
+	});
+});
+
+describe('AutoTradeExecutionGate — policy rejection', () => {
+	it('blocks a symbol, side or source outside the policy', () => {
+		expect(evaluate({ occurrence: occurrence({ symbol: 'DOGEUSDT' }) }).reason).toBe('SYMBOL_NOT_ALLOWED');
+		expect(evaluate({ occurrence: occurrence({ side: 'SELL' }) }).reason).toBe('SIDE_NOT_ALLOWED');
+		expect(evaluate({ occurrence: occurrence({ source: 'email' }) }).reason).toBe('SOURCE_NOT_ALLOWED');
+		expect(evaluate({ occurrence: occurrence({ strategy: 'unknown' }) }).reason).toBe('STRATEGY_NOT_ALLOWED');
+	});
+
+	it('blocks notional above the policy cap and negative sized inputs', () => {
+		expect(evaluate({ occurrence: occurrence({ quoteNotional: 500 }) }).reason).toBe('NOTIONAL_EXCEEDS_CAP');
+		expect(evaluate({ occurrence: occurrence({ quoteNotional: -1 }) }).reason).toBe('NOTIONAL_EXCEEDS_CAP');
+	});
+
+	it('blocks stale evidence', () => {
+		const decision = evaluate({ occurrence: occurrence({ observedAt: new Date(NOW - 120000).toISOString() }) });
+		expect(decision.verdict).toBe('blocked');
+		expect(decision.reason).toBe('STALE_EVIDENCE');
+	});
+
+	it('requires inventory for SELL and refuses shorts', () => {
+		const sellPolicy = policy({ sides: ['BUY', 'SELL'] });
+		expect(evaluate({
+			occurrence: occurrence({ side: 'SELL' }),
+			policy: sellPolicy,
+		}).reason).toBe('SELL_INVENTORY_REQUIRED');
+		expect(evaluate({
+			occurrence: occurrence({ side: 'SELL', authorizedFreeInventory: 10, quoteNotional: 20 }),
+			policy: sellPolicy,
+		}).reason).toBe('SELL_EXCEEDS_INVENTORY');
+		expect(evaluate({
+			occurrence: occurrence({ side: 'SELL', authorizedFreeInventory: 100, quoteNotional: 20, short: true }),
+			policy: sellPolicy,
+		}).reason).toBe('SHORTS_NOT_ALLOWED');
+		const okSell = evaluate({
+			occurrence: occurrence({ side: 'SELL', authorizedFreeInventory: 100, quoteNotional: 20 }),
+			policy: sellPolicy,
+			context: context({ sentiment: -0.8 }),
+		});
+		expect(okSell.verdict).toBe('would-submit');
+	});
+
+	it('blocks a paused environment, superseded signal or suppressed outcome', () => {
+		expect(evaluate({ context: context({ paused: true }) }).reason).toBe('PAUSED');
+		expect(evaluate({ context: context({ superseded: true }) }).reason).toBe('SUPERSEDED');
+		expect(evaluate({ context: context({ outcomeSuppressed: true }) }).reason).toBe('OUTCOME_SUPPRESSED');
+	});
+
+	it('blocks excessive quote drift', () => {
+		expect(evaluate({ context: context({ currentPrice: 60000 }) }).reason).toBe('QUOTE_DRIFT_EXCEEDED');
+	});
+
+	it('blocks an environment mismatch, portfolio limit, missing protection and failed filters', () => {
+		expect(evaluate({ context: context({ environment: 'live' }) }).reason).toBe('ENVIRONMENT_MISMATCH');
+		expect(evaluate({ context: context({ portfolioWithinLimit: false }) }).reason).toBe('PORTFOLIO_LIMIT_EXCEEDED');
+		expect(evaluate({ context: context({ protectionSatisfied: false }) }).reason).toBe('PROTECTION_REQUIRED');
+		expect(evaluate({ context: context({ filtersPass: false }) }).reason).toBe('FILTER_REJECTED');
+		expect(evaluate({ context: context({ sentiment: 0.1 }) }).reason).toBe('SENTIMENT_REJECTED');
+	});
+});
+
+describe('AutoTradeExecutionGate — unknown verdict and fail-open safety', () => {
+	it('returns unknown when required revalidation evidence is missing', () => {
+		const decision = evaluate({ context: { expectedFingerprint: 'fingerprint-1' } });
+		expect(decision.verdict).toBe('unknown');
+		expect(decision.reason).toBe('MISSING_REQUIRED_EVIDENCE');
+	});
+
+	it('never throws on malformed inputs', () => {
+		expect(() => evaluate({ occurrence: null, policy: null, context: null })).not.toThrow();
+		expect(() => evaluate({ occurrence: 'string', policy: 42, context: [] })).not.toThrow();
+		const decision = evaluate({ occurrence: null, policy: null, context: null });
+		expect(['blocked', 'unknown']).toContain(decision.verdict);
+		expect(GATE.REASONS).toContain(decision.reason);
+	});
+
+	it('uses only closed verdict, reason and lifecycle values', () => {
+		const decision = evaluate();
+		expect(GATE.VERDICTS).toContain(decision.verdict);
+		expect(GATE.REASONS).toContain(decision.reason);
+	});
+});
+
+describe('AutoTradeExecutionGate — simulation has no side effects', () => {
+	it('returns a decision but records nothing and never authorizes', () => {
+		const decision = GATE.simulateExecution({
+			occurrence: occurrence(),
+			policy: policy(),
+			context: context(),
+			nowMs: NOW,
+		});
+		expect(decision.verdict).toBe('would-submit');
+		expect(decision.approved).toBe(false);
+		expect(GATE.getDecisionBySignalId('sig-btc-001')).toBeNull();
+		expect(GATE.getStatusSnapshot()).toEqual([]);
+	});
+
+	it('returns blocked simulation for an unverified signal without recording state', () => {
+		const decision = GATE.simulateExecution({
+			occurrence: occurrence({ verified: false }),
+			policy: policy(),
+			context: context(),
+			nowMs: NOW,
+		});
+		expect(decision.verdict).toBe('blocked');
+		expect(decision.reason).toBe('SIGNAL_NOT_VERIFIED');
+		expect(GATE.getStatusSnapshot()).toEqual([]);
+	});
+});
+
+describe('AutoTradeExecutionGate — scoped status by signal ID', () => {
+	it('records an authorization decision and exposes a sanitized status', () => {
+		const decision = GATE.authorizeExecution({
+			occurrence: occurrence(),
+			policy: policy(),
+			context: context(),
+			nowMs: NOW,
+		});
+		GATE.recordLifecycle('sig-btc-001', 'reserved', { reservationId: 'res-1' });
+		const status = GATE.getStatus('sig-btc-001');
+		expect(status).toEqual(expect.objectContaining({
+			signalId: 'sig-btc-001',
+			verdict: 'would-submit',
+			reason: 'ELIGIBLE',
+			policyVersion: 'policy-v1',
+			state: 'reserved',
+		}));
+		expect(status).not.toHaveProperty('alertText');
+		expect(GATE.getDecisionBySignalId('sig-btc-001').verdict).toBe('would-submit');
+	});
+
+	it('supports all documented lifecycle states and refuses unknown ones', () => {
+		for (const state of ['blocked', 'reserved', 'submitted', 'partially_filled', 'filled', 'rejected', 'indeterminate']) {
+			GATE.recordLifecycle('sig-life', state);
+			expect(GATE.getStatus('sig-life').state).toBe(state);
+		}
+		expect(() => GATE.recordLifecycle('sig-life', 'bogus')).not.toThrow();
+		expect(GATE.getStatus('sig-life').state).toBe('indeterminate');
+	});
+
+	it('bounds the status store and returns null for unknown IDs', () => {
+		for (let i = 0; i < GATE.STATUS_LIMIT + 5; i += 1) {
+			GATE.recordDecision(`sig-${i}`, { verdict: 'blocked', reason: 'SYMBOL_NOT_ALLOWED' });
+		}
+		expect(GATE.getStatusSnapshot().length).toBeLessThanOrEqual(GATE.STATUS_LIMIT);
+		expect(GATE.getStatus('sig-does-not-exist')).toBeNull();
+	});
+});

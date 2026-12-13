@@ -34570,6 +34570,230 @@
               "body": "{\n  \"success\": false,\n  \"error\": \"Reservation already resolved as placed\",\n  \"code\": \"RESERVATION_ALREADY_RESOLVED\"\n}"
             }
           ]
+        },
+        {
+          "name": "GET Auto-Trade Gate Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"gate status is scoped and sanitized\", function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.success).to.be.true;",
+                  "    pm.expect(json.status.state).to.eql(\"submitted\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Scoped, sanitized execution-policy status for one verified signal ID (issue #1601). Simulation records no status; an unknown ID returns 404 SIGNAL_NOT_FOUND. Requires admin.viewer.",
+            "url": {
+              "raw": "{{baseUrl}}/api/trading/auto-trade/status/gate-signal-1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "trading",
+                "auto-trade",
+                "status",
+                "gate-signal-1"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Submitted",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "X-Request-Id",
+                  "value": "req-gate-status-200"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"signalId\": \"gate-signal-1\",\n  \"status\": {\n    \"signalId\": \"gate-signal-1\",\n    \"verdict\": \"would-submit\",\n    \"reason\": \"ELIGIBLE\",\n    \"policyVersion\": \"operator-v2\",\n    \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n    \"state\": \"submitted\",\n    \"recordedAt\": \"2026-12-12T12:00:00.000Z\",\n    \"updatedAt\": \"2026-12-12T12:00:01.000Z\",\n    \"decision\": {\n      \"verdict\": \"would-submit\",\n      \"reason\": \"ELIGIBLE\",\n      \"signalId\": \"gate-signal-1\",\n      \"policyVersion\": \"operator-v2\",\n      \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n      \"sizingBasis\": { \"symbol\": \"BTCUSDT\", \"side\": \"BUY\", \"maxNotional\": 100, \"plannedNotional\": 25, \"basis\": \"authorized-quote-notional\" },\n      \"deferredChecks\": [\"pause\", \"environment\", \"quote-drift\", \"outcome-suppression\", \"exchange-filters\", \"portfolio-limits\", \"protection-requirements\", \"reconciliation\"]\n    }\n  },\n  \"requestId\": \"req-gate-status-200\"\n}"
+            },
+            {
+              "name": "Not Found",
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "X-Request-Id",
+                  "value": "req-gate-status-404"
+                }
+              ],
+              "body": "{\n  \"success\": false,\n  \"error\": \"No execution decision recorded for this signal ID\",\n  \"code\": \"SIGNAL_NOT_FOUND\",\n  \"requestId\": \"req-gate-status-404\",\n  \"retryable\": false\n}"
+            },
+            {
+              "name": "Invalid Signal ID",
+              "status": "Bad Request",
+              "code": 400,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "X-Request-Id",
+                  "value": "req-gate-status-400"
+                }
+              ],
+              "body": "{\n  \"success\": false,\n  \"error\": \"signalId must match /^[A-Za-z0-9._:-]{1,128}$/\",\n  \"code\": \"INVALID_REQUEST\",\n  \"requestId\": \"req-gate-status-400\",\n  \"retryable\": false\n}"
+            }
+          ]
+        },
+        {
+          "name": "GET Auto-Trade Gate Status (request ID echo)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+                  "    pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1601-test-001\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              },
+              {
+                "key": "X-Request-Id",
+                "value": "gh1601-test-001",
+                "type": "text",
+                "description": "Optional client-supplied correlation ID. Returned verbatim in the X-Request-Id response header."
+              }
+            ],
+            "description": "Scoped gate status with a client-supplied X-Request-Id that must be echoed verbatim (issue #1601).",
+            "url": {
+              "raw": "{{baseUrl}}/api/trading/auto-trade/status/gate-signal-1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "trading",
+                "auto-trade",
+                "status",
+                "gate-signal-1"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Submitted (request ID echo)",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "X-Request-Id",
+                  "value": "gh1601-test-001"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"signalId\": \"gate-signal-1\",\n  \"status\": {\n    \"signalId\": \"gate-signal-1\",\n    \"verdict\": \"would-submit\",\n    \"reason\": \"ELIGIBLE\",\n    \"policyVersion\": \"operator-v2\",\n    \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n    \"state\": \"submitted\",\n    \"recordedAt\": \"2026-12-12T12:00:00.000Z\",\n    \"updatedAt\": \"2026-12-12T12:00:01.000Z\"\n  },\n  \"requestId\": \"gh1601-test-001\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "GET Auto-Trade Gate Status (request ID omitted)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"X-Request-Id response header is generated when omitted\", function () {",
+                  "    var header = pm.response.headers.get(\"X-Request-Id\");",
+                  "    pm.expect(header).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{adminApiKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Scoped gate status without a client X-Request-Id; the server generates and returns one (issue #1601).",
+            "url": {
+              "raw": "{{baseUrl}}/api/trading/auto-trade/status/gate-signal-1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "trading",
+                "auto-trade",
+                "status",
+                "gate-signal-1"
+              ]
+            }
+          },
+          "response": [
+            {
+              "name": "Submitted (request ID omitted)",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json; charset=utf-8"
+                },
+                {
+                  "key": "X-Request-Id",
+                  "value": "req-gate-status-omitted"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"signalId\": \"gate-signal-1\",\n  \"status\": {\n    \"signalId\": \"gate-signal-1\",\n    \"verdict\": \"would-submit\",\n    \"reason\": \"ELIGIBLE\",\n    \"policyVersion\": \"operator-v2\",\n    \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n    \"state\": \"submitted\",\n    \"recordedAt\": \"2026-12-12T12:00:00.000Z\",\n    \"updatedAt\": \"2026-12-12T12:00:01.000Z\"\n  },\n  \"requestId\": \"req-gate-status-omitted\"\n}"
+            }
+          ]
         }
       ]
     },

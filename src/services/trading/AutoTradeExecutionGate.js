@@ -1,0 +1,532 @@
+'use strict';
+
+/**
+ * Issue #1601 — automated Spot execution gate.
+ *
+ * A fail-closed, side-effect-free policy gate that decides whether a *verified
+ * signal occurrence* may authorize an automated Binance Spot submission. It is
+ * deliberately separate from the order router: this module performs no I/O,
+ * places no orders, writes no reservations, mutates no cooldowns / pause state,
+ * and never redelivers an alert.
+ *
+ * Design invariants:
+ *  - Default OFF (`ENABLE_AUTO_TRADE_POLICY_GATE`). When off, the existing
+ *    auto-trade path is byte-for-byte unchanged.
+ *  - Simulation never authorizes and records no status; it returns
+ *    would-submit / blocked / unknown with sanitized evidence only.
+ *  - Execution authority comes only from a verified occurrence (trusted
+ *    original provenance + explicit ingest opt-in), never from text, assistant
+ *    output, ranking, replay, test or shadow data.
+ *  - Missing required evidence yields `unknown` (never `would-submit`).
+ *  - Every emitted value is from a closed enum or an allow-listed scalar, so
+ *    provider text, chat ids, symbols from free text and credentials cannot
+ *    leak into `/api/status` or webhook responses.
+ */
+
+const VERDICTS = ['would-submit', 'blocked', 'unknown'];
+const REASONS = [
+	'ELIGIBLE',
+	'MISSING_SIGNAL_ID',
+	'INVALID_SIGNAL_ID',
+	'SIGNAL_NOT_VERIFIED',
+	'UNTRUSTED_PROVENANCE',
+	'REPLAY_NOT_ALLOWED',
+	'TEST_NOT_ALLOWED',
+	'SHADOW_NOT_ALLOWED',
+	'NO_EXECUTION_OPT_IN',
+	'INPUTS_CHANGED',
+	'POLICY_NOT_CONFIGURED',
+	'POLICY_VERSION_UNSUPPORTED',
+	'SOURCE_NOT_ALLOWED',
+	'STRATEGY_NOT_ALLOWED',
+	'SYMBOL_NOT_ALLOWED',
+	'SIDE_NOT_ALLOWED',
+	'NOTIONAL_EXCEEDS_CAP',
+	'STALE_EVIDENCE',
+	'QUOTE_DRIFT_EXCEEDED',
+	'SELL_INVENTORY_REQUIRED',
+	'SELL_EXCEEDS_INVENTORY',
+	'SHORTS_NOT_ALLOWED',
+	'SENTIMENT_REJECTED',
+	'PAUSED',
+	'SUPERSEDED',
+	'OUTCOME_SUPPRESSED',
+	'ENVIRONMENT_MISMATCH',
+	'PORTFOLIO_LIMIT_EXCEEDED',
+	'PROTECTION_REQUIRED',
+	'FILTER_REJECTED',
+	'MISSING_REQUIRED_EVIDENCE',
+	'INTERNAL_ERROR',
+];
+const LIFECYCLE_STATES = [
+	'blocked', 'reserved', 'submitted', 'partially_filled', 'filled', 'rejected', 'indeterminate',
+];
+const STATUS_LIMIT = 500;
+const TRUSTED_PROVENANCE = new Set(['original-webhook']);
+const SIGNAL_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+const DEFAULT_EXPECTED_ENVIRONMENT = 'testnet';
+const DEFAULT_POLICY_VERSION = 'v1';
+
+// Checks that cannot be proven inside this pure gate and must be re-validated
+// immediately before submission by the order router / execution layer.
+const DEFERRED_CHECKS = Object.freeze([
+	'pause',
+	'environment',
+	'quote-drift',
+	'outcome-suppression',
+	'exchange-filters',
+	'portfolio-limits',
+	'protection-requirements',
+	'reconciliation',
+]);
+
+const decisions = new Map();
+const statuses = new Map();
+
+function readBool(name) {
+	const raw = process.env[name];
+	if (typeof raw !== 'string') return false;
+	return raw.trim().toLowerCase() === 'true';
+}
+
+function isGateEnabled() {
+	return readBool('ENABLE_AUTO_TRADE_POLICY_GATE');
+}
+
+function defaultPolicy() {
+	return {
+		version: DEFAULT_POLICY_VERSION,
+		sources: [],
+		strategies: [],
+		symbols: [],
+		sides: [],
+		maxNotional: 0,
+		maxAgeMs: 0,
+		maxPriceDriftPct: 0,
+		environment: DEFAULT_EXPECTED_ENVIRONMENT,
+	};
+}
+
+function boundedString(value, max = 128) {
+	if (typeof value !== 'string') return null;
+	const trimmed = value.trim();
+	if (!trimmed) return null;
+	return trimmed.slice(0, max);
+}
+
+function positiveNumber(value) {
+	if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+	if (typeof value === 'string' && value.trim() !== '') {
+		const parsed = Number(value.trim());
+		if (Number.isFinite(parsed) && parsed > 0) return parsed;
+	}
+	return null;
+}
+
+function stringList(value) {
+	if (!Array.isArray(value)) return [];
+	return value.filter((item) => typeof item === 'string' && item.trim())
+		.map((item) => item.trim().slice(0, 64));
+}
+
+/**
+ * Operator preauthorization. Execution controls are environment-only and never
+ * published through Remote Config. Malformed or unparsable config fails closed
+ * to a deny-all policy instead of silently widening authority.
+ */
+function getConfiguredPolicy() {
+	const base = defaultPolicy();
+	const raw = process.env.AUTO_TRADE_POLICY_JSON;
+	if (typeof raw !== 'string' || raw.trim() === '') return base;
+	let parsed;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		console.warn('[AutoTradeExecutionGate] invalid policy JSON; failing closed to deny-all');
+		return base;
+	}
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return base;
+	const version = boundedString(parsed.version, 64);
+	const maxNotional = positiveNumber(parsed.maxNotional);
+	const maxAgeMs = positiveNumber(parsed.maxAgeMs);
+	const maxPriceDriftPct = positiveNumber(parsed.maxPriceDriftPct);
+	return {
+		version: version || base.version,
+		sources: stringList(parsed.sources),
+		strategies: stringList(parsed.strategies),
+		symbols: stringList(parsed.symbols).map((s) => s.toUpperCase()),
+		sides: stringList(parsed.sides).map((s) => s.toUpperCase()),
+		maxNotional: maxNotional === null ? base.maxNotional : maxNotional,
+		maxAgeMs: maxAgeMs === null ? base.maxAgeMs : maxAgeMs,
+		maxPriceDriftPct: maxPriceDriftPct === null ? base.maxPriceDriftPct : maxPriceDriftPct,
+		environment: boundedString(parsed.environment, 32) || base.environment,
+	};
+}
+
+function isPlainObject(value) {
+	return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function blocked(reason, checks, signalId, extra = {}) {
+	return {
+		verdict: 'blocked',
+		reason,
+		signalId,
+		policyVersion: extra.policyVersion || null,
+		evidenceTime: extra.evidenceTime || null,
+		sizingBasis: extra.sizingBasis || null,
+		deferredChecks: [...DEFERRED_CHECKS],
+		checks,
+	};
+}
+
+function unknown(reason, checks, signalId, extra = {}) {
+	return {
+		verdict: 'unknown',
+		reason,
+		signalId,
+		policyVersion: extra.policyVersion || null,
+		evidenceTime: extra.evidenceTime || null,
+		sizingBasis: extra.sizingBasis || null,
+		deferredChecks: [...DEFERRED_CHECKS],
+		checks,
+	};
+}
+
+function intersect(list, candidate) {
+	if (!Array.isArray(list) || typeof candidate !== 'string') return false;
+	return list.some((entry) => typeof entry === 'string' && entry.toLowerCase() === candidate.toLowerCase());
+}
+
+/**
+ * Pure evaluator. Never throws. Returns a sanitized decision object whose
+ * values are drawn only from closed enums and allow-listed scalars.
+ */
+function evaluateExecutionGate({ occurrence, policy, context, nowMs } = {}) {
+	try {
+		const checks = {};
+		if (!isPlainObject(occurrence)) return blocked('MISSING_SIGNAL_ID', checks, null);
+
+		const signalId = boundedString(occurrence.signalId, 128);
+		if (!signalId) return blocked('MISSING_SIGNAL_ID', checks, null);
+		checks.signalId = 'pass';
+		if (!SIGNAL_ID_PATTERN.test(signalId)) return blocked('INVALID_SIGNAL_ID', checks, signalId);
+
+		if (occurrence.verified !== true) return blocked('SIGNAL_NOT_VERIFIED', checks, signalId);
+		checks.verified = 'pass';
+
+		const provenance = boundedString(occurrence.provenance, 32);
+		const provenanceLower = provenance ? provenance.toLowerCase() : '';
+		if (provenanceLower === 'replay' || occurrence.replay === true) {
+			return blocked('REPLAY_NOT_ALLOWED', checks, signalId);
+		}
+		if (provenanceLower === 'test' || occurrence.test === true) {
+			return blocked('TEST_NOT_ALLOWED', checks, signalId);
+		}
+		if (provenanceLower === 'shadow' || occurrence.shadow === true) {
+			return blocked('SHADOW_NOT_ALLOWED', checks, signalId);
+		}
+		if (!provenance || !TRUSTED_PROVENANCE.has(provenanceLower)) {
+			return blocked('UNTRUSTED_PROVENANCE', checks, signalId);
+		}
+		if (occurrence.assistantDerived === true || provenanceLower === 'assistant') {
+			return blocked('UNTRUSTED_PROVENANCE', checks, signalId);
+		}
+		checks.provenance = 'pass';
+
+		if (occurrence.executionOptIn !== true) {
+			return blocked('NO_EXECUTION_OPT_IN', checks, signalId);
+		}
+		checks.executionOptIn = 'pass';
+
+		if (!isPlainObject(policy)) return blocked('POLICY_NOT_CONFIGURED', checks, signalId);
+		const policyVersion = boundedString(policy.version, 64) || DEFAULT_POLICY_VERSION;
+		const evidenceTimeMs = Date.parse(occurrence.observedAt);
+		const evidenceTime = Number.isFinite(evidenceTimeMs)
+			? new Date(evidenceTimeMs).toISOString()
+			: null;
+
+		const expectedFingerprint = isPlainObject(context) ? boundedString(context.expectedFingerprint, 256) : null;
+		const occurrenceFingerprint = boundedString(occurrence.fingerprint, 256);
+		if (!expectedFingerprint || !occurrenceFingerprint) {
+			return unknown('MISSING_REQUIRED_EVIDENCE', checks, signalId, { policyVersion, evidenceTime });
+		}
+		if (expectedFingerprint !== occurrenceFingerprint) {
+			return blocked('INPUTS_CHANGED', checks, signalId, { policyVersion, evidenceTime });
+		}
+		checks.fingerprint = 'pass';
+
+		const source = boundedString(occurrence.source, 64);
+		if (!source || !intersect(policy.sources, source)) {
+			return blocked('SOURCE_NOT_ALLOWED', checks, signalId, { policyVersion, evidenceTime });
+		}
+		checks.source = 'pass';
+
+		const strategy = boundedString(occurrence.strategy, 64);
+		if (!strategy || !intersect(policy.strategies, strategy)) {
+			return blocked('STRATEGY_NOT_ALLOWED', checks, signalId, { policyVersion, evidenceTime });
+		}
+		checks.strategy = 'pass';
+
+		const symbol = boundedString(occurrence.symbol, 32);
+		if (!symbol || !intersect(policy.symbols, symbol)) {
+			return blocked('SYMBOL_NOT_ALLOWED', checks, signalId, { policyVersion, evidenceTime });
+		}
+		checks.policySymbol = 'pass';
+
+		const side = boundedString(occurrence.side, 8);
+		if (!side || !intersect(policy.sides, side)) {
+			return blocked('SIDE_NOT_ALLOWED', checks, signalId, { policyVersion, evidenceTime });
+		}
+		checks.policySide = 'pass';
+
+		const notional = positiveNumber(occurrence.quoteNotional);
+		const policyCap = positiveNumber(policy.maxNotional);
+		if (notional === null || policyCap === null || notional > policyCap) {
+			return blocked('NOTIONAL_EXCEEDS_CAP', checks, signalId, { policyVersion, evidenceTime });
+		}
+		checks.notional = 'pass';
+
+		const maxAgeMs = positiveNumber(policy.maxAgeMs);
+		if (!Number.isFinite(evidenceTimeMs) || maxAgeMs === null) {
+			return unknown('MISSING_REQUIRED_EVIDENCE', checks, signalId, { policyVersion, evidenceTime });
+		}
+		const evaluationTime = Number.isFinite(nowMs) ? nowMs : Date.now();
+		const ageMs = evaluationTime - evidenceTimeMs;
+		if (ageMs < 0 || ageMs > maxAgeMs) {
+			return blocked('STALE_EVIDENCE', checks, signalId, { policyVersion, evidenceTime });
+		}
+		checks.freshness = 'pass';
+
+		const maxDriftPct = positiveNumber(policy.maxPriceDriftPct);
+		const ctx = isPlainObject(context) ? context : {};
+		const currentPrice = positiveNumber(ctx.currentPrice);
+		const evidencePrice = positiveNumber(occurrence.evidencePrice);
+		if (maxDriftPct === null || currentPrice === null || evidencePrice === null) {
+			return unknown('MISSING_REQUIRED_EVIDENCE', checks, signalId, { policyVersion, evidenceTime });
+		}
+		const driftPct = (Math.abs(currentPrice - evidencePrice) / evidencePrice) * 100;
+		if (driftPct > maxDriftPct) {
+			return blocked('QUOTE_DRIFT_EXCEEDED', checks, signalId, { policyVersion, evidenceTime });
+		}
+		checks.quoteDrift = 'pass';
+
+		// SELL is bounded by proven free inventory and never opens a short.
+		if (side.toUpperCase() === 'SELL') {
+			if (occurrence.short === true) {
+				return blocked('SHORTS_NOT_ALLOWED', checks, signalId, { policyVersion, evidenceTime });
+			}
+			const inventory = positiveNumber(occurrence.authorizedFreeInventory);
+			if (inventory === null) {
+				return blocked('SELL_INVENTORY_REQUIRED', checks, signalId, { policyVersion, evidenceTime });
+			}
+			if (notional > inventory) {
+				return blocked('SELL_EXCEEDS_INVENTORY', checks, signalId, { policyVersion, evidenceTime });
+			}
+			checks.inventory = 'pass';
+		}
+
+		const sentiment = typeof ctx.sentiment === 'number' && Number.isFinite(ctx.sentiment)
+			? ctx.sentiment
+			: null;
+		if (sentiment === null) {
+			return unknown('MISSING_REQUIRED_EVIDENCE', checks, signalId, { policyVersion, evidenceTime });
+		}
+		if (Math.abs(sentiment) < 0.3
+			|| (side.toUpperCase() === 'BUY' && sentiment <= 0)
+			|| (side.toUpperCase() === 'SELL' && sentiment >= 0)) {
+			return blocked('SENTIMENT_REJECTED', checks, signalId, { policyVersion, evidenceTime });
+		}
+		checks.sentiment = 'pass';
+
+		// Revalidation immediately before submission. A missing flag is unknown
+		// (no evidence), a failing flag is blocked.
+		const booleanGates = [
+			['paused', false, 'PAUSED'],
+			['superseded', false, 'SUPERSEDED'],
+			['outcomeSuppressed', false, 'OUTCOME_SUPPRESSED'],
+			['portfolioWithinLimit', true, 'PORTFOLIO_LIMIT_EXCEEDED'],
+			['protectionSatisfied', true, 'PROTECTION_REQUIRED'],
+			['filtersPass', true, 'FILTER_REJECTED'],
+		];
+		for (const [field, required, reason] of booleanGates) {
+			if (typeof ctx[field] !== 'boolean') {
+				return unknown('MISSING_REQUIRED_EVIDENCE', checks, signalId, { policyVersion, evidenceTime });
+			}
+			if (ctx[field] !== required) {
+				return blocked(reason, checks, signalId, { policyVersion, evidenceTime });
+			}
+			checks[field] = 'pass';
+		}
+
+		const expectedEnvironment = boundedString(ctx.expectedEnvironment, 32)
+			|| boundedString(policy.environment, 32)
+			|| DEFAULT_EXPECTED_ENVIRONMENT;
+		const actualEnvironment = boundedString(ctx.environment, 32);
+		if (!actualEnvironment) {
+			return unknown('MISSING_REQUIRED_EVIDENCE', checks, signalId, { policyVersion, evidenceTime });
+		}
+		if (actualEnvironment.toLowerCase() !== expectedEnvironment.toLowerCase()) {
+			return blocked('ENVIRONMENT_MISMATCH', checks, signalId, { policyVersion, evidenceTime });
+		}
+		checks.environment = 'pass';
+
+		const allowedSymbols = Array.isArray(ctx.allowedSymbols) ? ctx.allowedSymbols : null;
+		if (!allowedSymbols) {
+			return unknown('MISSING_REQUIRED_EVIDENCE', checks, signalId, { policyVersion, evidenceTime });
+		}
+		if (!intersect(allowedSymbols, symbol)) {
+			return blocked('SYMBOL_NOT_ALLOWED', checks, signalId, { policyVersion, evidenceTime });
+		}
+		checks.exchangeAllowlist = 'pass';
+
+		const sizingBasis = {
+			symbol,
+			side,
+			maxNotional: policyCap,
+			plannedNotional: Math.min(notional, policyCap),
+			basis: 'authorized-quote-notional',
+			...(side.toUpperCase() === 'SELL' ? { authorizedFreeInventory: positiveNumber(occurrence.authorizedFreeInventory) } : {}),
+		};
+		checks.pause = 'deferred';
+		checks['exchange-filters'] = 'deferred';
+		checks.reconciliation = 'deferred';
+
+		return {
+			verdict: 'would-submit',
+			reason: 'ELIGIBLE',
+			signalId,
+			policyVersion,
+			evidenceTime,
+			sizingBasis,
+			deferredChecks: [...DEFERRED_CHECKS],
+			checks,
+		};
+	} catch (error) {
+		console.warn('[AutoTradeExecutionGate] evaluation failed (fail closed)', { message: error && error.message });
+		return unknown('INTERNAL_ERROR', {}, null);
+	}
+}
+
+function toPublicDecision(decision) {
+	if (!isPlainObject(decision)) return null;
+	return {
+		verdict: VERDICTS.includes(decision.verdict) ? decision.verdict : 'unknown',
+		reason: REASONS.includes(decision.reason) ? decision.reason : 'INTERNAL_ERROR',
+		signalId: boundedString(decision.signalId, 128) || null,
+		policyVersion: boundedString(decision.policyVersion, 64) || null,
+		evidenceTime: boundedString(decision.evidenceTime, 40) || null,
+		sizingBasis: decision.sizingBasis && isPlainObject(decision.sizingBasis) ? { ...decision.sizingBasis } : null,
+		deferredChecks: Array.isArray(decision.deferredChecks) ? [...decision.deferredChecks] : [...DEFERRED_CHECKS],
+	};
+}
+
+function recordDecision(signalId, decision) {
+	const id = boundedString(signalId, 128);
+	if (!id || !isPlainObject(decision)) return;
+	decisions.set(id, toPublicDecision(decision));
+	prune(decisions);
+	const state = decision.verdict === 'blocked'
+		? 'blocked'
+		: 'indeterminate';
+	statuses.set(id, buildStatus(id, decision, state));
+	prune(statuses);
+}
+
+function buildStatus(signalId, decision, state) {
+	const safe = toPublicDecision(decision) || {};
+	const previous = statuses.get(signalId);
+	return {
+		signalId,
+		verdict: safe.verdict,
+		reason: safe.reason,
+		policyVersion: safe.policyVersion,
+		evidenceTime: safe.evidenceTime,
+		state: LIFECYCLE_STATES.includes(state) ? state : 'indeterminate',
+		recordedAt: previous && previous.recordedAt ? previous.recordedAt : new Date().toISOString(),
+		updatedAt: new Date().toISOString(),
+		...(previous && previous.details ? { details: { ...previous.details } } : {}),
+	};
+}
+
+function recordLifecycle(signalId, state, details = {}) {
+	const id = boundedString(signalId, 128);
+	if (!id) return;
+	const safeState = LIFECYCLE_STATES.includes(state) ? state : 'indeterminate';
+	const decision = decisions.get(id) || { verdict: 'unknown', reason: 'MISSING_REQUIRED_EVIDENCE' };
+	const current = statuses.get(id) || buildStatus(id, decision, safeState);
+	const safeDetails = {};
+	if (isPlainObject(details)) {
+		for (const key of ['reservationId', 'orderId', 'reason', 'errorCategory']) {
+			const value = boundedString(details[key], 128);
+			if (value) safeDetails[key] = value;
+		}
+	}
+	statuses.set(id, {
+		...current,
+		state: safeState,
+		updatedAt: new Date().toISOString(),
+		...(Object.keys(safeDetails).length ? { details: safeDetails } : {}),
+	});
+	prune(statuses);
+}
+
+function prune(map) {
+	while (map.size > STATUS_LIMIT) {
+		const oldest = map.keys().next();
+		if (oldest.done) break;
+		map.delete(oldest.value);
+	}
+}
+
+function getDecisionBySignalId(signalId) {
+	const id = boundedString(signalId, 128);
+	return id ? (decisions.get(id) || null) : null;
+}
+
+function getStatus(signalId) {
+	const id = boundedString(signalId, 128);
+	return id ? (statuses.get(id) || null) : null;
+}
+
+function getStatusSnapshot() {
+	return [...statuses.values()].map((status) => ({ ...status }));
+}
+
+/** Simulation: side-effect free and never an approval. */
+function simulateExecution(args = {}) {
+	const decision = evaluateExecutionGate(args);
+	return { ...decision, simulation: true, approved: false };
+}
+
+/** Authorization: evaluates and records scoped status. Still places no order. */
+function authorizeExecution(args = {}) {
+	const decision = evaluateExecutionGate(args);
+	recordDecision(decision.signalId, decision);
+	return { ...decision, simulation: false, approved: decision.verdict === 'would-submit' };
+}
+
+function resetExecutionGateForTesting() {
+	decisions.clear();
+	statuses.clear();
+}
+
+module.exports = {
+	VERDICTS,
+	REASONS,
+	LIFECYCLE_STATES,
+	STATUS_LIMIT,
+	DEFERRED_CHECKS,
+	isGateEnabled,
+	getConfiguredPolicy,
+	evaluateExecutionGate,
+	simulateExecution,
+	authorizeExecution,
+	toPublicDecision,
+	recordDecision,
+	recordLifecycle,
+	getDecisionBySignalId,
+	getStatus,
+	getStatusSnapshot,
+	resetExecutionGateForTesting,
+};

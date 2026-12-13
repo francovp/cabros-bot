@@ -6,6 +6,8 @@ const { TIMEFRAME_MAP } = require('../tradingview/parseTradingViewSignal');
 const { reserveAutoTrade, finishAutoTrade } = require('./AutoTradeReservationService');
 const { trackBackgroundTask } = require('../../lib/backgroundTaskTracker');
 const sentryService = require('../monitoring/SentryService');
+const executionGate = require('./AutoTradeExecutionGate');
+const tradingControlService = require('./TradingControlService');
 
 const DEFAULT_MAX_NOTIONAL = 100;
 const DEFAULT_MIN_ABS_SENTIMENT = 0.3;
@@ -164,12 +166,83 @@ function deriveOrderIntent({ alert, parsed, config }) {
 }
 
 /**
+ * Stable fingerprint of the actual order intent. The gate compares the stored,
+ * verified occurrence against this value so a replayed or edited signal can
+ * never inherit authority from an earlier occurrence. The same value is used
+ * for the durable reservation, keeping one source of truth for the intent.
+ */
+function buildExecutionFingerprint({ parsed, order, binanceConfig }) {
+	return JSON.stringify({
+		exchange: (parsed && parsed.exchange) || 'BINANCE',
+		symbol: order && order.symbol,
+		timeframe: parsed && parsed.timeframe,
+		side: order && order.side,
+		quoteOrderQty: order && order.quoteOrderQty,
+		environment: binanceConfig && binanceConfig.environment,
+	});
+}
+
+/**
+ * Assemble the revalidation evidence consumed by the policy gate immediately
+ * before submission. Fields the router cannot prove itself are taken only from
+ * the verified occurrence (an operator preauthorization), never inferred from
+ * alert text. Missing evidence stays undefined so the gate returns `unknown`.
+ */
+async function buildExecutionContext({ alert, parsed, order, binanceConfig, occurrence, fingerprint, simulation = false }) {
+	const enriched = alert && typeof alert.enriched === 'object' && alert.enriched !== null
+		? alert.enriched
+		: {};
+	const fromOccurrence = (field) => (occurrence && typeof occurrence[field] === 'boolean'
+		? occurrence[field]
+		: undefined);
+	// Simulation performs no submission, so there is nothing for the kill-switch
+	// to pause; it must not issue the extra state read. A real submission fails
+	// closed when the pause state cannot be proven.
+	let paused = false;
+	if (!simulation) {
+		paused = true;
+		try {
+			const state = await tradingControlService.getPauseState();
+			paused = Boolean(state && (state.paused === true || state.unavailable === true));
+		} catch (error) {
+			console.warn('[AlertSignalRouter] pause state unavailable (failing closed)', { message: error && error.message });
+		}
+	}
+	return {
+		expectedFingerprint: fingerprint,
+		currentPrice: toPositiveNumber(enriched.current_price)
+			|| toPositiveNumber(enriched.price_data && enriched.price_data.current_price),
+		sentiment: typeof enriched.sentiment_score === 'number' ? enriched.sentiment_score : undefined,
+		environment: binanceConfig && binanceConfig.environment,
+		expectedEnvironment: binanceConfig && binanceConfig.environment,
+		allowedSymbols: binanceConfig && binanceConfig.allowedSymbols,
+		paused,
+		superseded: fromOccurrence('superseded'),
+		outcomeSuppressed: fromOccurrence('outcomeSuppressed'),
+		portfolioWithinLimit: fromOccurrence('portfolioWithinLimit'),
+		protectionSatisfied: fromOccurrence('protectionSatisfied'),
+		filtersPass: fromOccurrence('filtersPass'),
+	};
+}
+
+function gateOutcome(reason, decision) {
+	return {
+		executed: false,
+		reason,
+		policyGate: {
+			...(executionGate.toPublicDecision(decision) || {}),
+			approved: false,
+		},
+	};
+}
+
+/**
  * Bridge an enriched alert signal to a Binance Spot order.
  *
  * Fail-open by contract: never throws, so the calling webhook alert handler can
  * keep delivering notifications regardless of trading state.
  */
-async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
+async function routeAlertToOrder({ alert, parsed, requestId, signalId, signalOccurrence }) {
 	if (!isEnabled()) {
 		return { executed: false, reason: 'AUTO_TRADE_DISABLED' };
 	}
@@ -213,6 +286,59 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 		}
 	}
 
+	// Issue #1601: opt-in policy gate. The fingerprint is shared with the durable
+	// reservation below, so the occurrence authorizes exactly the intent that is
+	// actually submitted. Simulation short-circuits before any side effect.
+	const fingerprint = buildExecutionFingerprint({ parsed, order, binanceConfig });
+	if (executionGate.isGateEnabled()) {
+		const gateArgs = {
+			occurrence: signalOccurrence,
+			policy: executionGate.getConfiguredPolicy(),
+			fingerprint,
+		};
+		if (config.dryRun) {
+			const simulation = executionGate.simulateExecution({
+				...gateArgs,
+				context: await buildExecutionContext({
+					alert, parsed, order, binanceConfig,
+					occurrence: signalOccurrence, fingerprint, simulation: true,
+				}),
+			});
+			console.info('[AlertSignalRouter] execution policy simulation', {
+				requestId, verdict: simulation.verdict, reason: simulation.reason,
+			});
+			return {
+				executed: false,
+				reason: 'SIMULATION_ONLY',
+				simulated: simulation,
+				symbol,
+				side,
+			};
+		}
+		const decision = executionGate.authorizeExecution({
+			...gateArgs,
+			context: await buildExecutionContext({
+				alert, parsed, order, binanceConfig,
+				occurrence: signalOccurrence, fingerprint,
+			}),
+			nowMs: Date.now(),
+		});
+		// A missing occurrence has no verified id of its own; still scope the
+		// status to the request's occurrence id so operators can find the block.
+		const requestOccurrenceId = typeof signalId === 'string' && signalId
+			? signalId
+			: (signalOccurrence && signalOccurrence.signalId);
+		if (!decision.signalId && requestOccurrenceId) {
+			executionGate.recordDecision(requestOccurrenceId, decision);
+		}
+		if (decision.verdict !== 'would-submit') {
+			console.info('[AlertSignalRouter] execution policy blocked', {
+				requestId, verdict: decision.verdict, reason: decision.reason,
+			});
+			return gateOutcome(decision.reason, decision);
+		}
+	}
+
 	const cooldownKey = buildAutoTradeKey({ exchange: parsed.exchange, symbol, timeframe, side });
 	if (config.dryRun && cooldownKey && isInCooldown(cooldownKey, config.cooldownBars)) {
 		return { executed: false, reason: 'COOLDOWN_ACTIVE' };
@@ -230,10 +356,6 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 	const idempotencyKey = `auto-trade:${config.dryRun ? '' : `${signalId}:`}${cooldownKey || symbol}`;
 
 	if (!config.dryRun) {
-		const fingerprint = JSON.stringify({
-			exchange: parsed.exchange || 'BINANCE', symbol, timeframe, side,
-			quoteOrderQty: order.quoteOrderQty, environment: binanceConfig.environment,
-		});
 		const reservation = await reserveAutoTrade(signalId, fingerprint, {
 			cooldownKey, cooldownMs: config.cooldownBars * TIMEFRAME_BAR_MS[timeframe],
 		});
@@ -243,16 +365,28 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 		if (reservation.state === 'cooldown') return { executed: false, reason: 'COOLDOWN_ACTIVE' };
 		if (reservation.state !== 'reserved') return { executed: false, reason: 'DURABLE_RESERVATION_UNAVAILABLE' };
 
+		if (executionGate.isGateEnabled()) {
+			executionGate.recordLifecycle(signalId, 'reserved', { reservationId: reservation.id });
+		}
+
 		// The durable claim is committed before Binance work starts. The task is
 		// tracked for shutdown; retries see the claim even after a process crash.
 		const submission = (async () => {
 			try {
 				const result = await binanceOrderService.placeOrder(order, { idempotencyKey });
 				await finishAutoTrade(reservation, 'submitted', { orderId: result?.order?.orderId });
+				if (executionGate.isGateEnabled()) {
+					executionGate.recordLifecycle(signalId, 'submitted', { orderId: result?.order?.orderId });
+				}
 				console.info('[AlertSignalRouter] live auto-trade submitted', { symbol, side, requestId, orderId: result?.order?.orderId });
 			} catch (error) {
 				const status = error?.code === 'BINANCE_ORDER_STATUS_UNKNOWN' ? 'unknown' : 'failed';
 				await finishAutoTrade(reservation, status, { errorCode: error?.code });
+				if (executionGate.isGateEnabled()) {
+					executionGate.recordLifecycle(signalId, status === 'unknown' ? 'indeterminate' : 'rejected', {
+						reason: error?.code,
+					});
+				}
 				console.warn('[AlertSignalRouter] live auto-trade failed', { symbol, side, requestId, code: error?.code });
 				sentryService.captureRuntimeError({ channel: 'alert-signal-router', error });
 			}
@@ -320,6 +454,7 @@ module.exports = {
 	routeAlertToOrder,
 	deriveOrderIntent,
 	buildAutoTradeKey,
+	buildExecutionFingerprint,
 	getAutoTradeConfig,
 	isEnabled,
 	clearAutoTradeCooldown,

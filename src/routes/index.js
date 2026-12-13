@@ -80,6 +80,7 @@ const {
 	getBinanceReconciliationById,
 	postResolveAmbiguousReservation,
 } = require('../controllers/trading/binanceReconciliation');
+const { getAutoTradeGateStatus } = require('../controllers/trading/autoTradeGate');
 const { postTestAlert } = require('../controllers/admin/testAlert');
 const { handleSseStream } = require('../controllers/admin/sseEvents');
 const { idempotencyMiddleware } = require('../lib/idempotency');
@@ -174,6 +175,7 @@ function getRoutes(botOrGetter) {
 	router.get('/trading/binance/pause', ...binanceOrderRead, getBinancePause);
 	router.post('/trading/binance/pause', ...binanceOrderWrite, idempotencyMiddleware, postBinancePause);
 	router.post('/trading/binance/resume', ...binanceOrderWrite, idempotencyMiddleware, postBinanceResume);
+	router.get('/trading/auto-trade/status/:signalId', ...adminRead, getAutoTradeGateStatus);
 	router.get('/trading/binance/reconciliation', ...binanceOrderRead, getBinanceReconciliation);
 	router.get('/trading/binance/reconciliation/:reservationId', ...binanceOrderRead, getBinanceReconciliationById);
 	router.post('/trading/binance/reconciliation/:reservationId', ...binanceOrderWrite, idempotencyMiddleware, postResolveAmbiguousReservation);
