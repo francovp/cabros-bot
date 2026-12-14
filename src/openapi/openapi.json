@@ -6642,7 +6642,7 @@
           "Trading"
         ],
         "summary": "Read the runtime Binance Spot order kill-switch state",
-        "description": "Returns the authoritative pause state stored in Firestore (`tradingControl/state`) or the in-memory fallback when Binance trading is disabled. Requires `admin.viewer` or higher. Auth precedence: accepts Firebase bearer tokens when enabled; otherwise, when BINANCE_TRADING_API_KEY is configured, only the BinanceTradingApiKeyHeader is accepted; otherwise falls back to AdminApiKeyHeader or ApiKeyHeader/ApiKeyQuery.",
+        "description": "Returns the authoritative pause state stored in Firestore (`tradingControl/state`) or the in-memory fallback when Binance trading is disabled. Requires `admin.viewer` or higher. Auth precedence: accepts Firebase bearer tokens when enabled; otherwise, when BINANCE_TRADING_API_KEY is configured, only the BinanceTradingApiKeyHeader is accepted; otherwise falls back to AdminApiKeyHeader or ApiKeyHeader/ApiKeyQuery. effectiveState is open, paused, inactive, or unavailable (fail-closed); blocked reflects the guard. unavailableReason is read_timeout, configuration_unavailable, backend_error, or null.",
         "operationId": "getBinancePause",
         "parameters": [
           {
@@ -6673,7 +6673,18 @@
                       "type": "boolean"
                     },
                     "state": {
-                      "$ref": "#/components/schemas/BinanceTradingPauseState"
+                      "allOf": [
+                        { "$ref": "#/components/schemas/BinanceTradingPauseState" },
+                        {
+                          "type": "object",
+                          "required": ["blocked", "effectiveState", "unavailableReason"],
+                          "properties": {
+                            "blocked": { "type": "boolean", "description": "Whether the kill-switch guard blocks orders for this snapshot." },
+                            "effectiveState": { "type": "string", "enum": ["open", "paused", "inactive", "unavailable"] },
+                            "unavailableReason": { "type": ["string", "null"], "enum": ["read_timeout", "configuration_unavailable", "backend_error", null] }
+                          }
+                        }
+                      ]
                     }
                   }
                 }
