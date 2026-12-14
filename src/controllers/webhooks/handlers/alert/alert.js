@@ -353,7 +353,7 @@ function resolveAutoTradeRequest(req) {
  * delivered alert into an error response. Live submission is tracked after a
  * durable reservation; dry-run validation completes before the response.
  */
-async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId, executionOptIn, strategy, observedAt }) {
+async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId, executionOptIn, observedAt }) {
 	try {
 		const outcome = await routeAlertToOrder({
 			alert,
@@ -365,7 +365,6 @@ async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId, exe
 			// occurrence assertions in the request body are never trusted;
 			// only the server-observed opt-in and signal class are forwarded.
 			executionOptIn,
-			strategy,
 			observedAt,
 		});
 		console.info('[Alert] auto-trade outcome', {
@@ -1284,7 +1283,6 @@ function postAlert(botOrGetter) {
 					...(await dispatchAutoTrade({ alert, parsedSignal, requestId,
 						signalId: body && typeof body === 'object' ? body.signalId : undefined,
 						executionOptIn: true,
-						strategy: alert.signalClass,
 						observedAt: new Date(startTime).toISOString() })),
 				};
 			}

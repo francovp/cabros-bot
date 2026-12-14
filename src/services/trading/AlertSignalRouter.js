@@ -11,6 +11,7 @@ const tradingControlService = require('./TradingControlService');
 const { recordAutoTradeOutcome } = require('./autoTradeOutcomeRecorder');
 const { outcomeAnnotationService } = require('../alerts/outcomeAnnotationService');
 const { portfolioRiskGuardService } = require('./PortfolioRiskGuardService');
+const { classifySignal } = require('../alerts/signalClassifier');
 
 const DEFAULT_MAX_NOTIONAL = 100;
 const DEFAULT_MIN_ABS_SENTIMENT = 0.3;
@@ -403,6 +404,30 @@ async function resolveSellOrderQuantity({ symbol, intent, refresh = false, usePr
  * (including all-locked positions), and by the pre-cancel recheck so a
  * predictable post-unlock mismatch rejects before protection is cancelled.
  */
+/**
+ * Exact sum of two non-negative decimal strings via BigInt scaling. Float
+ * addition (0.0001 + 0.0003 = 0.00039999999999999996) would project one step
+ * less than the exact unlocked balance and spuriously reject the exit.
+ */
+function addDecimalStrings(a, b) {
+	const parse = (value) => {
+		if (typeof value !== 'string' && typeof value !== 'number') return null;
+		const text = String(value).trim();
+		if (!/^\d+(\.\d+)?$/.test(text)) return null;
+		const [intPart, fracPart = ''] = text.split('.');
+		return { intPart, fracPart };
+	};
+	const pa = parse(a);
+	const pb = parse(b);
+	if (!pa || !pb) return null;
+	const scale = Math.max(pa.fracPart.length, pb.fracPart.length);
+	const toScaled = (p) => BigInt(p.intPart + p.fracPart.padEnd(scale, '0'));
+	const digits = (toScaled(pa) + toScaled(pb)).toString().padStart(scale + 1, '0');
+	const intPart = digits.slice(0, digits.length - scale) || '0';
+	const fracPart = scale ? digits.slice(digits.length - scale).replace(/0+$/, '') : '';
+	return fracPart ? `${intPart}.${fracPart}` : intPart;
+}
+
 function projectUnlockedSellable(base) {
 	if (!base || typeof sellableQuantity !== 'function') return null;
 	const freeBal = toPositiveNumber(base.freeBalance) || 0;
@@ -413,7 +438,7 @@ function projectUnlockedSellable(base) {
 	try {
 		return sellableQuantity({
 			symbol: base.symbol,
-			freeBalance: String(totalBal),
+			freeBalance: addDecimalStrings(base.freeBalance, base.lockedBalance) ?? String(totalBal),
 			stepSize: base.stepSize,
 			minQty: base.minQty,
 			maxQty: base.maxQty,
@@ -549,7 +574,7 @@ function gateOutcome(reason, decision) {
  * Fail-open by contract: never throws, so the calling webhook alert handler can
  * keep delivering notifications regardless of trading state.
  */
-async function routeAlertToOrder({ alert, parsed, requestId, signalId, executionOptIn, strategy, observedAt }) {
+async function routeAlertToOrder({ alert, parsed, requestId, signalId, executionOptIn, observedAt }) {
 	if (!isEnabled()) {
 		return { executed: false, reason: 'AUTO_TRADE_DISABLED' };
 	}
@@ -703,9 +728,14 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		const sellPrice = toPositiveNumber(sellResolution && sellResolution.effectivePrice);
 		const sellLockedQty = toPositiveNumber(sellResolution && sellResolution.lockedBalance);
 		const sellFreeQty = toPositiveNumber(sellResolution && sellResolution.freeBalance);
-		const projectedInventoryQty = projectedSellable && projectedSellable.sellable
-			? ((sellFreeQty || 0) + (sellLockedQty || 0))
-			: sellFreeQty;
+		const projectedDecimalTotal = projectedSellable && projectedSellable.sellable
+			? addDecimalStrings(sellResolution && sellResolution.freeBalance, sellResolution && sellResolution.lockedBalance)
+			: null;
+		const projectedInventoryQty = projectedDecimalTotal !== null
+			? Number(projectedDecimalTotal)
+			: (projectedSellable && projectedSellable.sellable
+				? ((sellFreeQty || 0) + (sellLockedQty || 0))
+				: sellFreeQty);
 		const authorizedFreeInventoryQuote = projectedInventoryQty !== null && sellPrice !== null
 			? projectedInventoryQty * sellPrice
 			: undefined;
@@ -722,8 +752,19 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 				});
 			}
 		}
+		// Execution strategy is resolved from trusted server evidence only:
+		// the server-generated enrichment setup type, or classification of the
+		// alert text without any caller-supplied explicit class. The handler's
+		// forwarded notification classification (caller-overridable via
+		// signalClass) is deliberately not used as execution evidence.
+		const enrichedForGate = alert && typeof alert.enriched === 'object' && alert.enriched !== null
+			? alert.enriched
+			: {};
+		const serverStrategy = typeof enrichedForGate.setup_type === 'string' && enrichedForGate.setup_type.trim()
+			? enrichedForGate.setup_type.trim()
+			: classifySignal(alert && alert.text);
 		const serverOccurrence = executionGate.recordVerifiedOccurrence(buildServerOccurrence({
-			alert, parsed, order, intent, signalId, executionOptIn, strategy, fingerprint,
+			alert, parsed, order, intent, signalId, executionOptIn, strategy: serverStrategy, fingerprint,
 			orderNotional: actualNotional, observedAt, authorizedFreeInventoryQuote,
 		}));
 		const resolvedOccurrence = serverOccurrence

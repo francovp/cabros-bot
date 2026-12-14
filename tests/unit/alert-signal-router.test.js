@@ -1496,6 +1496,20 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 	// assertions are ignored by design (see reviewer finding on PR #1609).
 	const GATE_PARAMS = { executionOptIn: true, strategy: 'breakout' };
 
+	// Server-derived strategy evidence: routing no longer trusts the
+	// forwarded notification classification, so authorized-path tests carry
+	// the strategy in server-generated enrichment setup_type instead.
+	function gateBuyAlert(overrides = {}) {
+		return buyAlert({
+			...overrides,
+			enriched: {
+				setup_type: 'breakout',
+				setup_evidence: 'server-side setup evidence',
+				...((overrides && overrides.enriched) || {}),
+			},
+		});
+	}
+
 	function enableGate() {
 		process.env.ENABLE_AUTO_TRADE_POLICY_GATE = 'true';
 		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
@@ -1513,7 +1527,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 	it('leaves the existing path byte-for-byte unchanged while the gate is off', async () => {
 		enableLiveAutoTrade();
 		const result = await routeAlertToOrder({
-			alert: buyAlert(), parsed: buyParsed(), signalId: 'bar-123', requestId: 'r1',
+			alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'bar-123', requestId: 'r1',
 		});
 		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
 		expect(result).not.toHaveProperty('policyGate');
@@ -1526,7 +1540,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		process.env.ENABLE_AUTO_TRADE = 'true';
 		// dry-run is the default — the gate must short-circuit before placeOrder.
 		const result = await routeAlertToOrder({
-			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
 			...GATE_PARAMS,
 		});
 		expect(result.executed).toBe(false);
@@ -1546,7 +1560,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		// occurrence carries executionOptIn=false regardless of any
 		// caller-supplied assertions (which are never read).
 		const missing = await routeAlertToOrder({
-			alert: buyAlert(), parsed: buyParsed(), signalId: 'bar-123', requestId: 'r1',
+			alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'bar-123', requestId: 'r1',
 		});
 		expect(missing).toMatchObject({ executed: false, reason: 'NO_EXECUTION_OPT_IN' });
 		expect(missing.policyGate).toMatchObject({ verdict: 'blocked', approved: false });
@@ -1564,7 +1578,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		});
 		enableLiveAutoTrade();
 		const result = await routeAlertToOrder({
-			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
 			...GATE_PARAMS,
 		});
 		expect(result.reason).toBe('SYMBOL_NOT_ALLOWED');
@@ -1581,7 +1595,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		});
 		enableLiveAutoTrade();
 		const result = await routeAlertToOrder({
-			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
 			...GATE_PARAMS,
 		});
 		expect(result.reason).toBe('NOTIONAL_EXCEEDS_CAP');
@@ -1598,7 +1612,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		// A fabricated body occurrence claiming verified=false / replay must
 		// have no effect: authority comes from the server-built occurrence.
 		const result = await routeAlertToOrder({
-			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
 			...GATE_PARAMS,
 			signalOccurrence: { verified: false, provenance: 'replay', executionOptIn: false },
 		});
@@ -1614,7 +1628,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		// the policy's 2% max drift even though enrichment is unchanged.
 		mockGetAveragePrice.mockResolvedValue({ symbol: 'BTCUSDT', price: '52000' });
 		const result = await routeAlertToOrder({
-			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
 			...GATE_PARAMS,
 		});
 		expect(result.reason).toBe('QUOTE_DRIFT_EXCEEDED');
@@ -1627,7 +1641,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		enableLiveAutoTrade();
 		mockGetAveragePrice.mockRejectedValue(new Error('quote unavailable'));
 		const result = await routeAlertToOrder({
-			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-no-quote', requestId: 'r1', ...GATE_PARAMS,
+			alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'gate-no-quote', requestId: 'r1', ...GATE_PARAMS,
 		});
 		expect(result.reason).toBe('MISSING_REQUIRED_EVIDENCE');
 		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
@@ -1638,7 +1652,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		enableGate();
 		enableLiveAutoTrade();
 		const result = await routeAlertToOrder({
-			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
 			...GATE_PARAMS,
 			observedAt: new Date(Date.now() - 120000).toISOString(),
 		});
@@ -1667,7 +1681,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			success: true, dryRun: false, environment: 'testnet', order: { orderId: 901 },
 		});
 		const result = await routeAlertToOrder({
-			alert: buyAlert({
+			alert: gateBuyAlert({
 				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
 			}),
 			parsed: buyParsed({ side: 'SELL' }),
@@ -1705,7 +1719,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			success: true, dryRun: false, environment: 'testnet', order: { orderId: 902 },
 		});
 		const result = await routeAlertToOrder({
-			alert: buyAlert({
+			alert: gateBuyAlert({
 				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
 			}),
 			parsed: buyParsed({ side: 'SELL' }),
@@ -1734,7 +1748,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			effectivePrice: '50000', estimatedNotional: '50', reason: null,
 		});
 		const result = await routeAlertToOrder({
-			alert: buyAlert({
+			alert: gateBuyAlert({
 				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
 			}),
 			parsed: buyParsed({ side: 'SELL' }),
@@ -1765,7 +1779,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			.mockResolvedValueOnce({ ...base, effectivePrice: '50000', estimatedNotional: '50' }) // gate
 			.mockResolvedValueOnce({ ...base, effectivePrice: '60000', estimatedNotional: '60' }); // pre-cancel refresh
 		const result = await routeAlertToOrder({
-			alert: buyAlert({
+			alert: gateBuyAlert({
 				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
 			}),
 			parsed: buyParsed({ side: 'SELL' }),
@@ -1802,7 +1816,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			.mockResolvedValueOnce({ ...base, effectivePrice: '60000', estimatedNotional: '60' }); // post-cancel
 		mockCancelOpenProtectiveOrders.mockResolvedValueOnce({ cancelled: 1, orders: [] });
 		const result = await routeAlertToOrder({
-			alert: buyAlert({
+			alert: gateBuyAlert({
 				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
 			}),
 			parsed: buyParsed({ side: 'SELL' }),
@@ -1813,6 +1827,59 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		await waitForBackgroundTasks();
 		expect(mockPlaceOrder).not.toHaveBeenCalled();
 		expect(gate.getStatus('gate-sell-notional-postcancel')).toMatchObject({ state: 'rejected' });
+	});
+
+	it('ignores caller-overridable signalClass when resolving execution strategy', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		// Plain buyAlert carries no server setup_type and its text derives
+		// 'unknown'; forwarding strategy:'breakout' (the caller-overridable
+		// notification classification) must not satisfy the policy.
+		const result = await routeAlertToOrder({
+			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-strategy-1', requestId: 'r1',
+			...GATE_PARAMS,
+		});
+		expect(result.reason).toBe('STRATEGY_NOT_ALLOWED');
+		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it('sums projected free and locked balances with exact decimal arithmetic', async () => {
+		enableGate();
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			...JSON.parse(process.env.AUTO_TRADE_POLICY_JSON),
+			sides: ['SELL'],
+			maxNotional: 1000,
+		});
+		enableLiveAutoTrade();
+		const lockedShape = {
+			symbol: 'BTCUSDT', sellable: true, quantity: '0.0001',
+			freeBalance: '0.0001', lockedBalance: '0.0003',
+			stepSize: '0.0001', minQty: '0.0001', minNotional: '5',
+			effectivePrice: '50000', estimatedNotional: '5', reason: null,
+		};
+		mockGetSellableQuantity
+			.mockResolvedValueOnce(lockedShape) // gate pre-resolution
+			.mockResolvedValueOnce(lockedShape) // submission pre-check
+			.mockResolvedValueOnce({ // post-cancel refresh: exact unlocked balance
+				...lockedShape, quantity: '0.0004', freeBalance: '0.0004', lockedBalance: '0', estimatedNotional: '20',
+			});
+		mockCancelOpenProtectiveOrders.mockResolvedValueOnce({ cancelled: 1, orders: [] });
+		mockPlaceOrder.mockResolvedValue({
+			success: true, dryRun: false, environment: 'testnet', order: { orderId: 904 },
+		});
+		const result = await routeAlertToOrder({
+			alert: gateBuyAlert({
+				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
+			}),
+			parsed: buyParsed({ side: 'SELL' }),
+			signalId: 'gate-sell-decimal', requestId: 'r1',
+			...GATE_PARAMS,
+		});
+		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
+		await waitForBackgroundTasks();
+		expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+		expect(gate.getStatus('gate-sell-decimal')).toMatchObject({ state: 'submitted' });
 	});
 
 	it('rechecks price drift against the refreshed SELL price before cancelling protection', async () => {
@@ -1833,7 +1900,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			.mockResolvedValueOnce({ ...base, effectivePrice: '50000', estimatedNotional: '50' }) // gate
 			.mockResolvedValueOnce({ ...base, effectivePrice: '40000', estimatedNotional: '40' }); // pre-cancel refresh
 		const result = await routeAlertToOrder({
-			alert: buyAlert({
+			alert: gateBuyAlert({
 				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
 			}),
 			parsed: buyParsed({ side: 'SELL' }),
@@ -1875,7 +1942,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			});
 		mockCancelOpenProtectiveOrders.mockResolvedValueOnce({ cancelled: 1, orders: [] });
 		const result = await routeAlertToOrder({
-			alert: buyAlert({
+			alert: gateBuyAlert({
 				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
 			}),
 			parsed: buyParsed({ side: 'SELL' }),
@@ -1900,7 +1967,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			return { state: 'reserved', id: 'res-slow' };
 		});
 		const result = await routeAlertToOrder({
-			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
 			...GATE_PARAMS,
 			observedAt: new Date(Date.now() - 500).toISOString(),
 		});
@@ -1939,7 +2006,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			success: true, dryRun: false, environment: 'testnet', order: { orderId: 903 },
 		});
 		const result = await routeAlertToOrder({
-			alert: buyAlert({
+			alert: gateBuyAlert({
 				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
 			}),
 			parsed: buyParsed({ side: 'SELL' }),
@@ -1979,7 +2046,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			reason: 'ZERO_BALANCE',
 		});
 		const result = await routeAlertToOrder({
-			alert: buyAlert({
+			alert: gateBuyAlert({
 				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
 			}),
 			parsed: buyParsed({ side: 'SELL' }),
@@ -2009,7 +2076,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			effectivePrice: '50000', estimatedNotional: '900', reason: null,
 		});
 		const result = await routeAlertToOrder({
-			alert: buyAlert({ enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 } }),
+			alert: gateBuyAlert({ enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 } }),
 			parsed: buyParsed({ side: 'SELL' }), signalId: 'gate-sell-resized', requestId: 'r1', ...GATE_PARAMS,
 		});
 		expect(result.reason).toBe('ORDER_PENDING');
@@ -2031,7 +2098,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			.mockResolvedValueOnce({ ...authorized, quantity: '0.018', freeBalance: '0.018', estimatedNotional: '900' });
 		mockCancelOpenProtectiveOrders.mockResolvedValueOnce({ cancelled: 1, orders: [] });
 		await routeAlertToOrder({
-			alert: buyAlert({ enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 } }),
+			alert: gateBuyAlert({ enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 } }),
 			parsed: buyParsed({ side: 'SELL' }), signalId: 'gate-sell-after-cancel', requestId: 'r1', ...GATE_PARAMS,
 		});
 		await waitForBackgroundTasks();
@@ -2050,7 +2117,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			effectivePrice: '50000', estimatedNotional: '750', reason: null,
 		}).mockRejectedValueOnce(new Error('balance unavailable'));
 		const result = await routeAlertToOrder({
-			alert: buyAlert({ enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 } }),
+			alert: gateBuyAlert({ enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 } }),
 			parsed: buyParsed({ side: 'SELL' }), signalId: 'gate-sell-failure', requestId: 'r1', ...GATE_PARAMS,
 		});
 		expect(result.reason).toBe('ORDER_PENDING');
@@ -2064,7 +2131,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		enableLiveAutoTrade();
 		mockGetPauseState.mockResolvedValue({ paused: true, unavailable: false });
 		const result = await routeAlertToOrder({
-			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
 			...GATE_PARAMS,
 		});
 		expect(result.reason).toBe('PAUSED');
@@ -2079,7 +2146,7 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 			success: true, dryRun: false, environment: 'testnet', order: { orderId: 777 },
 		});
 		const result = await routeAlertToOrder({
-			alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+			alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
 			...GATE_PARAMS,
 		});
 		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
@@ -2109,11 +2176,11 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		});
 		const [first, second] = await Promise.all([
 			routeAlertToOrder({
-				alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
+				alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r1',
 				...GATE_PARAMS,
 			}),
 			routeAlertToOrder({
-				alert: buyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r2',
+				alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'gate-signal-1', requestId: 'r2',
 				...GATE_PARAMS,
 			}),
 		]);
