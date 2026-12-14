@@ -2560,9 +2560,11 @@ describe('scoped API key Postman examples', () => {
 			const pathname = new URL(rawUrl.replace('{{baseUrl}}', 'https://placeholder.invalid')).pathname;
 			const expected = pathname.startsWith('/api/webhook/') || pathname === '/api/news-monitor'
 				? '{{apiKey}}'
-				: pathname.startsWith('/api/trading/binance/')
-					? '{{binanceTradingApiKey}}'
-					: '{{adminApiKey}}';
+				: pathname === '/api/watchlist/feed'
+					? '{{watchlistFeedApiKey}}'
+					: pathname.startsWith('/api/trading/binance/')
+						? '{{binanceTradingApiKey}}'
+						: '{{adminApiKey}}';
 			expect(header.value).toBe(expected);
 		}
 	});

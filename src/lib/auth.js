@@ -452,6 +452,16 @@ function isValidOutcomeChangesApiKey(req) {
 	return isValidConfiguredApiKey(supplied, changesKey);
 }
 
+function isValidWatchlistFeedApiKey(req) {
+	const feedKey = String(process.env.WATCHLIST_FEED_API_KEY || '').trim();
+	if (!feedKey) return false;
+	// Dedicated read-only integration credentials are header-only. This key
+	// is scoped to GET /api/watchlist/feed and stays isolated from the
+	// outcome-changes credential (issue #1599).
+	const supplied = extractHeaderApiKey(req);
+	return isValidConfiguredApiKey(supplied, feedKey);
+}
+
 function _resetQueryDeprecationFlagForTests() {
 	delete process.env[QUERY_DEPRECATION_FLAG_KEY];
 }
@@ -470,6 +480,7 @@ module.exports = {
 	isValidApiKey,
 	isValidBinanceTradingApiKey,
 	isValidOutcomeChangesApiKey,
+	isValidWatchlistFeedApiKey,
 	warnQueryApiKeyDeprecationOnce,
 	validateApiKey,
 	validateWebhookSignature,

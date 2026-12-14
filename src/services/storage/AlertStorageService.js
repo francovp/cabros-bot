@@ -311,7 +311,8 @@ function canInitializeFirestore() {
 		|| rcBudgetEnabled
 		|| process.env.ENABLE_FIRESTORE_ALERT_FEEDBACK === 'true'
 		|| process.env.ENABLE_SYMBOL_ANALYSIS_STORAGE === 'true'
-		|| process.env.ENABLE_TRADE_LEDGER === 'true';
+		|| process.env.ENABLE_TRADE_LEDGER === 'true'
+		|| process.env.ENABLE_WATCHLIST_FEED === 'true';
 }
 
 function getAlertStorageRetentionDays() {

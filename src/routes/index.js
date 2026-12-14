@@ -63,6 +63,7 @@ const {
 } = require('../controllers/outcomes/outcomes');
 const { getPortfolioSnapshot } = require('../controllers/portfolio/portfolio');
 const { listSymbolAnalyses, summarizeSymbolAnalyses } = require('../controllers/symbolAnalyses/symbolAnalyses');
+const { listWatchlistFeed } = require('../controllers/watchlistFeed/watchlistFeed');
 const { listEnrollments } = require('../controllers/webhooks/handlers/enrollments/enrollments');
 const { getPreferencesHandler, putPreferencesHandler, deletePreferencesHandler } = require('../controllers/preferences/preferences');
 const {
@@ -130,6 +131,7 @@ const {
 	requireConfiguredSseAccess,
 	validateAdminAccess,
 	validateOutcomeChangesAccess,
+	validateWatchlistFeedAccess,
 } = require('../lib/adminAuth');
 const { maintenanceModeMiddleware, setBotGetter } = require('../lib/maintenanceMode');
 
@@ -171,6 +173,7 @@ function getRoutes(botOrGetter) {
 	router.get('/admin/events', ...sseRead, handleSseStream);
 	router.get('/outcomes', ...adminRead, conditionalGet(listOutcomes));
 	router.get('/outcomes/changes', validateOutcomeChangesAccess, conditionalGet(listOutcomeChanges));
+	router.get('/watchlist/feed', validateWatchlistFeedAccess, conditionalGet(listWatchlistFeed));
 	router.get('/outcomes/summary', ...adminRead, conditionalGet(summarizeOutcomes));
 	router.get('/outcomes/leaderboard', ...adminRead, conditionalGet(getOutcomesLeaderboard));
 	router.get('/outcomes/cooccurrence', ...adminRead, conditionalGet(getOutcomesCooccurrence));
