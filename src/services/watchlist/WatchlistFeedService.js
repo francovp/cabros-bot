@@ -433,8 +433,12 @@ class WatchlistFeedService {
 				observedAtMs: observedMs,
 				expiresAt: new Date(expiresAtMs).toISOString(),
 				expiresAtMs,
-				retentionExpiresAtMs: nowMs + (retentionDays * DAY_MS),
-				retentionExpiresAt: retentionTimestamp(nowMs + (retentionDays * DAY_MS)),
+				// Signal documents retain through lifecycle expiry plus the
+				// retention window (Codex P2 on PR #1610): retention shorter
+				// than the signal lifetime must not hide an active signal or
+				// let TTL delete it before the sweep emits `expired`.
+				retentionExpiresAtMs: Math.max(nowMs, expiresAtMs) + (retentionDays * DAY_MS),
+				retentionExpiresAt: retentionTimestamp(Math.max(nowMs, expiresAtMs) + (retentionDays * DAY_MS)),
 			};
 			const referencePrice = positiveFinite(input.referencePrice);
 			if (referencePrice !== undefined) signalData.referencePrice = referencePrice;
@@ -779,6 +783,39 @@ class WatchlistFeedService {
 	}
 
 	/**
+	 * Snapshot watermark: the latest retained event position, falling back
+	 * to the latest signal document when every event has aged out of event
+	 * retention but signal documents are retained longer (through lifecycle
+	 * expiry). Without the fallback a short event retention would collapse
+	 * the watermark to genesis and hide still-active signals whose seq is
+	 * above it (Codex P2 on PR #1610).
+	 */
+	async _snapshotWatermark(firestore) {
+		const eventHead = await this._headCursor(firestore);
+		if (eventHead && eventHead.seq > 0) return eventHead;
+		try {
+			const nowMs = this.deps.now();
+			const snap = await firestore.collection(SIGNALS_COLLECTION)
+				.where('seq', '>', 0)
+				.orderBy('seq', 'desc')
+				.orderBy(documentIdOrderField(), 'desc')
+				.limit(5)
+				.get();
+			const docs = snap && Array.isArray(snap.docs) ? snap.docs : [];
+			for (const doc of docs) {
+				const data = doc.data() || {};
+				if (!Number.isInteger(data.seq) || !Number.isInteger(data.publishedAtMs)) continue;
+				if (Number.isFinite(data.retentionExpiresAtMs) && data.retentionExpiresAtMs <= nowMs) continue;
+				return { seq: data.seq, publishedAtMs: data.publishedAtMs, id: `new:${doc.id}` };
+			}
+		} catch (cause) {
+			this._recordReadFailure('firestore_unavailable');
+			throw codedError('Watchlist feed persistence is unavailable', 'PERSISTENCE_UNAVAILABLE', { cause });
+		}
+		return eventHead;
+	}
+
+	/**
 	 * List feed events. Without a cursor this is a fresh snapshot of active
 	 * signals only; with a cursor it resumes in durable publication order.
 	 */
@@ -829,7 +866,7 @@ class WatchlistFeedService {
 			// (Codex P1 #2): anything committed after the watermark is excluded
 			// from this snapshot by seq filter and stays available on resume
 			// from the watermark cursor, instead of being skipped forever.
-			const watermark = await this._headCursor(firestore);
+			const watermark = await this._snapshotWatermark(firestore);
 			let scan;
 			try {
 				scan = await this._listActiveSignals(firestore, symbolFilter, normalizedLimit, watermark ? watermark.seq : 0);

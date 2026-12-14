@@ -1000,6 +1000,34 @@ describe('WatchlistFeedService (#1599)', () => {
 		expect(order).toEqual(['published', 'stopped']);
 	});
 
+	it('codex P2#4: signal documents retain through lifecycle expiry under short retention', async () => {
+		process.env.WATCHLIST_FEED_RETENTION_DAYS = '1';
+		const { db } = createInMemoryFirestore();
+		const first = makeService(db, T0);
+		await first.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:weekly', timeframe: '1W', observedAt: new Date(T0).toISOString(),
+		}));
+
+		// Day 2: well inside the 7-day signal lifetime, past 1-day retention.
+		// The signal must still be in a fresh snapshot.
+		const day2 = T0 + 2 * 24 * 3600 * 1000;
+		const snapshot = await makeService(db, day2).listFeed({ symbols: ['BTCUSDT'] });
+		expect(snapshot.events.map((e) => e.signalId)).toEqual(['webhook-alert:weekly']);
+
+		// A reader checkpointed at an unrelated day-6.5 publication is still
+		// inside retention at day 7.4, after the weekly signal's expiry.
+		const day6half = T0 + (6 * 24 * 3600 * 1000) + (12 * 3600 * 1000);
+		await makeService(db, day6half).publishSignal(webhookSignal({
+			signalId: 'webhook-alert:unrelated-65', symbol: 'ETHUSDT', observedAt: new Date(day6half).toISOString(),
+		}));
+		const checkpointSnap = await makeService(db, day6half).listFeed({ symbols: ['ETHUSDT'] });
+		const day74 = T0 + (7 * 24 * 3600 * 1000) + (9 * 3600 * 1000);
+		const resumed = await makeService(db, day74).listFeed({
+			cursor: checkpointSnap.nextCursor, symbols: ['BTCUSDT', 'ETHUSDT'],
+		});
+		expect(resumed.events.filter((e) => e.kind === 'expired').map((e) => e.signalId)).toContain('webhook-alert:weekly');
+	});
+
 	it('UT delivery to two destinations publishes exactly one feed event (independent of fan-out)', async () => {
 		process.env.ENABLE_UT_BOT_ALERTS = 'true';
 		process.env.UT_BOT_SYMBOLS = 'BTCUSDT';
