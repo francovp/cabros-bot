@@ -630,6 +630,25 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 	// assertions are never trusted. Simulation short-circuits before any side
 	// effect.
 	const fingerprint = buildExecutionFingerprint({ parsed, order, binanceConfig, intent });
+	// Captured at authorization and rechecked inside the submission task:
+	// pre-submission waits (portfolio guard, durable reservation, SELL
+	// balance refreshes, protective cancellation) must not let evidence or
+	// sizing estimates outlive the policy window unchecked.
+	let gatePolicy = null;
+	let gateObservedAtMs = NaN;
+	const isGateEvidenceStale = () => {
+		if (!executionGate.isGateEnabled()) return false;
+		const maxAgeMs = gatePolicy && Number.isFinite(gatePolicy.maxAgeMs) ? gatePolicy.maxAgeMs : null;
+		if (maxAgeMs === null || maxAgeMs <= 0 || !Number.isFinite(gateObservedAtMs)) return true;
+		const ageMs = Date.now() - gateObservedAtMs;
+		return ageMs < 0 || ageMs > maxAgeMs;
+	};
+	const gateRefreshedNotionalExceedsCap = (refreshedNotional) => {
+		if (!executionGate.isGateEnabled() || !gatePolicy) return false;
+		const cap = toPositiveNumber(gatePolicy.maxNotional);
+		const refreshed = toPositiveNumber(refreshedNotional);
+		return cap !== null && refreshed !== null && refreshed > cap;
+	};
 	if (executionGate.isGateEnabled()) {
 		// Resolve balance-lookup SELL sizing before evaluation so the policy
 		// cap and inventory bound are checked against the real exit size
@@ -699,9 +718,11 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			&& typeof signalId === 'string'
 			? executionGate.getVerifiedOccurrence(signalId)
 			: null;
+		gatePolicy = executionGate.getConfiguredPolicy();
+		gateObservedAtMs = serverOccurrence ? Date.parse(serverOccurrence.observedAt) : NaN;
 		const gateArgs = {
 			occurrence: resolvedOccurrence,
-			policy: executionGate.getConfiguredPolicy(),
+			policy: gatePolicy,
 			fingerprint,
 		};
 		if (config.dryRun) {
@@ -882,6 +903,21 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 							await failLivePreSubmit('INPUTS_CHANGED');
 							return;
 						}
+						// Quantity alone does not keep the policy cap binding: a
+						// price rise after authorization grows the refreshed
+						// notional for the same quantity. Revalidate against the
+						// policy cap before cancelling any protection.
+						const refreshedNotional = projectedPreCheck && projectedPreCheck.sellable
+							? projectedPreCheck.estimatedNotional
+							: preCheckSellable?.estimatedNotional;
+						if (gateRefreshedNotionalExceedsCap(refreshedNotional)) {
+							await failLivePreSubmit('NOTIONAL_EXCEEDS_CAP');
+							return;
+						}
+						if (isGateEvidenceStale()) {
+							await failLivePreSubmit('STALE_EVIDENCE');
+							return;
+						}
 					}
 
 					const freeBal = toPositiveNumber(preCheckSellable?.freeBalance) || 0;
@@ -991,7 +1027,19 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 						await failLivePreSubmit('INPUTS_CHANGED');
 						return;
 					}
+					if (gateRefreshedNotionalExceedsCap(sellable.estimatedNotional)) {
+						await failLivePreSubmit('NOTIONAL_EXCEEDS_CAP');
+						return;
+					}
 					order.quantity = sellable.quantity;
+				}
+
+				// Final freshness recheck immediately before execution: waits
+				// in the portfolio guard, reservation, balance refreshes and
+				// protective cancellation must not let expired evidence submit.
+				if (isGateEvidenceStale()) {
+					await failLivePreSubmit('STALE_EVIDENCE');
+					return;
 				}
 
 				const result = await binanceOrderService.placeOrder(order, { idempotencyKey });
