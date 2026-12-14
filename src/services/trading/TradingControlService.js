@@ -150,6 +150,7 @@ class TradingControlState {
 		lastChangedBy = null,
 		lastAction = null,
 		unavailable = false,
+		unavailableReason = null,
 		inactive = false,
 		storage = 'memory',
 	} = {}) {
@@ -163,6 +164,7 @@ class TradingControlState {
 		this.lastChangedBy = lastChangedBy;
 		this.lastAction = lastAction;
 		this.unavailable = Boolean(unavailable);
+		this.unavailableReason = this.unavailable ? unavailableReason : null;
 		this.inactive = Boolean(inactive);
 		this.storage = storage;
 	}
@@ -179,6 +181,9 @@ class TradingControlState {
 			lastChangedBy: this.lastChangedBy,
 			lastAction: this.lastAction,
 			unavailable: this.unavailable,
+			blocked: this.isBlocked(),
+			effectiveState: this.inactive ? 'inactive' : this.unavailable ? 'unavailable' : this.paused ? 'paused' : 'open',
+			unavailableReason: this.unavailableReason,
 			inactive: this.inactive,
 			storage: this.storage,
 		};
@@ -220,18 +225,22 @@ function createTradingControlService({
 	let firestoreRef = null;
 	let firestoreInitialized = false;
 	let lastFirestoreError = null;
+	let initializationFailureReason = null;
 
 	function getFirestore() {
 		if (firestoreInitialized) return firestoreRef;
 		firestoreInitialized = true;
 		if (!isFirestoreConfigured()) {
+			initializationFailureReason = 'configuration_unavailable';
 			firestoreRef = null;
 			return null;
 		}
 		try {
 			firestoreRef = firestoreFactory();
+			initializationFailureReason = firestoreRef ? null : 'backend_error';
 		} catch (error) {
 			firestoreRef = null;
+			initializationFailureReason = 'backend_error';
 			lastFirestoreError = error;
 			if (log && typeof log.warn === 'function') {
 				log.warn(
@@ -346,6 +355,7 @@ function createTradingControlService({
 			return new TradingControlState({
 				paused: false,
 				unavailable: true,
+				unavailableReason: initializationFailureReason,
 				inactive: false,
 				storage: 'memory',
 			});
@@ -373,6 +383,7 @@ function createTradingControlService({
 			return new TradingControlState({
 				paused: false,
 				unavailable: true,
+				unavailableReason: error && error.code === 'TRADING_CONTROL_TIMEOUT' ? 'read_timeout' : 'backend_error',
 				inactive: false,
 				storage: 'memory',
 			});
@@ -614,6 +625,7 @@ function createTradingControlService({
 		firestoreInitialized = false;
 		firestoreRef = null;
 		lastFirestoreError = null;
+		initializationFailureReason = null;
 		pendingPauseState = null;
 	}
 
