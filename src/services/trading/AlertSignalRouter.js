@@ -636,6 +636,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 	// sizing estimates outlive the policy window unchecked.
 	let gatePolicy = null;
 	let gateObservedAtMs = NaN;
+	let gateEvidencePrice = null;
 	const isGateEvidenceStale = () => {
 		if (!executionGate.isGateEnabled()) return false;
 		const maxAgeMs = gatePolicy && Number.isFinite(gatePolicy.maxAgeMs) ? gatePolicy.maxAgeMs : null;
@@ -648,6 +649,17 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		const cap = toPositiveNumber(gatePolicy.maxNotional);
 		const refreshed = toPositiveNumber(refreshedNotional);
 		return cap !== null && refreshed !== null && refreshed > cap;
+	};
+	// SELL balance refreshes carry a provider price that can drift from the
+	// evidence price after authorization; the policy drift limit must bind
+	// those refreshed prices too, not only the initial dispatch quote.
+	const gateRefreshedPriceDriftExceeded = (refreshedPrice) => {
+		if (!executionGate.isGateEnabled() || !gatePolicy) return false;
+		const evidence = toPositiveNumber(gateEvidencePrice);
+		const refreshed = toPositiveNumber(refreshedPrice);
+		const maxDriftPct = toPositiveNumber(gatePolicy.maxPriceDriftPct);
+		if (evidence === null || refreshed === null || maxDriftPct === null) return false;
+		return (Math.abs(refreshed - evidence) / evidence) * 100 > maxDriftPct;
 	};
 	if (executionGate.isGateEnabled()) {
 		// Resolve balance-lookup SELL sizing before evaluation so the policy
@@ -720,6 +732,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			: null;
 		gatePolicy = executionGate.getConfiguredPolicy();
 		gateObservedAtMs = serverOccurrence ? Date.parse(serverOccurrence.observedAt) : NaN;
+		gateEvidencePrice = serverOccurrence ? serverOccurrence.evidencePrice : null;
 		const gateArgs = {
 			occurrence: resolvedOccurrence,
 			policy: gatePolicy,
@@ -914,6 +927,13 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 							await failLivePreSubmit('NOTIONAL_EXCEEDS_CAP');
 							return;
 						}
+						const refreshedPrice = projectedPreCheck && projectedPreCheck.sellable
+							? projectedPreCheck.effectivePrice
+							: preCheckSellable?.effectivePrice;
+						if (gateRefreshedPriceDriftExceeded(refreshedPrice)) {
+							await failLivePreSubmit('QUOTE_DRIFT_EXCEEDED');
+							return;
+						}
 						if (isGateEvidenceStale()) {
 							await failLivePreSubmit('STALE_EVIDENCE');
 							return;
@@ -1029,6 +1049,10 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 					}
 					if (gateRefreshedNotionalExceedsCap(sellable.estimatedNotional)) {
 						await failLivePreSubmit('NOTIONAL_EXCEEDS_CAP');
+						return;
+					}
+					if (gateRefreshedPriceDriftExceeded(sellable.effectivePrice)) {
+						await failLivePreSubmit('QUOTE_DRIFT_EXCEEDED');
 						return;
 					}
 					order.quantity = sellable.quantity;

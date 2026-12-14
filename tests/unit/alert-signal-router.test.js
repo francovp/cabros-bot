@@ -1815,6 +1815,79 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		expect(gate.getStatus('gate-sell-notional-postcancel')).toMatchObject({ state: 'rejected' });
 	});
 
+	it('rechecks price drift against the refreshed SELL price before cancelling protection', async () => {
+		enableGate();
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			...JSON.parse(process.env.AUTO_TRADE_POLICY_JSON),
+			sides: ['SELL'],
+			maxNotional: 1000,
+			maxPriceDriftPct: 2,
+		});
+		enableLiveAutoTrade();
+		const base = {
+			symbol: 'BTCUSDT', sellable: true, quantity: '0.001',
+			freeBalance: '0.01', lockedBalance: '0',
+			stepSize: '0.001', minQty: '0.001', minNotional: '5',
+		};
+		mockGetSellableQuantity
+			.mockResolvedValueOnce({ ...base, effectivePrice: '50000', estimatedNotional: '50' }) // gate
+			.mockResolvedValueOnce({ ...base, effectivePrice: '40000', estimatedNotional: '40' }); // pre-cancel refresh
+		const result = await routeAlertToOrder({
+			alert: buyAlert({
+				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
+			}),
+			parsed: buyParsed({ side: 'SELL' }),
+			signalId: 'gate-sell-price-drift', requestId: 'r1',
+			...GATE_PARAMS,
+		});
+		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
+		await waitForBackgroundTasks();
+		expect(mockCancelOpenProtectiveOrders).not.toHaveBeenCalled();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+		expect(mockFinishAutoTrade).toHaveBeenCalledWith(
+			expect.any(Object), 'failed', expect.objectContaining({ errorCode: 'QUOTE_DRIFT_EXCEEDED' }),
+		);
+		expect(gate.getStatus('gate-sell-price-drift')).toMatchObject({ state: 'rejected' });
+	});
+
+	it('rechecks price drift against the post-cancel refreshed SELL price', async () => {
+		enableGate();
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			...JSON.parse(process.env.AUTO_TRADE_POLICY_JSON),
+			sides: ['SELL'],
+			maxNotional: 1000,
+			maxPriceDriftPct: 2,
+		});
+		enableLiveAutoTrade();
+		const base = {
+			symbol: 'BTCUSDT', sellable: true, quantity: '0.001',
+			freeBalance: '0.01', lockedBalance: '0.001',
+			stepSize: '0.001', minQty: '0.001', minNotional: '5',
+			effectivePrice: '50000', estimatedNotional: '50', reason: null,
+		};
+		mockGetSellableQuantity
+			.mockResolvedValueOnce(base) // gate
+			.mockResolvedValueOnce(base) // pre-cancel refresh
+			// Post-cancel refresh: same authorized projected quantity (0.011),
+			// but provider price fell 20% — only the drift recheck can catch it.
+			.mockResolvedValueOnce({
+				...base, quantity: '0.011', effectivePrice: '40000', estimatedNotional: '440',
+			});
+		mockCancelOpenProtectiveOrders.mockResolvedValueOnce({ cancelled: 1, orders: [] });
+		const result = await routeAlertToOrder({
+			alert: buyAlert({
+				enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 },
+			}),
+			parsed: buyParsed({ side: 'SELL' }),
+			signalId: 'gate-sell-price-drift-postcancel', requestId: 'r1',
+			...GATE_PARAMS,
+		});
+		expect(result).toMatchObject({ executed: false, reason: 'ORDER_PENDING' });
+		await waitForBackgroundTasks();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+		expect(gate.getStatus('gate-sell-price-drift-postcancel')).toMatchObject({ state: 'rejected' });
+	});
+
 	it('revalidates evidence freshness after the durable reservation wait', async () => {
 		enableGate();
 		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
