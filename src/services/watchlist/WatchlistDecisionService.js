@@ -819,20 +819,38 @@ function createDefaultProviders(deps = {}) {
 				// inventory bought through ETHUSDT, and per-symbol lots
 				// would falsely report the full purchase as still open.
 				const netByAsset = new Map();
+				const addMovement = (asset, delta) => {
+					if (!asset || !Number.isFinite(delta)) return;
+					netByAsset.set(asset, (netByAsset.get(asset) || 0) + delta);
+				};
 				for (const fill of fills || []) {
 					if (!fill || (fill.side !== 'BUY' && fill.side !== 'SELL')) continue;
-					const asset = (typeof fill.baseAsset === 'string' && fill.baseAsset.trim()
+					const baseAsset = (typeof fill.baseAsset === 'string' && fill.baseAsset.trim()
 						? fill.baseAsset.trim().toUpperCase()
 						: deriveBaseAsset(fill.symbol, 'BINANCE'));
-					if (!asset) continue;
+					const quoteAsset = (typeof fill.quoteAsset === 'string' && fill.quoteAsset.trim()
+						? fill.quoteAsset.trim().toUpperCase()
+						: (baseAsset ? deriveSymbolAssets(fill.symbol).quoteAsset : null));
 					const qty = finiteNumberOrNull(fill.qty);
-					if (qty === null) continue;
-					const delta = fill.side === 'BUY' ? qty : -qty;
-					netByAsset.set(asset, (netByAsset.get(asset) || 0) + delta);
+					if (qty !== null) {
+						addMovement(baseAsset, fill.side === 'BUY' ? qty : -qty);
+					}
+					// Every fill also moves the quote asset: a buy spends it
+					// and a sell receives it (ETHBTC spending BTC counts).
+					const quoteQty = finiteNumberOrNull(fill.quoteQty);
+					if (quoteAsset && quoteQty !== null) {
+						addMovement(quoteAsset, fill.side === 'BUY' ? -quoteQty : quoteQty);
+					}
+					// Commissions already charged by the venue reduce the
+					// charged asset (e.g. 0.001 ETH fee on a 1 ETH buy).
+					const commission = finiteNumberOrNull(fill.commission);
+					if (commission !== null && typeof fill.commissionAsset === 'string' && fill.commissionAsset.trim()) {
+						addMovement(fill.commissionAsset.trim().toUpperCase(), -commission);
+					}
 				}
 				ledgerByAsset = {};
 				for (const [asset, net] of netByAsset) {
-					ledgerByAsset[asset] = String(Math.max(0, net));
+					ledgerByAsset[asset] = String(parseFloat(Math.max(0, net).toFixed(8)));
 				}
 			}
 		} catch {

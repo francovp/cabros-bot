@@ -640,6 +640,7 @@ describe('default watchlist providers', () => {
 		});
 		await expect(providers.accountProvider()).resolves.toEqual({
 			BTC: { available: '1', locked: '0', ledgerQuantity: '0.5', discrepancy: true },
+			USDT: { available: null, locked: null, ledgerQuantity: '0', discrepancy: null },
 		});
 
 		const bothDown = createDefaultProviders({
@@ -661,6 +662,7 @@ describe('default watchlist providers', () => {
 			listFills: jest.fn(async () => ({ fills: [fill] })),
 		});
 		await expect(providers.accountProvider()).resolves.toEqual({
+			BTC: { available: null, locked: null, ledgerQuantity: '0', discrepancy: null },
 			ETH: { available: '2', locked: '0', ledgerQuantity: '2', discrepancy: false },
 		});
 	});
@@ -683,8 +685,52 @@ describe('default watchlist providers', () => {
 		// Per-symbol FIFO would keep the 2 ETHUSDT lot open and falsely
 		// report a discrepancy against the correct 1 ETH Spot balance.
 		await expect(providers.accountProvider()).resolves.toEqual({
+			BTC: { available: null, locked: null, ledgerQuantity: '0.05', discrepancy: null },
 			ETH: { available: '1', locked: '0', ledgerQuantity: '1', discrepancy: false },
+			USDT: { available: null, locked: null, ledgerQuantity: '0', discrepancy: null },
 		});
+	});
+
+	it('nets commissions and quote-currency spends per asset (Codex P2)', async () => {
+		const commissionFill = {
+			environment: 'testnet', symbol: 'ETHUSDT', baseAsset: 'ETH', quoteAsset: 'USDT',
+			side: 'BUY', price: '100', qty: '1', quoteQty: '100', commission: '0.001',
+			commissionAsset: 'ETH', commissionQuote: '0.1', binanceOrderId: '1', clientOrderId: 'c1',
+			alertId: null, origin: 'manual', filledAt: '2026-09-01T10:00:00.000Z', tradeId: 1,
+		};
+		const commissionProviders = createDefaultProviders({
+			getBalances: jest.fn(async () => ({ balances: [{ asset: 'ETH', free: '0.999', locked: '0' }] })),
+			listFills: jest.fn(async () => ({ fills: [commissionFill] })),
+		});
+		// Gross qty 1 minus the 0.001 ETH commission charged in ETH.
+		await expect(commissionProviders.accountProvider()).resolves.toEqual(expect.objectContaining({
+			ETH: { available: '0.999', locked: '0', ledgerQuantity: '0.999', discrepancy: false },
+		}));
+
+		const quoteSpendFill = (overrides) => ({
+			environment: 'testnet', commission: '0', commissionQuote: '0',
+			binanceOrderId: '1', clientOrderId: 'c1', alertId: null, origin: 'manual',
+			filledAt: '2026-09-01T10:00:00.000Z', ...overrides,
+		});
+		const quoteProviders = createDefaultProviders({
+			getBalances: jest.fn(async () => ({
+				balances: [
+					{ asset: 'BTC', free: '0', locked: '0' },
+					{ asset: 'ETH', free: '1', locked: '0' },
+				],
+			})),
+			listFills: jest.fn(async () => ({
+				fills: [
+					quoteSpendFill({ symbol: 'BTCUSDT', baseAsset: 'BTC', quoteAsset: 'USDT', side: 'BUY', price: '100', qty: '0.05', quoteQty: '5', commissionAsset: 'USDT', tradeId: 1 }),
+					quoteSpendFill({ symbol: 'ETHBTC', baseAsset: 'ETH', quoteAsset: 'BTC', side: 'BUY', price: '0.05', qty: '1', quoteQty: '0.05', commissionAsset: 'BTC', tradeId: 2, filledAt: '2026-09-01T11:00:00.000Z' }),
+				],
+			})),
+		});
+		// Spending the 0.05 BTC on ETHBTC must bring BTC ledger quantity to 0.
+		await expect(quoteProviders.accountProvider()).resolves.toEqual(expect.objectContaining({
+			BTC: { available: '0', locked: '0', ledgerQuantity: '0', discrepancy: false },
+			ETH: { available: '1', locked: '0', ledgerQuantity: '1', discrepancy: false },
+		}));
 	});
 
 	it('treats a truncated ledger scan as unavailable evidence, not a discrepancy (Codex P2)', async () => {
