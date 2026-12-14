@@ -353,13 +353,19 @@ function resolveAutoTradeRequest(req) {
  * delivered alert into an error response. Live submission is tracked after a
  * durable reservation; dry-run validation completes before the response.
  */
-async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId }) {
+async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId, executionOptIn, observedAt }) {
 	try {
 		const outcome = await routeAlertToOrder({
 			alert,
 			parsed: parsedSignal,
 			requestId,
 			signalId,
+			// Issue #1601: execution authority is resolved server-side by
+			// signal ID from the server-parsed/enriched intent. Caller-supplied
+			// occurrence assertions in the request body are never trusted;
+			// only the server-observed opt-in and signal class are forwarded.
+			executionOptIn,
+			observedAt,
 		});
 		console.info('[Alert] auto-trade outcome', {
 			requestId,
@@ -376,6 +382,8 @@ async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId }) {
 			...(outcome && outcome.orderListId !== undefined ? { orderListId: outcome.orderListId } : {}),
 			...(outcome && outcome.plan ? { plan: outcome.plan } : {}),
 			...(outcome && outcome.expectancySnapshot ? { expectancySnapshot: outcome.expectancySnapshot } : {}),
+			...(outcome && outcome.policyGate ? { policyGate: outcome.policyGate } : {}),
+			...(outcome && outcome.simulated ? { simulated: outcome.simulated } : {}),
 		};
 	} catch (error) {
 		console.warn('[Alert] auto-trade bridge failed (fail-open)', {
@@ -1273,7 +1281,9 @@ function postAlert(botOrGetter) {
 				autoTrade = {
 					requested: true,
 					...(await dispatchAutoTrade({ alert, parsedSignal, requestId,
-						signalId: body && typeof body === 'object' ? body.signalId : undefined })),
+						signalId: body && typeof body === 'object' ? body.signalId : undefined,
+						executionOptIn: true,
+						observedAt: new Date(startTime).toISOString() })),
 				};
 			}
 

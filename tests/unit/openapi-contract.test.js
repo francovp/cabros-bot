@@ -253,6 +253,7 @@ describe('OpenAPI contract', () => {
 			'GET /api/trading/binance/pause', 'POST /api/trading/binance/pause', 'POST /api/trading/binance/resume',
 			'GET /api/trading/futures-sandbox/status', 'GET /api/trading/futures-sandbox/position', 'POST /api/trading/futures-sandbox/shorts', 'DELETE /api/trading/futures-sandbox/shorts', 'POST /api/trading/futures-sandbox/protection', 'GET /api/trading/futures-sandbox/reconciliation', 'POST /api/trading/futures-sandbox/reconciliation/{reservationId}',
 			'GET /api/trading/binance/reconciliation', 'GET /api/trading/binance/reconciliation/{reservationId}', 'POST /api/trading/binance/reconciliation/{reservationId}',
+			'GET /api/trading/auto-trade/status/{signalId}',
 			'GET /api/status', 'GET /api/capabilities', 'GET /api/enrollments', 'GET /api/metrics', 'GET /api/delivery-incidents',
 			'POST /api/symbols/resolve', 'GET /api/symbols/aliases',
 			'POST /api/trading/binance/orders/preview', 'GET /api/trading/binance/account/balances',
