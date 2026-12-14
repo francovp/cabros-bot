@@ -763,8 +763,9 @@ class WatchlistFeedService {
 			// instead of re-snapshotting forever. Its timestamp keeps the
 			// cursor inside the retention window from issuance.
 			return { seq: 0, publishedAtMs: nowMs, id: 'watchlist-feed:genesis' };
-		} catch {
-			return null;
+		} catch (cause) {
+			this._recordReadFailure('firestore_unavailable');
+			throw codedError('Watchlist feed persistence is unavailable', 'PERSISTENCE_UNAVAILABLE', { cause });
 		}
 	}
 

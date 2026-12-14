@@ -387,6 +387,19 @@ describe('WatchlistFeedService (#1599)', () => {
 		expect(resumed.events.map((e) => e.signalId)).toEqual(['webhook-alert:after-empty']);
 	});
 
+	it('rejects a snapshot when its publication watermark cannot be read', async () => {
+		const { db } = createInMemoryFirestore();
+		const service = makeService(db);
+		await service.publishSignal(webhookSignal({ signalId: 'watermark-read-failure' }));
+		const collection = db.collection.bind(db);
+		db.collection = (name) => {
+			if (name !== 'watchlistSignalEvents') return collection(name);
+			const query = { where: () => query, orderBy: () => query, limit: () => query, get: async () => { throw new Error('unavailable'); } };
+			return query;
+		};
+		await expect(service.listFeed({ symbols: ['BTCUSDT'] })).rejects.toMatchObject({ code: 'PERSISTENCE_UNAVAILABLE' });
+	});
+
 	it('does not publish shadow, dry-run, replay, or test traffic', async () => {
 		const { db } = createInMemoryFirestore();
 		const service = makeService(db);
