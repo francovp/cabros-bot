@@ -389,8 +389,16 @@ function createBinanceMarginAdapter(options = {}) {
 				503,
 			);
 		}
-		if (compareDecimals(exchange.marginRatio, minMarginRatio) !== null
-			&& compareDecimals(exchange.marginRatio, minMarginRatio) < 0) {
+		if (compareDecimals(exchange.marginRatio, minMarginRatio) === null) {
+			setError('MARGIN_STATE_UNVERIFIABLE');
+			countFailure();
+			throw new BinanceMarginServiceError(
+				'Binance Margin ratio could not be verified',
+				'MARGIN_STATE_UNVERIFIABLE',
+				503,
+			);
+		}
+		if (compareDecimals(exchange.marginRatio, minMarginRatio) < 0) {
 			setError('MARGIN_MINIMUM_NOT_MET');
 			countFailure();
 			throw new BinanceMarginRequestError(
@@ -451,10 +459,19 @@ function createBinanceMarginAdapter(options = {}) {
 		active.version += 1;
 	}
 
+	// A loan is outstanding until it reaches a terminal repaid/failed state
+	// with reconciliation settled; a terminal-but-indeterminate record must
+	// still block a new borrow and stay the status projection.
+	function isOutstandingLoan(loan) {
+		return Boolean(loan && (loan.requiresReconciliation || !['repaid', 'failed'].includes(loan.state)));
+	}
+
 	function refreshDerived(active) {
+		// Net inventory is clamped once, after summing every leg, so reselling
+		// repurchased base consumes inventory instead of recreating it.
 		active.availableInventory = subtractDecimals(
-			addDecimals(subtractDecimals(active.borrowedQty, active.soldQty), active.repurchasedQty),
-			active.repaidQty,
+			addDecimals(active.borrowedQty, active.repurchasedQty),
+			addDecimals(active.soldQty, active.repaidQty),
 		);
 		active.residualDebt = addDecimals(active.principal, active.interest);
 		active.flat = isFlat(active);
@@ -462,7 +479,9 @@ function createBinanceMarginAdapter(options = {}) {
 		active.version += 1;
 		active.updatedAt = new Date(clock()).toISOString();
 		loans.set(active.loanRef, active);
-		record = active;
+		// Status projection tracks the outstanding loan, never a historical
+		// repaid loan that happened to be touched last.
+		record = [...loans.values()].find(isOutstandingLoan) || active;
 	}
 
 	function isFlat(active) {
@@ -642,8 +661,7 @@ function createBinanceMarginAdapter(options = {}) {
 				counters.duplicateLoanRequests += 1;
 				return sanitize(existing);
 			}
-			if (record && loans.has(record.loanRef)
-				&& !['repaid', 'failed'].includes(loans.get(record.loanRef).state)) {
+			if ([...loans.values()].some(isOutstandingLoan)) {
 				setError('MARGIN_ACTIVE_LOAN_EXISTS');
 				countFailure();
 				throw new BinanceMarginServiceError(
@@ -883,7 +901,12 @@ function createBinanceMarginAdapter(options = {}) {
 			active.principal = subtractDecimals(active.principal, principalPart);
 			active.interest = subtractDecimals(active.interest, interestPart);
 			active.repaid = addDecimals(active.repaid, addDecimals(principalPart, interestPart));
-			const returnedBase = divideDecimals(principalPart, active.entryPrice);
+			// The final principal payment settles against the exact remaining
+			// borrowed base instead of another truncated quotient, so repeated
+			// divisions (e.g. price 3) cannot strand inventory at zero debt.
+			const returnedBase = compareDecimals(active.principal, '0') === 0
+				? subtractDecimals(active.borrowedQty, active.repaidQty)
+				: divideDecimals(principalPart, active.entryPrice);
 			active.repaidQty = addDecimals(active.repaidQty, returnedBase);
 			active.orderRefs.repay = deriveRef('repay', [active.loanRef, principalPart, interestPart]);
 			active.state = compareDecimals(addDecimals(active.principal, active.interest), '0') === 0 ? 'repaid' : 'repay_partial';
@@ -974,6 +997,9 @@ function createBinanceMarginAdapter(options = {}) {
 		}
 		if (saved.record && loans.has(saved.record.loanRef)) record = loans.get(saved.record.loanRef);
 		else if (saved.record) { record = clone(saved.record); loans.set(record.loanRef, record); }
+		// A restored snapshot must project the outstanding loan, not whichever
+		// historical loan the saved record happened to point at.
+		record = [...loans.values()].find(isOutstandingLoan) || record;
 		if (saved.counters && typeof saved.counters === 'object') {
 			for (const key of Object.keys(counters)) {
 				if (Number.isFinite(saved.counters[key])) counters[key] = saved.counters[key];
