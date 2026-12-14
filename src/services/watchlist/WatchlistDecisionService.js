@@ -315,6 +315,13 @@ function createWatchlistDecisionService(providers) {
 		const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
 		const evaluatedAt = new Date(nowMs).toISOString();
 		const { signals, accountMode, horizon } = validateWatchlistDecisionRequest(input);
+		// The request deadline bounds every provider phase: historical scans
+		// can read many non-matching documents, and no new phase may launch
+		// for a request the middleware has already timed out.
+		const deadlineSignal = options.signal && typeof options.signal.aborted === 'boolean'
+			? options.signal
+			: null;
+		const deadlineAborted = () => Boolean(deadlineSignal && deadlineSignal.aborted);
 
 		// Conflicting setups: opposite sides on the same exchange/symbol/timeframe.
 		const groups = new Map();
@@ -328,11 +335,13 @@ function createWatchlistDecisionService(providers) {
 		// Bounded, deduped provider calls: one quote per distinct venue/symbol,
 		// one history lookup per distinct matching key, one account read total.
 		const quoteByKey = new Map();
-		await Promise.all([...new Set(signals.map((s) => `${s.exchange || ''}:${s.symbol}`))].map(async (key) => {
-			const signal = signals.find((s) => `${s.exchange || ''}:${s.symbol}` === key);
-			const raw = await callProviderSafely(quoteProvider, { symbol: signal.symbol, exchange: signal.exchange });
-			quoteByKey.set(key, normalizeQuote(raw, nowMs));
-		}));
+		if (!deadlineAborted()) {
+			await Promise.all([...new Set(signals.map((s) => `${s.exchange || ''}:${s.symbol}`))].map(async (key) => {
+				const signal = signals.find((s) => `${s.exchange || ''}:${s.symbol}` === key);
+				const raw = await callProviderSafely(quoteProvider, { symbol: signal.symbol, exchange: signal.exchange, signal: deadlineSignal });
+				quoteByKey.set(key, normalizeQuote(raw, nowMs));
+			}));
+		}
 
 		const historyByKey = new Map();
 		const historyKeys = new Map();
@@ -340,21 +349,26 @@ function createWatchlistDecisionService(providers) {
 			const key = JSON.stringify([signal.symbol, signal.exchange, signal.setupType, signal.side, horizon]);
 			if (!historyKeys.has(key)) historyKeys.set(key, signal);
 		}
-		await Promise.all([...historyKeys.entries()].map(async ([key, signal]) => {
-			const raw = await callProviderSafely(historyProvider, {
-				symbol: signal.symbol,
-				exchange: signal.exchange,
-				setupType: signal.setupType,
-				side: signal.side,
-				horizon,
-			});
-			historyByKey.set(key, normalizeHistory(raw, horizon));
-		}));
+		if (!deadlineAborted()) {
+			await Promise.all([...historyKeys.entries()].map(async ([key, signal]) => {
+				const raw = await callProviderSafely(historyProvider, {
+					symbol: signal.symbol,
+					exchange: signal.exchange,
+					setupType: signal.setupType,
+					side: signal.side,
+					horizon,
+					signal: deadlineSignal,
+				});
+				historyByKey.set(key, normalizeHistory(raw, horizon));
+			}));
+		}
 
 		let accountByAsset = null;
 		let accountFailed = false;
-		if (accountMode) {
-			const raw = await callProviderSafely(accountProvider, {});
+		if (accountMode && deadlineAborted()) {
+			accountFailed = true;
+		} else if (accountMode) {
+			const raw = await callProviderSafely(accountProvider, { signal: deadlineSignal });
 			if (raw && typeof raw === 'object') accountByAsset = raw;
 			else accountFailed = true;
 		}
@@ -367,8 +381,9 @@ function createWatchlistDecisionService(providers) {
 			accountMode,
 			accountFailed,
 			accountByAsset,
-			quote: quoteByKey.get(`${signal.exchange || ''}:${signal.symbol}`),
-			history: historyByKey.get(JSON.stringify([signal.symbol, signal.exchange, signal.setupType, signal.side, horizon])),
+			quote: quoteByKey.get(`${signal.exchange || ''}:${signal.symbol}`) || normalizeQuote(null, nowMs),
+			history: historyByKey.get(JSON.stringify([signal.symbol, signal.exchange, signal.setupType, signal.side, horizon]))
+				|| normalizeHistory(null, horizon),
 			conflicting: conflictingKeys.has(`${signal.exchange || ''}:${signal.symbol}:${signal.timeframe || ''}`),
 		}));
 
@@ -738,14 +753,17 @@ function createDefaultProviders(deps = {}) {
 		return null;
 	}
 
-	async function historyProvider({ symbol, exchange, setupType, side, horizon }) {
+	async function historyProvider({ symbol, exchange, setupType, side, horizon, signal }) {
 		if (!outcomesEnabled()) return null;
+		// summarizeOutcomes applies filters after fetching, so the request
+		// deadline must bound the scan itself, not just the response.
 		const summary = await summarizeOutcomes({
 			symbol,
 			exchange: exchange || undefined,
 			...(setupType ? { setupType } : {}),
 			window: horizon,
 			limit: 1000,
+			signal,
 		});
 		const win = summary && summary.windows ? summary.windows[horizon] : null;
 		const bySide = win && win.bySide ? win.bySide[side] : null;

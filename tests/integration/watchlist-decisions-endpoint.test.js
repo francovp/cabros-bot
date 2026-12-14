@@ -92,6 +92,11 @@ describe('Watchlist decisions API integration', () => {
 		const validatedInput = watchlistDecisionService.explainDecisions.mock.calls[0][0];
 		expect(validatedInput.accountMode).toBe(false);
 		expect(validatedInput.signals[0].symbol).toBe('BTCUSDT');
+		// The request deadline signal must reach the service so historical
+		// scans and later phases stop when the deadline fires (Codex P2).
+		const options = watchlistDecisionService.explainDecisions.mock.calls[0][1];
+		expect(options.signal).toBeDefined();
+		expect(typeof options.signal.aborted).toBe('boolean');
 	});
 
 	it('returns the standard 400 envelope for invalid requests', async () => {

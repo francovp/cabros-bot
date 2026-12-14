@@ -472,6 +472,68 @@ describe('watchlist decision service', () => {
 		expect(providers.accountProvider).toHaveBeenCalledTimes(1);
 	});
 
+	it('does not launch provider work when the request deadline is already aborted (Codex P2)', async () => {
+		const providers = okProviders();
+		const service = createWatchlistDecisionService(providers);
+		const controller = new AbortController();
+		controller.abort();
+		const result = await service.explainDecisions(
+			{ signals: [buySignal()], accountMode: true },
+			{ nowMs: NOW_MS, signal: controller.signal },
+		);
+
+		expect(providers.quoteProvider).not.toHaveBeenCalled();
+		expect(providers.historyProvider).not.toHaveBeenCalled();
+		expect(providers.accountProvider).not.toHaveBeenCalled();
+		expect(result.partial).toBe(true);
+		const [item] = result.decisions;
+		expect(item.decision).toBe('wait');
+		expect(blockingCodes(item)).toContain('QUOTE_UNAVAILABLE');
+		expect(codes(item)).toContain('HISTORY_UNAVAILABLE');
+		// BUY does not need holdings, so unavailable account access is advisory.
+		expect(codes(item)).toContain('ACCOUNT_ACCESS_UNAVAILABLE');
+		expect(item.reasons.find((r) => r.code === 'ACCOUNT_ACCESS_UNAVAILABLE').blocking).toBe(false);
+	});
+
+	it('stops subsequent phases when the deadline aborts during history scans (Codex P2)', async () => {
+		const controller = new AbortController();
+		const providers = okProviders({
+			historyProvider: jest.fn(async ({ signal }) => {
+				// The signal must be threaded into the provider itself.
+				expect(signal).toBe(controller.signal);
+				controller.abort();
+				const abortError = new Error('aborted');
+				abortError.name = 'AbortError';
+				throw abortError;
+			}),
+		});
+		const service = createWatchlistDecisionService(providers);
+		const result = await service.explainDecisions(
+			{ signals: [sellSignal()], accountMode: true },
+			{ nowMs: NOW_MS, signal: controller.signal },
+		);
+
+		expect(providers.quoteProvider).toHaveBeenCalledTimes(1);
+		expect(providers.accountProvider).not.toHaveBeenCalled();
+		const [item] = result.decisions;
+		expect(item.history.status).toBe('unavailable');
+		// A SELL whose account phase never ran because the deadline fired
+		// mid-history must block as unavailable account access.
+		expect(blockingCodes(item)).toContain('ACCOUNT_ACCESS_UNAVAILABLE');
+	});
+
+	it('forwards the deadline signal to the outcomes summarizer (Codex P2)', async () => {
+		const controller = new AbortController();
+		const summarizeOutcomes = jest.fn(async () => ({
+			windows: { '1D': { bySide: { BUY: { totalSignals: 40, expectancySampleCount: 40, expectancyR: 0.35 } } } },
+		}));
+		const providers = createDefaultProviders({ summarizeOutcomes, outcomesEnabled: () => true });
+		await providers.historyProvider({
+			symbol: 'BTCUSDT', exchange: 'BINANCE', setupType: 'breakout', side: 'BUY', horizon: '1D', signal: controller.signal,
+		});
+		expect(summarizeOutcomes).toHaveBeenCalledWith(expect.objectContaining({ signal: controller.signal }));
+	});
+
 	it('validates request shape strictly', async () => {
 		const service = createWatchlistDecisionService(okProviders());
 		expect(MIN_SUPPORTED_HISTORY_SAMPLE).toBeGreaterThan(1);

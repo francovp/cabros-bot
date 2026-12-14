@@ -25,7 +25,7 @@ function createPostWatchlistDecisions(service = watchlistDecisionService) {
 		const startTime = Date.now();
 		try {
 			const validated = validateWatchlistDecisionRequest(req.body);
-			const result = await service.explainDecisions(validated, { nowMs: Date.now() });
+			const result = await service.explainDecisions(validated, { nowMs: Date.now(), signal: req.requestDeadlineSignal });
 			return res.status(200).json({
 				success: true,
 				...result,
