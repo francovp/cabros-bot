@@ -6369,6 +6369,72 @@
 				]
 			},
 			{
+				"name": "POST Futures Sandbox Reconciliation Release Terminal Entry Claim",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/reconciliation/{{reservationId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"reconciliation",
+							"{{reservationId}}"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"resolvedAs\": \"terminal_closed\",\n  \"notes\": \"Entry order is terminal and the position was flattened manually; releasing the retained entry claim.\"\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Entry claim released",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"action\": \"release_entry_claim\",\n  \"idempotent\": false,\n  \"resolvedAs\": \"terminal_closed\",\n  \"outcome\": \"released\",\n  \"reservation\": {\n    \"keyHash\": \"abc123\",\n    \"state\": \"COMPLETED\"\n  }\n}"
+					},
+					{
+						"name": "404 reservation not found",
+						"status": "Not Found",
+						"code": 404,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Sandbox futures reservation not found\",\n  \"code\": \"RESERVATION_NOT_FOUND\"\n}"
+					},
+					{
+						"name": "409 release not eligible",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"success\": false,\n  \"error\": \"The sandbox position is not flat; its entry claim is retained\",\n  \"code\": \"FUTURES_RELEASE_NOT_ELIGIBLE\"\n}"
+					},
+					{
+						"name": "400 invalid resolvedAs",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"resolvedAs must be 'placed', 'not_placed' or 'terminal_closed'\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
 				"name": "GET Futures Sandbox Status (disabled by default) (request ID echo)",
 				"request": {
 					"method": "GET",

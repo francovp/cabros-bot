@@ -144,6 +144,65 @@ function createFuturesSandboxReservationService({
 		}
 	}
 
+	async function getReservationByHash(keyHash) {
+		if (!/^[a-f0-9]{64}$/i.test(String(keyHash || ''))) {
+			throw new FuturesSandboxStorageError('reservationId must be a SHA-256 hash', 'INVALID_REQUEST', 400);
+		}
+		const firestore = requireFirestore();
+		try {
+			const snapshot = await firestore.collection(RESERVATION_COLLECTION).doc(keyHash).get();
+			return snapshot.exists ? { keyHash, ...(snapshot.data() || {}) } : null;
+		} catch (error) {
+			if (error instanceof FuturesSandboxStorageError) throw error;
+			throw new FuturesSandboxStorageError('Sandbox futures reservation could not be read');
+		}
+	}
+
+	// Operator-confirmed release of a terminal entry's durable claim. The
+	// adapter verifies the exchange-side terminal/flat facts before calling
+	// this; the transaction re-checks reservation state and claim ownership so
+	// a release can never clear another order's in-flight entry.
+	async function releaseTerminalEntryClaim(reservationId, { notes } = {}) {
+		if (!/^[a-f0-9]{64}$/i.test(String(reservationId || ''))) {
+			throw new FuturesSandboxStorageError('reservationId must be a SHA-256 hash', 'INVALID_REQUEST', 400);
+		}
+		const firestore = requireFirestore();
+		const ref = firestore.collection(RESERVATION_COLLECTION).doc(reservationId);
+		try {
+			return await firestore.runTransaction(async (transaction) => {
+				const snapshot = await transaction.get(ref);
+				if (!snapshot.exists) return { outcome: 'not_found' };
+				const current = snapshot.data() || {};
+				if (current.action !== 'open_short' || !['SUBMITTED', 'COMPLETED'].includes(current.state)) {
+					throw new FuturesSandboxStorageError(
+						'Only a submitted or completed open_short reservation can release its entry claim',
+						'FUTURES_RELEASE_NOT_ELIGIBLE',
+						409,
+					);
+				}
+				const entryRef = firestore.collection(ENTRY_CLAIM_COLLECTION).doc(hashValue(`entry:${current.symbol}`));
+				const entrySnapshot = await transaction.get(entryRef);
+				if (!entrySnapshot?.exists) {
+					return { outcome: 'already_released', reservation: { keyHash: reservationId, ...current } };
+				}
+				if (entrySnapshot.data()?.clientOrderId !== current.clientOrderId) {
+					return { outcome: 'claim_owned_by_other', reservation: { keyHash: reservationId, ...current } };
+				}
+				const update = sanitizeFirestoreValue({
+					entryClaimReleasedAt: new Date(now()),
+					entryClaimReleaseReason: 'operator_confirmed_terminal_closed',
+					entryClaimReleaseNotes: typeof notes === 'string' && notes.trim() ? notes.trim().slice(0, 280) : null,
+				});
+				transaction.delete(entryRef);
+				transaction.set(ref, update, { merge: true });
+				return { outcome: 'released', reservation: { keyHash: reservationId, ...current, ...update } };
+			});
+		} catch (error) {
+			if (error instanceof FuturesSandboxStorageError) throw error;
+			throw new FuturesSandboxStorageError('Sandbox futures entry claim could not be released');
+		}
+	}
+
 	async function updateReservation({ keyHash, state, orderId, errorCode } = {}) {
 		if (!/^[a-f0-9]{64}$/i.test(String(keyHash || '')) || !STATES.has(state)) {
 			throw new FuturesSandboxStorageError('Sandbox futures reservation update is invalid', 'INVALID_REQUEST', 400);
@@ -283,6 +342,8 @@ function createFuturesSandboxReservationService({
 	return {
 		reserve,
 		getReservation,
+		getReservationByHash,
+		releaseTerminalEntryClaim,
 		updateReservation,
 		listAmbiguous,
 		resolveAmbiguous,

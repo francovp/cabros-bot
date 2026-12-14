@@ -381,7 +381,10 @@ function createBinanceFuturesSandboxAdapter({
 		if (leverage === null || leverage !== MAX_LEVERAGE) {
 			throw requestError('Only 1x leverage is allowed in the sandbox', 'FUTURES_LEVERAGE_REJECTED');
 		}
-		const signedAmount = parseSignedDecimalString(position.positionAmt ?? '0');
+		// A missing/null positionAmt is unknown state, never a verified flat
+		// position: substituting '0' would let an entry check pass on an
+		// exchange response that never actually reported the amount.
+		const signedAmount = parseSignedDecimalString(position.positionAmt);
 		if (signedAmount === null) {
 			throw serviceError('Sandbox futures position quantity is unknown', 'FUTURES_POSITION_STATE_UNKNOWN');
 		}
@@ -964,6 +967,79 @@ function createBinanceFuturesSandboxAdapter({
 		return compareDecimals(executed, '0') === 0 || Boolean(state && state.amount < 0);
 	}
 
+	// Operator-confirmed recovery for a terminal entry whose claim automatic
+	// release deliberately retained (a filled order reading flat is
+	// indistinguishable from delayed position visibility). Unlike the
+	// automatic paths, this verifies the exchange facts first — terminal
+	// entry order with a known executed quantity and a currently flat
+	// position — and only then releases the durable claim. AMBIGUOUS
+	// reservations stay on the reconciliation path.
+	async function releaseTerminalEntryClaim(reservationId, { notes } = {}) {
+		const config = getConfig();
+		assertExecutionAllowed(config);
+		if (!/^[a-f0-9]{64}$/i.test(String(reservationId || ''))) {
+			throw requestError('reservationId must be a SHA-256 hash', 'INVALID_REQUEST', 400);
+		}
+		if (typeof storage.getReservationByHash !== 'function' || typeof storage.releaseTerminalEntryClaim !== 'function') {
+			throw serviceError('Sandbox futures durable reservation is unavailable; refusing release', 'FUTURES_RESERVATION_UNAVAILABLE');
+		}
+		const mapStorageError = (error) => {
+			if (error instanceof FuturesSandboxStorageError && error.code === 'FUTURES_RELEASE_NOT_ELIGIBLE') {
+				return requestError(error.message, error.code, 409);
+			}
+			return serviceError('Sandbox futures durable reservation is unavailable; refusing release', 'FUTURES_RESERVATION_UNAVAILABLE');
+		};
+		let reservation;
+		try {
+			reservation = await storage.getReservationByHash(reservationId);
+		} catch (error) {
+			throw mapStorageError(error);
+		}
+		if (!reservation) return { outcome: 'not_found', reservationId };
+		if (reservation.action !== 'open_short') {
+			throw requestError('Only an open_short entry reservation can release an entry claim', 'FUTURES_RELEASE_NOT_ELIGIBLE', 409);
+		}
+		const reservationState = reservation.existingState || reservation.state;
+		if (reservationState === 'AMBIGUOUS') {
+			throw requestError('Ambiguous reservations must be resolved through reconciliation before any entry claim release', 'FUTURES_RELEASE_NOT_ELIGIBLE', 409);
+		}
+		if (!['SUBMITTED', 'COMPLETED'].includes(reservationState)) {
+			throw requestError('Only a submitted or completed entry reservation can release its entry claim', 'FUTURES_RELEASE_NOT_ELIGIBLE', 409);
+		}
+		const client = resolveClient(config);
+		let order;
+		try {
+			order = await withTimeout(client.getOrder({
+				symbol: config.symbol,
+				origClientOrderId: reservation.clientOrderId,
+			}), config.timeoutMs);
+		} catch {
+			throw serviceError('Sandbox futures entry order status is unknown; reconcile before releasing', 'FUTURES_ORDER_UNCONFIRMED');
+		}
+		if (!['FILLED', 'CANCELED', 'EXPIRED', 'REJECTED'].includes(String(order?.status || '').toUpperCase())) {
+			throw requestError('The entry order is not terminal; its entry claim is retained', 'FUTURES_RELEASE_NOT_ELIGIBLE', 409);
+		}
+		if (parseDecimalString(order.executedQty) === null) {
+			throw serviceError('Sandbox futures entry executed quantity is unknown; reconcile before releasing', 'FUTURES_ORDER_UNCONFIRMED');
+		}
+		const exchangeState = await assertExchangeState(client, config);
+		if (exchangeState.amount !== 0) {
+			throw requestError('The sandbox position is not flat; its entry claim is retained', 'FUTURES_RELEASE_NOT_ELIGIBLE', 409);
+		}
+		try {
+			const outcome = await storage.releaseTerminalEntryClaim(reservationId, { notes });
+			return {
+				success: true,
+				sandbox: true,
+				environment: 'sandbox',
+				action: 'release_entry_claim',
+				...outcome,
+			};
+		} catch (error) {
+			throw mapStorageError(error);
+		}
+	}
+
 	async function executeOrderInner(action, body, suppliedKey) {
 		const config = getConfig();
 		assertExecutionAllowed(config);
@@ -1286,6 +1362,9 @@ function createBinanceFuturesSandboxAdapter({
 			const config = getConfig();
 			assertExecutionAllowed(config);
 			return storage.resolveAmbiguous(reservationId, options);
+		},
+		releaseTerminalEntryClaim(reservationId, options) {
+			return releaseTerminalEntryClaim(reservationId, options);
 		},
 	};
 }

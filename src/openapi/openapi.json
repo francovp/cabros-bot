@@ -11506,7 +11506,7 @@
             "Trading"
           ],
           "summary": "Resolve an ambiguous sandbox futures reservation",
-          "description": "Records an idempotent placed/not_placed resolution for an ambiguous reservation using its SHA-256 reservation id.",
+          "description": "Records an idempotent placed/not_placed resolution for an ambiguous reservation using its SHA-256 reservation id. resolvedAs 'terminal_closed' instead performs an operator-confirmed release of a terminal entry reservation's retained entry claim after verifying on the exchange that the entry order is terminal and the position is flat; ambiguous reservations must use placed/not_placed.",
           "operationId": "resolveFuturesSandboxReconciliation",
           "parameters": [
             {
@@ -33163,7 +33163,8 @@
               "type": "string",
               "enum": [
                 "placed",
-                "not_placed"
+                "not_placed",
+                "terminal_closed"
               ]
             },
             "orderId": {
@@ -33209,7 +33210,8 @@
               "type": "string",
               "enum": [
                 "reconcile_resolve",
-                "already_resolved"
+                "already_resolved",
+                "release_entry_claim"
               ]
             },
             "idempotent": {
@@ -33219,7 +33221,8 @@
               "type": "string",
               "enum": [
                 "placed",
-                "not_placed"
+                "not_placed",
+                "terminal_closed"
               ]
             },
             "reservation": {

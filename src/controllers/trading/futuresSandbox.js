@@ -92,14 +92,35 @@ async function getFuturesSandboxReconciliation(req, res) {
 async function postResolveFuturesSandboxReconciliation(req, res) {
 	const { reservationId } = req.params || {};
 	const { resolvedAs, orderId, notes } = req.body || {};
-	if (!['placed', 'not_placed'].includes(resolvedAs)) {
+	if (!['placed', 'not_placed', 'terminal_closed'].includes(resolvedAs)) {
 		return sendErrorFrom(res, 400, {
 			success: false,
-			error: "resolvedAs must be 'placed' or 'not_placed'",
+			error: "resolvedAs must be 'placed', 'not_placed' or 'terminal_closed'",
 			code: 'INVALID_REQUEST',
 		}, { req });
 	}
 	try {
+		if (resolvedAs === 'terminal_closed') {
+			// Operator-confirmed release of a terminal entry's retained claim:
+			// the adapter re-verifies terminal order + flat position on the
+			// exchange before the durable claim is deleted.
+			const outcome = await binanceFuturesSandboxAdapter.releaseTerminalEntryClaim(reservationId, { notes });
+			if (outcome.outcome === 'not_found') {
+				return sendErrorFrom(res, 404, {
+					success: false,
+					error: 'Sandbox futures reservation not found',
+					code: 'RESERVATION_NOT_FOUND',
+				}, { req });
+			}
+			return res.status(200).json({
+				success: true,
+				action: 'release_entry_claim',
+				idempotent: outcome.outcome === 'already_released',
+				resolvedAs,
+				outcome: outcome.outcome,
+				reservation: outcome.reservation,
+			});
+		}
 		const outcome = await binanceFuturesSandboxAdapter.resolveAmbiguous(reservationId, { resolvedAs, orderId, notes });
 		if (outcome.outcome === 'not_found') {
 			return sendErrorFrom(res, 404, {

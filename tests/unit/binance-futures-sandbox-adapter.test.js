@@ -78,6 +78,26 @@ function createMemoryStorage(overrides = {}) {
 			return { success: true, reservations: rows, count: rows.length, ambiguousCount: rows.length };
 		}),
 		resolveAmbiguous: jest.fn(async (id, { resolvedAs }) => ({ outcome: 'resolved', reservation: { keyHash: id, state: resolvedAs } })),
+		getReservationByHash: jest.fn(async (keyHash) => {
+			const existing = reservations.get(keyHash);
+			return existing ? { existingState: existing.state, ...existing, keyHash } : null;
+		}),
+		releaseTerminalEntryClaim: jest.fn(async (keyHash) => {
+			const existing = reservations.get(keyHash);
+			if (!existing) return { outcome: 'not_found' };
+			if (existing.action !== 'open_short' || !['SUBMITTED', 'COMPLETED'].includes(existing.state)) {
+				const err = new Error('not eligible');
+				err.code = 'FUTURES_RELEASE_NOT_ELIGIBLE';
+				err.statusCode = 409;
+				throw err;
+			}
+			const claim = entryClaims.get(existing.symbol);
+			if (!claim) return { outcome: 'already_released' };
+			if (claim.clientOrderId !== existing.clientOrderId) return { outcome: 'claim_owned_by_other' };
+			entryClaims.delete(existing.symbol);
+			reservations.set(keyHash, { ...existing, entryClaimReleasedAt: 'test' });
+			return { outcome: 'released' };
+		}),
 		entryClaims,
 		beginEntry: jest.fn(async ({ symbol, clientOrderId, ttlMs }) => {
 			const existing = entryClaims.get(symbol);
@@ -623,6 +643,68 @@ describe('Binance USDⓈ-M sandbox adapter (issue #1605)', () => {
 				'FUTURES_ORDER_UNCONFIRMED',
 				FuturesSandboxServiceError,
 			);
+		});
+
+		it('rejects a position response that omits positionAmt instead of treating it as verified flat', async () => {
+			const { adapter, client } = createAdapter();
+			const base = { symbol: 'BTCUSDT', marginType: 'ISOLATED', leverage: '1', markPrice: '50000', entryPrice: '0', liquidationPrice: '0', positionSide: 'BOTH' };
+			client.getPositions.mockResolvedValue([{ ...base }]);
+			await expectFuturesError(
+				adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'missing-amt' }),
+				'FUTURES_POSITION_STATE_UNKNOWN',
+				FuturesSandboxServiceError,
+			);
+			expect(client.submitNewOrder).not.toHaveBeenCalled();
+			client.getPositions.mockResolvedValue([{ ...base, positionAmt: null }]);
+			await expectFuturesError(
+				adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: true }),
+				'FUTURES_POSITION_STATE_UNKNOWN',
+				FuturesSandboxServiceError,
+			);
+		});
+
+		it('releases a terminal filled entry claim only on operator-confirmed release while flat', async () => {
+			const { adapter, client, storage, state } = createAdapter();
+			client.submitNewOrder.mockResolvedValueOnce({ orderId: 789, status: 'FILLED', executedQty: '0.01' });
+			await adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'filled-then-closed' });
+			// Automatic release stays blocked: executedQty > 0 and the position
+			// reads flat, which is indistinguishable from delayed visibility.
+			expect(storage.entryClaims.has('BTCUSDT')).toBe(true);
+			expect(state.positionAmt).toBe('0');
+			// Exchange now confirms: terminal FILLED order, flat position.
+			client.getOrder.mockResolvedValue({ orderId: 789, status: 'FILLED', executedQty: '0.01' });
+			const released = await adapter.releaseTerminalEntryClaim(hash('filled-then-closed'), { notes: 'operator flattened manually' });
+			expect(released).toMatchObject({ outcome: 'released' });
+			expect(storage.entryClaims.has('BTCUSDT')).toBe(false);
+			// A subsequent entry with a fresh key is no longer blocked forever.
+			const reopened = await adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'after-release' });
+			expect(reopened).toMatchObject({ success: true, fill: 'FULL' });
+		});
+
+		it('refuses operator release while the entry order is not terminal or a short is still open', async () => {
+			const { adapter, client, storage, state } = createAdapter();
+			client.submitNewOrder.mockResolvedValueOnce({ orderId: 790, status: 'FILLED', executedQty: '0.01' });
+			await adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'not-yet' });
+			expect(storage.entryClaims.has('BTCUSDT')).toBe(true);
+			client.getOrder.mockResolvedValue({ orderId: 790, status: 'NEW', executedQty: '0' });
+			await expectFuturesError(adapter.releaseTerminalEntryClaim(hash('not-yet')), 'FUTURES_RELEASE_NOT_ELIGIBLE', FuturesSandboxRequestError);
+			client.getOrder.mockResolvedValue({ orderId: 790, status: 'FILLED', executedQty: '0.01' });
+			state.positionAmt = '-0.01';
+			await expectFuturesError(adapter.releaseTerminalEntryClaim(hash('not-yet')), 'FUTURES_RELEASE_NOT_ELIGIBLE', FuturesSandboxRequestError);
+			expect(storage.entryClaims.has('BTCUSDT')).toBe(true);
+			await expect(adapter.releaseTerminalEntryClaim(hash('does-not-exist'))).resolves.toMatchObject({ outcome: 'not_found' });
+		});
+
+		it('refuses operator release for an ambiguous reservation, which uses reconciliation instead', async () => {
+			const { adapter, storage } = createAdapter({ client: { submitError: Object.assign(new Error('gateway timeout'), { code: undefined }) } });
+			await expectFuturesError(
+				adapter.openShort({ quantity: '0.01', stopPrice: '51000', dryRun: false }, { idempotencyKey: 'ambiguous-release' }),
+				'FUTURES_ORDER_UNCONFIRMED',
+				FuturesSandboxServiceError,
+			);
+			expect([...storage.reservations.values()][0].state).toBe('AMBIGUOUS');
+			await expectFuturesError(adapter.releaseTerminalEntryClaim(hash('ambiguous-release')), 'FUTURES_RELEASE_NOT_ELIGIBLE', FuturesSandboxRequestError);
+			expect(storage.entryClaims.has('BTCUSDT')).toBe(true);
 		});
 
 		it('fails closed when durable reservation storage is unavailable for a live order but keeps dry run usable', async () => {

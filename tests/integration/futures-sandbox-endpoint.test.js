@@ -136,6 +136,26 @@ describe('futures sandbox endpoints (issue #1605)', () => {
 		expect(fakeClient.submitNewOrder).not.toHaveBeenCalled();
 	});
 
+	it('accepts terminal_closed as an operator-confirmed entry-claim release and rejects unknown resolutions', async () => {
+		enableSandbox();
+		const invalid = await request(app)
+			.post(`/api/trading/futures-sandbox/reconciliation/${'a'.repeat(64)}`)
+			.set('x-api-key', 'test-key')
+			.set('Idempotency-Key', 'release-1')
+			.send({ resolvedAs: 'bogus' });
+		expect(invalid.status).toBe(400);
+		expect(invalid.body.code).toBe('INVALID_REQUEST');
+		// No durable reservation storage in this harness: the release fails
+		// closed with 503 before any claim could be cleared, never 200.
+		const release = await request(app)
+			.post(`/api/trading/futures-sandbox/reconciliation/${'a'.repeat(64)}`)
+			.set('x-api-key', 'test-key')
+			.set('Idempotency-Key', 'release-2')
+			.send({ resolvedAs: 'terminal_closed', notes: 'flattened manually' });
+		expect(release.status).toBe(503);
+		expect(release.body.code).toBe('FUTURES_RESERVATION_UNAVAILABLE');
+	});
+
 	it('never exposes sandbox credentials in status or dry-run responses', async () => {
 		enableSandbox();
 		const status = await request(app).get('/api/trading/futures-sandbox/status').set('x-api-key', 'test-key');
