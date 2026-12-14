@@ -79,6 +79,11 @@
 			"key": "firebaseIdToken",
 			"value": "paste-firebase-id-token-here",
 			"type": "string"
+		},
+		{
+			"key": "futuresSandboxIdempotencyKey",
+			"value": "sandbox-001",
+			"type": "string"
 		}
 	]
 }

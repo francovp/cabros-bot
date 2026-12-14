@@ -10905,7 +10905,703 @@
           }
         ]
       }
-    }
+    },
+    "/api/trading/futures-sandbox/status": {
+        "get": {
+          "tags": [
+            "Trading"
+          ],
+          "summary": "Read the isolated USD-M sandbox adapter status",
+          "description": "Returns the sandbox-only adapter verdict without any signed request: enabled/configured/ready/status, blockers, fixed sandbox host, product, one-way/isolated/1x constraints. Readable while disabled so an operator can see why it is off. Requires admin.viewer or higher. No automation is wired to this adapter.",
+          "operationId": "getFuturesSandboxStatus",
+          "parameters": [
+            {
+              "$ref": "#/components/parameters/XRequestIdHeader"
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Sandbox adapter status",
+              "headers": {
+                "X-Request-Id": {
+                  "$ref": "#/components/headers/XRequestIdResponseHeader"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/FuturesSandboxStatus"
+                  }
+                }
+              }
+            },
+            "400": {
+              "$ref": "#/components/responses/Error"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "$ref": "#/components/responses/Error"
+            },
+            "404": {
+              "$ref": "#/components/responses/Error"
+            },
+            "408": {
+              "$ref": "#/components/responses/RequestTimeout"
+            },
+            "409": {
+              "$ref": "#/components/responses/Error"
+            },
+            "429": {
+              "$ref": "#/components/responses/RateLimitExceeded"
+            },
+            "500": {
+              "$ref": "#/components/responses/Error"
+            },
+            "502": {
+              "$ref": "#/components/responses/Error"
+            },
+            "503": {
+              "$ref": "#/components/responses/Error"
+            }
+          },
+          "security": [
+            {
+              "AdminApiKeyHeader": []
+            },
+            {
+              "ApiKeyHeader": []
+            },
+            {
+              "ApiKeyQuery": []
+            },
+            {
+              "FirebaseBearerAuth": []
+            }
+          ],
+          "x-admin-role": "admin.viewer"
+        }
+      },
+    "/api/trading/futures-sandbox/position": {
+        "get": {
+          "tags": [
+            "Trading"
+          ],
+          "summary": "Read the sandbox short position, protection and P&L breakdown",
+          "description": "Validates product, position mode, margin mode, leverage and symbol before reading. Returns signed position quantity, entry/mark price, notional, margin mode, leverage, liquidation price or an explicit unavailable risk, protection status (protected/unprotected/blocked), and realized vs unrealized P&L with fees and funding separated. Never returns raw account payloads or credentials.",
+          "operationId": "getFuturesSandboxPosition",
+          "parameters": [
+            {
+              "name": "symbol",
+              "in": "query",
+              "required": false,
+              "description": "Must match the configured sandbox symbol.",
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "BTCUSDT"
+                ]
+              }
+            },
+            {
+              "$ref": "#/components/parameters/XRequestIdHeader"
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Sandbox position report",
+              "headers": {
+                "X-Request-Id": {
+                  "$ref": "#/components/headers/XRequestIdResponseHeader"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/FuturesSandboxPositionReport"
+                  }
+                }
+              }
+            },
+            "400": {
+              "$ref": "#/components/responses/Error"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "$ref": "#/components/responses/Error"
+            },
+            "404": {
+              "$ref": "#/components/responses/Error"
+            },
+            "408": {
+              "$ref": "#/components/responses/RequestTimeout"
+            },
+            "409": {
+              "$ref": "#/components/responses/Error"
+            },
+            "429": {
+              "$ref": "#/components/responses/RateLimitExceeded"
+            },
+            "500": {
+              "$ref": "#/components/responses/Error"
+            },
+            "502": {
+              "$ref": "#/components/responses/Error"
+            },
+            "503": {
+              "$ref": "#/components/responses/Error"
+            }
+          },
+          "security": [
+            {
+              "AdminApiKeyHeader": []
+            },
+            {
+              "ApiKeyHeader": []
+            },
+            {
+              "ApiKeyQuery": []
+            },
+            {
+              "FirebaseBearerAuth": []
+            }
+          ],
+          "x-admin-role": "admin.viewer"
+        }
+      },
+    "/api/trading/futures-sandbox/shorts": {
+        "post": {
+          "tags": [
+            "Trading"
+          ],
+          "summary": "Open a protected sandbox short from flat",
+          "description": "Sandbox only: fixed https://testnet.binancefuture.com, USD-M USDT perpetual BTCUSDT, one-way mode, isolated margin, 1x. Requires an idempotency key for live submission and a protective stopPrice above entry. A fully filled entry is followed by a reduce-only BUY STOP_MARKET protection; a partial fill reports protection status \"unprotected\" and requires attention. Dry runs validate without reserving or submitting.",
+          "operationId": "openFuturesSandboxShort",
+          "parameters": [
+            {
+              "$ref": "#/components/parameters/IdempotencyKeyHeader"
+            },
+            {
+              "$ref": "#/components/parameters/XIdempotencyKeyHeader"
+            },
+            {
+              "$ref": "#/components/parameters/XRequestIdHeader"
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuturesSandboxShortRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Dry-run or replayed sandbox short",
+              "headers": {
+                "X-Request-Id": {
+                  "$ref": "#/components/headers/XRequestIdResponseHeader"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/FuturesSandboxOrderResult"
+                  }
+                }
+              }
+            },
+            "201": {
+              "description": "Submitted sandbox short",
+              "headers": {
+                "X-Request-Id": {
+                  "$ref": "#/components/headers/XRequestIdResponseHeader"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/FuturesSandboxOrderResult"
+                  }
+                }
+              }
+            },
+            "400": {
+              "$ref": "#/components/responses/Error"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "$ref": "#/components/responses/Error"
+            },
+            "404": {
+              "$ref": "#/components/responses/Error"
+            },
+            "408": {
+              "$ref": "#/components/responses/RequestTimeout"
+            },
+            "409": {
+              "$ref": "#/components/responses/Error"
+            },
+            "413": {
+              "$ref": "#/components/responses/PayloadTooLarge"
+            },
+            "415": {
+              "$ref": "#/components/responses/ExpressParserError"
+            },
+            "429": {
+              "$ref": "#/components/responses/RateLimitExceeded"
+            },
+            "500": {
+              "$ref": "#/components/responses/Error"
+            },
+            "502": {
+              "$ref": "#/components/responses/Error"
+            },
+            "503": {
+              "$ref": "#/components/responses/Error"
+            }
+          },
+          "security": [
+            {
+              "AdminApiKeyHeader": []
+            },
+            {
+              "ApiKeyHeader": []
+            },
+            {
+              "ApiKeyQuery": []
+            },
+            {
+              "FirebaseBearerAuth": []
+            }
+          ],
+          "x-admin-role": "admin.operator"
+        },
+        "delete": {
+          "tags": [
+            "Trading"
+          ],
+          "summary": "Close the owned sandbox short with a reduce-only order",
+          "description": "Reduce-only BUY scoped to the owned short quantity; it can never grow or reverse the position. Competing reduce-only exits are cancelled before submission. Requires admin.operator and an idempotency key for live submission.",
+          "operationId": "closeFuturesSandboxShort",
+          "parameters": [
+            {
+              "$ref": "#/components/parameters/IdempotencyKeyHeader"
+            },
+            {
+              "$ref": "#/components/parameters/XIdempotencyKeyHeader"
+            },
+            {
+              "$ref": "#/components/parameters/XRequestIdHeader"
+            }
+          ],
+          "requestBody": {
+            "required": false,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuturesSandboxCloseRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Dry-run or replayed sandbox close",
+              "headers": {
+                "X-Request-Id": {
+                  "$ref": "#/components/headers/XRequestIdResponseHeader"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/FuturesSandboxOrderResult"
+                  }
+                }
+              }
+            },
+            "201": {
+              "description": "Submitted sandbox close",
+              "headers": {
+                "X-Request-Id": {
+                  "$ref": "#/components/headers/XRequestIdResponseHeader"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/FuturesSandboxOrderResult"
+                  }
+                }
+              }
+            },
+            "400": {
+              "$ref": "#/components/responses/Error"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "$ref": "#/components/responses/Error"
+            },
+            "404": {
+              "$ref": "#/components/responses/Error"
+            },
+            "408": {
+              "$ref": "#/components/responses/RequestTimeout"
+            },
+            "409": {
+              "$ref": "#/components/responses/Error"
+            },
+            "413": {
+              "$ref": "#/components/responses/PayloadTooLarge"
+            },
+            "415": {
+              "$ref": "#/components/responses/ExpressParserError"
+            },
+            "429": {
+              "$ref": "#/components/responses/RateLimitExceeded"
+            },
+            "500": {
+              "$ref": "#/components/responses/Error"
+            },
+            "502": {
+              "$ref": "#/components/responses/Error"
+            },
+            "503": {
+              "$ref": "#/components/responses/Error"
+            }
+          },
+          "security": [
+            {
+              "AdminApiKeyHeader": []
+            },
+            {
+              "ApiKeyHeader": []
+            },
+            {
+              "ApiKeyQuery": []
+            },
+            {
+              "FirebaseBearerAuth": []
+            }
+          ],
+          "x-admin-role": "admin.operator"
+        }
+      },
+    "/api/trading/futures-sandbox/protection": {
+        "post": {
+          "tags": [
+            "Trading"
+          ],
+          "summary": "Place a reduce-only protective stop for an owned sandbox short",
+          "description": "Reduce-only BUY STOP_MARKET at a stopPrice above the short entry. Requires an owned short, an idempotency key for live submission, and admin.operator. Competing reduce-only exits are reconciled before submission.",
+          "operationId": "placeFuturesSandboxProtection",
+          "parameters": [
+            {
+              "$ref": "#/components/parameters/IdempotencyKeyHeader"
+            },
+            {
+              "$ref": "#/components/parameters/XIdempotencyKeyHeader"
+            },
+            {
+              "$ref": "#/components/parameters/XRequestIdHeader"
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuturesSandboxProtectionRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Dry-run or replayed sandbox protection",
+              "headers": {
+                "X-Request-Id": {
+                  "$ref": "#/components/headers/XRequestIdResponseHeader"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/FuturesSandboxOrderResult"
+                  }
+                }
+              }
+            },
+            "201": {
+              "description": "Submitted sandbox protection",
+              "headers": {
+                "X-Request-Id": {
+                  "$ref": "#/components/headers/XRequestIdResponseHeader"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/FuturesSandboxOrderResult"
+                  }
+                }
+              }
+            },
+            "400": {
+              "$ref": "#/components/responses/Error"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "$ref": "#/components/responses/Error"
+            },
+            "404": {
+              "$ref": "#/components/responses/Error"
+            },
+            "408": {
+              "$ref": "#/components/responses/RequestTimeout"
+            },
+            "409": {
+              "$ref": "#/components/responses/Error"
+            },
+            "413": {
+              "$ref": "#/components/responses/PayloadTooLarge"
+            },
+            "415": {
+              "$ref": "#/components/responses/ExpressParserError"
+            },
+            "429": {
+              "$ref": "#/components/responses/RateLimitExceeded"
+            },
+            "500": {
+              "$ref": "#/components/responses/Error"
+            },
+            "502": {
+              "$ref": "#/components/responses/Error"
+            },
+            "503": {
+              "$ref": "#/components/responses/Error"
+            }
+          },
+          "security": [
+            {
+              "AdminApiKeyHeader": []
+            },
+            {
+              "ApiKeyHeader": []
+            },
+            {
+              "ApiKeyQuery": []
+            },
+            {
+              "FirebaseBearerAuth": []
+            }
+          ],
+          "x-admin-role": "admin.operator"
+        }
+      },
+    "/api/trading/futures-sandbox/reconciliation": {
+        "get": {
+          "tags": [
+            "Trading"
+          ],
+          "summary": "List ambiguous sandbox futures reservations",
+          "description": "Lists durable hash-only reservations whose submission outcome is unconfirmed and must be reconciled before any retry with the same idempotency key.",
+          "operationId": "getFuturesSandboxReconciliation",
+          "parameters": [
+            {
+              "name": "limit",
+              "in": "query",
+              "required": false,
+              "schema": {
+                "type": "integer",
+                "default": 50,
+                "minimum": 1,
+                "maximum": 100
+              }
+            },
+            {
+              "$ref": "#/components/parameters/XRequestIdHeader"
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Ambiguous reservations",
+              "headers": {
+                "X-Request-Id": {
+                  "$ref": "#/components/headers/XRequestIdResponseHeader"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/FuturesSandboxReconciliationListResponse"
+                  }
+                }
+              }
+            },
+            "400": {
+              "$ref": "#/components/responses/Error"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "$ref": "#/components/responses/Error"
+            },
+            "404": {
+              "$ref": "#/components/responses/Error"
+            },
+            "408": {
+              "$ref": "#/components/responses/RequestTimeout"
+            },
+            "409": {
+              "$ref": "#/components/responses/Error"
+            },
+            "429": {
+              "$ref": "#/components/responses/RateLimitExceeded"
+            },
+            "500": {
+              "$ref": "#/components/responses/Error"
+            },
+            "502": {
+              "$ref": "#/components/responses/Error"
+            },
+            "503": {
+              "$ref": "#/components/responses/Error"
+            }
+          },
+          "security": [
+            {
+              "AdminApiKeyHeader": []
+            },
+            {
+              "ApiKeyHeader": []
+            },
+            {
+              "ApiKeyQuery": []
+            },
+            {
+              "FirebaseBearerAuth": []
+            }
+          ],
+          "x-admin-role": "admin.viewer"
+        }
+      },
+    "/api/trading/futures-sandbox/reconciliation/{reservationId}": {
+        "post": {
+          "tags": [
+            "Trading"
+          ],
+          "summary": "Resolve an ambiguous sandbox futures reservation",
+          "description": "Records an idempotent placed/not_placed resolution for an ambiguous reservation using its SHA-256 reservation id. resolvedAs 'terminal_closed' instead performs an operator-confirmed release of a terminal entry reservation's retained entry claim after verifying on the exchange that the entry order is terminal and the position is flat; ambiguous reservations must use placed/not_placed.",
+          "operationId": "resolveFuturesSandboxReconciliation",
+          "parameters": [
+            {
+              "name": "reservationId",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            {
+              "$ref": "#/components/parameters/IdempotencyKeyHeader"
+            },
+            {
+              "$ref": "#/components/parameters/XRequestIdHeader"
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuturesSandboxResolveRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Resolution result",
+              "headers": {
+                "X-Request-Id": {
+                  "$ref": "#/components/headers/XRequestIdResponseHeader"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/FuturesSandboxReconciliationResolveResponse"
+                  }
+                }
+              }
+            },
+            "400": {
+              "$ref": "#/components/responses/Error"
+            },
+            "401": {
+              "$ref": "#/components/responses/Unauthorized"
+            },
+            "403": {
+              "$ref": "#/components/responses/Error"
+            },
+            "404": {
+              "$ref": "#/components/responses/Error"
+            },
+            "408": {
+              "$ref": "#/components/responses/RequestTimeout"
+            },
+            "409": {
+              "$ref": "#/components/responses/Error"
+            },
+            "413": {
+              "$ref": "#/components/responses/PayloadTooLarge"
+            },
+            "415": {
+              "$ref": "#/components/responses/ExpressParserError"
+            },
+            "500": {
+              "$ref": "#/components/responses/Error"
+            },
+            "502": {
+              "$ref": "#/components/responses/Error"
+            },
+            "503": {
+              "$ref": "#/components/responses/Error"
+            }
+          },
+          "security": [
+            {
+              "AdminApiKeyHeader": []
+            },
+            {
+              "ApiKeyHeader": []
+            },
+            {
+              "ApiKeyQuery": []
+            },
+            {
+              "FirebaseBearerAuth": []
+            }
+          ],
+          "x-admin-role": "admin.operator"
+        }
+      }
   },
   "components": {
     "securitySchemes": {
@@ -32024,7 +32720,517 @@
             "type": "object"
           }
         }
-      }
+      },
+      "FuturesSandboxStatus": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "configured": {
+              "type": "boolean"
+            },
+            "ready": {
+              "type": "boolean"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "disabled",
+                "misconfigured",
+                "ready"
+              ]
+            },
+            "blockers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "sandbox": {
+              "type": "boolean"
+            },
+            "environment": {
+              "type": "string"
+            },
+            "host": {
+              "type": "string",
+              "enum": ["testnet.binancefuture.com"]
+            },
+            "baseUrl": {
+              "type": "string",
+              "enum": ["https://testnet.binancefuture.com"]
+            },
+            "product": {
+              "type": "string",
+              "enum": ["USDS_M_PERPETUAL"]
+            },
+            "contractType": {
+              "type": "string"
+            },
+            "positionMode": {
+              "type": "string"
+            },
+            "marginType": {
+              "type": "string"
+            },
+            "leverage": {
+              "type": "number",
+              "enum": [1]
+            },
+            "symbol": {
+              "type": "string"
+            },
+            "maxNotional": {
+              "type": "number"
+            },
+            "timeoutMs": {
+              "type": "integer"
+            },
+            "automationEnabled": {
+              "type": "boolean"
+            },
+            "spotRouterTouched": {
+              "type": "boolean"
+            }
+          }
+        },
+      "FuturesSandboxShortRequest": {
+          "type": "object",
+          "required": [
+            "quantity",
+            "stopPrice"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "symbol": {
+              "type": "string",
+              "enum": [
+                "BTCUSDT"
+              ],
+              "default": "BTCUSDT"
+            },
+            "quantity": {
+              "type": [
+                "number",
+                "string"
+              ],
+              "description": "Positive base quantity for the new short."
+            },
+            "price": {
+              "type": [
+                "number",
+                "string"
+              ],
+              "description": "Optional limit price; omit for a market entry."
+            },
+            "stopPrice": {
+              "type": [
+                "number",
+                "string"
+              ],
+              "description": "Protective stop above the entry, required for a protected short."
+            },
+            "timeInForce": {
+              "type": "string",
+              "enum": [
+                "GTC",
+                "IOC",
+                "FOK"
+              ],
+              "default": "GTC"
+            },
+            "clientOrderId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._:-]{1,36}$"
+            },
+            "dryRun": {
+              "type": "boolean",
+              "default": true
+            },
+            "idempotencyKey": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+      "FuturesSandboxCloseRequest": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "symbol": {
+              "type": "string",
+              "enum": [
+                "BTCUSDT"
+              ]
+            },
+            "quantity": {
+              "type": [
+                "number",
+                "string"
+              ],
+              "description": "Optional partial close quantity; defaults to the full owned short and may never exceed it."
+            },
+            "price": {
+              "type": [
+                "number",
+                "string"
+              ],
+              "description": "Optional limit price for the reduce-only close."
+            },
+            "dryRun": {
+              "type": "boolean",
+              "default": true
+            },
+            "idempotencyKey": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+      "FuturesSandboxProtectionRequest": {
+          "type": "object",
+          "required": [
+            "stopPrice"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "symbol": {
+              "type": "string",
+              "enum": [
+                "BTCUSDT"
+              ]
+            },
+            "stopPrice": {
+              "type": [
+                "number",
+                "string"
+              ],
+              "description": "Protective stop above the owned short entry."
+            },
+            "dryRun": {
+              "type": "boolean",
+              "default": true
+            },
+            "idempotencyKey": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+      "FuturesSandboxProtection": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "protected",
+                "unprotected",
+                "blocked",
+                "not_applicable",
+                "not_applicable_dry_run"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "orders": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            },
+            "order": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        },
+      "FuturesSandboxOrderResult": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "success": {
+              "type": "boolean"
+            },
+            "sandbox": {
+              "type": "boolean"
+            },
+            "environment": {
+              "type": "string"
+            },
+            "dryRun": {
+              "type": "boolean"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "open_short",
+                "close_short",
+                "protect"
+              ]
+            },
+            "fill": {
+              "type": "string",
+              "enum": [
+                "FULL",
+                "PARTIAL",
+                "NONE"
+              ]
+            },
+            "requiresAttention": {
+              "type": "boolean"
+            },
+            "order": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "protection": {
+              "$ref": "#/components/schemas/FuturesSandboxProtection"
+            },
+            "protectionPlan": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "exposure": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "reservationId": {
+              "type": "string"
+            },
+            "siblingExitsCancelled": {
+              "type": "integer"
+            },
+            "positionAfter": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        },
+      "FuturesSandboxPositionReport": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "success": {
+              "type": "boolean"
+            },
+            "sandbox": {
+              "type": "boolean"
+            },
+            "environment": {
+              "type": "string"
+            },
+            "host": {
+              "type": "string"
+            },
+            "product": {
+              "type": "string"
+            },
+            "positionMode": {
+              "type": "string"
+            },
+            "symbol": {
+              "type": "string"
+            },
+            "position": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "SHORT",
+                    "LONG",
+                    "FLAT"
+                  ]
+                },
+                "quantity": {
+                  "type": "string"
+                },
+                "entryPrice": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "markPrice": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "unrealizedPnl": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "notional": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "marginType": {
+                  "type": "string",
+                  "enum": [
+                    "isolated"
+                  ]
+                },
+                "leverage": {
+                  "type": "number"
+                },
+                "liquidationPrice": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "liquidationRisk": {
+                  "type": "string",
+                  "enum": [
+                    "available",
+                    "unavailable"
+                  ]
+                }
+              }
+            },
+            "protection": {
+              "$ref": "#/components/schemas/FuturesSandboxProtection"
+            },
+            "pnl": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "currency": {
+                  "type": "string",
+                  "enum": [
+                    "USDT"
+                  ]
+                },
+                "realized": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "unrealized": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "fees": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "funding": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "fundingRate": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "basis": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+      "FuturesSandboxResolveRequest": {
+          "type": "object",
+          "required": [
+            "resolvedAs"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "resolvedAs": {
+              "type": "string",
+              "enum": [
+                "placed",
+                "not_placed",
+                "terminal_closed"
+              ]
+            },
+            "orderId": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "notes": {
+              "type": "string",
+              "maxLength": 280
+            }
+          }
+        },
+      "FuturesSandboxReconciliationListResponse": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "success": {
+              "type": "boolean"
+            },
+            "reservations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            },
+            "count": {
+              "type": "integer"
+            },
+            "ambiguousCount": {
+              "type": "integer"
+            }
+          }
+        },
+      "FuturesSandboxReconciliationResolveResponse": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "success": {
+              "type": "boolean"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "reconcile_resolve",
+                "already_resolved",
+                "release_entry_claim"
+              ]
+            },
+            "idempotent": {
+              "type": "boolean"
+            },
+            "resolvedAs": {
+              "type": "string",
+              "enum": [
+                "placed",
+                "not_placed",
+                "terminal_closed"
+              ]
+            },
+            "reservation": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        }
     },
     "headers": {
       "XRequestIdResponseHeader": {
