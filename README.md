@@ -200,6 +200,13 @@ Webhook ingest uses `WEBHOOK_API_KEY`. Admin/operator routes accept Firebase ID 
 | `GET` | `/api/trading/binance/reconciliation` | List ambiguous auto-trade reservations requiring reconciliation | [API Reference](docs/api-reference.md#get-apitradingbinancereconciliation) |
 | `GET`/`POST` | `/api/trading/binance/reconciliation/:reservationId` | Read or resolve an ambiguous auto-trade reservation as placed or not_placed | [API Reference](docs/api-reference.md#post-apitradingbinancereconciliationreservationid) |
 | `GET` | `/api/trading/positions` | Query open Binance trading positions with mark prices and unrealized P&L | [API Reference](docs/api-reference.md#get-apitradingpositions) |
+| `GET` | `/api/trading/futures-sandbox/status` | Sandbox-only USDⓈ-M adapter status (fixed testnet host, one-way/isolated/1×, no automation) | [API Reference](docs/api-reference.md) |
+| `GET` | `/api/trading/futures-sandbox/position` | Sandbox short position, protection state, and realized vs mark-to-market P&L with fees/funding | [API Reference](docs/api-reference.md) |
+| `POST` | `/api/trading/futures-sandbox/shorts` | Open a protected sandbox short from flat (reduce-only protection; dry-run default) | [API Reference](docs/api-reference.md) |
+| `DELETE` | `/api/trading/futures-sandbox/shorts` | Close the owned sandbox short with a reduce-only order scoped to the position | [API Reference](docs/api-reference.md) |
+| `POST` | `/api/trading/futures-sandbox/protection` | Place a reduce-only protective stop for an owned sandbox short | [API Reference](docs/api-reference.md) |
+| `GET` | `/api/trading/futures-sandbox/reconciliation` | List ambiguous sandbox futures reservations requiring reconciliation | [API Reference](docs/api-reference.md) |
+| `POST` | `/api/trading/futures-sandbox/reconciliation/:reservationId` | Resolve an ambiguous sandbox reservation as placed or not_placed | [API Reference](docs/api-reference.md) |
 | `GET` | `/api/trading/pnl/summary` | Realized & unrealized P&L, ROI %, win rate, drawdown, and equity series | [API Reference](docs/api-reference.md#get-apitradingpnlsummary) |
 | `GET` | `/api/trading/trades` | Historical trade fills and closed round trips with pagination | [API Reference](docs/api-reference.md#get-apitradingtrades) |
 | `GET` | `/api/alerts` | Query stored alerts with pagination & filtering | [Stored Alerts](docs/alerts.md#get-apialerts) |
