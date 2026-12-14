@@ -541,8 +541,10 @@ describe('WatchlistFeedService (#1599)', () => {
 			if (!page.hasMore) break;
 		}
 		expect(new Set(seen).size).toBe(seen.length);
-		expect(seen).toContain('webhook-alert:tie-a');
-		expect(seen).toContain('webhook-alert:tie-b');
+		// Snapshot paging walks the active signals exactly once (tie-a was
+		// superseded by tie-c, so it is not an active snapshot entry; its
+		// superseded event is covered by the reversal resume test above).
+		expect(seen).toEqual(['webhook-alert:tie-b', 'webhook-alert:tie-c']);
 	});
 
 	it('expires signals lazily and delivers an expired event on resume', async () => {
@@ -1026,6 +1028,36 @@ describe('WatchlistFeedService (#1599)', () => {
 			cursor: checkpointSnap.nextCursor, symbols: ['BTCUSDT', 'ETHUSDT'],
 		});
 		expect(resumed.events.filter((e) => e.kind === 'expired').map((e) => e.signalId)).toContain('webhook-alert:weekly');
+	});
+
+	it('codex P2#5: snapshot paging continues over retained signals after event retention expires', async () => {
+		process.env.WATCHLIST_FEED_RETENTION_DAYS = '1';
+		const { db } = createInMemoryFirestore();
+		const first = makeService(db, T0);
+		await first.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:week-a', symbol: 'BTCUSDT', timeframe: '1W', observedAt: new Date(T0).toISOString(),
+		}));
+		await first.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:week-b', symbol: 'ETHUSDT', timeframe: '1W', observedAt: new Date(T0).toISOString(),
+		}));
+
+		// Day 2: both signals active (7d lifetime) but their events are past
+		// the 1-day event retention. Paging with limit=1 must still walk
+		// both actives, and the completion checkpoint must resume cleanly.
+		const day2 = T0 + 2 * 24 * 3600 * 1000;
+		const reader = makeService(db, day2);
+		const page1 = await reader.listFeed({ limit: 1, symbols: ['BTCUSDT', 'ETHUSDT'] });
+		expect(page1.events).toHaveLength(1);
+		expect(page1.hasMore).toBe(true);
+
+		const page2 = await reader.listFeed({ cursor: page1.nextCursor, limit: 1, symbols: ['BTCUSDT', 'ETHUSDT'] });
+		expect(page2.events).toHaveLength(1);
+		expect(page2.events[0].signalId).not.toBe(page1.events[0].signalId);
+		expect(page2.hasMore).toBe(false);
+
+		const resumed = await reader.listFeed({ cursor: page2.nextCursor, limit: 1, symbols: ['BTCUSDT', 'ETHUSDT'] });
+		expect(resumed.events).toEqual([]);
+		expect(resumed.hasMore).toBe(false);
 	});
 
 	it('UT delivery to two destinations publishes exactly one feed event (independent of fan-out)', async () => {

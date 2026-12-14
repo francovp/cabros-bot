@@ -90,15 +90,18 @@ function isValidFirestoreDocumentId(id) {
 	return true;
 }
 
-function encodeWatchlistFeedCursor({ seq, publishedAtMs, id } = {}) {
+function encodeWatchlistFeedCursor({ seq, publishedAtMs, id, mode } = {}) {
 	if (
 		!Number.isInteger(seq) || seq < 0
 		|| !Number.isInteger(publishedAtMs) || publishedAtMs < 0
 		|| !isValidFirestoreDocumentId(id)
+		|| (mode !== undefined && mode !== 'snapshot')
 	) {
 		return null;
 	}
-	return Buffer.from(JSON.stringify({ v: 1, seq, publishedAtMs, id }), 'utf8').toString('base64url');
+	const payload = { v: 1, seq, publishedAtMs, id };
+	if (mode) payload.mode = mode;
+	return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
 }
 
 function parseWatchlistFeedCursor(rawCursor) {
@@ -114,7 +117,10 @@ function parseWatchlistFeedCursor(rawCursor) {
 			&& payload.publishedAtMs >= 0
 			&& isValidFirestoreDocumentId(payload.id)
 		) {
-			return { v: 1, seq: payload.seq, publishedAtMs: payload.publishedAtMs, id: payload.id };
+			if (payload.mode !== undefined && payload.mode !== 'snapshot') return null;
+			const parsed = { v: 1, seq: payload.seq, publishedAtMs: payload.publishedAtMs, id: payload.id };
+			if (payload.mode) parsed.mode = payload.mode;
+			return parsed;
 		}
 	} catch {
 		return null;
@@ -707,9 +713,12 @@ class WatchlistFeedService {
 		}
 	}
 
-	async _listActiveSignals(firestore, symbols, limit, maxSeq = 0) {
+	async _listActiveSignals(firestore, symbols, limit, maxSeq = 0, afterSeq = 0, afterId = '') {
 		const matches = [];
-		let pageCursor = null;
+		// Exclusive seek position: snapshot continuation cursors carry the
+		// last returned signal's document id (`new:<signalId>`), so the
+		// boundary document itself is not re-delivered.
+		let pageCursor = afterSeq > 0 ? { seq: afterSeq, id: afterId } : null;
 		let lastScanned = null;
 		let complete = false;
 		for (let page = 0; page < MAX_SCAN_PAGES && matches.length <= limit; page += 1) {
@@ -780,6 +789,72 @@ class WatchlistFeedService {
 			this._recordReadFailure('firestore_unavailable');
 			throw codedError('Watchlist feed persistence is unavailable', 'PERSISTENCE_UNAVAILABLE', { cause });
 		}
+	}
+
+	/**
+	 * One snapshot page over active signal documents. Watermark is captured
+	 * BEFORE the scan (Codex P1 #2); continuation uses snapshot-mode cursors
+	 * positioned in signal-document seq space so paging still works when the
+	 * signals' events have aged out of event retention (Codex P2 on PR
+	 * #1610). A completed snapshot transitions to a retention-valid event
+	 * resume checkpoint at the watermark.
+	 */
+	async _runSnapshotPage(firestore, { symbolFilter, limit, retentionDays, afterSeq = 0, afterId = '' }) {
+		const watermark = await this._snapshotWatermark(firestore);
+		let scan;
+		try {
+			scan = await this._listActiveSignals(firestore, symbolFilter, limit, watermark ? watermark.seq : 0, afterSeq, afterId);
+			this._recordReadSuccess();
+		} catch (cause) {
+			this._recordReadFailure('firestore_unavailable');
+			throw codedError('Watchlist feed persistence is unavailable', 'PERSISTENCE_UNAVAILABLE', { cause });
+		}
+		const { matches: actives, complete, lastScanned } = scan;
+		// A capped scan is never a complete snapshot (Codex P1 #3): report
+		// continuation positioned at the last scanned record at/below the
+		// watermark so unscanned actives are delivered on the next page.
+		const hasMore = actives.length > limit || !complete;
+		const pageSignals = actives.slice(0, limit);
+		const events = pageSignals.map(({ id, data }) => formatEvent(`new:${id}`, {
+			...data,
+			eventId: `new:${id}`,
+			kind: 'new',
+		}));
+		const issuedAtMs = this.deps.now();
+		let nextCursor = null;
+		if (actives.length > limit && pageSignals.length > 0) {
+			const last = pageSignals[pageSignals.length - 1];
+			nextCursor = encodeWatchlistFeedCursor({
+				seq: last.data.seq,
+				publishedAtMs: issuedAtMs,
+				id: `new:${last.id}`,
+				mode: 'snapshot',
+			});
+		} else if (!complete && lastScanned) {
+			nextCursor = encodeWatchlistFeedCursor({
+				seq: lastScanned.seq,
+				publishedAtMs: issuedAtMs,
+				id: `new:${lastScanned.id}`,
+				mode: 'snapshot',
+			});
+		} else if (watermark) {
+			// Completion checkpoint: resume position at the watermark with a
+			// freshly issued timestamp, so retained signals whose events aged
+			// out do not yield an instantly CURSOR_EXPIRED cursor.
+			nextCursor = encodeWatchlistFeedCursor({
+				seq: watermark.seq,
+				publishedAtMs: issuedAtMs,
+				id: watermark.id,
+			});
+		}
+		return {
+			events,
+			count: events.length,
+			hasMore,
+			nextCursor,
+			mode: 'snapshot',
+			retentionDays,
+		};
 	}
 
 	/**
@@ -861,56 +936,16 @@ class WatchlistFeedService {
 
 		await this.sweepExpirations();
 
-		if (!parsedCursor) {
-			// Capture the publication watermark BEFORE reading active signals
-			// (Codex P1 #2): anything committed after the watermark is excluded
-			// from this snapshot by seq filter and stays available on resume
-			// from the watermark cursor, instead of being skipped forever.
-			const watermark = await this._snapshotWatermark(firestore);
-			let scan;
-			try {
-				scan = await this._listActiveSignals(firestore, symbolFilter, normalizedLimit, watermark ? watermark.seq : 0);
-				this._recordReadSuccess();
-			} catch (cause) {
-				this._recordReadFailure('firestore_unavailable');
-				throw codedError('Watchlist feed persistence is unavailable', 'PERSISTENCE_UNAVAILABLE', { cause });
-			}
-			const { matches: actives, complete, lastScanned } = scan;
-			// A capped scan is never a complete snapshot (Codex P1 #3): report
-			// continuation positioned at the last scanned record so unscanned
-			// actives are delivered as `new` events on resume.
-			const hasMore = actives.length > normalizedLimit || !complete;
-			const pageSignals = actives.slice(0, normalizedLimit);
-			const events = pageSignals.map(({ id, data }) => formatEvent(`new:${id}`, {
-				...data,
-				eventId: `new:${id}`,
-				kind: 'new',
-			}));
-			let nextCursor = null;
-			if (actives.length > normalizedLimit && pageSignals.length > 0) {
-				const last = pageSignals[pageSignals.length - 1];
-				nextCursor = encodeWatchlistFeedCursor({
-					seq: last.data.seq,
-					publishedAtMs: last.data.publishedAtMs,
-					id: `new:${last.id}`,
-				});
-			} else if (!complete && lastScanned) {
-				nextCursor = encodeWatchlistFeedCursor({
-					seq: lastScanned.seq,
-					publishedAtMs: lastScanned.publishedAtMs,
-					id: `new:${lastScanned.id}`,
-				});
-			} else if (watermark) {
-				nextCursor = encodeWatchlistFeedCursor(watermark);
-			}
-			return {
-				events,
-				count: events.length,
-				hasMore,
-				nextCursor,
-				mode: 'snapshot',
+		if (!parsedCursor || parsedCursor.mode === 'snapshot') {
+			return this._runSnapshotPage(firestore, {
+				symbolFilter,
+				limit: normalizedLimit,
 				retentionDays,
-			};
+				afterSeq: parsedCursor ? parsedCursor.seq : 0,
+				afterId: parsedCursor && parsedCursor.id.startsWith('new:')
+					? parsedCursor.id.slice('new:'.length)
+					: '',
+			});
 		}
 
 
@@ -976,10 +1011,13 @@ class WatchlistFeedService {
 		const hasMore = matches.length > normalizedLimit || (!reachedEnd && lastScanned !== null);
 		const events = matches.length > normalizedLimit ? matches.slice(0, normalizedLimit) : matches;
 		let nextCursor;
+		const refreshIfAged = (pos) => (pos && pos.publishedAtMs <= retentionCutoffMs
+			? { ...pos, publishedAtMs: nowMs }
+			: pos);
 		if (cursorBeforeLookahead) {
-			nextCursor = encodeWatchlistFeedCursor(cursorBeforeLookahead);
+			nextCursor = encodeWatchlistFeedCursor(refreshIfAged(cursorBeforeLookahead));
 		} else if (lastScanned) {
-			nextCursor = encodeWatchlistFeedCursor(lastScanned);
+			nextCursor = encodeWatchlistFeedCursor(refreshIfAged(lastScanned));
 		} else {
 			nextCursor = String(cursor).trim();
 		}
