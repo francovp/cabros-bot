@@ -476,6 +476,18 @@ class UtBotAlertService {
 	}
 
 	async runOnce() {
+		// Track every sweep as the active run (also when invoked directly,
+		// not via _schedule) so shutdown drain waits for publications it
+		// queues (Codex P2 on PR #1610).
+		const runPromise = this._runOnceImpl();
+		this.activeRun = runPromise;
+		runPromise.finally(() => {
+			if (this.activeRun === runPromise) this.activeRun = null;
+		});
+		return runPromise;
+	}
+
+	async _runOnceImpl() {
 		if (!this.isEnabled()) return [];
 		this.counters.ticks += 1;
 		this.lastRunAt = new Date(this.deps.now()).toISOString();
@@ -534,24 +546,37 @@ class UtBotAlertService {
 		this.running = false;
 		clearTimeout(this.timer);
 		this.timer = null;
-		if (options.drain && (this.activeRun || this.backgroundPublishes.size > 0)) {
-			const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : 30000;
+		if (!options.drain) return;
+		const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : 30000;
+		const deadline = Date.now() + timeoutMs;
+		const raceWithRemainingBudget = async (promise) => {
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) return;
 			let t;
 			try {
-				const drainWork = Promise.allSettled([
-					...(this.activeRun ? [this.activeRun.catch(() => undefined)] : []),
-					...this.backgroundPublishes,
-				]);
 				await Promise.race([
-					drainWork,
+					promise,
 					new Promise((resolve) => {
-						t = setTimeout(resolve, timeoutMs);
+						t = setTimeout(resolve, remaining);
 						if (typeof t.unref === 'function') t.unref();
 					}),
 				]);
 			} finally {
 				clearTimeout(t);
 			}
+		};
+		// Phase 1: let the in-flight sweep finish queueing its publications
+		// (Codex P2 on PR #1610: capturing the background set before the
+		// active run settles misses tasks it adds afterwards).
+		if (this.activeRun) {
+			await raceWithRemainingBudget(this.activeRun.catch(() => undefined));
+		}
+		// Phase 2: drain whatever the finished sweep queued, within the
+		// remaining shutdown budget.
+		while (this.backgroundPublishes.size > 0 && Date.now() < deadline) {
+			const pending = [...this.backgroundPublishes];
+
+			await raceWithRemainingBudget(Promise.allSettled(pending));
 		}
 	}
 

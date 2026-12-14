@@ -915,6 +915,91 @@ describe('WatchlistFeedService (#1599)', () => {
 		await service.stopWorker({ drain: true, timeoutMs: 1000 });
 	});
 
+	it('codex P2#1: transactional supersession events use the configured retention', async () => {
+		process.env.WATCHLIST_FEED_RETENTION_DAYS = '60';
+		const { db } = createInMemoryFirestore();
+		const first = makeService(db, T0);
+		await first.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:ret-buy', direction: 'buy', timeframe: '1W', observedAt: new Date(T0).toISOString(),
+		}));
+		const snapshot = await first.listFeed({ symbols: ['BTCUSDT'] });
+
+		const dayLater = T0 + 24 * 3600 * 1000;
+		await makeService(db, dayLater).publishSignal(webhookSignal({
+			signalId: 'webhook-alert:ret-sell', direction: 'sell', timeframe: '1W', observedAt: new Date(dayLater).toISOString(),
+		}));
+
+		// 32 days after the buy: inside the 60-day retention, outside a
+		// hardcoded 30-day supersession retention (buy+1d+30d = day 31).
+		const day32 = T0 + 32 * 24 * 3600 * 1000;
+		const resumed = await makeService(db, day32).listFeed({
+			cursor: snapshot.nextCursor, symbols: ['BTCUSDT'],
+		});
+		expect(resumed.events.some((e) => e.kind === 'superseded' && e.signalId === 'webhook-alert:ret-buy')).toBe(true);
+	});
+
+	it('codex P2#2: request IDs containing slashes are encoded before use as document IDs', async () => {
+		const fake = createInMemoryFirestore();
+		const { db } = fake;
+		const service = makeService(db, T0);
+		const result = await service.publishSignal(webhookSignal({
+			signalId: 'webhook-alert:provider/run-123',
+		}));
+		expect(result).toMatchObject({ published: true });
+		// Every stored document id must be a valid Firestore document id.
+		for (const col of ['watchlistSignals', 'watchlistSignalEvents']) {
+			for (const id of fake.storeFor(col).keys()) {
+				expect(id).not.toContain('/');
+			}
+		}
+		const page = await service.listFeed({ symbols: ['BTCUSDT'] });
+		expect(page.events).toHaveLength(1);
+		expect(page.events[0].signalId).not.toContain('/');
+		expect(page.events[0].eventId).not.toContain('/');
+	});
+
+	it('codex P2#3: shutdown drains publications queued by the in-flight sweep', async () => {
+		process.env.ENABLE_UT_BOT_ALERTS = 'true';
+		process.env.UT_BOT_SYMBOLS = 'BTCUSDT';
+		process.env.UT_BOT_MODE = 'delivery';
+		process.env.UT_BOT_TELEGRAM_CHAT_IDS = '-1001';
+		const FOUR_HOURS_MS = 4 * 3600 * 1000;
+		const now = FOUR_HOURS_MS * 1000 + 60000;
+		const lastClose = FOUR_HOURS_MS * 1000 - 1;
+		const closes = [100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 90];
+		const firstOpen = lastClose + 1 - closes.length * FOUR_HOURS_MS;
+		const rows = closes.map((c, i) => {
+			const openTime = firstOpen + i * FOUR_HOURS_MS;
+			return [openTime, String(c), String(c + 1), String(c - 1), String(c), '10', openTime + FOUR_HOURS_MS - 1];
+		});
+		let releaseFetch;
+		let releasePublish;
+		const fetchGate = new Promise((resolve) => { releaseFetch = resolve; });
+		const publishGate = new Promise((resolve) => { releasePublish = resolve; });
+		const order = [];
+		const service = new UtBotAlertService({
+			now: () => now,
+			fetchKlines: async () => { await fetchGate; return rows; },
+			reserve: async () => true,
+			getNotificationManager: async () => ({}),
+			sendWithNotificationRouting: async () => [{ success: true }],
+			sleep: async () => undefined,
+			publishWatchlistSignal: async () => { await publishGate; order.push('published'); },
+			sweepWatchlistExpirations: async () => ({ expiredCount: 0 }),
+		});
+		const runPromise = service.runOnce();
+		const stopPromise = service.stopWorker({ drain: true, timeoutMs: 10000 })
+			.then(() => { order.push('stopped'); });
+		releaseFetch();
+		await runPromise;
+		// Publication is queued but still gated: shutdown must not finish yet.
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(order).toEqual([]);
+		releasePublish();
+		await stopPromise;
+		expect(order).toEqual(['published', 'stopped']);
+	});
+
 	it('UT delivery to two destinations publishes exactly one feed event (independent of fan-out)', async () => {
 		process.env.ENABLE_UT_BOT_ALERTS = 'true';
 		process.env.UT_BOT_SYMBOLS = 'BTCUSDT';

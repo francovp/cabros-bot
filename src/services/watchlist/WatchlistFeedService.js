@@ -377,10 +377,18 @@ class WatchlistFeedService {
 			if (!this.isEnabled()) {
 				return { published: false, reason: 'disabled' };
 			}
-			const signalId = cleanString(input.signalId, 500);
+			const rawSignalId = cleanString(input.signalId, 500);
 			const symbol = typeof input.symbol === 'string' ? input.symbol.trim().toUpperCase() : '';
 			const side = normalizeSide(input.direction || input.side);
-			if (!signalId || !SYMBOL_PATTERN.test(symbol) || !side || !isValidFirestoreDocumentId(`${signalId}`.replace(/\//g, '_'))) {
+			// Caller-supplied ids (e.g. a webhook x-request-id such as
+			// `provider/run-123`) may not be valid Firestore document ids
+			// (Codex P2 on PR #1610). Already-valid ids pass through
+			// unchanged; anything else is encoded wholesale so the stored
+			// signalId and every derived event id are valid and unique.
+			const signalId = rawSignalId && isValidFirestoreDocumentId(rawSignalId)
+				? rawSignalId
+				: (rawSignalId ? `encoded-${Buffer.from(rawSignalId, 'utf8').toString('base64url')}` : rawSignalId);
+			if (!signalId || !SYMBOL_PATTERN.test(symbol) || !side || !isValidFirestoreDocumentId(signalId)) {
 				this.counters.excludedCount += 1;
 				return { published: false, reason: 'invalid_signal' };
 			}
@@ -487,6 +495,7 @@ class WatchlistFeedService {
 							nowMs,
 							seq,
 							{ supersededBySignalId: signalId },
+							retentionDays,
 						);
 						tx.set(events.doc(supersededEvent.eventId), supersededEvent, { merge: false });
 						tx.set(signals.doc(entry.id), {
