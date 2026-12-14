@@ -22,7 +22,6 @@
 
 const crypto = require('crypto');
 const { tradeLedgerService, ENVIRONMENTS } = require('../trading/TradeLedgerService');
-const { matchFifo, buildPositions } = require('../trading/tradePnl');
 const { binanceOrderService, deriveSymbolAssets } = require('../trading/BinanceOrderService');
 const SignalOutcomeService = require('../storage/SignalOutcomeService');
 const equityMarketDataService = require('../storage/EquityMarketDataService');
@@ -531,7 +530,7 @@ function buildDecision({ signal, nowMs, evaluatedAt, horizon, accountMode, accou
 
 	// Account context.
 	const asset = deriveBaseAsset(signal.symbol, signal.exchange);
-	const account = buildAccountContext({ asset, side: signal.side, accountMode, accountFailed, accountByAsset, add });
+	const account = buildAccountContext({ asset, side: signal.side, exchange: signal.exchange, accountMode, accountFailed, accountByAsset, add });
 
 	reasons.sort((a, b) => (REASON_ORDER.get(a.code) ?? 999) - (REASON_ORDER.get(b.code) ?? 999));
 	const hasBlocking = reasons.some((r) => r.blocking);
@@ -586,7 +585,7 @@ function buildDecision({ signal, nowMs, evaluatedAt, horizon, accountMode, accou
 	return item;
 }
 
-function buildAccountContext({ asset, side, accountMode, accountFailed, accountByAsset, add }) {
+function buildAccountContext({ asset, side, exchange, accountMode, accountFailed, accountByAsset, add }) {
 	if (!accountMode) {
 		const blocking = side === 'SELL';
 		add('ACCOUNT_STATE_UNKNOWN', blocking, blocking
@@ -594,6 +593,17 @@ function buildAccountContext({ asset, side, accountMode, accountFailed, accountB
 			: 'Account mode is off; Spot holdings are unknown and were not inferred.');
 		return {
 			mode: 'market-only', status: 'unknown', asset,
+			available: null, locked: null, ledgerQuantity: null, ledgerDiscrepancy: null,
+		};
+	}
+	// Binance Spot balances only prove holdings of Binance instruments; a
+	// same-named asset on another venue (equity BTC vs Spot BTC) is a
+	// different instrument and its holdings stay unknown.
+	if (accountMode && String(exchange || '').toUpperCase() !== 'BINANCE') {
+		const blocking = side === 'SELL';
+		add('ACCOUNT_STATE_UNKNOWN', blocking, 'Spot account evidence only covers BINANCE instruments; holdings on this venue are unknown.');
+		return {
+			mode: 'account', status: 'unknown', asset,
 			available: null, locked: null, ledgerQuantity: null, ledgerDiscrepancy: null,
 		};
 	}
@@ -804,15 +814,25 @@ function createDefaultProviders(deps = {}) {
 			// quantities from incomplete history are not evidence, so the
 			// ledger stays unavailable instead of fabricating discrepancies.
 			if (scanTruncated !== true) {
-				const { openLots } = matchFifo(fills || []);
-				const positions = buildPositions(openLots, {});
-				ledgerByAsset = {};
-				for (const position of positions) {
-					const asset = deriveBaseAsset(position.symbol, 'BINANCE');
+				// Net fill movements per base asset, not per-symbol FIFO lots:
+				// a sale through a different pair (ETHBTC) still reduces ETH
+				// inventory bought through ETHUSDT, and per-symbol lots
+				// would falsely report the full purchase as still open.
+				const netByAsset = new Map();
+				for (const fill of fills || []) {
+					if (!fill || (fill.side !== 'BUY' && fill.side !== 'SELL')) continue;
+					const asset = (typeof fill.baseAsset === 'string' && fill.baseAsset.trim()
+						? fill.baseAsset.trim().toUpperCase()
+						: deriveBaseAsset(fill.symbol, 'BINANCE'));
 					if (!asset) continue;
-					const prev = Number(ledgerByAsset[asset] || 0);
-					const qty = Number(position.qty || 0);
-					ledgerByAsset[asset] = String(prev + (Number.isFinite(qty) ? qty : 0));
+					const qty = finiteNumberOrNull(fill.qty);
+					if (qty === null) continue;
+					const delta = fill.side === 'BUY' ? qty : -qty;
+					netByAsset.set(asset, (netByAsset.get(asset) || 0) + delta);
+				}
+				ledgerByAsset = {};
+				for (const [asset, net] of netByAsset) {
+					ledgerByAsset[asset] = String(Math.max(0, net));
 				}
 			}
 		} catch {

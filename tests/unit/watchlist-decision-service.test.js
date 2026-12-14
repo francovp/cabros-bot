@@ -176,6 +176,27 @@ describe('watchlist decision service', () => {
 		expect(item.decision).toBe('exit-review');
 	});
 
+	it('scopes Binance account evidence to Binance instruments only (Codex P2)', async () => {
+		const providers = okProviders({
+			quoteProvider: jest.fn(async () => ({ price: 98, observedAt: NOW_ISO, source: 'binance' })),
+			accountProvider: jest.fn(async () => ({
+				BTC: { available: '5', locked: '0', ledgerQuantity: '5', discrepancy: false },
+			})),
+		});
+		const service = createWatchlistDecisionService(providers);
+		// The equity instrument BTC on NYSE ARCA is not the Binance BTC Spot
+		// balance, even though the derived asset name collides.
+		const result = await service.explainDecisions(
+			{ signals: [sellSignal({ exchange: 'NYSE ARCA', symbol: 'BTC' })], accountMode: true },
+			{ nowMs: NOW_MS },
+		);
+		const [item] = result.decisions;
+		expect(item.decision).toBe('wait');
+		expect(item.account.status).toBe('unknown');
+		expect(item.account.available).toBeNull();
+		expect(blockingCodes(item)).toContain('ACCOUNT_STATE_UNKNOWN');
+	});
+
 	it('waits when only locked inventory exists and when the ledger disagrees', async () => {
 		const lockedProviders = okProviders({
 			quoteProvider: jest.fn(async () => ({ price: 98, observedAt: NOW_ISO, source: 'binance' })),
@@ -641,6 +662,28 @@ describe('default watchlist providers', () => {
 		});
 		await expect(providers.accountProvider()).resolves.toEqual({
 			ETH: { available: '2', locked: '0', ledgerQuantity: '2', discrepancy: false },
+		});
+	});
+
+	it('reconciles ledger inventory per base asset across pairs (Codex P2)', async () => {
+		const baseFill = {
+			environment: 'testnet', baseAsset: 'ETH', side: 'BUY', price: '100', commission: '0',
+			commissionAsset: 'USDT', commissionQuote: '0', binanceOrderId: '1', clientOrderId: 'c1',
+			alertId: null, origin: 'manual', filledAt: '2026-09-01T10:00:00.000Z',
+		};
+		const providers = createDefaultProviders({
+			getBalances: jest.fn(async () => ({ balances: [{ asset: 'ETH', free: '1', locked: '0' }] })),
+			listFills: jest.fn(async () => ({
+				fills: [
+					{ ...baseFill, symbol: 'ETHUSDT', quoteAsset: 'USDT', qty: '2', quoteQty: '200', tradeId: 1 },
+					{ ...baseFill, symbol: 'ETHBTC', quoteAsset: 'BTC', side: 'SELL', price: '0.05', qty: '1', quoteQty: '0.05', tradeId: 2, filledAt: '2026-09-01T11:00:00.000Z' },
+				],
+			})),
+		});
+		// Per-symbol FIFO would keep the 2 ETHUSDT lot open and falsely
+		// report a discrepancy against the correct 1 ETH Spot balance.
+		await expect(providers.accountProvider()).resolves.toEqual({
+			ETH: { available: '1', locked: '0', ledgerQuantity: '1', discrepancy: false },
 		});
 	});
 
