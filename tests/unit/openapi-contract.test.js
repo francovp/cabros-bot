@@ -62,6 +62,31 @@ describe('OpenAPI contract', () => {
 		}
 	});
 
+	it('documents the sandbox-only futures adapter with pinned sandbox constraints (issue #1605)', () => {
+		const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'));
+		const status = contract.components.schemas.FuturesSandboxStatus;
+		expect(status).toBeDefined();
+		expect(status.properties.host.enum).toEqual(['testnet.binancefuture.com']);
+		expect(status.properties.baseUrl.enum).toEqual(['https://testnet.binancefuture.com']);
+		expect(status.properties.product.enum).toEqual(['USDS_M_PERPETUAL']);
+		expect(status.properties.leverage.enum).toEqual([1]);
+		expect(contract.components.schemas.FuturesSandboxShortRequest.required).toEqual(expect.arrayContaining(['quantity', 'stopPrice']));
+		expect(contract.components.schemas.FuturesSandboxProtection.properties.status.enum)
+			.toEqual(expect.arrayContaining(['protected', 'unprotected', 'blocked']));
+		expect(contract.components.schemas.FuturesSandboxPositionReport.properties.pnl.properties.realized).toBeDefined();
+		for (const routePath of [
+			'/api/trading/futures-sandbox/status', '/api/trading/futures-sandbox/position',
+			'/api/trading/futures-sandbox/shorts', '/api/trading/futures-sandbox/protection',
+			'/api/trading/futures-sandbox/reconciliation', '/api/trading/futures-sandbox/reconciliation/{reservationId}',
+		]) {
+			expect(contract.paths[routePath]).toBeDefined();
+		}
+		if (fs.existsSync(contractPath)) {
+			const raw = fs.readFileSync(contractPath, 'utf8');
+			expect(raw).not.toContain('fapi.binance.com');
+		}
+	});
+
 	it('documents body-only auto-trade and the live occurrence identity', () => {
 		const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'));
 		const properties = contract.components.schemas.AlertRequest.properties;
@@ -226,6 +251,7 @@ describe('OpenAPI contract', () => {
 			'GET /api/symbol-analyses', 'GET /api/symbol-analyses/summary',
 			'GET /api/trading/binance/orders', 'GET /api/trading/binance/orders/audit', 'POST /api/trading/binance/orders', 'DELETE /api/trading/binance/orders',
 			'GET /api/trading/binance/pause', 'POST /api/trading/binance/pause', 'POST /api/trading/binance/resume',
+			'GET /api/trading/futures-sandbox/status', 'GET /api/trading/futures-sandbox/position', 'POST /api/trading/futures-sandbox/shorts', 'DELETE /api/trading/futures-sandbox/shorts', 'POST /api/trading/futures-sandbox/protection', 'GET /api/trading/futures-sandbox/reconciliation', 'POST /api/trading/futures-sandbox/reconciliation/{reservationId}',
 			'GET /api/trading/binance/reconciliation', 'GET /api/trading/binance/reconciliation/{reservationId}', 'POST /api/trading/binance/reconciliation/{reservationId}',
 			'GET /api/trading/auto-trade/status/{signalId}',
 			'GET /api/status', 'GET /api/capabilities', 'GET /api/enrollments', 'GET /api/metrics', 'GET /api/delivery-incidents',

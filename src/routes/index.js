@@ -108,6 +108,16 @@ const {
 	postResolveAmbiguousReservation,
 } = require('../controllers/trading/binanceReconciliation');
 const { getAutoTradeGateStatus } = require('../controllers/trading/autoTradeGate');
+const {
+	requireFuturesSandboxEnabled,
+	getFuturesSandboxStatus,
+	getFuturesSandboxPosition,
+	postFuturesSandboxShort,
+	deleteFuturesSandboxShort,
+	postFuturesSandboxProtection,
+	getFuturesSandboxReconciliation,
+	postResolveFuturesSandboxReconciliation,
+} = require('../controllers/trading/futuresSandbox');
 const { postTestAlert } = require('../controllers/admin/testAlert');
 const { handleSseStream } = require('../controllers/admin/sseEvents');
 const { idempotencyMiddleware } = require('../lib/idempotency');
@@ -245,6 +255,19 @@ function getRoutes(botOrGetter) {
 	router.get('/trading/positions', ...adminRead, conditionalGet(getPositions));
 	router.get('/trading/pnl/summary', ...adminRead, conditionalGet(getPnlSummary));
 	router.get('/trading/trades', ...adminRead, conditionalGet(getTrades));
+
+	// Isolated sandbox-only USDⓈ-M futures adapter (issue #1605). Separate
+	// credential, fixed sandbox host, own namespace and own reservations. The
+	// Spot pilot routes above are untouched. No automation is wired here.
+	const futuresSandboxRead = [...adminRead, requireFuturesSandboxEnabled];
+	const futuresSandboxWrite = [...adminWrite, requireFuturesSandboxEnabled];
+	router.get('/trading/futures-sandbox/status', ...adminRead, getFuturesSandboxStatus);
+	router.get('/trading/futures-sandbox/position', ...futuresSandboxRead, getFuturesSandboxPosition);
+	router.post('/trading/futures-sandbox/shorts', ...futuresSandboxWrite, idempotencyMiddleware, postFuturesSandboxShort);
+	router.delete('/trading/futures-sandbox/shorts', ...futuresSandboxWrite, idempotencyMiddleware, deleteFuturesSandboxShort);
+	router.post('/trading/futures-sandbox/protection', ...futuresSandboxWrite, idempotencyMiddleware, postFuturesSandboxProtection);
+	router.get('/trading/futures-sandbox/reconciliation', ...futuresSandboxRead, getFuturesSandboxReconciliation);
+	router.post('/trading/futures-sandbox/reconciliation/:reservationId', ...futuresSandboxWrite, idempotencyMiddleware, postResolveFuturesSandboxReconciliation);
 
 	const { getNewsMonitor } = require('../controllers/webhooks/handlers/newsMonitor/newsMonitor');
 	const {
