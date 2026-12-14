@@ -2024,7 +2024,7 @@
 							"type": "text"
 						}
 					],
-					"description": "Reads the current operator-gated runtime kill-switch state for the Binance Spot order workflow. Same state is exposed in /api/status under dependencies.binanceTrading.",
+					"description": "Reads the current operator-gated runtime kill-switch state for the Binance Spot order workflow. The /api/status dependencies.binanceTrading surface exposes a separate cached summary. effectiveState is open, paused, inactive or unavailable; unavailable fails closed. unavailableReason is read_timeout, configuration_unavailable, backend_error or null.",
 					"url": {
 						"raw": "{{baseUrl}}/api/trading/binance/pause",
 						"host": [
@@ -2043,13 +2043,13 @@
 						"name": "Paused",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"state\": {\n    \"paused\": true,\n    \"pausedBy\": \"api-key\",\n    \"pausedAt\": \"2026-08-30T12:00:00Z\",\n    \"pausedReason\": \"suspected credential leak\",\n    \"lastChangedAt\": \"2026-08-30T12:00:00Z\",\n    \"lastChangedBy\": \"api-key\",\n    \"lastAction\": \"pause\",\n    \"unavailable\": false,\n    \"storage\": \"firestore\"\n  }\n}"
+						"body": "{\n  \"success\": true,\n  \"state\": {\n    \"paused\": true,\n    \"pausedBy\": \"api-key\",\n    \"pausedAt\": \"2026-08-30T12:00:00Z\",\n    \"pausedReason\": \"suspected credential leak\",\n    \"lastChangedAt\": \"2026-08-30T12:00:00Z\",\n    \"lastChangedBy\": \"api-key\",\n    \"lastAction\": \"pause\",\n    \"unavailable\": false,\n    \"storage\": \"firestore\",\n    \"blocked\": true,\n    \"effectiveState\": \"paused\",\n    \"unavailableReason\": null\n  }\n}"
 					},
 					{
 						"name": "Open",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"state\": {\n    \"paused\": false,\n    \"pausedBy\": null,\n    \"pausedAt\": null,\n    \"pausedReason\": null,\n    \"lastChangedAt\": null,\n    \"lastChangedBy\": null,\n    \"lastAction\": null,\n    \"unavailable\": false,\n    \"storage\": \"firestore\"\n  }\n}"
+						"body": "{\n  \"success\": true,\n  \"state\": {\n    \"paused\": false,\n    \"pausedBy\": null,\n    \"pausedAt\": null,\n    \"pausedReason\": null,\n    \"lastChangedAt\": null,\n    \"lastChangedBy\": null,\n    \"lastAction\": null,\n    \"unavailable\": false,\n    \"storage\": \"firestore\",\n    \"blocked\": false,\n    \"effectiveState\": \"open\",\n    \"unavailableReason\": null\n  }\n}"
 					},
 					{
 						"name": "Unauthorized",
@@ -2088,6 +2088,12 @@
 								"value": "req-rate-limit-429"
 							}
 						]
+					},
+					{
+						"name": "Unavailable - read timeout",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"state\": {\n    \"paused\": false,\n    \"pausedBy\": null,\n    \"pausedAt\": null,\n    \"pausedReason\": null,\n    \"lastChangedAt\": null,\n    \"lastChangedBy\": null,\n    \"lastAction\": null,\n    \"unavailable\": true,\n    \"storage\": \"memory\",\n    \"blocked\": true,\n    \"effectiveState\": \"unavailable\",\n    \"unavailableReason\": \"read_timeout\"\n  }\n}"
 					}
 				],
 				"event": [
@@ -2126,7 +2132,7 @@
 							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
 						}
 					],
-					"description": "Reads the current operator-gated runtime kill-switch state for the Binance Spot order workflow. Same state is exposed in /api/status under dependencies.binanceTrading.",
+					"description": "Reads the current operator-gated runtime kill-switch state for the Binance Spot order workflow. The /api/status dependencies.binanceTrading surface exposes a separate cached summary. effectiveState is open, paused, inactive or unavailable; unavailable fails closed. unavailableReason is read_timeout, configuration_unavailable, backend_error or null.",
 					"url": {
 						"raw": "{{baseUrl}}/api/trading/binance/pause",
 						"host": [
@@ -2145,19 +2151,25 @@
 						"name": "Paused",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"state\": {\n    \"paused\": true,\n    \"pausedBy\": \"api-key\",\n    \"pausedAt\": \"2026-08-30T12:00:00Z\",\n    \"pausedReason\": \"suspected credential leak\",\n    \"lastChangedAt\": \"2026-08-30T12:00:00Z\",\n    \"lastChangedBy\": \"api-key\",\n    \"lastAction\": \"pause\",\n    \"unavailable\": false,\n    \"storage\": \"firestore\"\n  }\n}"
+						"body": "{\n  \"success\": true,\n  \"state\": {\n    \"paused\": true,\n    \"pausedBy\": \"api-key\",\n    \"pausedAt\": \"2026-08-30T12:00:00Z\",\n    \"pausedReason\": \"suspected credential leak\",\n    \"lastChangedAt\": \"2026-08-30T12:00:00Z\",\n    \"lastChangedBy\": \"api-key\",\n    \"lastAction\": \"pause\",\n    \"unavailable\": false,\n    \"storage\": \"firestore\",\n    \"blocked\": true,\n    \"effectiveState\": \"paused\",\n    \"unavailableReason\": null\n  }\n}"
 					},
 					{
 						"name": "Open",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"state\": {\n    \"paused\": false,\n    \"pausedBy\": null,\n    \"pausedAt\": null,\n    \"pausedReason\": null,\n    \"lastChangedAt\": null,\n    \"lastChangedBy\": null,\n    \"lastAction\": null,\n    \"unavailable\": false,\n    \"storage\": \"firestore\"\n  }\n}"
+						"body": "{\n  \"success\": true,\n  \"state\": {\n    \"paused\": false,\n    \"pausedBy\": null,\n    \"pausedAt\": null,\n    \"pausedReason\": null,\n    \"lastChangedAt\": null,\n    \"lastChangedBy\": null,\n    \"lastAction\": null,\n    \"unavailable\": false,\n    \"storage\": \"firestore\",\n    \"blocked\": false,\n    \"effectiveState\": \"open\",\n    \"unavailableReason\": null\n  }\n}"
 					},
 					{
 						"name": "Unauthorized",
 						"status": "Unauthorized",
 						"code": 401,
 						"body": "{\"error\":\"Missing API key\",\"code\":\"UNAUTHORIZED\"}"
+					},
+					{
+						"name": "Unavailable - read timeout",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"state\": {\n    \"paused\": false,\n    \"pausedBy\": null,\n    \"pausedAt\": null,\n    \"pausedReason\": null,\n    \"lastChangedAt\": null,\n    \"lastChangedBy\": null,\n    \"lastAction\": null,\n    \"unavailable\": true,\n    \"storage\": \"memory\",\n    \"blocked\": true,\n    \"effectiveState\": \"unavailable\",\n    \"unavailableReason\": \"read_timeout\"\n  }\n}"
 					}
 				],
 				"event": [
@@ -5644,6 +5656,1696 @@
 					}
 				],
 				"body": "{\n  \"error\": \"Unauthorized: Missing API key\"\n}"
+			}
+		]
+	},
+	{
+		"name": "Binance Futures Sandbox",
+		"description": "Isolated sandbox-only USD-M futures adapter for protected shorts (issue #1605). Fixed testnet host, separate credential, one-way/isolated/1x, BTCUSDT perpetual only. Disabled by default; never touches the Spot pilot. Dry runs are the default.",
+		"item": [
+			{
+				"name": "GET Futures Sandbox Status (disabled by default)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/status",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"status"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Disabled",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"enabled\": false,\n  \"configured\": false,\n  \"ready\": false,\n  \"status\": \"disabled\",\n  \"blockers\": [\n    \"FUTURES_SANDBOX_CREDENTIALS_MISSING\"\n  ],\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"host\": \"testnet.binancefuture.com\",\n  \"product\": \"USDS_M_PERPETUAL\",\n  \"positionMode\": \"one-way\",\n  \"marginType\": \"isolated\",\n  \"leverage\": 1,\n  \"symbol\": \"BTCUSDT\",\n  \"automationEnabled\": false\n}"
+					},
+					{
+						"name": "Ready (sandbox configured)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"enabled\": true,\n  \"configured\": true,\n  \"ready\": true,\n  \"status\": \"ready\",\n  \"blockers\": [],\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"host\": \"testnet.binancefuture.com\",\n  \"product\": \"USDS_M_PERPETUAL\",\n  \"positionMode\": \"one-way\",\n  \"marginType\": \"isolated\",\n  \"leverage\": 1,\n  \"symbol\": \"BTCUSDT\",\n  \"automationEnabled\": false\n}"
+					},
+					{
+						"name": "401 Unauthorized",
+						"status": "Unauthorized",
+						"code": 401,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Unauthorized\",\n  \"code\": \"ADMIN_AUTH_REQUIRED\"\n}"
+					},
+					{
+						"name": "429 Rate limit exceeded",
+						"status": "Too Many Requests",
+						"code": 429,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"requestId\": \"req-rate-limit-429\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"description": "Response media type."
+							},
+							{
+								"key": "Retry-After",
+								"value": "60",
+								"description": "Seconds until the current rate-limit window resets."
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-rate-limit-429",
+								"description": "Request correlation identifier."
+							},
+							{
+								"key": "X-RateLimit-Limit",
+								"value": "10",
+								"description": "Maximum requests permitted in the current rate-limit window."
+							},
+							{
+								"key": "X-RateLimit-Remaining",
+								"value": "0",
+								"description": "Requests remaining in the current window; zero on a throttled response."
+							},
+							{
+								"key": "X-RateLimit-Reset",
+								"value": "1756819200",
+								"description": "Unix timestamp in seconds when the current window resets."
+							}
+						]
+					}
+				]
+			},
+			{
+				"name": "GET Futures Sandbox Position (short P&L and protection)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/position?symbol={{symbol}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"position"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Short position",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"symbol\": \"BTCUSDT\",\n  \"position\": {\n    \"side\": \"SHORT\",\n    \"quantity\": \"-0.01\",\n    \"entryPrice\": 50000,\n    \"markPrice\": 49500,\n    \"unrealizedPnl\": 5,\n    \"notional\": \"495\",\n    \"marginType\": \"isolated\",\n    \"leverage\": 1,\n    \"liquidationPrice\": 46000,\n    \"liquidationRisk\": \"available\"\n  },\n  \"protection\": {\n    \"status\": \"protected\",\n    \"orders\": []\n  },\n  \"pnl\": {\n    \"currency\": \"USDT\",\n    \"realized\": 12.5,\n    \"unrealized\": 5,\n    \"fees\": -0.25,\n    \"funding\": -0.05,\n    \"fundingRate\": 0.0001,\n    \"basis\": \"realized = closed trades; unrealized = mark-to-market\"\n  }\n}"
+					},
+					{
+						"name": "403 sandbox disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Sandbox futures adapter is disabled\",\n  \"code\": \"FUTURES_SANDBOX_DISABLED\"\n}"
+					},
+					{
+						"name": "429 Rate limit exceeded",
+						"status": "Too Many Requests",
+						"code": 429,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"requestId\": \"req-rate-limit-429\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"description": "Response media type."
+							},
+							{
+								"key": "Retry-After",
+								"value": "60",
+								"description": "Seconds until the current rate-limit window resets."
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-rate-limit-429",
+								"description": "Request correlation identifier."
+							},
+							{
+								"key": "X-RateLimit-Limit",
+								"value": "10",
+								"description": "Maximum requests permitted in the current rate-limit window."
+							},
+							{
+								"key": "X-RateLimit-Remaining",
+								"value": "0",
+								"description": "Requests remaining in the current window; zero on a throttled response."
+							},
+							{
+								"key": "X-RateLimit-Reset",
+								"value": "1756819200",
+								"description": "Unix timestamp in seconds when the current window resets."
+							}
+						]
+					}
+				]
+			},
+			{
+				"name": "POST Futures Sandbox Short (dry-run protected short)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/shorts",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"shorts"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BTCUSDT\",\n  \"quantity\": \"0.01\",\n  \"stopPrice\": \"51000\",\n  \"dryRun\": true\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Success (dry-run)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"host\": \"testnet.binancefuture.com\",\n  \"action\": \"open_short\",\n  \"order\": {\n    \"symbol\": \"BTCUSDT\",\n    \"side\": \"SELL\",\n    \"type\": \"MARKET\",\n    \"quantity\": \"0.01\",\n    \"positionSide\": \"BOTH\"\n  },\n  \"protectionPlan\": {\n    \"type\": \"STOP_MARKET\",\n    \"side\": \"BUY\",\n    \"reduceOnly\": true,\n    \"stopPrice\": \"51000\",\n    \"quantity\": \"0.01\",\n    \"positionSide\": \"BOTH\"\n  },\n  \"protection\": {\n    \"status\": \"not_applicable_dry_run\",\n    \"orders\": []\n  }\n}"
+					},
+					{
+						"name": "400 invalid stop side",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"A short protective stop must sit above the entry/mark price\",\n  \"code\": \"FUTURES_STOP_SIDE_INVALID\"\n}"
+					},
+					{
+						"name": "400 protective price or quantity violates exchange filters",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Protective order violates sandbox futures price or quantity filters\",\n  \"code\": \"FUTURES_FILTER_INVALID\"\n}"
+					},
+					{
+						"name": "409 position not flat",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"success\": false,\n  \"error\": \"A short may only be opened while flat; reduce the existing position first\",\n  \"code\": \"FUTURES_POSITION_NOT_FLAT\"\n}"
+					},
+					{
+						"name": "429 Rate limit exceeded",
+						"status": "Too Many Requests",
+						"code": 429,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"requestId\": \"req-rate-limit-429\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"description": "Response media type."
+							},
+							{
+								"key": "Retry-After",
+								"value": "60",
+								"description": "Seconds until the current rate-limit window resets."
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-rate-limit-429",
+								"description": "Request correlation identifier."
+							},
+							{
+								"key": "X-RateLimit-Limit",
+								"value": "10",
+								"description": "Maximum requests permitted in the current rate-limit window."
+							},
+							{
+								"key": "X-RateLimit-Remaining",
+								"value": "0",
+								"description": "Requests remaining in the current window; zero on a throttled response."
+							},
+							{
+								"key": "X-RateLimit-Reset",
+								"value": "1756819200",
+								"description": "Unix timestamp in seconds when the current window resets."
+							}
+						]
+					}
+				]
+			},
+			{
+				"name": "POST Futures Sandbox Short (live sandbox with idempotency)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/shorts",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"shorts"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BTCUSDT\",\n  \"quantity\": \"0.01\",\n  \"stopPrice\": \"51000\",\n  \"dryRun\": false\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Submitted and protected",
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"action\": \"open_short\",\n  \"fill\": \"FULL\",\n  \"order\": {\n    \"symbol\": \"BTCUSDT\",\n    \"orderId\": 12345,\n    \"side\": \"SELL\",\n    \"type\": \"MARKET\",\n    \"status\": \"FILLED\",\n    \"origQty\": \"0.01\",\n    \"executedQty\": \"0.01\",\n    \"reduceOnly\": false,\n    \"positionSide\": \"BOTH\"\n  },\n  \"protection\": {\n    \"status\": \"protected\"\n  }\n}"
+					},
+					{
+						"name": "Partial fill unprotected",
+						"status": "Created",
+						"code": 201,
+						"body": "{\n  \"success\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"action\": \"open_short\",\n  \"fill\": \"PARTIAL\",\n  \"requiresAttention\": true,\n  \"protection\": {\n    \"status\": \"unprotected\",\n    \"reason\": \"short entry is not fully filled; no protective stop placed for the partial quantity\"\n  }\n}"
+					},
+					{
+						"name": "503 unconfirmed submission",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Sandbox futures order was accepted or may have been accepted; reconcile before retrying\",\n  \"code\": \"FUTURES_ORDER_UNCONFIRMED\"\n}"
+					},
+					{
+						"name": "429 Rate limit exceeded",
+						"status": "Too Many Requests",
+						"code": 429,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"requestId\": \"req-rate-limit-429\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"description": "Response media type."
+							},
+							{
+								"key": "Retry-After",
+								"value": "60",
+								"description": "Seconds until the current rate-limit window resets."
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-rate-limit-429",
+								"description": "Request correlation identifier."
+							},
+							{
+								"key": "X-RateLimit-Limit",
+								"value": "10",
+								"description": "Maximum requests permitted in the current rate-limit window."
+							},
+							{
+								"key": "X-RateLimit-Remaining",
+								"value": "0",
+								"description": "Requests remaining in the current window; zero on a throttled response."
+							},
+							{
+								"key": "X-RateLimit-Reset",
+								"value": "1756819200",
+								"description": "Unix timestamp in seconds when the current window resets."
+							}
+						]
+					}
+				]
+			},
+			{
+				"name": "DELETE Futures Sandbox Short (reduce-only close)",
+				"request": {
+					"method": "DELETE",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/shorts",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"shorts"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BTCUSDT\",\n  \"dryRun\": true\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Success (dry-run close)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"action\": \"close_short\",\n  \"order\": {\n    \"symbol\": \"BTCUSDT\",\n    \"side\": \"BUY\",\n    \"type\": \"MARKET\",\n    \"quantity\": \"0.01\",\n    \"reduceOnly\": true,\n    \"positionSide\": \"BOTH\"\n  }\n}"
+					},
+					{
+						"name": "409 exceeds owned short",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"success\": false,\n  \"error\": \"A close may never exceed the owned short quantity\",\n  \"code\": \"FUTURES_EXPOSURE_EXCEEDED\"\n}"
+					},
+					{
+						"name": "429 Rate limit exceeded",
+						"status": "Too Many Requests",
+						"code": 429,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"requestId\": \"req-rate-limit-429\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"description": "Response media type."
+							},
+							{
+								"key": "Retry-After",
+								"value": "60",
+								"description": "Seconds until the current rate-limit window resets."
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-rate-limit-429",
+								"description": "Request correlation identifier."
+							},
+							{
+								"key": "X-RateLimit-Limit",
+								"value": "10",
+								"description": "Maximum requests permitted in the current rate-limit window."
+							},
+							{
+								"key": "X-RateLimit-Remaining",
+								"value": "0",
+								"description": "Requests remaining in the current window; zero on a throttled response."
+							},
+							{
+								"key": "X-RateLimit-Reset",
+								"value": "1756819200",
+								"description": "Unix timestamp in seconds when the current window resets."
+							}
+						]
+					}
+				]
+			},
+			{
+				"name": "POST Futures Sandbox Protection (reduce-only stop)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/protection",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"protection"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BTCUSDT\",\n  \"stopPrice\": \"51000\",\n  \"dryRun\": true\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Success (dry-run protection)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"action\": \"protect\",\n  \"order\": {\n    \"symbol\": \"BTCUSDT\",\n    \"side\": \"BUY\",\n    \"type\": \"STOP_MARKET\",\n    \"quantity\": \"0.01\",\n    \"stopPrice\": \"51000\",\n    \"reduceOnly\": true,\n    \"workingType\": \"MARK_PRICE\",\n    \"positionSide\": \"BOTH\"\n  }\n}"
+					},
+					{
+						"name": "409 no short position",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"success\": false,\n  \"error\": \"No owned short position is available to close or protect\",\n  \"code\": \"FUTURES_NO_SHORT_POSITION\"\n}"
+					},
+					{
+						"name": "429 Rate limit exceeded",
+						"status": "Too Many Requests",
+						"code": 429,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"requestId\": \"req-rate-limit-429\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"description": "Response media type."
+							},
+							{
+								"key": "Retry-After",
+								"value": "60",
+								"description": "Seconds until the current rate-limit window resets."
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-rate-limit-429",
+								"description": "Request correlation identifier."
+							},
+							{
+								"key": "X-RateLimit-Limit",
+								"value": "10",
+								"description": "Maximum requests permitted in the current rate-limit window."
+							},
+							{
+								"key": "X-RateLimit-Remaining",
+								"value": "0",
+								"description": "Requests remaining in the current window; zero on a throttled response."
+							},
+							{
+								"key": "X-RateLimit-Reset",
+								"value": "1756819200",
+								"description": "Unix timestamp in seconds when the current window resets."
+							}
+						]
+					}
+				]
+			},
+			{
+				"name": "GET Futures Sandbox Reconciliation (ambiguous)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/reconciliation?limit={{limit}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"reconciliation"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "50"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Ambiguous reservations",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"reservations\": [],\n  \"count\": 0,\n  \"ambiguousCount\": 0\n}"
+					},
+					{
+						"name": "429 Rate limit exceeded",
+						"status": "Too Many Requests",
+						"code": 429,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"requestId\": \"req-rate-limit-429\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"description": "Response media type."
+							},
+							{
+								"key": "Retry-After",
+								"value": "60",
+								"description": "Seconds until the current rate-limit window resets."
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-rate-limit-429",
+								"description": "Request correlation identifier."
+							},
+							{
+								"key": "X-RateLimit-Limit",
+								"value": "10",
+								"description": "Maximum requests permitted in the current rate-limit window."
+							},
+							{
+								"key": "X-RateLimit-Remaining",
+								"value": "0",
+								"description": "Requests remaining in the current window; zero on a throttled response."
+							},
+							{
+								"key": "X-RateLimit-Reset",
+								"value": "1756819200",
+								"description": "Unix timestamp in seconds when the current window resets."
+							}
+						]
+					}
+				]
+			},
+			{
+				"name": "POST Futures Sandbox Reconciliation Resolve",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/reconciliation/{{reservationId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"reconciliation",
+							"{{reservationId}}"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"resolvedAs\": \"not_placed\",\n  \"notes\": \"Confirmed no sandbox order exists for this reservation.\"\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Resolved",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"action\": \"reconcile_resolve\",\n  \"idempotent\": false,\n  \"resolvedAs\": \"not_placed\",\n  \"reservation\": {\n    \"keyHash\": \"abc123\",\n    \"state\": \"REJECTED\"\n  }\n}"
+					},
+					{
+						"name": "404 reservation not found",
+						"status": "Not Found",
+						"code": 404,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Ambiguous sandbox futures reservation not found\",\n  \"code\": \"RESERVATION_NOT_FOUND\"\n}"
+					},
+					{
+						"name": "429 Rate limit exceeded",
+						"status": "Too Many Requests",
+						"code": 429,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Too many requests, please try again later.\",\n  \"code\": \"RATE_LIMITED\",\n  \"requestId\": \"req-rate-limit-429\",\n  \"retryable\": true,\n  \"retryAfterSeconds\": 60\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"description": "Response media type."
+							},
+							{
+								"key": "Retry-After",
+								"value": "60",
+								"description": "Seconds until the current rate-limit window resets."
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-rate-limit-429",
+								"description": "Request correlation identifier."
+							},
+							{
+								"key": "X-RateLimit-Limit",
+								"value": "10",
+								"description": "Maximum requests permitted in the current rate-limit window."
+							},
+							{
+								"key": "X-RateLimit-Remaining",
+								"value": "0",
+								"description": "Requests remaining in the current window; zero on a throttled response."
+							},
+							{
+								"key": "X-RateLimit-Reset",
+								"value": "1756819200",
+								"description": "Unix timestamp in seconds when the current window resets."
+							}
+						]
+					}
+				]
+			},
+			{
+				"name": "POST Futures Sandbox Reconciliation Release Terminal Entry Claim",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/reconciliation/{{reservationId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"reconciliation",
+							"{{reservationId}}"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"resolvedAs\": \"terminal_closed\",\n  \"notes\": \"Entry order is terminal and the position was flattened manually; releasing the retained entry claim.\"\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Entry claim released",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"action\": \"release_entry_claim\",\n  \"idempotent\": false,\n  \"resolvedAs\": \"terminal_closed\",\n  \"outcome\": \"released\",\n  \"reservation\": {\n    \"keyHash\": \"abc123\",\n    \"state\": \"COMPLETED\"\n  }\n}"
+					},
+					{
+						"name": "404 reservation not found",
+						"status": "Not Found",
+						"code": 404,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Sandbox futures reservation not found\",\n  \"code\": \"RESERVATION_NOT_FOUND\"\n}"
+					},
+					{
+						"name": "409 release not eligible",
+						"status": "Conflict",
+						"code": 409,
+						"body": "{\n  \"success\": false,\n  \"error\": \"The sandbox position is not flat; its entry claim is retained\",\n  \"code\": \"FUTURES_RELEASE_NOT_ELIGIBLE\"\n}"
+					},
+					{
+						"name": "400 invalid resolvedAs",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"resolvedAs must be 'placed', 'not_placed' or 'terminal_closed'\",\n  \"code\": \"INVALID_REQUEST\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Futures Sandbox Status (disabled by default) (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/status",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"status"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Disabled",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"enabled\": false,\n  \"configured\": false,\n  \"ready\": false,\n  \"status\": \"disabled\",\n  \"blockers\": [\n    \"FUTURES_SANDBOX_CREDENTIALS_MISSING\"\n  ],\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"host\": \"testnet.binancefuture.com\",\n  \"product\": \"USDS_M_PERPETUAL\",\n  \"positionMode\": \"one-way\",\n  \"marginType\": \"isolated\",\n  \"leverage\": 1,\n  \"symbol\": \"BTCUSDT\",\n  \"automationEnabled\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Futures Sandbox Status (disabled by default) (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/status",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"status"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Disabled",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"enabled\": false,\n  \"configured\": false,\n  \"ready\": false,\n  \"status\": \"disabled\",\n  \"blockers\": [\n    \"FUTURES_SANDBOX_CREDENTIALS_MISSING\"\n  ],\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"host\": \"testnet.binancefuture.com\",\n  \"product\": \"USDS_M_PERPETUAL\",\n  \"positionMode\": \"one-way\",\n  \"marginType\": \"isolated\",\n  \"leverage\": 1,\n  \"symbol\": \"BTCUSDT\",\n  \"automationEnabled\": false\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Futures Sandbox Position (short P&L and protection) (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/position?symbol={{symbol}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"position"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Short position",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"symbol\": \"BTCUSDT\",\n  \"position\": {\n    \"side\": \"SHORT\",\n    \"quantity\": \"-0.01\",\n    \"entryPrice\": 50000,\n    \"markPrice\": 49500,\n    \"unrealizedPnl\": 5,\n    \"notional\": \"495\",\n    \"marginType\": \"isolated\",\n    \"leverage\": 1,\n    \"liquidationPrice\": 46000,\n    \"liquidationRisk\": \"available\"\n  },\n  \"protection\": {\n    \"status\": \"protected\",\n    \"orders\": []\n  },\n  \"pnl\": {\n    \"currency\": \"USDT\",\n    \"realized\": 12.5,\n    \"unrealized\": 5,\n    \"fees\": -0.25,\n    \"funding\": -0.05,\n    \"fundingRate\": 0.0001,\n    \"basis\": \"realized = closed trades; unrealized = mark-to-market\"\n  }\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Futures Sandbox Position (short P&L and protection) (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/position?symbol={{symbol}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"position"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Short position",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"symbol\": \"BTCUSDT\",\n  \"position\": {\n    \"side\": \"SHORT\",\n    \"quantity\": \"-0.01\",\n    \"entryPrice\": 50000,\n    \"markPrice\": 49500,\n    \"unrealizedPnl\": 5,\n    \"notional\": \"495\",\n    \"marginType\": \"isolated\",\n    \"leverage\": 1,\n    \"liquidationPrice\": 46000,\n    \"liquidationRisk\": \"available\"\n  },\n  \"protection\": {\n    \"status\": \"protected\",\n    \"orders\": []\n  },\n  \"pnl\": {\n    \"currency\": \"USDT\",\n    \"realized\": 12.5,\n    \"unrealized\": 5,\n    \"fees\": -0.25,\n    \"funding\": -0.05,\n    \"fundingRate\": 0.0001,\n    \"basis\": \"realized = closed trades; unrealized = mark-to-market\"\n  }\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Futures Sandbox Short (dry-run protected short) (request ID echo)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/shorts",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"shorts"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BTCUSDT\",\n  \"quantity\": \"0.01\",\n  \"stopPrice\": \"51000\",\n  \"dryRun\": true\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Success (dry-run)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"host\": \"testnet.binancefuture.com\",\n  \"action\": \"open_short\",\n  \"order\": {\n    \"symbol\": \"BTCUSDT\",\n    \"side\": \"SELL\",\n    \"type\": \"MARKET\",\n    \"quantity\": \"0.01\",\n    \"positionSide\": \"BOTH\"\n  },\n  \"protectionPlan\": {\n    \"type\": \"STOP_MARKET\",\n    \"side\": \"BUY\",\n    \"reduceOnly\": true,\n    \"stopPrice\": \"51000\",\n    \"quantity\": \"0.01\",\n    \"positionSide\": \"BOTH\"\n  },\n  \"protection\": {\n    \"status\": \"not_applicable_dry_run\",\n    \"orders\": []\n  }\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Futures Sandbox Short (dry-run protected short) (request ID omitted)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/shorts",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"shorts"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BTCUSDT\",\n  \"quantity\": \"0.01\",\n  \"stopPrice\": \"51000\",\n  \"dryRun\": true\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Success (dry-run)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"host\": \"testnet.binancefuture.com\",\n  \"action\": \"open_short\",\n  \"order\": {\n    \"symbol\": \"BTCUSDT\",\n    \"side\": \"SELL\",\n    \"type\": \"MARKET\",\n    \"quantity\": \"0.01\",\n    \"positionSide\": \"BOTH\"\n  },\n  \"protectionPlan\": {\n    \"type\": \"STOP_MARKET\",\n    \"side\": \"BUY\",\n    \"reduceOnly\": true,\n    \"stopPrice\": \"51000\",\n    \"quantity\": \"0.01\",\n    \"positionSide\": \"BOTH\"\n  },\n  \"protection\": {\n    \"status\": \"not_applicable_dry_run\",\n    \"orders\": []\n  }\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "DELETE Futures Sandbox Short (reduce-only close) (request ID echo)",
+				"request": {
+					"method": "DELETE",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/shorts",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"shorts"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BTCUSDT\",\n  \"dryRun\": true\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Success (dry-run close)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"action\": \"close_short\",\n  \"order\": {\n    \"symbol\": \"BTCUSDT\",\n    \"side\": \"BUY\",\n    \"type\": \"MARKET\",\n    \"quantity\": \"0.01\",\n    \"reduceOnly\": true,\n    \"positionSide\": \"BOTH\"\n  }\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "DELETE Futures Sandbox Short (reduce-only close) (request ID omitted)",
+				"request": {
+					"method": "DELETE",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/shorts",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"shorts"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BTCUSDT\",\n  \"dryRun\": true\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Success (dry-run close)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"action\": \"close_short\",\n  \"order\": {\n    \"symbol\": \"BTCUSDT\",\n    \"side\": \"BUY\",\n    \"type\": \"MARKET\",\n    \"quantity\": \"0.01\",\n    \"reduceOnly\": true,\n    \"positionSide\": \"BOTH\"\n  }\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Futures Sandbox Protection (reduce-only stop) (request ID echo)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/protection",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"protection"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BTCUSDT\",\n  \"stopPrice\": \"51000\",\n  \"dryRun\": true\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Success (dry-run protection)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"action\": \"protect\",\n  \"order\": {\n    \"symbol\": \"BTCUSDT\",\n    \"side\": \"BUY\",\n    \"type\": \"STOP_MARKET\",\n    \"quantity\": \"0.01\",\n    \"stopPrice\": \"51000\",\n    \"reduceOnly\": true,\n    \"workingType\": \"MARK_PRICE\",\n    \"positionSide\": \"BOTH\"\n  }\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Futures Sandbox Protection (reduce-only stop) (request ID omitted)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/protection",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"protection"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BTCUSDT\",\n  \"stopPrice\": \"51000\",\n  \"dryRun\": true\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Success (dry-run protection)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"sandbox\": true,\n  \"environment\": \"sandbox\",\n  \"action\": \"protect\",\n  \"order\": {\n    \"symbol\": \"BTCUSDT\",\n    \"side\": \"BUY\",\n    \"type\": \"STOP_MARKET\",\n    \"quantity\": \"0.01\",\n    \"stopPrice\": \"51000\",\n    \"reduceOnly\": true,\n    \"workingType\": \"MARK_PRICE\",\n    \"positionSide\": \"BOTH\"\n  }\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Futures Sandbox Reconciliation (ambiguous) (request ID echo)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/reconciliation?limit={{limit}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"reconciliation"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "50"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Ambiguous reservations",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"reservations\": [],\n  \"count\": 0,\n  \"ambiguousCount\": 0\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "GET Futures Sandbox Reconciliation (ambiguous) (request ID omitted)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/reconciliation?limit={{limit}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"reconciliation"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "50"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Ambiguous reservations",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"reservations\": [],\n  \"count\": 0,\n  \"ambiguousCount\": 0\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Futures Sandbox Reconciliation Resolve (request ID echo)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-test-001",
+							"type": "text",
+							"description": "Optional client-supplied correlation ID (1-128 printable ASCII). Returned in the X-Request-Id response header on every non-exempt route."
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/reconciliation/{{reservationId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"reconciliation",
+							"{{reservationId}}"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"resolvedAs\": \"not_placed\",\n  \"notes\": \"Confirmed no sandbox order exists for this reservation.\"\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Resolved",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"action\": \"reconcile_resolve\",\n  \"idempotent\": false,\n  \"resolvedAs\": \"not_placed\",\n  \"reservation\": {\n    \"keyHash\": \"abc123\",\n    \"state\": \"REJECTED\"\n  }\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// A valid X-Request-Id must be echoed back verbatim.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-test-001\");",
+								"});"
+							]
+						}
+					}
+				]
+			},
+			{
+				"name": "POST Futures Sandbox Reconciliation Resolve (request ID omitted)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "Idempotency-Key",
+							"value": "futures-sandbox-{{futuresSandboxIdempotencyKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/futures-sandbox/reconciliation/{{reservationId}}",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"futures-sandbox",
+							"reconciliation",
+							"{{reservationId}}"
+						]
+					},
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"resolvedAs\": \"not_placed\",\n  \"notes\": \"Confirmed no sandbox order exists for this reservation.\"\n}"
+					}
+				},
+				"response": [
+					{
+						"name": "Resolved",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"action\": \"reconcile_resolve\",\n  \"idempotent\": false,\n  \"resolvedAs\": \"not_placed\",\n  \"reservation\": {\n    \"keyHash\": \"abc123\",\n    \"state\": \"REJECTED\"\n  }\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"// When X-Request-Id is omitted, the server must generate and return a correlation ID.",
+								"pm.test(\"status is 2xx\", function () {",
+								"  pm.expect(pm.response.code).to.be.within(200, 299);",
+								"});",
+								"",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.be.a(\"string\");",
+								"  pm.expect(pm.response.headers.get(\"X-Request-Id\").length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				]
 			}
 		]
 	}
