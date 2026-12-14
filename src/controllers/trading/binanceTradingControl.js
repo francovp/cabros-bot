@@ -125,9 +125,15 @@ async function postBinanceResume(req, res) {
 async function getBinancePause(req, res) {
 	try {
 		const snapshot = await tradingControlService.getPauseState();
+		const { blocked, effectiveState, unavailableReason } = snapshot.toJSON();
 		return res.status(200).json({
 			success: true,
-			state: buildStatePayload(snapshot),
+			state: {
+				...buildStatePayload(snapshot),
+				blocked,
+				effectiveState,
+				unavailableReason,
+			},
 		});
 	} catch (error) {
 		return sendTradingControlError(res, error);
