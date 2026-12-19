@@ -3,7 +3,7 @@
   "info": {
     "title": "Cabros Bot API",
     "version": "0.1.0",
-    "description": "Protected alerting and market-analysis APIs. Machine clients use the x-api-key header; the api-key query parameter is deprecated and exists only for legacy compatibility \u2014 it may leak through reverse-proxy access logs. A one-time per-process deprecation warning is emitted on use; setting API_KEY_QUERY_SUNSET (YYYY-MM-DD UTC) rejects query-parameter auth with 401 API_KEY_QUERY_REMOVED after the date. The browser admin console can use Firebase ID tokens on documented admin operations when ENABLE_FIREBASE_ADMIN_AUTH=true. HTTP 429 responses include Retry-After and retryAfterSeconds. Dedicated per-endpoint limits default to heavy 5, trading 10, standard 30, and light 100 requests per 60 seconds. All webhook/news ingest paths share an aggregate 1,000-request bucket per RATE_LIMIT_WINDOW_MS; tiered webhook routes enforce both the aggregate and per-endpoint limits, while alert/message use only the aggregate. Other routes use RATE_LIMIT_WINDOW_MS and RATE_LIMIT_MAX."
+    "description": "Protected alerting and market-analysis APIs. Machine clients use the x-api-key header; the api-key query parameter is deprecated and exists only for legacy compatibility — it may leak through reverse-proxy access logs. A one-time per-process deprecation warning is emitted on use; setting API_KEY_QUERY_SUNSET (YYYY-MM-DD UTC) rejects query-parameter auth with 401 API_KEY_QUERY_REMOVED after the date. The browser admin console can use Firebase ID tokens on documented admin operations when ENABLE_FIREBASE_ADMIN_AUTH=true. HTTP 429 responses include Retry-After and retryAfterSeconds. Dedicated per-endpoint limits default to heavy 5, trading 10, standard 30, and light 100 requests per 60 seconds. All webhook/news ingest paths share an aggregate 1,000-request bucket per RATE_LIMIT_WINDOW_MS; tiered webhook routes enforce both the aggregate and per-endpoint limits, while alert/message use only the aggregate. Other routes use RATE_LIMIT_WINDOW_MS and RATE_LIMIT_MAX."
   },
   "servers": [
     {
@@ -439,7 +439,7 @@
                 },
                 "examples": {
                   "depthReadiness": {
-                    "summary": "?depth=readiness \u2014 always 200; degradation is reported in the body",
+                    "summary": "?depth=readiness — always 200; degradation is reported in the body",
                     "value": {
                       "ready": true,
                       "failClosed": false,
@@ -475,7 +475,7 @@
                     }
                   },
                   "depthReadinessDegraded": {
-                    "summary": "?depth=readiness with a degraded provider \u2014 still 200 (advisory)",
+                    "summary": "?depth=readiness with a degraded provider — still 200 (advisory)",
                     "value": {
                       "ready": false,
                       "failClosed": false,
@@ -557,7 +557,7 @@
                 },
                 "examples": {
                   "dependenciesHealthy": {
-                    "summary": "/ready?depth=dependencies \u2014 bootstrap ready AND every considered dependency healthy",
+                    "summary": "/ready?depth=dependencies — bootstrap ready AND every considered dependency healthy",
                     "value": {
                       "ready": true,
                       "failClosed": true,
@@ -606,7 +606,7 @@
                     }
                   },
                   "bootstrapReady": {
-                    "summary": "Bare /ready \u2014 bootstrap gate only, no provider probes",
+                    "summary": "Bare /ready — bootstrap gate only, no provider probes",
                     "value": {
                       "status": "ready",
                       "ready": true,
@@ -651,7 +651,7 @@
                 },
                 "examples": {
                   "bootstrapPending": {
-                    "summary": "Bare /ready \u2014 bootstrap still pending (503)",
+                    "summary": "Bare /ready — bootstrap still pending (503)",
                     "value": {
                       "status": "pending",
                       "ready": false,
@@ -673,7 +673,7 @@
                     }
                   },
                   "dependenciesDegraded": {
-                    "summary": "/ready?depth=dependencies \u2014 dependency degraded (503)",
+                    "summary": "/ready?depth=dependencies — dependency degraded (503)",
                     "value": {
                       "ready": false,
                       "failClosed": true,
@@ -723,7 +723,7 @@
                     }
                   },
                   "bootstrapPendingBlocksDependencies": {
-                    "summary": "/ready?depth=dependencies \u2014 bootstrap still pending, so the gate stays 503 even though every dependency is healthy",
+                    "summary": "/ready?depth=dependencies — bootstrap still pending, so the gate stays 503 even though every dependency is healthy",
                     "value": {
                       "ready": false,
                       "failClosed": true,
@@ -1676,7 +1676,7 @@
         "tags": [
           "Alerts"
         ],
-        "summary": "Record a trader verdict (\ud83d\udc4d / \ud83d\udc4e) for a stored alert",
+        "summary": "Record a trader verdict (👍 / 👎) for a stored alert",
         "operationId": "submitAlertFeedback",
         "description": "Persists a single trader verdict per (alertId, chatId) tuple. Re-clicks update the verdict instead of appending a new row. Bounded by ALERT_FEEDBACK_RETENTION_DAYS and a SHA-256 chat hash; raw chat ids are never returned through this surface.",
         "requestBody": {
@@ -4564,7 +4564,7 @@
           "Signal outcomes"
         ],
         "summary": "Retrieve confidence calibration analysis for signal outcomes",
-        "description": "Calculates empirical target-hit rates and average returns grouped by confidence score buckets (e.g. 0.70\u20130.75, 0.75\u20130.80, 0.80\u20130.85, 0.85\u20130.90, 0.90\u20131.00) over evaluated signals, suggesting an optimal confidence threshold.",
+        "description": "Calculates empirical target-hit rates and average returns grouped by confidence score buckets (e.g. 0.70–0.75, 0.75–0.80, 0.80–0.85, 0.85–0.90, 0.90–1.00) over evaluated signals, suggesting an optimal confidence threshold.",
         "operationId": "getOutcomesCalibration",
         "parameters": [
           {
@@ -5087,8 +5087,15 @@
                         "type": "object",
                         "properties": {
                           "analysisProvider": {
-                            "type": ["string", "null"],
-                            "enum": ["tradingview-mcp", "native-market-analysis", null]
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "tradingview-mcp",
+                              "native-market-analysis",
+                              null
+                            ]
                           }
                         }
                       }
@@ -5151,7 +5158,7 @@
           "Signal outcomes"
         ],
         "summary": "Rank signal cohorts with statistical confidence guards",
-        "description": "Returns a ranked leaderboard of evaluated signal cohorts over a bounded window (max 31 days / 1000 scanned documents), separating below-threshold samples into `unreliableCohorts`. Uses two-sided Wilson 95% intervals for `hitRateCI95` and normal-approximation 95% intervals (`mean \u00b1 1.96 * s / sqrt(n)`) for `expectancyRCI95`. Gated by `ENABLE_SIGNAL_OUTCOME_TRACKING=true` and Remote Config runtime kill-switch `ENABLE_OUTCOMES_LEADERBOARD` (default `true`).",
+        "description": "Returns a ranked leaderboard of evaluated signal cohorts over a bounded window (max 31 days / 1000 scanned documents), separating below-threshold samples into `unreliableCohorts`. Uses two-sided Wilson 95% intervals for `hitRateCI95` and normal-approximation 95% intervals (`mean ± 1.96 * s / sqrt(n)`) for `expectancyRCI95`. Gated by `ENABLE_SIGNAL_OUTCOME_TRACKING=true` and Remote Config runtime kill-switch `ENABLE_OUTCOMES_LEADERBOARD` (default `true`).",
         "operationId": "getOutcomesLeaderboard",
         "parameters": [
           {
@@ -5743,6 +5750,448 @@
         "x-admin-role": "admin.viewer"
       }
     },
+    "/api/watchlist/decisions": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Explain entry, exit or wait decisions for watchlist signals",
+        "description": "Bounded read-only shortlist (issue #1600): explains, per supplied normalized signal (for example from the #1599 watchlist feed), whether the setup warrants entry review, exit review, or waiting, with machine-readable reasons. Includes signal identity, evidence timestamps, price movement since detection, trigger/invalidation/target with sources (observed vs provisional levels distinguished), and matching historical sample size, horizon and net expectancy when the sample supports it; missing or sparse evidence stays explicit. In account mode (accountMode=true, additionally gated by Binance trading access) available Spot inventory is distinguished from locked inventory and ledger discrepancies: a bearish signal with no available holdings is wait (NO_HOLDINGS) and can never become a Spot exit or an implied short; missing account access stays unknown and market-only mode never infers holdings or substitutes implied-paper positions. Expired, stale, conflicting, invalidated and target-already-reached setups are wait. Ordering is exit-review, then entry-review, then wait; within a group by supported expectancy, sample size, recency, then signalId. Only evidence for the requested horizon is compared. decisionRevision is stable across identical reads and ignores insignificant quote noise inside a 0.5% movement band, so scheduled readers can suppress repeats. Provider calls are deduped and bounded (max 20 signals, one quote per venue/symbol, one history lookup per matching key, one account read); per-symbol provider failures return partial results. No order, reservation, cooldown, persistence, or message side effects. Historical expectancy is descriptive and is not a forecast.",
+        "operationId": "postWatchlistDecisions",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchlistDecisionRequest"
+              },
+              "examples": {
+                "entryReviewSignal": {
+                  "summary": "BUY signal in market-only mode",
+                  "value": {
+                    "signals": [
+                      {
+                        "signalId": "sig-buy-1",
+                        "source": "webhook-alert",
+                        "exchange": "BINANCE",
+                        "symbol": "BTCUSDT",
+                        "timeframe": "4h",
+                        "side": "BUY",
+                        "setupType": "breakout",
+                        "detectedAt": "2026-09-01T11:00:00.000Z",
+                        "expiresAt": "2026-09-01T18:00:00.000Z",
+                        "referencePrice": 100,
+                        "referencePriceSource": "binance",
+                        "triggerPrice": 100,
+                        "invalidationLevel": 95,
+                        "targetLevel": 110,
+                        "levelsSource": "tradingview-mcp"
+                      }
+                    ]
+                  }
+                },
+                "exitReviewSignal": {
+                  "summary": "SELL reversal with account mode enabled",
+                  "value": {
+                    "accountMode": true,
+                    "horizon": "1D",
+                    "signals": [
+                      {
+                        "signalId": "sig-sell-1",
+                        "source": "webhook-alert",
+                        "exchange": "BINANCE",
+                        "symbol": "ETHUSDT",
+                        "timeframe": "4h",
+                        "side": "SELL",
+                        "setupType": "reversal",
+                        "detectedAt": "2026-09-01T11:00:00.000Z",
+                        "expiresAt": "2026-09-01T18:00:00.000Z",
+                        "referencePrice": 100,
+                        "referencePriceSource": "binance",
+                        "triggerPrice": 100,
+                        "invalidationLevel": 105,
+                        "targetLevel": 90,
+                        "levelsSource": "tradingview-mcp"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decision shortlist explained without any order or notification side effect.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistDecisionResult"
+                },
+                "examples": {
+                  "entryReview": {
+                    "summary": "BUY warrants entry review (market-only)",
+                    "value": {
+                      "success": true,
+                      "evaluatedAt": "2026-09-01T12:00:00.000Z",
+                      "horizon": "1D",
+                      "accountMode": false,
+                      "partial": false,
+                      "orderingExplanation": "Exit-review decisions first, then entry-review, then wait. Within each group, higher supported historical expectancy first (unsupported expectancy last), then larger matching sample, then more recently detected signals, then signalId ascending. Historical expectancy is descriptive only and is not a forecast.",
+                      "summary": {
+                        "total": 1,
+                        "entryReview": 1,
+                        "exitReview": 0,
+                        "wait": 0
+                      },
+                      "decisions": [
+                        {
+                          "signalId": "sig-buy-1",
+                          "source": "webhook-alert",
+                          "exchange": "BINANCE",
+                          "symbol": "BTCUSDT",
+                          "timeframe": "4h",
+                          "side": "BUY",
+                          "setupType": "breakout",
+                          "decision": "entry-review",
+                          "decisionRevision": "rev_0123456789abcdef0123",
+                          "rank": 1,
+                          "reasons": [
+                            {
+                              "code": "ACCOUNT_STATE_UNKNOWN",
+                              "blocking": false,
+                              "detail": "Account mode is off; Spot holdings are unknown and were not inferred."
+                            }
+                          ],
+                          "evidence": {
+                            "detectedAt": "2026-09-01T11:00:00.000Z",
+                            "expiresAt": "2026-09-01T18:00:00.000Z",
+                            "quoteObservedAt": "2026-09-01T12:00:00.000Z",
+                            "evaluatedAt": "2026-09-01T12:00:00.000Z"
+                          },
+                          "quote": {
+                            "price": 102,
+                            "source": "binance",
+                            "observedAt": "2026-09-01T12:00:00.000Z"
+                          },
+                          "priceMovement": {
+                            "referencePrice": 100,
+                            "currentPrice": 102,
+                            "absoluteChange": 2,
+                            "percentChange": 2,
+                            "direction": "up"
+                          },
+                          "levels": {
+                            "trigger": {
+                              "price": 100,
+                              "source": "binance"
+                            },
+                            "invalidation": {
+                              "price": 95,
+                              "source": "tradingview-mcp"
+                            },
+                            "target": {
+                              "price": 110,
+                              "source": "tradingview-mcp"
+                            },
+                            "levelsSource": "tradingview-mcp",
+                            "levelsProvenance": "observed",
+                            "riskRewardRatio": 2
+                          },
+                          "history": {
+                            "horizon": "1D",
+                            "sampleSize": 40,
+                            "expectancyR": 0.35,
+                            "supported": true,
+                            "status": "supported"
+                          },
+                          "account": {
+                            "mode": "market-only",
+                            "status": "unknown",
+                            "asset": "BTC",
+                            "available": null,
+                            "locked": null,
+                            "ledgerQuantity": null,
+                            "ledgerDiscrepancy": null
+                          }
+                        }
+                      ],
+                      "requestId": "6f1c9a2e-3f2b-4a51-9c8b-1d2e3f4a5b6c",
+                      "processingTimeMs": 42
+                    }
+                  },
+                  "exitReview": {
+                    "summary": "SELL reversal with available holdings warrants exit review",
+                    "value": {
+                      "success": true,
+                      "evaluatedAt": "2026-09-01T12:00:00.000Z",
+                      "horizon": "1D",
+                      "accountMode": true,
+                      "partial": false,
+                      "orderingExplanation": "Exit-review decisions first, then entry-review, then wait. Within each group, higher supported historical expectancy first (unsupported expectancy last), then larger matching sample, then more recently detected signals, then signalId ascending. Historical expectancy is descriptive only and is not a forecast.",
+                      "summary": {
+                        "total": 1,
+                        "entryReview": 0,
+                        "exitReview": 1,
+                        "wait": 0
+                      },
+                      "decisions": [
+                        {
+                          "signalId": "sig-sell-1",
+                          "source": "webhook-alert",
+                          "exchange": "BINANCE",
+                          "symbol": "ETHUSDT",
+                          "timeframe": "4h",
+                          "side": "SELL",
+                          "setupType": "reversal",
+                          "decision": "exit-review",
+                          "decisionRevision": "rev_0123456789abcdef0123",
+                          "rank": 1,
+                          "reasons": [],
+                          "evidence": {
+                            "detectedAt": "2026-09-01T11:00:00.000Z",
+                            "expiresAt": "2026-09-01T18:00:00.000Z",
+                            "quoteObservedAt": "2026-09-01T12:00:00.000Z",
+                            "evaluatedAt": "2026-09-01T12:00:00.000Z"
+                          },
+                          "quote": {
+                            "price": 98,
+                            "source": "binance",
+                            "observedAt": "2026-09-01T12:00:00.000Z"
+                          },
+                          "priceMovement": {
+                            "referencePrice": 100,
+                            "currentPrice": 98,
+                            "absoluteChange": -2,
+                            "percentChange": -2,
+                            "direction": "down"
+                          },
+                          "levels": {
+                            "trigger": {
+                              "price": 100,
+                              "source": "binance"
+                            },
+                            "invalidation": {
+                              "price": 105,
+                              "source": "tradingview-mcp"
+                            },
+                            "target": {
+                              "price": 90,
+                              "source": "tradingview-mcp"
+                            },
+                            "levelsSource": "tradingview-mcp",
+                            "levelsProvenance": "observed",
+                            "riskRewardRatio": 2
+                          },
+                          "history": {
+                            "horizon": "1D",
+                            "sampleSize": 30,
+                            "expectancyR": 0.8,
+                            "supported": true,
+                            "status": "supported"
+                          },
+                          "account": {
+                            "mode": "account",
+                            "status": "available",
+                            "asset": "ETH",
+                            "available": "1.5",
+                            "locked": "0",
+                            "ledgerQuantity": "1.5",
+                            "ledgerDiscrepancy": false
+                          }
+                        }
+                      ],
+                      "requestId": "6f1c9a2e-3f2b-4a51-9c8b-1d2e3f4a5b6c",
+                      "processingTimeMs": 42
+                    }
+                  },
+                  "waitUnavailableQuote": {
+                    "summary": "BUY waits when the quote is unavailable (partial)",
+                    "value": {
+                      "success": true,
+                      "evaluatedAt": "2026-09-01T12:00:00.000Z",
+                      "horizon": "1D",
+                      "accountMode": false,
+                      "partial": true,
+                      "orderingExplanation": "Exit-review decisions first, then entry-review, then wait. Within each group, higher supported historical expectancy first (unsupported expectancy last), then larger matching sample, then more recently detected signals, then signalId ascending. Historical expectancy is descriptive only and is not a forecast.",
+                      "summary": {
+                        "total": 1,
+                        "entryReview": 0,
+                        "exitReview": 0,
+                        "wait": 1
+                      },
+                      "decisions": [
+                        {
+                          "signalId": "sig-buy-1",
+                          "source": "webhook-alert",
+                          "exchange": "BINANCE",
+                          "symbol": "BTCUSDT",
+                          "timeframe": "4h",
+                          "side": "BUY",
+                          "setupType": "breakout",
+                          "decision": "wait",
+                          "decisionRevision": "rev_0123456789abcdef0123",
+                          "rank": 1,
+                          "reasons": [
+                            {
+                              "code": "QUOTE_UNAVAILABLE",
+                              "blocking": true,
+                              "detail": "No current quote is available for this symbol."
+                            },
+                            {
+                              "code": "ACCOUNT_STATE_UNKNOWN",
+                              "blocking": false,
+                              "detail": "Account mode is off; Spot holdings are unknown and were not inferred."
+                            }
+                          ],
+                          "evidence": {
+                            "detectedAt": "2026-09-01T11:00:00.000Z",
+                            "expiresAt": "2026-09-01T18:00:00.000Z",
+                            "quoteObservedAt": null,
+                            "evaluatedAt": "2026-09-01T12:00:00.000Z"
+                          },
+                          "quote": {
+                            "price": null,
+                            "source": null,
+                            "observedAt": null
+                          },
+                          "priceMovement": {
+                            "referencePrice": 100,
+                            "currentPrice": null,
+                            "absoluteChange": null,
+                            "percentChange": null,
+                            "direction": "unknown"
+                          },
+                          "levels": {
+                            "trigger": {
+                              "price": 100,
+                              "source": "binance"
+                            },
+                            "invalidation": {
+                              "price": 95,
+                              "source": "tradingview-mcp"
+                            },
+                            "target": {
+                              "price": 110,
+                              "source": "tradingview-mcp"
+                            },
+                            "levelsSource": "tradingview-mcp",
+                            "levelsProvenance": "observed",
+                            "riskRewardRatio": 2
+                          },
+                          "history": {
+                            "horizon": "1D",
+                            "sampleSize": 40,
+                            "expectancyR": 0.35,
+                            "supported": true,
+                            "status": "supported"
+                          },
+                          "account": {
+                            "mode": "market-only",
+                            "status": "unknown",
+                            "asset": "BTC",
+                            "available": null,
+                            "locked": null,
+                            "ledgerQuantity": null,
+                            "ledgerDiscrepancy": null
+                          }
+                        }
+                      ],
+                      "requestId": "6f1c9a2e-3f2b-4a51-9c8b-1d2e3f4a5b6c",
+                      "processingTimeMs": 42
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: malformed signals, duplicate signalId, more than 20 signals, non-boolean accountMode, or unsupported horizon.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "invalidSide": {
+                    "value": {
+                      "success": false,
+                      "error": "signals[0].side must be BUY or SELL",
+                      "code": "INVALID_REQUEST",
+                      "requestId": "6f1c9a2e-3f2b-4a51-9c8b-1d2e3f4a5b6c",
+                      "retryable": false
+                    }
+                  },
+                  "tooManySignals": {
+                    "value": {
+                      "success": false,
+                      "error": "signals must contain at most 20 entries",
+                      "code": "INVALID_REQUEST",
+                      "requestId": "6f1c9a2e-3f2b-4a51-9c8b-1d2e3f4a5b6c",
+                      "retryable": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ExpressParserError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitExceeded"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "BinanceTradingApiKeyHeader": []
+          },
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ]
+      }
+    },
     "/api/trading/binance/account/balances": {
       "get": {
         "tags": [
@@ -5902,7 +6351,7 @@
           "Trading"
         ],
         "summary": "Preview a Binance Spot order without submitting it",
-        "description": "Accepts only MARKET and LIMIT order types. Returns a BINANCE_ORDER_PREVIEW response with the LOT_SIZE-adjusted quantity, projected notional, estimated maker/taker fees, slippage estimate from a fail-open depth probe (4-second AbortController deadline), and a 5-second expiresAt token. The endpoint is read-only and never calls submitNewOrder. Preview-time validation reuses the same exchange-info filters and Binance order-test filters as POST /api/trading/binance/orders, but cannot be replayed after expiresAt. maxSlippageBps is honored for MARKET BUY orders that include a depth snapshot; wouldExceedBudget is reported when the slippageBps estimate exceeds the supplied budget but no order is rejected. BINANCE_TRADING_MAX_NOTIONAL is enforced \u2014 previews above the cap return 403 MAX_NOTIONAL_EXCEEDED. Authentication is conditional: when BINANCE_TRADING_API_KEY is configured, only the BinanceTradingApiKeyHeader is accepted. When unset, the route uses admin auth, which accepts Firebase bearer tokens when enabled and API-key credentials under the ADMIN_API_KEY/WEBHOOK_API_KEY fallback rules. Legacy query authentication requires ADMIN_API_KEY to be unset.",
+        "description": "Accepts only MARKET and LIMIT order types. Returns a BINANCE_ORDER_PREVIEW response with the LOT_SIZE-adjusted quantity, projected notional, estimated maker/taker fees, slippage estimate from a fail-open depth probe (4-second AbortController deadline), and a 5-second expiresAt token. The endpoint is read-only and never calls submitNewOrder. Preview-time validation reuses the same exchange-info filters and Binance order-test filters as POST /api/trading/binance/orders, but cannot be replayed after expiresAt. maxSlippageBps is honored for MARKET BUY orders that include a depth snapshot; wouldExceedBudget is reported when the slippageBps estimate exceeds the supplied budget but no order is rejected. BINANCE_TRADING_MAX_NOTIONAL is enforced — previews above the cap return 403 MAX_NOTIONAL_EXCEEDED. Authentication is conditional: when BINANCE_TRADING_API_KEY is configured, only the BinanceTradingApiKeyHeader is accepted. When unset, the route uses admin auth, which accepts Firebase bearer tokens when enabled and API-key credentials under the ADMIN_API_KEY/WEBHOOK_API_KEY fallback rules. Legacy query authentication requires ADMIN_API_KEY to be unset.",
         "operationId": "postBinanceSpotOrderPreview",
         "requestBody": {
           "required": true,
@@ -6009,7 +6458,7 @@
                         "makerFeeBps": 10,
                         "appliedFeeBps": 10,
                         "estimatedFeeQuote": "0.65",
-                        "label": "estimate \u2014 not a Binance fill guarantee"
+                        "label": "estimate — not a Binance fill guarantee"
                       },
                       "slippage": {
                         "slippageBudgetBps": 75,
@@ -6506,7 +6955,7 @@
                     }
                   },
                   "tradingUnavailable": {
-                    "summary": "Authoritative pause state could not be read \u2014 failing closed",
+                    "summary": "Authoritative pause state could not be read — failing closed",
                     "value": {
                       "success": false,
                       "error": "Binance Spot order submission is unavailable (control state cannot be read; failing closed)",
@@ -6849,11 +7298,6 @@
                   }
                 }
               }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/XRequestIdResponseHeader"
-              }
             }
           },
           "304": {
@@ -7013,7 +7457,7 @@
             "$ref": "#/components/responses/Error"
           },
           "503": {
-            "description": "Authoritative pause storage is unavailable \u2014 refusing to mutate state",
+            "description": "Authoritative pause storage is unavailable — refusing to mutate state",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestIdResponseHeader"
@@ -7165,7 +7609,7 @@
             "$ref": "#/components/responses/Error"
           },
           "503": {
-            "description": "Authoritative pause storage is unavailable \u2014 refusing to mutate state",
+            "description": "Authoritative pause storage is unavailable — refusing to mutate state",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/XRequestIdResponseHeader"
@@ -7261,11 +7705,6 @@
                   "$ref": "#/components/schemas/BinanceReconciliationListResponse"
                 }
               }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/XRequestIdResponseHeader"
-              }
             }
           },
           "304": {
@@ -7345,11 +7784,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/BinanceReconciliationDetailResponse"
                 }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
           },
@@ -8733,7 +9167,7 @@
           "Operations"
         ],
         "summary": "Get deployment banner snapshot",
-        "description": "Returns the public, unauthenticated deployment banner snapshot. Mirrors the X-Cabros-* response headers (when ENABLE_ENVIRONMENT_BANNER is enabled). The endpoint is auth-free and exposes only environment/commit/name/deployedAt \u2014 never credentials or webhook secrets. Use it for external status pages and badge generators that cannot read response headers.",
+        "description": "Returns the public, unauthenticated deployment banner snapshot. Mirrors the X-Cabros-* response headers (when ENABLE_ENVIRONMENT_BANNER is enabled). The endpoint is auth-free and exposes only environment/commit/name/deployedAt — never credentials or webhook secrets. Use it for external status pages and badge generators that cannot read response headers.",
         "operationId": "getBanner",
         "security": [],
         "responses": {
@@ -10452,11 +10886,6 @@
                   "$ref": "#/components/schemas/ReleaseNotesSummary"
                 }
               }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/XRequestIdResponseHeader"
-              }
             }
           },
           "304": {
@@ -10546,11 +10975,6 @@
                 "schema": {
                   "$ref": "#/components/schemas/ReleaseNotesSnapshot"
                 }
-              }
-            },
-            "headers": {
-              "X-Request-Id": {
-                "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             }
           },
@@ -11078,701 +11502,701 @@
       }
     },
     "/api/trading/futures-sandbox/status": {
-        "get": {
-          "tags": [
-            "Trading"
-          ],
-          "summary": "Read the isolated USD-M sandbox adapter status",
-          "description": "Returns the sandbox-only adapter verdict without any signed request: enabled/configured/ready/status, blockers, fixed sandbox host, product, one-way/isolated/1x constraints. Readable while disabled so an operator can see why it is off. Requires admin.viewer or higher. No automation is wired to this adapter.",
-          "operationId": "getFuturesSandboxStatus",
-          "parameters": [
-            {
-              "$ref": "#/components/parameters/XRequestIdHeader"
-            }
-          ],
-          "responses": {
-            "200": {
-              "description": "Sandbox adapter status",
-              "headers": {
-                "X-Request-Id": {
-                  "$ref": "#/components/headers/XRequestIdResponseHeader"
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/FuturesSandboxStatus"
-                  }
-                }
+      "get": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Read the isolated USD-M sandbox adapter status",
+        "description": "Returns the sandbox-only adapter verdict without any signed request: enabled/configured/ready/status, blockers, fixed sandbox host, product, one-way/isolated/1x constraints. Readable while disabled so an operator can see why it is off. Requires admin.viewer or higher. No automation is wired to this adapter.",
+        "operationId": "getFuturesSandboxStatus",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sandbox adapter status",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
               }
             },
-            "400": {
-              "$ref": "#/components/responses/Error"
-            },
-            "401": {
-              "$ref": "#/components/responses/Unauthorized"
-            },
-            "403": {
-              "$ref": "#/components/responses/Error"
-            },
-            "404": {
-              "$ref": "#/components/responses/Error"
-            },
-            "408": {
-              "$ref": "#/components/responses/RequestTimeout"
-            },
-            "409": {
-              "$ref": "#/components/responses/Error"
-            },
-            "429": {
-              "$ref": "#/components/responses/RateLimitExceeded"
-            },
-            "500": {
-              "$ref": "#/components/responses/Error"
-            },
-            "502": {
-              "$ref": "#/components/responses/Error"
-            },
-            "503": {
-              "$ref": "#/components/responses/Error"
-            }
-          },
-          "security": [
-            {
-              "AdminApiKeyHeader": []
-            },
-            {
-              "ApiKeyHeader": []
-            },
-            {
-              "ApiKeyQuery": []
-            },
-            {
-              "FirebaseBearerAuth": []
-            }
-          ],
-          "x-admin-role": "admin.viewer"
-        }
-      },
-    "/api/trading/futures-sandbox/position": {
-        "get": {
-          "tags": [
-            "Trading"
-          ],
-          "summary": "Read the sandbox short position, protection and P&L breakdown",
-          "description": "Validates product, position mode, margin mode, leverage and symbol before reading. Returns signed position quantity, entry/mark price, notional, margin mode, leverage, liquidation price or an explicit unavailable risk, protection status (protected/unprotected/blocked), and realized vs unrealized P&L with fees and funding separated. Never returns raw account payloads or credentials.",
-          "operationId": "getFuturesSandboxPosition",
-          "parameters": [
-            {
-              "name": "symbol",
-              "in": "query",
-              "required": false,
-              "description": "Must match the configured sandbox symbol.",
-              "schema": {
-                "type": "string",
-                "enum": [
-                  "BTCUSDT"
-                ]
-              }
-            },
-            {
-              "$ref": "#/components/parameters/XRequestIdHeader"
-            }
-          ],
-          "responses": {
-            "200": {
-              "description": "Sandbox position report",
-              "headers": {
-                "X-Request-Id": {
-                  "$ref": "#/components/headers/XRequestIdResponseHeader"
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/FuturesSandboxPositionReport"
-                  }
-                }
-              }
-            },
-            "400": {
-              "$ref": "#/components/responses/Error"
-            },
-            "401": {
-              "$ref": "#/components/responses/Unauthorized"
-            },
-            "403": {
-              "$ref": "#/components/responses/Error"
-            },
-            "404": {
-              "$ref": "#/components/responses/Error"
-            },
-            "408": {
-              "$ref": "#/components/responses/RequestTimeout"
-            },
-            "409": {
-              "$ref": "#/components/responses/Error"
-            },
-            "429": {
-              "$ref": "#/components/responses/RateLimitExceeded"
-            },
-            "500": {
-              "$ref": "#/components/responses/Error"
-            },
-            "502": {
-              "$ref": "#/components/responses/Error"
-            },
-            "503": {
-              "$ref": "#/components/responses/Error"
-            }
-          },
-          "security": [
-            {
-              "AdminApiKeyHeader": []
-            },
-            {
-              "ApiKeyHeader": []
-            },
-            {
-              "ApiKeyQuery": []
-            },
-            {
-              "FirebaseBearerAuth": []
-            }
-          ],
-          "x-admin-role": "admin.viewer"
-        }
-      },
-    "/api/trading/futures-sandbox/shorts": {
-        "post": {
-          "tags": [
-            "Trading"
-          ],
-          "summary": "Open a protected sandbox short from flat",
-          "description": "Sandbox only: fixed https://testnet.binancefuture.com, USD-M USDT perpetual BTCUSDT, one-way mode, isolated margin, 1x. Requires an idempotency key for live submission and a protective stopPrice above entry. A fully filled entry is followed by a reduce-only BUY STOP_MARKET protection; a partial fill reports protection status \"unprotected\" and requires attention. Dry runs validate without reserving or submitting.",
-          "operationId": "openFuturesSandboxShort",
-          "parameters": [
-            {
-              "$ref": "#/components/parameters/IdempotencyKeyHeader"
-            },
-            {
-              "$ref": "#/components/parameters/XIdempotencyKeyHeader"
-            },
-            {
-              "$ref": "#/components/parameters/XRequestIdHeader"
-            }
-          ],
-          "requestBody": {
-            "required": true,
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FuturesSandboxShortRequest"
+                  "$ref": "#/components/schemas/FuturesSandboxStatus"
                 }
               }
             }
           },
-          "responses": {
-            "200": {
-              "description": "Dry-run or replayed sandbox short",
-              "headers": {
-                "X-Request-Id": {
-                  "$ref": "#/components/headers/XRequestIdResponseHeader"
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/FuturesSandboxOrderResult"
-                  }
-                }
-              }
-            },
-            "201": {
-              "description": "Submitted sandbox short",
-              "headers": {
-                "X-Request-Id": {
-                  "$ref": "#/components/headers/XRequestIdResponseHeader"
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/FuturesSandboxOrderResult"
-                  }
-                }
-              }
-            },
-            "400": {
-              "$ref": "#/components/responses/Error"
-            },
-            "401": {
-              "$ref": "#/components/responses/Unauthorized"
-            },
-            "403": {
-              "$ref": "#/components/responses/Error"
-            },
-            "404": {
-              "$ref": "#/components/responses/Error"
-            },
-            "408": {
-              "$ref": "#/components/responses/RequestTimeout"
-            },
-            "409": {
-              "$ref": "#/components/responses/Error"
-            },
-            "413": {
-              "$ref": "#/components/responses/PayloadTooLarge"
-            },
-            "415": {
-              "$ref": "#/components/responses/ExpressParserError"
-            },
-            "429": {
-              "$ref": "#/components/responses/RateLimitExceeded"
-            },
-            "500": {
-              "$ref": "#/components/responses/Error"
-            },
-            "502": {
-              "$ref": "#/components/responses/Error"
-            },
-            "503": {
-              "$ref": "#/components/responses/Error"
-            }
+          "400": {
+            "$ref": "#/components/responses/Error"
           },
-          "security": [
-            {
-              "AdminApiKeyHeader": []
-            },
-            {
-              "ApiKeyHeader": []
-            },
-            {
-              "ApiKeyQuery": []
-            },
-            {
-              "FirebaseBearerAuth": []
-            }
-          ],
-          "x-admin-role": "admin.operator"
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitExceeded"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
         },
-        "delete": {
-          "tags": [
-            "Trading"
-          ],
-          "summary": "Close the owned sandbox short with a reduce-only order",
-          "description": "Reduce-only BUY scoped to the owned short quantity; it can never grow or reverse the position. Competing reduce-only exits are cancelled before submission. Requires admin.operator and an idempotency key for live submission.",
-          "operationId": "closeFuturesSandboxShort",
-          "parameters": [
-            {
-              "$ref": "#/components/parameters/IdempotencyKeyHeader"
-            },
-            {
-              "$ref": "#/components/parameters/XIdempotencyKeyHeader"
-            },
-            {
-              "$ref": "#/components/parameters/XRequestIdHeader"
-            }
-          ],
-          "requestBody": {
-            "required": false,
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FuturesSandboxCloseRequest"
-                }
-              }
-            }
+        "security": [
+          {
+            "AdminApiKeyHeader": []
           },
-          "responses": {
-            "200": {
-              "description": "Dry-run or replayed sandbox close",
-              "headers": {
-                "X-Request-Id": {
-                  "$ref": "#/components/headers/XRequestIdResponseHeader"
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/FuturesSandboxOrderResult"
-                  }
-                }
-              }
-            },
-            "201": {
-              "description": "Submitted sandbox close",
-              "headers": {
-                "X-Request-Id": {
-                  "$ref": "#/components/headers/XRequestIdResponseHeader"
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/FuturesSandboxOrderResult"
-                  }
-                }
-              }
-            },
-            "400": {
-              "$ref": "#/components/responses/Error"
-            },
-            "401": {
-              "$ref": "#/components/responses/Unauthorized"
-            },
-            "403": {
-              "$ref": "#/components/responses/Error"
-            },
-            "404": {
-              "$ref": "#/components/responses/Error"
-            },
-            "408": {
-              "$ref": "#/components/responses/RequestTimeout"
-            },
-            "409": {
-              "$ref": "#/components/responses/Error"
-            },
-            "413": {
-              "$ref": "#/components/responses/PayloadTooLarge"
-            },
-            "415": {
-              "$ref": "#/components/responses/ExpressParserError"
-            },
-            "429": {
-              "$ref": "#/components/responses/RateLimitExceeded"
-            },
-            "500": {
-              "$ref": "#/components/responses/Error"
-            },
-            "502": {
-              "$ref": "#/components/responses/Error"
-            },
-            "503": {
-              "$ref": "#/components/responses/Error"
-            }
+          {
+            "ApiKeyHeader": []
           },
-          "security": [
-            {
-              "AdminApiKeyHeader": []
-            },
-            {
-              "ApiKeyHeader": []
-            },
-            {
-              "ApiKeyQuery": []
-            },
-            {
-              "FirebaseBearerAuth": []
-            }
-          ],
-          "x-admin-role": "admin.operator"
-        }
-      },
-    "/api/trading/futures-sandbox/protection": {
-        "post": {
-          "tags": [
-            "Trading"
-          ],
-          "summary": "Place a reduce-only protective stop for an owned sandbox short",
-          "description": "Reduce-only BUY STOP_MARKET at a stopPrice above the short entry. Requires an owned short, an idempotency key for live submission, and admin.operator. Competing reduce-only exits are reconciled before submission.",
-          "operationId": "placeFuturesSandboxProtection",
-          "parameters": [
-            {
-              "$ref": "#/components/parameters/IdempotencyKeyHeader"
-            },
-            {
-              "$ref": "#/components/parameters/XIdempotencyKeyHeader"
-            },
-            {
-              "$ref": "#/components/parameters/XRequestIdHeader"
-            }
-          ],
-          "requestBody": {
-            "required": true,
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FuturesSandboxProtectionRequest"
-                }
-              }
-            }
+          {
+            "ApiKeyQuery": []
           },
-          "responses": {
-            "200": {
-              "description": "Dry-run or replayed sandbox protection",
-              "headers": {
-                "X-Request-Id": {
-                  "$ref": "#/components/headers/XRequestIdResponseHeader"
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/FuturesSandboxOrderResult"
-                  }
-                }
-              }
-            },
-            "201": {
-              "description": "Submitted sandbox protection",
-              "headers": {
-                "X-Request-Id": {
-                  "$ref": "#/components/headers/XRequestIdResponseHeader"
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/FuturesSandboxOrderResult"
-                  }
-                }
-              }
-            },
-            "400": {
-              "$ref": "#/components/responses/Error"
-            },
-            "401": {
-              "$ref": "#/components/responses/Unauthorized"
-            },
-            "403": {
-              "$ref": "#/components/responses/Error"
-            },
-            "404": {
-              "$ref": "#/components/responses/Error"
-            },
-            "408": {
-              "$ref": "#/components/responses/RequestTimeout"
-            },
-            "409": {
-              "$ref": "#/components/responses/Error"
-            },
-            "413": {
-              "$ref": "#/components/responses/PayloadTooLarge"
-            },
-            "415": {
-              "$ref": "#/components/responses/ExpressParserError"
-            },
-            "429": {
-              "$ref": "#/components/responses/RateLimitExceeded"
-            },
-            "500": {
-              "$ref": "#/components/responses/Error"
-            },
-            "502": {
-              "$ref": "#/components/responses/Error"
-            },
-            "503": {
-              "$ref": "#/components/responses/Error"
-            }
-          },
-          "security": [
-            {
-              "AdminApiKeyHeader": []
-            },
-            {
-              "ApiKeyHeader": []
-            },
-            {
-              "ApiKeyQuery": []
-            },
-            {
-              "FirebaseBearerAuth": []
-            }
-          ],
-          "x-admin-role": "admin.operator"
-        }
-      },
-    "/api/trading/futures-sandbox/reconciliation": {
-        "get": {
-          "tags": [
-            "Trading"
-          ],
-          "summary": "List ambiguous sandbox futures reservations",
-          "description": "Lists durable hash-only reservations whose submission outcome is unconfirmed and must be reconciled before any retry with the same idempotency key.",
-          "operationId": "getFuturesSandboxReconciliation",
-          "parameters": [
-            {
-              "name": "limit",
-              "in": "query",
-              "required": false,
-              "schema": {
-                "type": "integer",
-                "default": 50,
-                "minimum": 1,
-                "maximum": 100
-              }
-            },
-            {
-              "$ref": "#/components/parameters/XRequestIdHeader"
-            }
-          ],
-          "responses": {
-            "200": {
-              "description": "Ambiguous reservations",
-              "headers": {
-                "X-Request-Id": {
-                  "$ref": "#/components/headers/XRequestIdResponseHeader"
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/FuturesSandboxReconciliationListResponse"
-                  }
-                }
-              }
-            },
-            "400": {
-              "$ref": "#/components/responses/Error"
-            },
-            "401": {
-              "$ref": "#/components/responses/Unauthorized"
-            },
-            "403": {
-              "$ref": "#/components/responses/Error"
-            },
-            "404": {
-              "$ref": "#/components/responses/Error"
-            },
-            "408": {
-              "$ref": "#/components/responses/RequestTimeout"
-            },
-            "409": {
-              "$ref": "#/components/responses/Error"
-            },
-            "429": {
-              "$ref": "#/components/responses/RateLimitExceeded"
-            },
-            "500": {
-              "$ref": "#/components/responses/Error"
-            },
-            "502": {
-              "$ref": "#/components/responses/Error"
-            },
-            "503": {
-              "$ref": "#/components/responses/Error"
-            }
-          },
-          "security": [
-            {
-              "AdminApiKeyHeader": []
-            },
-            {
-              "ApiKeyHeader": []
-            },
-            {
-              "ApiKeyQuery": []
-            },
-            {
-              "FirebaseBearerAuth": []
-            }
-          ],
-          "x-admin-role": "admin.viewer"
-        }
-      },
-    "/api/trading/futures-sandbox/reconciliation/{reservationId}": {
-        "post": {
-          "tags": [
-            "Trading"
-          ],
-          "summary": "Resolve an ambiguous sandbox futures reservation",
-          "description": "Records an idempotent placed/not_placed resolution for an ambiguous reservation using its SHA-256 reservation id. resolvedAs 'terminal_closed' instead performs an operator-confirmed release of a terminal entry reservation's retained entry claim after verifying on the exchange that the entry order is terminal and the position is flat; ambiguous reservations must use placed/not_placed.",
-          "operationId": "resolveFuturesSandboxReconciliation",
-          "parameters": [
-            {
-              "name": "reservationId",
-              "in": "path",
-              "required": true,
-              "schema": {
-                "type": "string",
-                "pattern": "^[a-f0-9]{64}$"
-              }
-            },
-            {
-              "$ref": "#/components/parameters/IdempotencyKeyHeader"
-            },
-            {
-              "$ref": "#/components/parameters/XRequestIdHeader"
-            }
-          ],
-          "requestBody": {
-            "required": true,
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FuturesSandboxResolveRequest"
-                }
-              }
-            }
-          },
-          "responses": {
-            "200": {
-              "description": "Resolution result",
-              "headers": {
-                "X-Request-Id": {
-                  "$ref": "#/components/headers/XRequestIdResponseHeader"
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/FuturesSandboxReconciliationResolveResponse"
-                  }
-                }
-              }
-            },
-            "400": {
-              "$ref": "#/components/responses/Error"
-            },
-            "401": {
-              "$ref": "#/components/responses/Unauthorized"
-            },
-            "403": {
-              "$ref": "#/components/responses/Error"
-            },
-            "404": {
-              "$ref": "#/components/responses/Error"
-            },
-            "408": {
-              "$ref": "#/components/responses/RequestTimeout"
-            },
-            "409": {
-              "$ref": "#/components/responses/Error"
-            },
-            "413": {
-              "$ref": "#/components/responses/PayloadTooLarge"
-            },
-            "415": {
-              "$ref": "#/components/responses/ExpressParserError"
-            },
-            "500": {
-              "$ref": "#/components/responses/Error"
-            },
-            "502": {
-              "$ref": "#/components/responses/Error"
-            },
-            "503": {
-              "$ref": "#/components/responses/Error"
-            }
-          },
-          "security": [
-            {
-              "AdminApiKeyHeader": []
-            },
-            {
-              "ApiKeyHeader": []
-            },
-            {
-              "ApiKeyQuery": []
-            },
-            {
-              "FirebaseBearerAuth": []
-            }
-          ],
-          "x-admin-role": "admin.operator"
-        }
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
       }
+    },
+    "/api/trading/futures-sandbox/position": {
+      "get": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Read the sandbox short position, protection and P&L breakdown",
+        "description": "Validates product, position mode, margin mode, leverage and symbol before reading. Returns signed position quantity, entry/mark price, notional, margin mode, leverage, liquidation price or an explicit unavailable risk, protection status (protected/unprotected/blocked), and realized vs unrealized P&L with fees and funding separated. Never returns raw account payloads or credentials.",
+        "operationId": "getFuturesSandboxPosition",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "description": "Must match the configured sandbox symbol.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "BTCUSDT"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sandbox position report",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuturesSandboxPositionReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitExceeded"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
+      }
+    },
+    "/api/trading/futures-sandbox/shorts": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Open a protected sandbox short from flat",
+        "description": "Sandbox only: fixed https://testnet.binancefuture.com, USD-M USDT perpetual BTCUSDT, one-way mode, isolated margin, 1x. Requires an idempotency key for live submission and a protective stopPrice above entry. A fully filled entry is followed by a reduce-only BUY STOP_MARKET protection; a partial fill reports protection status \"unprotected\" and requires attention. Dry runs validate without reserving or submitting.",
+        "operationId": "openFuturesSandboxShort",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          },
+          {
+            "$ref": "#/components/parameters/XIdempotencyKeyHeader"
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FuturesSandboxShortRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dry-run or replayed sandbox short",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuturesSandboxOrderResult"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Submitted sandbox short",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuturesSandboxOrderResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ExpressParserError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitExceeded"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.operator"
+      },
+      "delete": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Close the owned sandbox short with a reduce-only order",
+        "description": "Reduce-only BUY scoped to the owned short quantity; it can never grow or reverse the position. Competing reduce-only exits are cancelled before submission. Requires admin.operator and an idempotency key for live submission.",
+        "operationId": "closeFuturesSandboxShort",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          },
+          {
+            "$ref": "#/components/parameters/XIdempotencyKeyHeader"
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FuturesSandboxCloseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dry-run or replayed sandbox close",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuturesSandboxOrderResult"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Submitted sandbox close",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuturesSandboxOrderResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ExpressParserError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitExceeded"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.operator"
+      }
+    },
+    "/api/trading/futures-sandbox/protection": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Place a reduce-only protective stop for an owned sandbox short",
+        "description": "Reduce-only BUY STOP_MARKET at a stopPrice above the short entry. Requires an owned short, an idempotency key for live submission, and admin.operator. Competing reduce-only exits are reconciled before submission.",
+        "operationId": "placeFuturesSandboxProtection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          },
+          {
+            "$ref": "#/components/parameters/XIdempotencyKeyHeader"
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FuturesSandboxProtectionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dry-run or replayed sandbox protection",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuturesSandboxOrderResult"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Submitted sandbox protection",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuturesSandboxOrderResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ExpressParserError"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitExceeded"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.operator"
+      }
+    },
+    "/api/trading/futures-sandbox/reconciliation": {
+      "get": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "List ambiguous sandbox futures reservations",
+        "description": "Lists durable hash-only reservations whose submission outcome is unconfirmed and must be reconciled before any retry with the same idempotency key.",
+        "operationId": "getFuturesSandboxReconciliation",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ambiguous reservations",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuturesSandboxReconciliationListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimitExceeded"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
+      }
+    },
+    "/api/trading/futures-sandbox/reconciliation/{reservationId}": {
+      "post": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Resolve an ambiguous sandbox futures reservation",
+        "description": "Records an idempotent placed/not_placed resolution for an ambiguous reservation using its SHA-256 reservation id. resolvedAs 'terminal_closed' instead performs an operator-confirmed release of a terminal entry reservation's retained entry claim after verifying on the exchange that the entry order is terminal and the position is flat; ambiguous reservations must use placed/not_placed.",
+        "operationId": "resolveFuturesSandboxReconciliation",
+        "parameters": [
+          {
+            "name": "reservationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKeyHeader"
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FuturesSandboxResolveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Resolution result",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuturesSandboxReconciliationResolveResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/ExpressParserError"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.operator"
+      }
+    }
   },
   "components": {
     "securitySchemes": {
@@ -11786,7 +12210,7 @@
         "type": "apiKey",
         "in": "query",
         "name": "api-key",
-        "description": "Deprecated (GH-756): legacy compatibility only \u2014 query strings may be logged by reverse proxies and access logs. Prefer the x-api-key header. Admin routes accept query credentials only through the WEBHOOK_API_KEY fallback when ADMIN_API_KEY is unset. Binance routes accept query credentials only when BINANCE_TRADING_API_KEY is unset and the admin-auth fallback also accepts the query. When ENABLE_API_KEY_ROTATION=true, pre-sunset query credentials also check active rotation slots and emit X-Cabros-Key-Slot. A process-scoped deprecation warning is logged on first use, and API_KEY_QUERY_SUNSET (YYYY-MM-DD UTC) can reject query auth with 401 API_KEY_QUERY_REMOVED.",
+        "description": "Deprecated (GH-756): legacy compatibility only — query strings may be logged by reverse proxies and access logs. Prefer the x-api-key header. Admin routes accept query credentials only through the WEBHOOK_API_KEY fallback when ADMIN_API_KEY is unset. Binance routes accept query credentials only when BINANCE_TRADING_API_KEY is unset and the admin-auth fallback also accepts the query. When ENABLE_API_KEY_ROTATION=true, pre-sunset query credentials also check active rotation slots and emit X-Cabros-Key-Slot. A process-scoped deprecation warning is logged on first use, and API_KEY_QUERY_SUNSET (YYYY-MM-DD UTC) can reject query auth with 401 API_KEY_QUERY_REMOVED.",
         "x-deprecated": true
       },
       "AdminApiKeyHeader": {
@@ -15995,7 +16419,7 @@
                 },
                 "message": {
                   "type": "string",
-                  "example": "Preferencias eliminadas. Se usar\u00e1n valores por defecto."
+                  "example": "Preferencias eliminadas. Se usarán valores por defecto."
                 }
               },
               "required": [
@@ -16250,7 +16674,7 @@
                   "outputBudgetKind": "COST_ESTIMATION_OUTPUT_TOKENS_NEWS",
                   "outputTokensPerCall": 200,
                   "ratesSource": "default",
-                  "estimateOnly": "Estimate only \u2014 actual rate may differ; MCP/search costs are unknown, not $0."
+                  "estimateOnly": "Estimate only — actual rate may differ; MCP/search costs are unknown, not $0."
                 }
               },
               "tokensIn": 1032,
@@ -17296,7 +17720,7 @@
       },
       "SignalClassClassification": {
         "type": "object",
-        "description": "In-memory counters for signal classification on the webhook ingest path. `featureFlags.signalClassMarker` only states that the badge marker is allowed to render; this block states whether alerts are actually being classified, so a silent regression back to 100% `unknown` is detectable instead of looking healthy. Counters reset on process restart, never block delivery or persistence, and the field is omitted entirely from /api/status when no alert has been classified yet. Contains only enum class names and counts \u2014 never alert text, symbols, or chat ids.",
+        "description": "In-memory counters for signal classification on the webhook ingest path. `featureFlags.signalClassMarker` only states that the badge marker is allowed to render; this block states whether alerts are actually being classified, so a silent regression back to 100% `unknown` is detectable instead of looking healthy. Counters reset on process restart, never block delivery or persistence, and the field is omitted entirely from /api/status when no alert has been classified yet. Contains only enum class names and counts — never alert text, symbols, or chat ids.",
         "required": [
           "window",
           "totalAlerts",
@@ -18109,7 +18533,7 @@
           },
           "ready": {
             "type": "boolean",
-            "description": "True when the audit trail is enabled and Firestore credentials are present (credential readiness only, equivalent to `enabled && configured`); it does not prove a write has succeeded \u2014 audit writes are fail-open and a failed write is dropped with a warning."
+            "description": "True when the audit trail is enabled and Firestore credentials are present (credential readiness only, equivalent to `enabled && configured`); it does not prove a write has succeeded — audit writes are fail-open and a failed write is dropped with a warning."
           },
           "status": {
             "type": "string",
@@ -19664,7 +20088,7 @@
             ]
           },
           "expectancyRCI95": {
-            "description": "Normal-approximation 95% confidence interval (`expectancyR \u00b1 1.96 * s / sqrt(n)`). Null when fewer than 2 trades have finite R-multiples.",
+            "description": "Normal-approximation 95% confidence interval (`expectancyR ± 1.96 * s / sqrt(n)`). Null when fewer than 2 trades have finite R-multiples.",
             "oneOf": [
               {
                 "$ref": "#/components/schemas/OutcomesLeaderboardConfidenceInterval"
@@ -23151,7 +23575,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Spanish warnings surfaced from the plan-quality gate (e.g. R/R por debajo del m\u00ednimo)."
+            "description": "Spanish warnings surfaced from the plan-quality gate (e.g. R/R por debajo del mínimo)."
           }
         }
       },
@@ -23425,7 +23849,7 @@
               "firestore_unavailable",
               null
             ],
-            "description": "Closed enum so a Firestore error message \u2014 which embeds the project and database path \u2014 can never reach a status response."
+            "description": "Closed enum so a Firestore error message — which embeds the project and database path — can never reach a status response."
           }
         }
       },
@@ -23545,7 +23969,7 @@
               "unknown_error",
               null
             ],
-            "description": "Closed enum so a Firestore error message \u2014 which embeds the fully-qualified project/database path \u2014 can never reach a status response."
+            "description": "Closed enum so a Firestore error message — which embeds the fully-qualified project/database path — can never reach a status response."
           },
           "lastMissingIndex": {
             "type": "boolean",
@@ -23897,7 +24321,7 @@
       },
       "ScannerPresetStorage": {
         "type": "object",
-        "description": "Scanner-preset persistence state. `mode` and `backend` are intent-derived: they report the configured target and must not flip to `memory` while ENABLE_FIRESTORE_SCANNER_PRESETS=true and credentials are present, because an operator reading `memory` concludes the feature is off. `status` separates the three causes that need different action \u2014 `disabled` (ENABLE_FIRESTORE_SCANNER_PRESETS is not true), `misconfigured` (credentials genuinely absent or rejected), and `degraded` (a durable operation failed and nothing has answered since). `unverified` means no durable operation has been observed yet: neither healthy nor broken, and the normal state immediately after a restart.",
+        "description": "Scanner-preset persistence state. `mode` and `backend` are intent-derived: they report the configured target and must not flip to `memory` while ENABLE_FIRESTORE_SCANNER_PRESETS=true and credentials are present, because an operator reading `memory` concludes the feature is off. `status` separates the three causes that need different action — `disabled` (ENABLE_FIRESTORE_SCANNER_PRESETS is not true), `misconfigured` (credentials genuinely absent or rejected), and `degraded` (a durable operation failed and nothing has answered since). `unverified` means no durable operation has been observed yet: neither healthy nor broken, and the normal state immediately after a restart.",
         "required": [
           "enabled",
           "configured",
@@ -24102,7 +24526,7 @@
           },
           "writesAttempted": {
             "type": "integer",
-            "description": "Durable write attempts, including those where Firebase initialization was rejected \u2014 asking for durable storage and not getting it is the event an operator needs to see. A rejected initialization is charged to the operation that triggered it, so browsing the collection never increments this counter."
+            "description": "Durable write attempts, including those where Firebase initialization was rejected — asking for durable storage and not getting it is the event an operator needs to see. A rejected initialization is charged to the operation that triggered it, so browsing the collection never increments this counter."
           },
           "writesSucceeded": {
             "type": "integer"
@@ -24142,7 +24566,7 @@
               "firestore_unavailable"
             ],
             "nullable": true,
-            "description": "Closed enum so a Firestore error message \u2014 which embeds the fully-qualified project and database path \u2014 can never leak into a status response."
+            "description": "Closed enum so a Firestore error message — which embeds the fully-qualified project and database path — can never leak into a status response."
           }
         }
       },
@@ -26835,7 +27259,7 @@
           "dependencies",
           "deliveryHealth"
         ],
-        "description": "Runtime status. featureFlags.maintenanceMode reports whether incident response maintenance mode is enabled (ENABLE_MAINTENANCE_MODE or Remote Config); readiness reports one-time bootstrap completion for the Telegram bot, notification services, and news monitor without provider credentials. TradingView dependencies expose configured endpoint metadata plus runtime status (unknown before an MCP operation, ready after success, degraded after failure), timestamps, sanitized error categories, success/failure counters, per-tool latency and success metrics (callCount, successCount, failureCount, timeoutCount, totalDurationMs, averageDurationMs, lastCallAt, lastErrorCategory), and dependencies.tradingViewMcp.enrichment.alertPath rolling 24-hour alert-path outcome rates without provider response bodies. dependencies.tradingViewMcp.mcpTools exposes the upstream TradingView MCP tool inventory (discovered list, wired vs. unwired mapping, callers, last success/failure timestamps, last error category) discovered via tools/list with a static fallback catalog, used by operators to plan roadmap work without code archaeology. dependencies.geminiQuota reports Gemini quota cooldown state, remaining cooldown duration, trigger counters, Brave search fallback events during cooldown, and grounding request telemetry counters without exposing prompt text or provider credentials. dependencies.groundingCoalescing reports the bounded equity-alert search sharing window and hit/miss/failure counters. featureFlags.firestoreJobStorage reports the ENABLE_FIRESTORE_JOB_STORAGE gate or the legacy ENABLE_FIRESTORE_ALERT_STORAGE gate; featureFlags.jobExecutionWorker reports JOB_EXECUTION_MODE=render-worker or firestore-poller; dependencies.jobExecutionQueue reports queue readiness and safe operational counters without broker credentials; featureFlags.firestoreScannerPresets reports ENABLE_FIRESTORE_SCANNER_PRESETS; dependencies.scannerPresetStorage reports scanner-preset persistence, where mode/backend are intent-derived and must not flip to memory while the gate and credentials are present (#1342): scannerPresetStorage.configured is credential shape only, scannerPresetStorage.ready is true only after an observed durable read or write and is proven on this endpoint by a bounded durable read, and scannerPresetStorage.status is disabled, misconfigured when credentials are genuinely absent, unverified before any durable attempt, ready, or degraded after a failure that nothing has answered since, with readiness plus the operationsAttempted/operationsSucceeded/operationsFailed/consecutiveFailures counters, lastSuccessAt/lastFailureAt timestamps, closed-enum lastErrorReason, and the pendingWrites/inFlightWrites/pendingDeletes/oldestPendingWriteAt unsynced-workload fields exposing the process-local observed window, which resets on process restart; a transient failure downgrades the verdict only until the next success; dependencies.scannerPresetScheduler reports the effective 60-second per-preset floor and lastRunDeferredByFloorCount, the process-local count of due presets deferred by that floor; dependencies.signalOutcomeWorker reports the scheduler role (web, worker, or disabled), graceful-shutdown state, cadence, heartbeat, and scanned/pending/evaluated/error counters, plus the distributed sweep lease observability that identifies the winning evaluator: leaseMs (SIGNAL_OUTCOME_EVALUATION_LEASE_MS, default 120000, valid range 10000-600000, environment-only), lastRunLeaseHeld and leaseHeldSkipCount, where lastRunLeaseHeld is true whenever the most recent sweep did not run to completion as the lease holder and leaseHeldSkipCount counts those sweeps cumulatively since process start; a disabled local scheduler reports ready false and status disabled because it is not the process evaluating outcomes; the heartbeat block exposes a non-sensitive freshness snapshot for the durable workerHeartbeats/signal-outcome document (worker, role, hasHeartbeat, health \u2208 {healthy, stale, missing, disabled, unknown}, heartbeatAgeMs, lastHeartbeatAt, lastRunAt, thresholdMs, stalenessMultiplier, intervalMs, error, checkedAt) without credentials; dependencies.firestoreJobStorage reports Firestore credential readiness for that runtime path; featureFlags.newsMonitorTestMode reports ENABLE_NEWS_MONITOR_TEST_MODE without changing news monitor behavior; featureFlags.newsMonitorClassifier reports ENABLE_NEWS_MONITOR_CLASSIFIER and defaults to false; featureFlags.messageFooterMetadata reports ENABLE_MESSAGE_FOOTER_METADATA and defaults to true unless explicitly set to false; featureFlags.cloudflareAig reports ENABLE_CLOUDFLARE_AIG and dependencies.cloudflareAig reports Cloudflare AI Gateway readiness, including whether the gateway is actually in the runtime request path: dependencies.cloudflareAig.provider is the selected MODEL_PROVIDER and dependencies.cloudflareAig.routed reports whether that provider is cloudflare. ENABLE_CLOUDFLARE_AIG alone does not route LLM traffic, so credentials present while another provider are selected report ready false with status inactive; featureFlags.equityMarketData reports ENABLE_EQUITY_MARKET_DATA and dependencies.equityMarketData reports non-sensitive Twelve Data readiness for BATS/NASDAQ/NYSE/AMEX/NYSE ARCA outcome evaluation. equityMarketData.configured reports credential shape only (gate on, provider selected, key present) and must not be read as proof the feature works: equityMarketData.ready is true only after an observed successful provider call, and equityMarketData.status is disabled, misconfigured, unverified before any call is observed, ready, or degraded after a failed call. equityMarketData.readiness plus the requestsAttempted/requestsSucceeded/requestsFailed/consecutiveFailures counters, lastSuccessAt/lastFailureAt timestamps and sanitized lastErrorReason expose the observed provider outcome window, which resets on process restart. featureFlags.firestoreIdempotency reports ENABLE_FIRESTORE_IDEMPOTENCY and dependencies.idempotencyStorage reports durable webhook idempotency state; idempotencyStorage.configured is credential shape only and must not be read as proof that duplicates are suppressed, because every Firestore failure in this layer falls open to in-memory idempotency: idempotencyStorage.ready is true only after an observed successful durable operation and idempotencyStorage.status is disabled, misconfigured, unverified before any durable attempt, ready, or degraded after a failure, with mode/backend reporting configured intent and failOpen always true. idempotencyStorage.readiness plus the operationsAttempted/operationsSucceeded/operationsFailed/consecutiveFailures counters, lastSuccessAt/lastFailureAt timestamps and closed-enum lastErrorReason expose the observed durable outcome window, which resets on process restart. featureFlags.firebaseRemoteConfig reports ENABLE_FIREBASE_REMOTE_CONFIG and dependencies.firebaseRemoteConfig reports only bounded loader metadata, source, template version, last successful load, last error category, and consecutive failures without remote values or credentials; featureFlags.notificationRedrive reports ENABLE_NOTIFICATION_REDRIVE and dependencies.notificationRedrive reports dead-letter redrive worker role, configuration, running state, and safe operational counters. featureFlags.alertSignalRepeatSuppression reports ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION and dependencies.alertSignalRepeatSuppression reports the enabled state plus non-sensitive suppression counters (suppressedCount, lastSuppressedAt, activeTrackedSignals). featureFlags.alertBurstAggregation reports ENABLE_ALERT_SYNTH_BURST_AGGREGATION and dependencies.alertBurstAggregation reports the effective window and minimum plus non-secret aggregation counters (openWindows, aggregatedBurstCount, aggregatedSignalCount, aggregatedFailoverCount, releasedSignalCount, lastAggregatedAt, lastWindowClosedAt); these counters are process-local, so enabled true with every counter at 0 is expected right after a deploy. dependencies.firestoreWriteMetrics reports in-memory per-domain Firestore write counters (alerts, alertReplays, jobs) with overall success/failure and per-domain breakdown when at least one write has been recorded; the field is omitted entirely when nothing has been recorded yet and is reset on process restart. Runtime status. readiness reports one-time bootstrap completion for the Telegram bot, notification services, and news monitor without provider credentials. TradingView dependencies expose configured endpoint metadata plus runtime status (unknown before an MCP operation, ready after success, degraded after failure), timestamps, sanitized error categories, success/failure counters, and dependencies.tradingViewMcp.enrichment.alertPath rolling 24-hour alert-path outcome rates without provider response bodies. dependencies.geminiQuota reports Gemini quota cooldown state, remaining cooldown duration, trigger counters, Brave search fallback events during cooldown, and grounding request telemetry counters without exposing prompt text or provider credentials. dependencies.groundingCoalescing reports the bounded equity-alert search sharing window and hit/miss/failure counters. featureFlags.firestoreJobStorage reports the ENABLE_FIRESTORE_JOB_STORAGE gate or the legacy ENABLE_FIRESTORE_ALERT_STORAGE gate; featureFlags.jobExecutionWorker reports JOB_EXECUTION_MODE=render-worker or firestore-poller; dependencies.jobExecutionQueue reports queue readiness and safe operational counters without broker credentials; featureFlags.firestoreScannerPresets reports ENABLE_FIRESTORE_SCANNER_PRESETS; dependencies.scannerPresetStorage reports scanner-preset persistence, where mode/backend are intent-derived and must not flip to memory while the gate and credentials are present (#1342): scannerPresetStorage.configured is credential shape only, scannerPresetStorage.ready is true only after an observed durable read or write and is proven on this endpoint by a bounded durable read, and scannerPresetStorage.status is disabled, misconfigured when credentials are genuinely absent, unverified before any durable attempt, ready, or degraded after a failure that nothing has answered since, with readiness plus the operationsAttempted/operationsSucceeded/operationsFailed/consecutiveFailures counters, lastSuccessAt/lastFailureAt timestamps, closed-enum lastErrorReason, and the pendingWrites/inFlightWrites/pendingDeletes/oldestPendingWriteAt unsynced-workload fields exposing the process-local observed window, which resets on process restart; a transient failure downgrades the verdict only until the next success; dependencies.signalOutcomeWorker reports the scheduler role (web, worker, or disabled), graceful-shutdown state, cadence, heartbeat, and scanned/pending/evaluated/error counters, plus the distributed sweep lease observability that identifies the winning evaluator: leaseMs (SIGNAL_OUTCOME_EVALUATION_LEASE_MS, default 120000, valid range 10000-600000, environment-only), lastRunLeaseHeld and leaseHeldSkipCount, where lastRunLeaseHeld is true whenever the most recent sweep did not run to completion as the lease holder and leaseHeldSkipCount counts those sweeps cumulatively since process start; a disabled local scheduler reports ready false and status disabled because it is not the process evaluating outcomes; the heartbeat block exposes a non-sensitive freshness snapshot for the durable workerHeartbeats/signal-outcome document (worker, role, hasHeartbeat, health \u2208 {healthy, stale, missing, disabled, unknown}, heartbeatAgeMs, lastHeartbeatAt, lastRunAt, thresholdMs, stalenessMultiplier, intervalMs, error, checkedAt) without credentials; dependencies.firestoreJobStorage reports Firestore credential readiness for that runtime path; featureFlags.newsMonitorTestMode reports ENABLE_NEWS_MONITOR_TEST_MODE without changing news monitor behavior; featureFlags.messageFooterMetadata reports ENABLE_MESSAGE_FOOTER_METADATA and defaults to true unless explicitly set to false; featureFlags.cloudflareAig reports ENABLE_CLOUDFLARE_AIG and dependencies.cloudflareAig reports Cloudflare AI Gateway readiness, including whether the gateway is actually in the runtime request path: dependencies.cloudflareAig.provider is the selected MODEL_PROVIDER and dependencies.cloudflareAig.routed reports whether that provider is cloudflare. ENABLE_CLOUDFLARE_AIG alone does not route LLM traffic, so credentials present while another provider are selected report ready false with status inactive; featureFlags.equityMarketData reports ENABLE_EQUITY_MARKET_DATA and dependencies.equityMarketData reports non-sensitive Twelve Data readiness for BATS/NASDAQ/NYSE/AMEX/NYSE ARCA outcome evaluation. equityMarketData.configured reports credential shape only (gate on, provider selected, key present) and must not be read as proof the feature works: equityMarketData.ready is true only after an observed successful provider call, and equityMarketData.status is disabled, misconfigured, unverified before any call is observed, ready, or degraded after a failed call. equityMarketData.readiness plus the requestsAttempted/requestsSucceeded/requestsFailed/consecutiveFailures counters, lastSuccessAt/lastFailureAt timestamps and sanitized lastErrorReason expose the observed provider outcome window, which resets on process restart. featureFlags.firestoreIdempotency reports ENABLE_FIRESTORE_IDEMPOTENCY and dependencies.idempotencyStorage reports durable webhook idempotency state; idempotencyStorage.configured is credential shape only and must not be read as proof that duplicates are suppressed, because every Firestore failure in this layer falls open to in-memory idempotency: idempotencyStorage.ready is true only after an observed successful durable operation and idempotencyStorage.status is disabled, misconfigured, unverified before any durable attempt, ready, or degraded after a failure, with mode/backend reporting configured intent and failOpen always true. idempotencyStorage.readiness plus the operationsAttempted/operationsSucceeded/operationsFailed/consecutiveFailures counters, lastSuccessAt/lastFailureAt timestamps and closed-enum lastErrorReason expose the observed durable outcome window, which resets on process restart. featureFlags.firebaseRemoteConfig reports ENABLE_FIREBASE_REMOTE_CONFIG and dependencies.firebaseRemoteConfig reports only bounded loader metadata, source, template version, last successful load, last error category, and consecutive failures without remote values or credentials; featureFlags.notificationRedrive reports ENABLE_NOTIFICATION_REDRIVE and dependencies.notificationRedrive reports dead-letter redrive worker role, configuration, running state, and safe operational counters. featureFlags.alertScheduler reports ENABLE_ALERT_SCHEDULER and dependencies.alertScheduler reports built-in cron alert scheduler role, configuration, running state, and schedule execution status. featureFlags.alertSignalRepeatSuppression reports ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION and dependencies.alertSignalRepeatSuppression reports the enabled state plus non-sensitive suppression counters (suppressedCount, lastSuppressedAt, activeTrackedSignals). featureFlags.alertCrossTimeframeSuppression reports ENABLE_ALERT_CROSS_TF_SUPPRESSION and dependencies.alertCrossTimeframeSuppression reports the enabled state, the effective ALERT_CROSS_TF_WINDOW_MS window, plus non-sensitive suppression counters (suppressedCount, lastSuppressedAt, activeTrackedSignals). featureFlags.alertHtfRender reports ENABLE_ALERT_HTF_RENDER. featureFlags.symbolAnalysisMultiAgent reports ENABLE_SYMBOL_ANALYSIS_MULTI_AGENT. featureFlags.apiOnlyMode reports ENABLE_API_ONLY_MODE. dependencies.newsMonitorDedup reports persistent deduplication readiness, storage mode, backend, and cacheSize bounded in-memory cache and URL shortener entries, limits, and eviction counts. featureFlags.alertModeration reports ENABLE_ALERT_MODERATION and dependencies.alertModeration reports the enabled state plus non-sensitive accepted/rejected/regexMatches/lastRejectedAt counters (no payload content). notificationChannelIntent reports the operator-intent view of notification channel configuration (telegram, whatsapp, discord), mirroring NotificationChannel.isConfigured() (enable flag plus required credentials) so the zero-channel admin page can be reconciled from the status response alone; a channel with credentials present but its enable flag off reports as not configured, and only channel names are exposed, never credentials or destinations. featureFlags.whatsappCommands reports ENABLE_WHATSAPP_COMMANDS and dependencies.whatsappCommandBridge reports the inbound WhatsApp command bridge: the gate, credential shape, running state, and the receipt-acknowledgement counters that show whether unacknowledged GreenAPI receipts are being re-executed (duplicateSkippedCount for receipts absorbed by the seen-receipt suppression window, deleteFailureCount/deleteRetryCount/deleteAbortedCount for acknowledgements that failed, were retried, or hit their own deadline, and trackedReceiptCount for the bounded suppression window itself); counters are process-local and reset on restart, and no chat id, api key, or message content is exposed. featureFlags.firebaseAdminAuth reports the ENABLE_FIREBASE_ADMIN_AUTH gate and dependencies.adminAuth reports the browser-console Firebase ID-token trust domain; verifierConfigured reports credential shape only, so adminAuth.ready is true only after an observed successful token verification and adminAuth.status is disabled, misconfigured, unverified, ready, or degraded. A rejected bearer token never records a failure, because any unauthenticated caller could otherwise force a false degraded verdict. dependencies.adminAuth carries booleans and counters only and never the Firebase Web configuration served by /admin/auth-config. featureFlags.outcomeInformedDelivery reports ENABLE_OUTCOME_INFORMED_DELIVERY, featureFlags.outcomeInformedSuppression reports ENABLE_OUTCOME_SUPPRESSION, and dependencies.outcomeInformedDelivery reports the bounded lookup and suppression counters (enabled, suppressionEnabled, lookups, annotated, suppressed, disabled, errors, lastAnnotatedAt, lastSuppressedAt) without exposing prompt text or provider credentials. featureFlags.binanceOrderAudit reports ENABLE_BINANCE_ORDER_AUDIT (environment or Remote Config override) and dependencies.binanceOrderAudit reports the audit trail's enabled/configured/ready state, Firestore collection, and retention days; its configured field reflects credential readiness independently of the gate, so an operator can tell credentials-present-but-audit-off from audit-on-but-storage-unconfigured, its ready field is credential readiness only (enabled && configured) and does not prove a write has succeeded since audit writes are fail-open, and no operator identifier or exchange credential is ever returned. featureFlags.discordSourceRouting reports ENABLE_DISCORD_SOURCE_ROUTING and dependencies.discordSourceRouting reports the configured key list, default-key presence, and aggregate resolution/fallback counters without webhook URLs. featureFlags.telegramCommandRateLimiting reports ENABLE_TELEGRAM_COMMAND_RATE_LIMITING. featureFlags.globalAlertBudget reflects the effective GLOBAL_ALERT_BUDGET_PER_24H; dependencies.globalAlertBudget reports non-sensitive rolling 24-hour usage (used, capacity, remaining, resetAt) without exposing alert content or destinations. When the cap is reached, alert endpoints return 200 with results[].errorCode='ALERT_BUDGET_EXCEEDED', statusCode=429, and a budget object describing the current usage and reset time. featureFlags.httpConditionalGet reports ENABLE_HTTP_CONDITIONAL_GET (Remote Config allow-listed) and dependencies.httpCache reports the in-process ETag/304 hit, miss, body-bytes-saved, and short-circuit error counters for tracked read endpoints; the gate defaults to true, computes weak ETags over the full response representation as a bandwidth optimization (without skipping backend reads), never changes payload shape for handlers that set their own ETag (such as scanner-presets version-based optimistic concurrency), and preserves global Express ETag semantics when set to false. dependencies.webhookAuth reports the effective WEBHOOK_API_KEY credential presence, scope, and opt-in API key rotation state (rotationEnabled, active slots current/previous/next, optional WEBHOOK_API_KEY_PREVIOUS_EXPIRES_AT, and metrics.requestsBySlot counters when enabled) without leaking credential values; authenticated webhook responses include the X-Cabros-Key-Slot header when rotation is enabled.",
+        "description": "Runtime status. featureFlags.maintenanceMode reports whether incident response maintenance mode is enabled (ENABLE_MAINTENANCE_MODE or Remote Config); readiness reports one-time bootstrap completion for the Telegram bot, notification services, and news monitor without provider credentials. TradingView dependencies expose configured endpoint metadata plus runtime status (unknown before an MCP operation, ready after success, degraded after failure), timestamps, sanitized error categories, success/failure counters, per-tool latency and success metrics (callCount, successCount, failureCount, timeoutCount, totalDurationMs, averageDurationMs, lastCallAt, lastErrorCategory), and dependencies.tradingViewMcp.enrichment.alertPath rolling 24-hour alert-path outcome rates without provider response bodies. dependencies.tradingViewMcp.mcpTools exposes the upstream TradingView MCP tool inventory (discovered list, wired vs. unwired mapping, callers, last success/failure timestamps, last error category) discovered via tools/list with a static fallback catalog, used by operators to plan roadmap work without code archaeology. dependencies.geminiQuota reports Gemini quota cooldown state, remaining cooldown duration, trigger counters, Brave search fallback events during cooldown, and grounding request telemetry counters without exposing prompt text or provider credentials. dependencies.groundingCoalescing reports the bounded equity-alert search sharing window and hit/miss/failure counters. featureFlags.firestoreJobStorage reports the ENABLE_FIRESTORE_JOB_STORAGE gate or the legacy ENABLE_FIRESTORE_ALERT_STORAGE gate; featureFlags.jobExecutionWorker reports JOB_EXECUTION_MODE=render-worker or firestore-poller; dependencies.jobExecutionQueue reports queue readiness and safe operational counters without broker credentials; featureFlags.firestoreScannerPresets reports ENABLE_FIRESTORE_SCANNER_PRESETS; dependencies.scannerPresetStorage reports scanner-preset persistence, where mode/backend are intent-derived and must not flip to memory while the gate and credentials are present (#1342): scannerPresetStorage.configured is credential shape only, scannerPresetStorage.ready is true only after an observed durable read or write and is proven on this endpoint by a bounded durable read, and scannerPresetStorage.status is disabled, misconfigured when credentials are genuinely absent, unverified before any durable attempt, ready, or degraded after a failure that nothing has answered since, with readiness plus the operationsAttempted/operationsSucceeded/operationsFailed/consecutiveFailures counters, lastSuccessAt/lastFailureAt timestamps, closed-enum lastErrorReason, and the pendingWrites/inFlightWrites/pendingDeletes/oldestPendingWriteAt unsynced-workload fields exposing the process-local observed window, which resets on process restart; a transient failure downgrades the verdict only until the next success; dependencies.scannerPresetScheduler reports the effective 60-second per-preset floor and lastRunDeferredByFloorCount, the process-local count of due presets deferred by that floor; dependencies.signalOutcomeWorker reports the scheduler role (web, worker, or disabled), graceful-shutdown state, cadence, heartbeat, and scanned/pending/evaluated/error counters, plus the distributed sweep lease observability that identifies the winning evaluator: leaseMs (SIGNAL_OUTCOME_EVALUATION_LEASE_MS, default 120000, valid range 10000-600000, environment-only), lastRunLeaseHeld and leaseHeldSkipCount, where lastRunLeaseHeld is true whenever the most recent sweep did not run to completion as the lease holder and leaseHeldSkipCount counts those sweeps cumulatively since process start; a disabled local scheduler reports ready false and status disabled because it is not the process evaluating outcomes; the heartbeat block exposes a non-sensitive freshness snapshot for the durable workerHeartbeats/signal-outcome document (worker, role, hasHeartbeat, health ∈ {healthy, stale, missing, disabled, unknown}, heartbeatAgeMs, lastHeartbeatAt, lastRunAt, thresholdMs, stalenessMultiplier, intervalMs, error, checkedAt) without credentials; dependencies.firestoreJobStorage reports Firestore credential readiness for that runtime path; featureFlags.newsMonitorTestMode reports ENABLE_NEWS_MONITOR_TEST_MODE without changing news monitor behavior; featureFlags.newsMonitorClassifier reports ENABLE_NEWS_MONITOR_CLASSIFIER and defaults to false; featureFlags.messageFooterMetadata reports ENABLE_MESSAGE_FOOTER_METADATA and defaults to true unless explicitly set to false; featureFlags.cloudflareAig reports ENABLE_CLOUDFLARE_AIG and dependencies.cloudflareAig reports Cloudflare AI Gateway readiness, including whether the gateway is actually in the runtime request path: dependencies.cloudflareAig.provider is the selected MODEL_PROVIDER and dependencies.cloudflareAig.routed reports whether that provider is cloudflare. ENABLE_CLOUDFLARE_AIG alone does not route LLM traffic, so credentials present while another provider are selected report ready false with status inactive; featureFlags.equityMarketData reports ENABLE_EQUITY_MARKET_DATA and dependencies.equityMarketData reports non-sensitive Twelve Data readiness for BATS/NASDAQ/NYSE/AMEX/NYSE ARCA outcome evaluation. equityMarketData.configured reports credential shape only (gate on, provider selected, key present) and must not be read as proof the feature works: equityMarketData.ready is true only after an observed successful provider call, and equityMarketData.status is disabled, misconfigured, unverified before any call is observed, ready, or degraded after a failed call. equityMarketData.readiness plus the requestsAttempted/requestsSucceeded/requestsFailed/consecutiveFailures counters, lastSuccessAt/lastFailureAt timestamps and sanitized lastErrorReason expose the observed provider outcome window, which resets on process restart. featureFlags.firestoreIdempotency reports ENABLE_FIRESTORE_IDEMPOTENCY and dependencies.idempotencyStorage reports durable webhook idempotency state; idempotencyStorage.configured is credential shape only and must not be read as proof that duplicates are suppressed, because every Firestore failure in this layer falls open to in-memory idempotency: idempotencyStorage.ready is true only after an observed successful durable operation and idempotencyStorage.status is disabled, misconfigured, unverified before any durable attempt, ready, or degraded after a failure, with mode/backend reporting configured intent and failOpen always true. idempotencyStorage.readiness plus the operationsAttempted/operationsSucceeded/operationsFailed/consecutiveFailures counters, lastSuccessAt/lastFailureAt timestamps and closed-enum lastErrorReason expose the observed durable outcome window, which resets on process restart. featureFlags.firebaseRemoteConfig reports ENABLE_FIREBASE_REMOTE_CONFIG and dependencies.firebaseRemoteConfig reports only bounded loader metadata, source, template version, last successful load, last error category, and consecutive failures without remote values or credentials; featureFlags.notificationRedrive reports ENABLE_NOTIFICATION_REDRIVE and dependencies.notificationRedrive reports dead-letter redrive worker role, configuration, running state, and safe operational counters. featureFlags.alertSignalRepeatSuppression reports ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION and dependencies.alertSignalRepeatSuppression reports the enabled state plus non-sensitive suppression counters (suppressedCount, lastSuppressedAt, activeTrackedSignals). featureFlags.alertBurstAggregation reports ENABLE_ALERT_SYNTH_BURST_AGGREGATION and dependencies.alertBurstAggregation reports the effective window and minimum plus non-secret aggregation counters (openWindows, aggregatedBurstCount, aggregatedSignalCount, aggregatedFailoverCount, releasedSignalCount, lastAggregatedAt, lastWindowClosedAt); these counters are process-local, so enabled true with every counter at 0 is expected right after a deploy. dependencies.firestoreWriteMetrics reports in-memory per-domain Firestore write counters (alerts, alertReplays, jobs) with overall success/failure and per-domain breakdown when at least one write has been recorded; the field is omitted entirely when nothing has been recorded yet and is reset on process restart. Runtime status. readiness reports one-time bootstrap completion for the Telegram bot, notification services, and news monitor without provider credentials. TradingView dependencies expose configured endpoint metadata plus runtime status (unknown before an MCP operation, ready after success, degraded after failure), timestamps, sanitized error categories, success/failure counters, and dependencies.tradingViewMcp.enrichment.alertPath rolling 24-hour alert-path outcome rates without provider response bodies. dependencies.geminiQuota reports Gemini quota cooldown state, remaining cooldown duration, trigger counters, Brave search fallback events during cooldown, and grounding request telemetry counters without exposing prompt text or provider credentials. dependencies.groundingCoalescing reports the bounded equity-alert search sharing window and hit/miss/failure counters. featureFlags.firestoreJobStorage reports the ENABLE_FIRESTORE_JOB_STORAGE gate or the legacy ENABLE_FIRESTORE_ALERT_STORAGE gate; featureFlags.jobExecutionWorker reports JOB_EXECUTION_MODE=render-worker or firestore-poller; dependencies.jobExecutionQueue reports queue readiness and safe operational counters without broker credentials; featureFlags.firestoreScannerPresets reports ENABLE_FIRESTORE_SCANNER_PRESETS; dependencies.scannerPresetStorage reports scanner-preset persistence, where mode/backend are intent-derived and must not flip to memory while the gate and credentials are present (#1342): scannerPresetStorage.configured is credential shape only, scannerPresetStorage.ready is true only after an observed durable read or write and is proven on this endpoint by a bounded durable read, and scannerPresetStorage.status is disabled, misconfigured when credentials are genuinely absent, unverified before any durable attempt, ready, or degraded after a failure that nothing has answered since, with readiness plus the operationsAttempted/operationsSucceeded/operationsFailed/consecutiveFailures counters, lastSuccessAt/lastFailureAt timestamps, closed-enum lastErrorReason, and the pendingWrites/inFlightWrites/pendingDeletes/oldestPendingWriteAt unsynced-workload fields exposing the process-local observed window, which resets on process restart; a transient failure downgrades the verdict only until the next success; dependencies.signalOutcomeWorker reports the scheduler role (web, worker, or disabled), graceful-shutdown state, cadence, heartbeat, and scanned/pending/evaluated/error counters, plus the distributed sweep lease observability that identifies the winning evaluator: leaseMs (SIGNAL_OUTCOME_EVALUATION_LEASE_MS, default 120000, valid range 10000-600000, environment-only), lastRunLeaseHeld and leaseHeldSkipCount, where lastRunLeaseHeld is true whenever the most recent sweep did not run to completion as the lease holder and leaseHeldSkipCount counts those sweeps cumulatively since process start; a disabled local scheduler reports ready false and status disabled because it is not the process evaluating outcomes; the heartbeat block exposes a non-sensitive freshness snapshot for the durable workerHeartbeats/signal-outcome document (worker, role, hasHeartbeat, health ∈ {healthy, stale, missing, disabled, unknown}, heartbeatAgeMs, lastHeartbeatAt, lastRunAt, thresholdMs, stalenessMultiplier, intervalMs, error, checkedAt) without credentials; dependencies.firestoreJobStorage reports Firestore credential readiness for that runtime path; featureFlags.newsMonitorTestMode reports ENABLE_NEWS_MONITOR_TEST_MODE without changing news monitor behavior; featureFlags.messageFooterMetadata reports ENABLE_MESSAGE_FOOTER_METADATA and defaults to true unless explicitly set to false; featureFlags.cloudflareAig reports ENABLE_CLOUDFLARE_AIG and dependencies.cloudflareAig reports Cloudflare AI Gateway readiness, including whether the gateway is actually in the runtime request path: dependencies.cloudflareAig.provider is the selected MODEL_PROVIDER and dependencies.cloudflareAig.routed reports whether that provider is cloudflare. ENABLE_CLOUDFLARE_AIG alone does not route LLM traffic, so credentials present while another provider are selected report ready false with status inactive; featureFlags.equityMarketData reports ENABLE_EQUITY_MARKET_DATA and dependencies.equityMarketData reports non-sensitive Twelve Data readiness for BATS/NASDAQ/NYSE/AMEX/NYSE ARCA outcome evaluation. equityMarketData.configured reports credential shape only (gate on, provider selected, key present) and must not be read as proof the feature works: equityMarketData.ready is true only after an observed successful provider call, and equityMarketData.status is disabled, misconfigured, unverified before any call is observed, ready, or degraded after a failed call. equityMarketData.readiness plus the requestsAttempted/requestsSucceeded/requestsFailed/consecutiveFailures counters, lastSuccessAt/lastFailureAt timestamps and sanitized lastErrorReason expose the observed provider outcome window, which resets on process restart. featureFlags.firestoreIdempotency reports ENABLE_FIRESTORE_IDEMPOTENCY and dependencies.idempotencyStorage reports durable webhook idempotency state; idempotencyStorage.configured is credential shape only and must not be read as proof that duplicates are suppressed, because every Firestore failure in this layer falls open to in-memory idempotency: idempotencyStorage.ready is true only after an observed successful durable operation and idempotencyStorage.status is disabled, misconfigured, unverified before any durable attempt, ready, or degraded after a failure, with mode/backend reporting configured intent and failOpen always true. idempotencyStorage.readiness plus the operationsAttempted/operationsSucceeded/operationsFailed/consecutiveFailures counters, lastSuccessAt/lastFailureAt timestamps and closed-enum lastErrorReason expose the observed durable outcome window, which resets on process restart. featureFlags.firebaseRemoteConfig reports ENABLE_FIREBASE_REMOTE_CONFIG and dependencies.firebaseRemoteConfig reports only bounded loader metadata, source, template version, last successful load, last error category, and consecutive failures without remote values or credentials; featureFlags.notificationRedrive reports ENABLE_NOTIFICATION_REDRIVE and dependencies.notificationRedrive reports dead-letter redrive worker role, configuration, running state, and safe operational counters. featureFlags.alertScheduler reports ENABLE_ALERT_SCHEDULER and dependencies.alertScheduler reports built-in cron alert scheduler role, configuration, running state, and schedule execution status. featureFlags.alertSignalRepeatSuppression reports ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION and dependencies.alertSignalRepeatSuppression reports the enabled state plus non-sensitive suppression counters (suppressedCount, lastSuppressedAt, activeTrackedSignals). featureFlags.alertCrossTimeframeSuppression reports ENABLE_ALERT_CROSS_TF_SUPPRESSION and dependencies.alertCrossTimeframeSuppression reports the enabled state, the effective ALERT_CROSS_TF_WINDOW_MS window, plus non-sensitive suppression counters (suppressedCount, lastSuppressedAt, activeTrackedSignals). featureFlags.alertHtfRender reports ENABLE_ALERT_HTF_RENDER. featureFlags.symbolAnalysisMultiAgent reports ENABLE_SYMBOL_ANALYSIS_MULTI_AGENT. featureFlags.apiOnlyMode reports ENABLE_API_ONLY_MODE. dependencies.newsMonitorDedup reports persistent deduplication readiness, storage mode, backend, and cacheSize bounded in-memory cache and URL shortener entries, limits, and eviction counts. featureFlags.alertModeration reports ENABLE_ALERT_MODERATION and dependencies.alertModeration reports the enabled state plus non-sensitive accepted/rejected/regexMatches/lastRejectedAt counters (no payload content). notificationChannelIntent reports the operator-intent view of notification channel configuration (telegram, whatsapp, discord), mirroring NotificationChannel.isConfigured() (enable flag plus required credentials) so the zero-channel admin page can be reconciled from the status response alone; a channel with credentials present but its enable flag off reports as not configured, and only channel names are exposed, never credentials or destinations. featureFlags.whatsappCommands reports ENABLE_WHATSAPP_COMMANDS and dependencies.whatsappCommandBridge reports the inbound WhatsApp command bridge: the gate, credential shape, running state, and the receipt-acknowledgement counters that show whether unacknowledged GreenAPI receipts are being re-executed (duplicateSkippedCount for receipts absorbed by the seen-receipt suppression window, deleteFailureCount/deleteRetryCount/deleteAbortedCount for acknowledgements that failed, were retried, or hit their own deadline, and trackedReceiptCount for the bounded suppression window itself); counters are process-local and reset on restart, and no chat id, api key, or message content is exposed. featureFlags.firebaseAdminAuth reports the ENABLE_FIREBASE_ADMIN_AUTH gate and dependencies.adminAuth reports the browser-console Firebase ID-token trust domain; verifierConfigured reports credential shape only, so adminAuth.ready is true only after an observed successful token verification and adminAuth.status is disabled, misconfigured, unverified, ready, or degraded. A rejected bearer token never records a failure, because any unauthenticated caller could otherwise force a false degraded verdict. dependencies.adminAuth carries booleans and counters only and never the Firebase Web configuration served by /admin/auth-config. featureFlags.outcomeInformedDelivery reports ENABLE_OUTCOME_INFORMED_DELIVERY, featureFlags.outcomeInformedSuppression reports ENABLE_OUTCOME_SUPPRESSION, and dependencies.outcomeInformedDelivery reports the bounded lookup and suppression counters (enabled, suppressionEnabled, lookups, annotated, suppressed, disabled, errors, lastAnnotatedAt, lastSuppressedAt) without exposing prompt text or provider credentials. featureFlags.binanceOrderAudit reports ENABLE_BINANCE_ORDER_AUDIT (environment or Remote Config override) and dependencies.binanceOrderAudit reports the audit trail's enabled/configured/ready state, Firestore collection, and retention days; its configured field reflects credential readiness independently of the gate, so an operator can tell credentials-present-but-audit-off from audit-on-but-storage-unconfigured, its ready field is credential readiness only (enabled && configured) and does not prove a write has succeeded since audit writes are fail-open, and no operator identifier or exchange credential is ever returned. featureFlags.discordSourceRouting reports ENABLE_DISCORD_SOURCE_ROUTING and dependencies.discordSourceRouting reports the configured key list, default-key presence, and aggregate resolution/fallback counters without webhook URLs. featureFlags.telegramCommandRateLimiting reports ENABLE_TELEGRAM_COMMAND_RATE_LIMITING. featureFlags.globalAlertBudget reflects the effective GLOBAL_ALERT_BUDGET_PER_24H; dependencies.globalAlertBudget reports non-sensitive rolling 24-hour usage (used, capacity, remaining, resetAt) without exposing alert content or destinations. When the cap is reached, alert endpoints return 200 with results[].errorCode='ALERT_BUDGET_EXCEEDED', statusCode=429, and a budget object describing the current usage and reset time. featureFlags.httpConditionalGet reports ENABLE_HTTP_CONDITIONAL_GET (Remote Config allow-listed) and dependencies.httpCache reports the in-process ETag/304 hit, miss, body-bytes-saved, and short-circuit error counters for tracked read endpoints; the gate defaults to true, computes weak ETags over the full response representation as a bandwidth optimization (without skipping backend reads), never changes payload shape for handlers that set their own ETag (such as scanner-presets version-based optimistic concurrency), and preserves global Express ETag semantics when set to false. dependencies.webhookAuth reports the effective WEBHOOK_API_KEY credential presence, scope, and opt-in API key rotation state (rotationEnabled, active slots current/previous/next, optional WEBHOOK_API_KEY_PREVIOUS_EXPIRES_AT, and metrics.requestsBySlot counters when enabled) without leaking credential values; authenticated webhook responses include the X-Cabros-Key-Slot header when rotation is enabled.",
         "properties": {
           "readiness": {
             "$ref": "#/components/schemas/BootstrapReadiness"
@@ -29037,7 +29461,7 @@
           },
           "bySymbol": {
             "type": "object",
-            "description": "Per-symbol analysis volume. The count key is `totalAnalyses` here and `total` in `byEventCategory`, and the service does not emit a per-row alert rate \u2014 derive it as `alertsSent / totalAnalyses`.",
+            "description": "Per-symbol analysis volume. The count key is `totalAnalyses` here and `total` in `byEventCategory`, and the service does not emit a per-row alert rate — derive it as `alertsSent / totalAnalyses`.",
             "additionalProperties": {
               "type": "object",
               "required": [
@@ -29381,7 +29805,7 @@
               "boolean",
               "null"
             ],
-            "description": "Result of the bounded broker readiness probe: true once a probe has proven connectivity, false when the last probe ran and the broker did not answer, and null when no probe has produced a verdict \u2014 which includes queue mode being disabled, a missing broker URL (misconfigured), and an enabled+configured queue whose probe has not settled yet. Unlike `configured`, this is evidence rather than configuration shape."
+            "description": "Result of the bounded broker readiness probe: true once a probe has proven connectivity, false when the last probe ran and the broker did not answer, and null when no probe has produced a verdict — which includes queue mode being disabled, a missing broker URL (misconfigured), and an enabled+configured queue whose probe has not settled yet. Unlike `configured`, this is evidence rather than configuration shape."
           },
           "lastBrokerProbeAt": {
             "type": [
@@ -30430,20 +30854,37 @@
           },
           "orderType": {
             "type": "string",
-            "enum": ["MARKET", "BRACKET_LIMIT"],
+            "enum": [
+              "MARKET",
+              "BRACKET_LIMIT"
+            ],
             "description": "Binance Spot order type derived for the signal."
           },
           "plan": {
             "type": "object",
             "description": "Risk-sized OTOCO bracket plan when BRACKET_LIMIT is derived from alert risk levels.",
             "properties": {
-              "entryPrice": { "type": "string" },
-              "stopPrice": { "type": "string" },
-              "takeProfitPrice": { "type": "string" },
-              "quantity": { "type": "string" },
-              "riskQuote": { "type": "number" },
-              "notionalQuote": { "type": "number" },
-              "riskRewardRatio": { "type": "number" }
+              "entryPrice": {
+                "type": "string"
+              },
+              "stopPrice": {
+                "type": "string"
+              },
+              "takeProfitPrice": {
+                "type": "string"
+              },
+              "quantity": {
+                "type": "string"
+              },
+              "riskQuote": {
+                "type": "number"
+              },
+              "notionalQuote": {
+                "type": "number"
+              },
+              "riskRewardRatio": {
+                "type": "number"
+              }
             }
           },
           "dryRun": {
@@ -31319,7 +31760,7 @@
       },
       "DailyDigestDependency": {
         "type": "object",
-        "description": "Daily trader digest scheduler (Issue #790). dependencies.dailyDigest reports enabled/configured/ready plus non-sensitive run metadata (deliveryHourUtc, maxSpendUsd, lastRunAt, lastRunStatus, lastRunDateStr, lastRunDigestMessageId, dailyChats as hashed prefixes, leaseState). Durable sends require ENABLE_FIRESTORE_DIGEST_RUNS and TELEGRAM_DIGEST_CHAT_ID; otherwise status is degraded and the send is omitted. No chat ID or token is exposed. The /digest Telegram command (not an HTTP route) runs the previous-UTC-day digest on demand; /digest --dry-run returns the formatted MarkdownV2 without sending or persisting. Sample digest payload: \"*\ud83d\udcca Daily Digest \u2014 2026-11-07*\\n\\n*Alertas:* 12\\n*Por fuente:* webhook 9 \u00b7 market-scanner 3\\n*Por canal:* telegram 12/12\\n*Outcomes (maduros 1D):* hit-rate 55.0% | elegibles 10 / evaluados 8 / pendientes 2\\n\\n*Top scanner hits:*\\n1. BINANCE:BTCUSDT\\n\\n*Top outcome winners:*\\n1. NASDAQ:NVDA R=2.10\\n\\n*Gasto LLM:* $0.0123\"",
+        "description": "Daily trader digest scheduler (Issue #790). dependencies.dailyDigest reports enabled/configured/ready plus non-sensitive run metadata (deliveryHourUtc, maxSpendUsd, lastRunAt, lastRunStatus, lastRunDateStr, lastRunDigestMessageId, dailyChats as hashed prefixes, leaseState). Durable sends require ENABLE_FIRESTORE_DIGEST_RUNS and TELEGRAM_DIGEST_CHAT_ID; otherwise status is degraded and the send is omitted. No chat ID or token is exposed. The /digest Telegram command (not an HTTP route) runs the previous-UTC-day digest on demand; /digest --dry-run returns the formatted MarkdownV2 without sending or persisting. Sample digest payload: \"*📊 Daily Digest — 2026-11-07*\\n\\n*Alertas:* 12\\n*Por fuente:* webhook 9 · market-scanner 3\\n*Por canal:* telegram 12/12\\n*Outcomes (maduros 1D):* hit-rate 55.0% | elegibles 10 / evaluados 8 / pendientes 2\\n\\n*Top scanner hits:*\\n1. BINANCE:BTCUSDT\\n\\n*Top outcome winners:*\\n1. NASDAQ:NVDA R=2.10\\n\\n*Gasto LLM:* $0.0123\"",
         "required": [
           "enabled",
           "configured",
@@ -31610,18 +32051,76 @@
                 "runbookRef"
               ],
               "properties": {
-                "id": { "type": "string" },
-                "incidentId": { "type": "string" },
-                "component": { "type": "string" },
-                "transition": { "type": "string", "enum": ["opened", "escalated", "updated", "recovered"] },
-                "observedState": { "type": "string", "enum": ["healthy", "degraded", "failing", "unknown"] },
-                "previousState": { "type": "string", "enum": ["healthy", "degraded", "failing", "unknown"] },
-                "incidentOnsetAt": { "type": ["string", "null"], "format": "date-time" },
-                "observedAt": { "type": ["string", "null"], "format": "date-time" },
-                "firstObservedAt": { "type": ["string", "null"], "format": "date-time" },
-                "lastObservedAt": { "type": ["string", "null"], "format": "date-time" },
-                "reasonCategory": { "type": "string" },
-                "runbookRef": { "type": "string" }
+                "id": {
+                  "type": "string"
+                },
+                "incidentId": {
+                  "type": "string"
+                },
+                "component": {
+                  "type": "string"
+                },
+                "transition": {
+                  "type": "string",
+                  "enum": [
+                    "opened",
+                    "escalated",
+                    "updated",
+                    "recovered"
+                  ]
+                },
+                "observedState": {
+                  "type": "string",
+                  "enum": [
+                    "healthy",
+                    "degraded",
+                    "failing",
+                    "unknown"
+                  ]
+                },
+                "previousState": {
+                  "type": "string",
+                  "enum": [
+                    "healthy",
+                    "degraded",
+                    "failing",
+                    "unknown"
+                  ]
+                },
+                "incidentOnsetAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "observedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "firstObservedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "lastObservedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "reasonCategory": {
+                  "type": "string"
+                },
+                "runbookRef": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -31633,12 +32132,28 @@
           },
           "samplingGaps": {
             "type": "object",
-            "required": ["detected", "count", "thresholdMs", "gaps"],
+            "required": [
+              "detected",
+              "count",
+              "thresholdMs",
+              "gaps"
+            ],
             "properties": {
-              "detected": { "type": "boolean" },
-              "count": { "type": "integer" },
-              "thresholdMs": { "type": "integer" },
-              "gaps": { "type": "array", "items": { "type": "object" } }
+              "detected": {
+                "type": "boolean"
+              },
+              "count": {
+                "type": "integer"
+              },
+              "thresholdMs": {
+                "type": "integer"
+              },
+              "gaps": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              }
             }
           },
           "filters": {
@@ -33139,515 +33654,1161 @@
         }
       },
       "FuturesSandboxStatus": {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": {
-            "enabled": {
-              "type": "boolean"
-            },
-            "configured": {
-              "type": "boolean"
-            },
-            "ready": {
-              "type": "boolean"
-            },
-            "status": {
-              "type": "string",
-              "enum": [
-                "disabled",
-                "misconfigured",
-                "ready"
-              ]
-            },
-            "blockers": {
-              "type": "array",
-              "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "misconfigured",
+              "ready"
+            ]
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sandbox": {
+            "type": "boolean"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string",
+            "enum": [
+              "testnet.binancefuture.com"
+            ]
+          },
+          "baseUrl": {
+            "type": "string",
+            "enum": [
+              "https://testnet.binancefuture.com"
+            ]
+          },
+          "product": {
+            "type": "string",
+            "enum": [
+              "USDS_M_PERPETUAL"
+            ]
+          },
+          "contractType": {
+            "type": "string"
+          },
+          "positionMode": {
+            "type": "string"
+          },
+          "marginType": {
+            "type": "string"
+          },
+          "leverage": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "maxNotional": {
+            "type": "number"
+          },
+          "timeoutMs": {
+            "type": "integer"
+          },
+          "automationEnabled": {
+            "type": "boolean"
+          },
+          "spotRouterTouched": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FuturesSandboxShortRequest": {
+        "type": "object",
+        "required": [
+          "quantity",
+          "stopPrice"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "BTCUSDT"
+            ],
+            "default": "BTCUSDT"
+          },
+          "quantity": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "Positive base quantity for the new short."
+          },
+          "price": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "Optional limit price; omit for a market entry."
+          },
+          "stopPrice": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "Protective stop above the entry, required for a protected short."
+          },
+          "timeInForce": {
+            "type": "string",
+            "enum": [
+              "GTC",
+              "IOC",
+              "FOK"
+            ],
+            "default": "GTC"
+          },
+          "clientOrderId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,36}$"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": true
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "FuturesSandboxCloseRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "BTCUSDT"
+            ]
+          },
+          "quantity": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "Optional partial close quantity; defaults to the full owned short and may never exceed it."
+          },
+          "price": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "Optional limit price for the reduce-only close."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": true
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "FuturesSandboxProtectionRequest": {
+        "type": "object",
+        "required": [
+          "stopPrice"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "enum": [
+              "BTCUSDT"
+            ]
+          },
+          "stopPrice": {
+            "type": [
+              "number",
+              "string"
+            ],
+            "description": "Protective stop above the owned short entry."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": true
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "FuturesSandboxProtection": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "protected",
+              "unprotected",
+              "blocked",
+              "not_applicable",
+              "not_applicable_dry_run"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "order": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "FuturesSandboxOrderResult": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "sandbox": {
+            "type": "boolean"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "open_short",
+              "close_short",
+              "protect"
+            ]
+          },
+          "fill": {
+            "type": "string",
+            "enum": [
+              "FULL",
+              "PARTIAL",
+              "NONE"
+            ]
+          },
+          "requiresAttention": {
+            "type": "boolean"
+          },
+          "order": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "protection": {
+            "$ref": "#/components/schemas/FuturesSandboxProtection"
+          },
+          "protectionPlan": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "exposure": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "reservationId": {
+            "type": "string"
+          },
+          "siblingExitsCancelled": {
+            "type": "integer"
+          },
+          "positionAfter": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "FuturesSandboxPositionReport": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "sandbox": {
+            "type": "boolean"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "product": {
+            "type": "string"
+          },
+          "positionMode": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "position": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "side": {
+                "type": "string",
+                "enum": [
+                  "SHORT",
+                  "LONG",
+                  "FLAT"
+                ]
+              },
+              "quantity": {
+                "type": "string"
+              },
+              "entryPrice": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "markPrice": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "unrealizedPnl": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "notional": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "marginType": {
+                "type": "string",
+                "enum": [
+                  "isolated"
+                ]
+              },
+              "leverage": {
+                "type": "number"
+              },
+              "liquidationPrice": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "liquidationRisk": {
+                "type": "string",
+                "enum": [
+                  "available",
+                  "unavailable"
+                ]
+              }
+            }
+          },
+          "protection": {
+            "$ref": "#/components/schemas/FuturesSandboxProtection"
+          },
+          "pnl": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "USDT"
+                ]
+              },
+              "realized": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "unrealized": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "fees": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "funding": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "fundingRate": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "basis": {
                 "type": "string"
               }
-            },
-            "sandbox": {
-              "type": "boolean"
-            },
-            "environment": {
-              "type": "string"
-            },
-            "host": {
-              "type": "string",
-              "enum": ["testnet.binancefuture.com"]
-            },
-            "baseUrl": {
-              "type": "string",
-              "enum": ["https://testnet.binancefuture.com"]
-            },
-            "product": {
-              "type": "string",
-              "enum": ["USDS_M_PERPETUAL"]
-            },
-            "contractType": {
-              "type": "string"
-            },
-            "positionMode": {
-              "type": "string"
-            },
-            "marginType": {
-              "type": "string"
-            },
-            "leverage": {
-              "type": "number",
-              "enum": [1]
-            },
-            "symbol": {
-              "type": "string"
-            },
-            "maxNotional": {
-              "type": "number"
-            },
-            "timeoutMs": {
-              "type": "integer"
-            },
-            "automationEnabled": {
-              "type": "boolean"
-            },
-            "spotRouterTouched": {
-              "type": "boolean"
-            }
-          }
-        },
-      "FuturesSandboxShortRequest": {
-          "type": "object",
-          "required": [
-            "quantity",
-            "stopPrice"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "symbol": {
-              "type": "string",
-              "enum": [
-                "BTCUSDT"
-              ],
-              "default": "BTCUSDT"
-            },
-            "quantity": {
-              "type": [
-                "number",
-                "string"
-              ],
-              "description": "Positive base quantity for the new short."
-            },
-            "price": {
-              "type": [
-                "number",
-                "string"
-              ],
-              "description": "Optional limit price; omit for a market entry."
-            },
-            "stopPrice": {
-              "type": [
-                "number",
-                "string"
-              ],
-              "description": "Protective stop above the entry, required for a protected short."
-            },
-            "timeInForce": {
-              "type": "string",
-              "enum": [
-                "GTC",
-                "IOC",
-                "FOK"
-              ],
-              "default": "GTC"
-            },
-            "clientOrderId": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9._:-]{1,36}$"
-            },
-            "dryRun": {
-              "type": "boolean",
-              "default": true
-            },
-            "idempotencyKey": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        },
-      "FuturesSandboxCloseRequest": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "symbol": {
-              "type": "string",
-              "enum": [
-                "BTCUSDT"
-              ]
-            },
-            "quantity": {
-              "type": [
-                "number",
-                "string"
-              ],
-              "description": "Optional partial close quantity; defaults to the full owned short and may never exceed it."
-            },
-            "price": {
-              "type": [
-                "number",
-                "string"
-              ],
-              "description": "Optional limit price for the reduce-only close."
-            },
-            "dryRun": {
-              "type": "boolean",
-              "default": true
-            },
-            "idempotencyKey": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        },
-      "FuturesSandboxProtectionRequest": {
-          "type": "object",
-          "required": [
-            "stopPrice"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "symbol": {
-              "type": "string",
-              "enum": [
-                "BTCUSDT"
-              ]
-            },
-            "stopPrice": {
-              "type": [
-                "number",
-                "string"
-              ],
-              "description": "Protective stop above the owned short entry."
-            },
-            "dryRun": {
-              "type": "boolean",
-              "default": true
-            },
-            "idempotencyKey": {
-              "type": "string",
-              "minLength": 1
-            }
-          }
-        },
-      "FuturesSandboxProtection": {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": {
-            "status": {
-              "type": "string",
-              "enum": [
-                "protected",
-                "unprotected",
-                "blocked",
-                "not_applicable",
-                "not_applicable_dry_run"
-              ]
-            },
-            "reason": {
-              "type": "string"
-            },
-            "orders": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            },
-            "order": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          }
-        },
-      "FuturesSandboxOrderResult": {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": {
-            "success": {
-              "type": "boolean"
-            },
-            "sandbox": {
-              "type": "boolean"
-            },
-            "environment": {
-              "type": "string"
-            },
-            "dryRun": {
-              "type": "boolean"
-            },
-            "replayed": {
-              "type": "boolean"
-            },
-            "action": {
-              "type": "string",
-              "enum": [
-                "open_short",
-                "close_short",
-                "protect"
-              ]
-            },
-            "fill": {
-              "type": "string",
-              "enum": [
-                "FULL",
-                "PARTIAL",
-                "NONE"
-              ]
-            },
-            "requiresAttention": {
-              "type": "boolean"
-            },
-            "order": {
-              "type": "object",
-              "additionalProperties": true
-            },
-            "protection": {
-              "$ref": "#/components/schemas/FuturesSandboxProtection"
-            },
-            "protectionPlan": {
-              "type": "object",
-              "additionalProperties": true
-            },
-            "exposure": {
-              "type": "object",
-              "additionalProperties": true
-            },
-            "reservationId": {
-              "type": "string"
-            },
-            "siblingExitsCancelled": {
-              "type": "integer"
-            },
-            "positionAfter": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          }
-        },
-      "FuturesSandboxPositionReport": {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": {
-            "success": {
-              "type": "boolean"
-            },
-            "sandbox": {
-              "type": "boolean"
-            },
-            "environment": {
-              "type": "string"
-            },
-            "host": {
-              "type": "string"
-            },
-            "product": {
-              "type": "string"
-            },
-            "positionMode": {
-              "type": "string"
-            },
-            "symbol": {
-              "type": "string"
-            },
-            "position": {
-              "type": "object",
-              "additionalProperties": true,
-              "properties": {
-                "side": {
-                  "type": "string",
-                  "enum": [
-                    "SHORT",
-                    "LONG",
-                    "FLAT"
-                  ]
-                },
-                "quantity": {
-                  "type": "string"
-                },
-                "entryPrice": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "markPrice": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "unrealizedPnl": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "notional": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "marginType": {
-                  "type": "string",
-                  "enum": [
-                    "isolated"
-                  ]
-                },
-                "leverage": {
-                  "type": "number"
-                },
-                "liquidationPrice": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "liquidationRisk": {
-                  "type": "string",
-                  "enum": [
-                    "available",
-                    "unavailable"
-                  ]
-                }
-              }
-            },
-            "protection": {
-              "$ref": "#/components/schemas/FuturesSandboxProtection"
-            },
-            "pnl": {
-              "type": "object",
-              "additionalProperties": true,
-              "properties": {
-                "currency": {
-                  "type": "string",
-                  "enum": [
-                    "USDT"
-                  ]
-                },
-                "realized": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "unrealized": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "fees": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "funding": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "fundingRate": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "basis": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-      "FuturesSandboxResolveRequest": {
-          "type": "object",
-          "required": [
-            "resolvedAs"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "resolvedAs": {
-              "type": "string",
-              "enum": [
-                "placed",
-                "not_placed",
-                "terminal_closed"
-              ]
-            },
-            "orderId": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "notes": {
-              "type": "string",
-              "maxLength": 280
-            }
-          }
-        },
-      "FuturesSandboxReconciliationListResponse": {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": {
-            "success": {
-              "type": "boolean"
-            },
-            "reservations": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": true
-              }
-            },
-            "count": {
-              "type": "integer"
-            },
-            "ambiguousCount": {
-              "type": "integer"
-            }
-          }
-        },
-      "FuturesSandboxReconciliationResolveResponse": {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": {
-            "success": {
-              "type": "boolean"
-            },
-            "action": {
-              "type": "string",
-              "enum": [
-                "reconcile_resolve",
-                "already_resolved",
-                "release_entry_claim"
-              ]
-            },
-            "idempotent": {
-              "type": "boolean"
-            },
-            "resolvedAs": {
-              "type": "string",
-              "enum": [
-                "placed",
-                "not_placed",
-                "terminal_closed"
-              ]
-            },
-            "reservation": {
-              "type": "object",
-              "additionalProperties": true
             }
           }
         }
+      },
+      "FuturesSandboxResolveRequest": {
+        "type": "object",
+        "required": [
+          "resolvedAs"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "resolvedAs": {
+            "type": "string",
+            "enum": [
+              "placed",
+              "not_placed",
+              "terminal_closed"
+            ]
+          },
+          "orderId": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 280
+          }
+        }
+      },
+      "FuturesSandboxReconciliationListResponse": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "reservations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "count": {
+            "type": "integer"
+          },
+          "ambiguousCount": {
+            "type": "integer"
+          }
+        }
+      },
+      "FuturesSandboxReconciliationResolveResponse": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "reconcile_resolve",
+              "already_resolved",
+              "release_entry_claim"
+            ]
+          },
+          "idempotent": {
+            "type": "boolean"
+          },
+          "resolvedAs": {
+            "type": "string",
+            "enum": [
+              "placed",
+              "not_placed",
+              "terminal_closed"
+            ]
+          },
+          "reservation": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "WatchlistSignalInput": {
+        "type": "object",
+        "required": [
+          "signalId",
+          "symbol",
+          "side"
+        ],
+        "description": "A normalized directional signal, for example one entry from the opt-in watchlist feed (issue #1599). Levels and provenance are echoed from the signal; the server never invents them.",
+        "properties": {
+          "signalId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "description": "Stable signal occurrence identifier. Must be unique within the request."
+          },
+          "source": {
+            "type": "string",
+            "description": "Originating flow, for example webhook-alert or ut-bot."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Trading venue. May also be supplied as an EXCHANGE:SYMBOL prefix in symbol; normalized to uppercase."
+          },
+          "symbol": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,24}$",
+            "description": "Bare symbol (BTCUSDT) or EXCHANGE:SYMBOL. Normalized to uppercase, prefix split into exchange."
+          },
+          "timeframe": {
+            "type": "string",
+            "description": "Signal chart timeframe, for example 4h. Part of the conflict-detection key."
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "description": "Signal direction."
+          },
+          "setupType": {
+            "type": "string",
+            "description": "Setup classification used to match historical outcomes."
+          },
+          "detectedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Evidence timestamp: when the signal was detected. Missing values are reported explicitly (MISSING_DETECTED_AT wait), never defaulted."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Signal expiry. At or before evaluation time the setup is flagged EXPIRED."
+          },
+          "referencePrice": {
+            "type": "number",
+            "nullable": true,
+            "description": "Price at detection; the basis for price movement since detection."
+          },
+          "referencePriceSource": {
+            "type": "string",
+            "nullable": true,
+            "description": "Provenance of referencePrice, for example binance or tradingview-mcp."
+          },
+          "triggerPrice": {
+            "type": "number",
+            "nullable": true,
+            "description": "Trigger level. Defaults to referencePrice in the response when omitted."
+          },
+          "triggerSource": {
+            "type": "string",
+            "nullable": true,
+            "description": "Provenance of triggerPrice; defaults to referencePriceSource."
+          },
+          "invalidationLevel": {
+            "type": "number",
+            "nullable": true,
+            "description": "Invalidation (stop) level. Aliases accepted: stopLoss, stop."
+          },
+          "targetLevel": {
+            "type": "number",
+            "nullable": true,
+            "description": "Target level. Aliases accepted: takeProfit, target."
+          },
+          "levelsSource": {
+            "type": "string",
+            "nullable": true,
+            "description": "Level provenance tag. observed: tradingview-mcp, gemini-grounding. provisional: derived-quote, fallback-trade-plan. Anything else or absent is reported as unknown provenance."
+          }
+        }
+      },
+      "WatchlistDecisionRequest": {
+        "type": "object",
+        "required": [
+          "signals"
+        ],
+        "properties": {
+          "signals": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "Bounded watchlist signals to explain (max 20, unique signalId values).",
+            "items": {
+              "$ref": "#/components/schemas/WatchlistSignalInput"
+            }
+          },
+          "accountMode": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, Spot account context (available/locked inventory and ledger discrepancy) is consulted and the request additionally requires Binance trading access. When false or omitted, market-only mode is used and account state is never inferred."
+          },
+          "horizon": {
+            "type": "string",
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "30m",
+              "1h",
+              "4h",
+              "1D",
+              "1W",
+              "1M"
+            ],
+            "default": "1D",
+            "description": "Outcome horizon used to match historical evidence. Only evidence returned for exactly this horizon is compared."
+          }
+        }
+      },
+      "WatchlistDecisionReason": {
+        "type": "object",
+        "required": [
+          "code",
+          "blocking",
+          "detail"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "QUOTE_UNAVAILABLE",
+              "STALE_QUOTE",
+              "EXPIRED",
+              "STALE_SIGNAL",
+              "MISSING_DETECTED_AT",
+              "CONFLICTING_SIGNAL",
+              "MISSING_LEVELS",
+              "INVALID_LEVELS",
+              "INVALIDATED",
+              "TARGET_ALREADY_REACHED",
+              "NEGATIVE_EXPECTANCY",
+              "ACCOUNT_STATE_UNKNOWN",
+              "ACCOUNT_ACCESS_UNAVAILABLE",
+              "NO_HOLDINGS",
+              "INSUFFICIENT_AVAILABLE_INVENTORY",
+              "LEDGER_DISCREPANCY",
+              "PROVISIONAL_LEVELS",
+              "LEVELS_PROVENANCE_UNKNOWN",
+              "SPARSE_HISTORY",
+              "HISTORY_UNAVAILABLE",
+              "INCOMPATIBLE_HORIZON",
+              "MISSING_REFERENCE_PRICE",
+              "INVALID_REFERENCE_PRICE",
+              "INVALID_TRIGGER_PRICE",
+              "INVALID_LEVEL_PRICE"
+            ],
+            "description": "Machine-readable decision reason code."
+          },
+          "blocking": {
+            "type": "boolean",
+            "description": "True when the reason forces a wait decision; false for advisory warnings."
+          },
+          "detail": {
+            "type": "string",
+            "description": "Human-readable explanation of this reason."
+          }
+        }
+      },
+      "WatchlistLevel": {
+        "type": "object",
+        "required": [
+          "price",
+          "source"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "price": {
+            "type": "number",
+            "nullable": true,
+            "description": "Level price, or null when missing/invalid."
+          },
+          "source": {
+            "type": "string",
+            "nullable": true,
+            "description": "Provenance tag for this level."
+          }
+        }
+      },
+      "WatchlistLevels": {
+        "type": "object",
+        "required": [
+          "trigger",
+          "invalidation",
+          "target",
+          "levelsSource",
+          "levelsProvenance",
+          "riskRewardRatio"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "trigger": {
+            "$ref": "#/components/schemas/WatchlistLevel"
+          },
+          "invalidation": {
+            "$ref": "#/components/schemas/WatchlistLevel"
+          },
+          "target": {
+            "$ref": "#/components/schemas/WatchlistLevel"
+          },
+          "levelsSource": {
+            "type": "string",
+            "nullable": true,
+            "description": "Raw level provenance tag from the signal."
+          },
+          "levelsProvenance": {
+            "type": "string",
+            "enum": [
+              "observed",
+              "provisional",
+              "unknown"
+            ]
+          },
+          "riskRewardRatio": {
+            "type": "number",
+            "nullable": true,
+            "description": "Recomputed from trigger/invalidation/target when geometry is valid; otherwise null."
+          }
+        }
+      },
+      "WatchlistPriceMovement": {
+        "type": "object",
+        "required": [
+          "referencePrice",
+          "currentPrice",
+          "absoluteChange",
+          "percentChange",
+          "direction"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "referencePrice": {
+            "type": "number",
+            "nullable": true,
+            "description": "Price at detection."
+          },
+          "currentPrice": {
+            "type": "number",
+            "nullable": true,
+            "description": "Current quoted price."
+          },
+          "absoluteChange": {
+            "type": "number",
+            "nullable": true,
+            "description": "currentPrice - referencePrice."
+          },
+          "percentChange": {
+            "type": "number",
+            "nullable": true,
+            "description": "Absolute change as a percentage of referencePrice."
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down",
+              "unchanged",
+              "unknown"
+            ]
+          }
+        }
+      },
+      "WatchlistHistoryEvidence": {
+        "type": "object",
+        "required": [
+          "horizon",
+          "sampleSize",
+          "expectancyR",
+          "supported",
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "horizon": {
+            "type": "string",
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "30m",
+              "1h",
+              "4h",
+              "1D",
+              "1W",
+              "1M"
+            ]
+          },
+          "sampleSize": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true,
+            "description": "Matching R-bearing historical observations supporting expectancyR for symbol/exchange/setup/side at this horizon (expectancySampleCount, not total evaluated outcomes)."
+          },
+          "expectancyR": {
+            "type": "number",
+            "nullable": true,
+            "description": "Net historical expectancy in R. Reported only when the sample is supported (>= 10); descriptive, not a forecast."
+          },
+          "supported": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "supported",
+              "sparse",
+              "unavailable",
+              "incompatible_horizon"
+            ]
+          }
+        }
+      },
+      "WatchlistAccountContext": {
+        "type": "object",
+        "required": [
+          "mode",
+          "status",
+          "asset",
+          "available",
+          "locked",
+          "ledgerQuantity",
+          "ledgerDiscrepancy"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "account",
+              "market-only"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "unknown",
+              "unavailable"
+            ]
+          },
+          "asset": {
+            "type": "string",
+            "nullable": true,
+            "description": "Base asset derived from the symbol, for example BTC from BTCUSDT."
+          },
+          "available": {
+            "type": "string",
+            "nullable": true,
+            "description": "Available (free) Spot quantity as a decimal string; never inferred in market-only mode."
+          },
+          "locked": {
+            "type": "string",
+            "nullable": true,
+            "description": "Locked Spot quantity as a decimal string."
+          },
+          "ledgerQuantity": {
+            "type": "string",
+            "nullable": true,
+            "description": "Ledger-implied open quantity as a decimal string, when the ledger is readable."
+          },
+          "ledgerDiscrepancy": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "True when ledger-implied quantity disagrees with Spot free+locked for this asset."
+          }
+        }
+      },
+      "WatchlistEvidence": {
+        "type": "object",
+        "required": [
+          "detectedAt",
+          "expiresAt",
+          "quoteObservedAt",
+          "evaluatedAt"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "detectedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "quoteObservedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "evaluatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "WatchlistQuote": {
+        "type": "object",
+        "required": [
+          "price",
+          "source",
+          "observedAt"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "price": {
+            "type": "number",
+            "nullable": true,
+            "description": "Current quoted price, or null when unavailable or stale evidence cannot be proven."
+          },
+          "source": {
+            "type": "string",
+            "nullable": true,
+            "description": "Quote provider tag, for example binance or twelve-data."
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "WatchlistDecision": {
+        "type": "object",
+        "required": [
+          "signalId",
+          "source",
+          "exchange",
+          "symbol",
+          "timeframe",
+          "side",
+          "setupType",
+          "decision",
+          "decisionRevision",
+          "rank",
+          "reasons",
+          "evidence",
+          "quote",
+          "priceMovement",
+          "levels",
+          "history",
+          "account"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "signalId": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "nullable": true,
+            "description": "Originating flow from the signal."
+          },
+          "exchange": {
+            "type": "string",
+            "nullable": true,
+            "description": "Trading venue."
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "timeframe": {
+            "type": "string",
+            "nullable": true,
+            "description": "Signal chart timeframe."
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ]
+          },
+          "setupType": {
+            "type": "string",
+            "nullable": true,
+            "description": "Setup classification."
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "entry-review",
+              "exit-review",
+              "wait"
+            ],
+            "description": "Advisory explanation only; never an order instruction by itself."
+          },
+          "decisionRevision": {
+            "type": "string",
+            "pattern": "^rev_[0-9a-f]{20}$",
+            "description": "Stable revision over material decision facts. Insignificant quote noise inside a 0.5% movement band does not change it, so scheduled readers can suppress repeats."
+          },
+          "rank": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WatchlistDecisionReason"
+            }
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/WatchlistEvidence"
+          },
+          "quote": {
+            "$ref": "#/components/schemas/WatchlistQuote"
+          },
+          "priceMovement": {
+            "$ref": "#/components/schemas/WatchlistPriceMovement"
+          },
+          "levels": {
+            "$ref": "#/components/schemas/WatchlistLevels"
+          },
+          "history": {
+            "$ref": "#/components/schemas/WatchlistHistoryEvidence"
+          },
+          "account": {
+            "$ref": "#/components/schemas/WatchlistAccountContext"
+          }
+        }
+      },
+      "WatchlistDecisionSummary": {
+        "type": "object",
+        "required": [
+          "total",
+          "entryReview",
+          "exitReview",
+          "wait"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "entryReview": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "exitReview": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "wait": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "WatchlistDecisionResult": {
+        "type": "object",
+        "required": [
+          "success",
+          "evaluatedAt",
+          "horizon",
+          "accountMode",
+          "partial",
+          "orderingExplanation",
+          "summary",
+          "decisions",
+          "requestId",
+          "processingTimeMs"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "evaluatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "horizon": {
+            "type": "string",
+            "enum": [
+              "1m",
+              "5m",
+              "15m",
+              "30m",
+              "1h",
+              "4h",
+              "1D",
+              "1W",
+              "1M"
+            ]
+          },
+          "accountMode": {
+            "type": "boolean"
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "True when any symbol is missing quote, historical, or account evidence."
+          },
+          "orderingExplanation": {
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/WatchlistDecisionSummary"
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WatchlistDecision"
+            }
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "processingTimeMs": {
+            "type": "number"
+          }
+        }
+      }
     },
     "headers": {
       "XRequestIdResponseHeader": {
