@@ -28770,7 +28770,7 @@
         "properties": {
           "enabled": {
             "type": "boolean",
-            "description": "Whether dead-letter redrive background evaluation is enabled via ENABLE_NOTIFICATION_REDRIVE."
+            "description": "Effective dead-letter redrive enablement: requires ENABLE_NOTIFICATION_REDRIVE=true, and resolves to false on PR preview environments (including OpenClaw previews) unless isolated storage is configured via FIRESTORE_EMULATOR_HOST. Production workers are unchanged."
           },
           "configured": {
             "type": "boolean",
