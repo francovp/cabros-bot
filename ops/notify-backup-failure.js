@@ -75,6 +75,26 @@ async function notifyBackupFailure({ env = process.env, fetchImpl = fetch, logge
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 
+	async function cancelResponseBody(response) {
+		if (!response || !response.body || typeof response.body.cancel !== 'function') {
+			return;
+		}
+		try {
+			await Promise.race([
+				response.body.cancel(),
+				new Promise((resolve) => {
+					if (controller.signal.aborted) {
+						resolve();
+						return;
+					}
+					controller.signal.addEventListener('abort', resolve, { once: true });
+				}),
+			]);
+		} catch {
+			// Ignore cancellation errors so the original notification outcome is preserved.
+		}
+	}
+
 	try {
 		const response = await fetchImpl(webhookUrl, {
 			method: 'POST',
@@ -91,6 +111,8 @@ async function notifyBackupFailure({ env = process.env, fetchImpl = fetch, logge
 		});
 
 		const statusCode = response.status;
+		await cancelResponseBody(response);
+
 		if (statusCode >= 200 && statusCode < 300) {
 			const okMsg = `Backup failure notification webhook accepted (HTTP ${statusCode}) by ${host}. Note: HTTP 2xx confirms webhook acceptance only and does not confirm end-recipient delivery.`;
 			logger.log(okMsg);

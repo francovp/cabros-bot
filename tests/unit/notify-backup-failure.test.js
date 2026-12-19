@@ -150,6 +150,25 @@ describe('ops/notify-backup-failure', () => {
 		expect(combinedOutput).not.toContain('cabros-crypto-bot-telegram.onrender.com');
 	});
 
+	it('cancels an unfinished response body so the CLI cannot hang past the timeout', async () => {
+		await startStubServer((_req, res) => {
+			res.writeHead(200, { 'Content-Type': 'text/plain' });
+			res.write('partial');
+			// Intentionally do not call res.end()
+		});
+
+		const start = Date.now();
+		const result = await notifyBackupFailure({
+			env: baseEnv({ NOTIFY_TIMEOUT_MS: '150' }),
+			logger: { log: () => {}, error: () => {} },
+		});
+		const elapsedMs = Date.now() - start;
+
+		expect(result.exitCode).toBe(0);
+		expect(result.status).toBe('accepted');
+		expect(elapsedMs).toBeLessThan(1500);
+	});
+
 	it('workflow file removes implicit legacy-host fallback, hardcoded chat ID, and || true', () => {
 		const workflowPath = path.join(__dirname, '../../.github/workflows/firestore-backup.yml');
 		const content = fs.readFileSync(workflowPath, 'utf8');
