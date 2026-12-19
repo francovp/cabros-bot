@@ -917,6 +917,20 @@
       "description": "Maximum active price alerts allowed per Telegram chat",
       "valueType": "NUMBER"
     },
+    "ENABLE_WATCHLIST_FEED": {
+      "defaultValue": {
+        "value": "false"
+      },
+      "description": "Enable the resumable watchlist feed publication and reads (#1599)",
+      "valueType": "BOOLEAN"
+    },
+    "WATCHLIST_FEED_RETENTION_DAYS": {
+      "defaultValue": {
+        "value": "30"
+      },
+      "description": "Watchlist feed event retention in days (1-365)",
+      "valueType": "NUMBER"
+    },
     "ENABLE_UT_BOT_ALERTS": {
       "defaultValue": {
         "value": "false"

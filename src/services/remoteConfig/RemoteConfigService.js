@@ -216,6 +216,11 @@ const PARAMETER_SCHEMA = Object.freeze({
 	USER_PRICE_ALERT_EVALUATION_INTERVAL_MS: { type: 'number', defaultValue: 60000, integer: true, min: 1000, max: 3600000 },
 	USER_PRICE_ALERT_EVALUATION_BATCH_LIMIT: { type: 'number', defaultValue: 50, integer: true, min: 1, max: 500 },
 	USER_PRICE_ALERT_MAX_PER_CHAT: { type: 'number', defaultValue: 20, integer: true, min: 1, max: 100 },
+	ENABLE_WATCHLIST_FEED: { type: 'boolean', defaultValue: false },
+	WATCHLIST_FEED_RETENTION_DAYS: { type: 'number', defaultValue: 30, integer: true, min: 1, max: 365 },
+	// WATCHLIST_FEED_API_KEY (secret) and WATCHLIST_FEED_SYMBOLS (access
+	// scope) are environment-only credentials/security controls and stay
+	// out of Remote Config (issue #1599).
 	ENABLE_UT_BOT_ALERTS: { type: 'boolean', defaultValue: false },
 	UT_BOT_SYMBOLS: { type: 'string', defaultValue: '', allowEmpty: true },
 	UT_BOT_POLL_INTERVAL_MS: { type: 'number', defaultValue: 60000, integer: true, min: 15000, max: 3600000 },

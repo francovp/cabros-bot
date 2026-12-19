@@ -4635,6 +4635,166 @@
         "x-admin-role": "admin.viewer"
       }
     },
+    "/api/watchlist/feed": {
+      "get": {
+        "tags": [
+          "Signal outcomes"
+        ],
+        "summary": "List resumable watchlist feed events for new and invalidated signals",
+        "description": "Bounded, read-only opportunity feed for watchlists. Without a cursor it returns a fresh snapshot of active signals only; with nextCursor it resumes in durable publication order (including superseded and expired occurrences and timestamp ties), advancing over filtered-out records. Starting points: confirmed native UT Bot closes and accepted, normalized directional webhook signals. Shadow, replay, test, canary, and dry-run traffic is excluded. UT Long/UT Short are informational labels. Accepts the dedicated symbol-scoped WATCHLIST_FEED_API_KEY in x-api-key (server-enforced WATCHLIST_FEED_SYMBOLS scope) or admin.viewer credentials. Pass reset=true for an explicit cursor reset; an expired cursor returns 410 CURSOR_EXPIRED and the client should reset. Reads never dispatch orders or notifications and never return chat ids, balances, or raw payloads.",
+        "operationId": "listWatchlistFeed",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Opaque cursor returned by a previous page. Omit for a fresh active-only snapshot.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/OutcomeLimit"
+          },
+          {
+            "name": "symbols",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated bounded symbol list (max 20). With the scoped credential this must be a subset of WATCHLIST_FEED_SYMBOLS; omitted means the full server-enforced scope.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reset",
+            "in": "query",
+            "required": false,
+            "description": "Explicit cursor reset: reset=true ignores any cursor and returns a fresh active-only snapshot.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded page of watchlist feed events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistFeedPage"
+                },
+                "examples": {
+                  "snapshot": {
+                    "summary": "Fresh snapshot with one active UT Long",
+                    "value": {
+                      "events": [
+                        {
+                          "eventId": "new:utbot:binance-spot:BTCUSDT:4h:1700000000000:long",
+                          "signalId": "utbot:binance-spot:BTCUSDT:4h:1700000000000:long",
+                          "kind": "new",
+                          "source": "ut-bot",
+                          "strategy": "ut-bot",
+                          "venue": "binance-spot",
+                          "symbol": "BTCUSDT",
+                          "timeframe": "4h",
+                          "direction": "long",
+                          "observedAt": "2026-12-13T08:00:00.000Z",
+                          "publishedAt": "2026-12-13T08:00:01.000Z",
+                          "expiresAt": "2026-12-13T12:00:00.000Z",
+                          "informational": true,
+                          "referencePrice": 100000,
+                          "invalidationLevel": 97000,
+                          "levelProvenance": "ut-bot-trailing-stop"
+                        }
+                      ],
+                      "count": 1,
+                      "hasMore": false,
+                      "nextCursor": "eyJ2IjoxLCJwdWJsaXNoZWRBdE1zIjoxNzk2ODk2MDAxMDAwLCJpZCI6Im5ldzp1dGJvdCJ9",
+                      "mode": "snapshot",
+                      "retentionDays": 30,
+                      "symbols": [
+                        "BTCUSDT"
+                      ]
+                    }
+                  },
+                  "emptyResume": {
+                    "summary": "Unchanged poll: empty page, cursor preserved",
+                    "value": {
+                      "events": [],
+                      "count": 0,
+                      "hasMore": false,
+                      "nextCursor": "eyJ2IjoxLCJwdWJsaXNoZWRBdE1zIjoxNzk2ODk2MDAxMDAwLCJpZCI6Im5ldzp1dGJvdCJ9",
+                      "mode": "resume",
+                      "retentionDays": 30,
+                      "symbols": [
+                        "BTCUSDT"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "WatchlistFeedApiKeyHeader": []
+          },
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
+      }
+    },
     "/api/outcomes/summary": {
       "get": {
         "tags": [
@@ -11647,6 +11807,12 @@
         "name": "x-api-key",
         "description": "Read-only outcome changes integration API key (env: OUTCOME_CHANGES_API_KEY). Scoped strictly to GET /api/outcomes/changes; rejected by trading, replay, webhook, and general admin routes."
       },
+      "WatchlistFeedApiKeyHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-key",
+        "description": "Read-only watchlist feed integration API key (env: WATCHLIST_FEED_API_KEY). Scoped strictly to GET /api/watchlist/feed with the server-enforced WATCHLIST_FEED_SYMBOLS symbol scope; rejected by trading, replay, webhook, outcome, and general admin routes. Keep it isolated from OUTCOME_CHANGES_API_KEY."
+      },
       "FirebaseBearerAuth": {
         "type": "http",
         "scheme": "bearer",
@@ -17684,6 +17850,239 @@
           },
           "evidence": {
             "nullable": true
+          }
+        }
+      },
+      "WatchlistFeedDependency": {
+        "type": "object",
+        "description": "Safe runtime metadata for the resumable watchlist feed (#1599), surfaced under /api/status.dependencies.watchlistFeed. `configured` reports credential/scope shape only (scoped key present and WATCHLIST_FEED_SYMBOLS non-empty); counters prove publication happened in this process. No chat ids, balances, keys, or raw payloads are exposed.",
+        "required": [
+          "enabled",
+          "configured",
+          "ready",
+          "status",
+          "collection",
+          "retentionDays",
+          "scopedSymbolCount",
+          "publishedCount",
+          "duplicateCount",
+          "failureCount",
+          "lastErrorCategory",
+          "lastPublishedAtMs"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "True when ENABLE_WATCHLIST_FEED resolves to true (Remote Config eligible)."
+          },
+          "configured": {
+            "type": "boolean",
+            "description": "True when WATCHLIST_FEED_API_KEY is set and WATCHLIST_FEED_SYMBOLS is non-empty. Independent of `enabled`."
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "True when enabled and configured (credential/scope readiness only; `publishedCount` proves observed publication)."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "misconfigured",
+              "disabled"
+            ]
+          },
+          "collection": {
+            "type": "string",
+            "description": "Firestore publication-log collection."
+          },
+          "retentionDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
+          },
+          "scopedSymbolCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "publishedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duplicateCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failureCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastErrorCategory": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "uninitialized",
+              "firestore_unavailable",
+              null
+            ]
+          },
+          "lastPublishedAtMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      },
+      "WatchlistFeedEvent": {
+        "type": "object",
+        "required": [
+          "eventId",
+          "signalId",
+          "kind",
+          "source",
+          "strategy",
+          "venue",
+          "symbol",
+          "timeframe",
+          "direction",
+          "observedAt",
+          "publishedAt",
+          "expiresAt"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "description": "Stable publication id: new:<signalId>, superseded:<signalId>:<bySignalId>, or expired:<signalId>."
+          },
+          "signalId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "new",
+              "superseded",
+              "expired"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string",
+            "description": "ut-bot or webhook-signal. Supersession only matches within the same strategy."
+          },
+          "venue": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          },
+          "timeframe": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "long",
+              "short",
+              "buy",
+              "sell"
+            ]
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "informational": {
+            "type": "boolean",
+            "description": "True for native UT Bot labels (UT Long/UT Short are informational, not trade instructions)."
+          },
+          "referencePrice": {
+            "type": "number",
+            "description": "Reference price when available (UT close or enriched webhook price)."
+          },
+          "invalidationLevel": {
+            "type": "number"
+          },
+          "targetLevel": {
+            "type": "number"
+          },
+          "levelProvenance": {
+            "type": "string",
+            "description": "Provenance of the reference/levels, e.g. ut-bot-trailing-stop or the price source."
+          },
+          "priceSource": {
+            "type": "string"
+          },
+          "supersededBySignalId": {
+            "type": "string"
+          },
+          "publicationSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Durable commit-ordered publication position (monotonic across replicas). Resume cursors are positioned by this sequence, never by wall-clock time."
+          }
+        }
+      },
+      "WatchlistFeedPage": {
+        "type": "object",
+        "required": [
+          "events",
+          "count",
+          "hasMore",
+          "nextCursor",
+          "mode",
+          "retentionDays"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WatchlistFeedEvent"
+            }
+          },
+          "count": {
+            "type": "integer"
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true,
+            "description": "Opaque resume cursor. Save after processing each page; empty resume pages preserve it, while filtered scans may advance it past inspected non-matching records."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "snapshot",
+              "resume"
+            ],
+            "description": "snapshot = fresh active-only subscription; resume = durable publication-order continuation."
+          },
+          "retentionDays": {
+            "type": "integer"
+          },
+          "symbols": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -26794,6 +27193,9 @@
               },
               "utBotAlertWorker": {
                 "$ref": "#/components/schemas/UtBotAlertWorkerDependency"
+              },
+              "watchlistFeed": {
+                "$ref": "#/components/schemas/WatchlistFeedDependency"
               }
             }
           },
@@ -30778,6 +31180,10 @@
               "utBotAlerts": {
                 "type": "boolean",
                 "description": "Whether native UT Bot closed-candle alerts are enabled via ENABLE_UT_BOT_ALERTS (Remote Config eligible)."
+              },
+              "watchlistFeed": {
+                "type": "boolean",
+                "description": "Whether the resumable watchlist feed publication and reads are enabled via ENABLE_WATCHLIST_FEED (Remote Config eligible)."
               }
             }
           }
