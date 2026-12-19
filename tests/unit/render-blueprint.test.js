@@ -41,16 +41,22 @@ describe('Render BullMQ job queue blueprint (#1117)', () => {
 		}
 	});
 
-	it('keeps the web service on local mode and the worker on render-worker', () => {
-		// The render-worker cutover is a deliberate operator step gated on the paid
-		// Key Value existing; flipping the web service here would return
-		// 503 JOB_QUEUE_UNAVAILABLE for every job on a deployment with no broker.
+	it('runs web and worker in firestore-poller mode without a broker (#710)', () => {
+		// Issue #710: durable TradingView job execution must not depend on the paid
+		// Key Value broker. The blueprint therefore declares the Redis-free
+		// firestore-poller mode on BOTH services coherently — a split mode would
+		// leave queued jobs with no consumer. Previews stay in local mode so a
+		// throwaway PR deploy never queues against the production collection, and
+		// the REDIS_URL wiring asserted below remains available for an operator
+		// who later chooses the render-worker override on both services.
 		const web = serviceBlock('cabros-crypto-bot-telegram-iac');
 		const worker = serviceBlock('cabros-crypto-bot-telegram-worker');
 
-		expect(web).toContain('- key: JOB_EXECUTION_MODE\n    value: local');
+		expect(web).toContain('- key: JOB_EXECUTION_MODE\n    value: firestore-poller');
+		expect(web).toContain('- key: JOB_EXECUTION_MODE\n    value: firestore-poller\n    previewValue: local');
 		expect(web).not.toContain('- key: JOB_EXECUTION_MODE\n    value: render-worker');
-		expect(worker).toContain('- key: JOB_EXECUTION_MODE\n    value: render-worker');
+		expect(worker).toContain('- key: JOB_EXECUTION_MODE\n    value: firestore-poller');
+		expect(worker).not.toContain('- key: JOB_EXECUTION_MODE\n    value: render-worker');
 	});
 
 	it('wires both services to the same Key Value broker', () => {

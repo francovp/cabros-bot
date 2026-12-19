@@ -508,6 +508,8 @@ Paging is coordinated across web replicas via a bounded Firestore lease and shar
 | `render-worker` | Jobs are enqueued to BullMQ and executed by `worker.js`. Requires `REDIS_URL` **and** durable Firestore job storage. |
 | `firestore-poller` | Jobs are claimed directly from Firestore without Redis. Requires durable job storage. |
 
+The Render blueprint declares `firestore-poller` on both the web service and `cabros-crypto-bot-telegram-worker` (issue #710; PR previews stay in `local` mode), so durable job execution needs no Key Value broker. `render-worker` remains available by setting `JOB_EXECUTION_MODE=render-worker` on **both** services once `REDIS_URL` is provisioned — never flip only one service, or queued jobs will have no consumer.
+
 `GET /api/status` and `GET /api/capabilities` report the queue under `dependencies.jobExecutionQueue`. A bounded, fail-open **broker readiness probe** runs at web startup when `JOB_EXECUTION_MODE=render-worker`, so `brokerReachable` is *proven* connectivity rather than the mere presence of a `REDIS_URL` string:
 
 | `status` | Meaning | Operator action |
