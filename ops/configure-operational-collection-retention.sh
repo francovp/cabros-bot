@@ -14,6 +14,10 @@
 #   - binanceOrderAudit (ENABLE_BINANCE_ORDER_AUDIT)
 #   - news_analysis (ENABLE_FIRESTORE_NEWS_ANALYSIS)
 #
+# The watchlist feed collections (ENABLE_WATCHLIST_FEED, #1599) carry their
+# retention deadline in `retentionExpiresAt` instead of `expiresAt` (signal
+# expiry occupies that name), so they are configured in a separate loop below.
+#
 # Run once per Firebase project. Safe to re-run: enabling TTL on a field that
 # already has TTL enabled is a no-op.
 #
@@ -53,4 +57,12 @@ for collection_group in idempotency_keys news-monitor-dedup notificationDeadLett
 		--project="$project"
 done
 
-echo "Done. Firestore will now auto-delete expired documents in idempotency_keys, news-monitor-dedup, notificationDeadLetters, tradingSignalOutcomes, signalOutcomeChanges, symbolAnalyses, chatPreferences, chatEnrollments, binanceOrderAudit, and news_analysis."
+for collection_group in watchlistSignalEvents watchlistSignals; do
+	echo "Enabling TTL on retentionExpiresAt for collection group: $collection_group"
+	gcloud firestore fields ttls update retentionExpiresAt \
+		--collection-group="$collection_group" \
+		--enable-ttl \
+		--project="$project"
+done
+
+echo "Done. Firestore will now auto-delete expired documents in idempotency_keys, news-monitor-dedup, notificationDeadLetters, tradingSignalOutcomes, signalOutcomeChanges, symbolAnalyses, chatPreferences, chatEnrollments, binanceOrderAudit, and news_analysis, plus watchlistSignalEvents/watchlistSignals on retentionExpiresAt."

@@ -216,12 +216,14 @@ Webhook ingest uses `WEBHOOK_API_KEY`. Admin/operator routes accept Firebase ID 
 | `POST` | `/api/alerts/:alertId/replay` | Dry-run or live replay of stored alert | [Stored Alerts](docs/alerts.md#post-apialertsalertidreplay) |
 | `GET` | `/api/outcomes` | Query signal outcomes with multi-window returns | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomes) |
 | `GET` | `/api/outcomes/changes` | Bounded incremental feed of terminal signal outcome transitions (`1h`, `4h`, `1D`, `1W`) | [OpenAPI Spec](/openapi.json) |
+| `GET` | `/api/watchlist/feed` | Resumable watchlist feed of new, superseded, and expired signal occurrences (UT closes + accepted webhook signals) | [OpenAPI Spec](/openapi.json) |
 | `GET` | `/api/outcomes/summary` | Expectancy, win rate, filters, and optional bounded symbol/setup breakdowns | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomessummary) |
 | `GET` | `/api/outcomes/leaderboard` | Ranked, statistically-guarded cohort leaderboard (Wilson 95% hit-rate CI & normal R CI) | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomesleaderboard) |
 | `GET` | `/api/outcomes/cooccurrence` | Source-pair co-occurrence, agreement rate, and outcome lift analytics | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomescooccurrence) |
 | `GET` | `/api/outcomes/trend` | Query daily outcome snapshot metrics (hit rate, wins, losses, MFE, MAE) over time | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomestrend) |
 | `GET` | `/api/outcomes/{outcomeId}` | Retrieve one sanitized signal outcome | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomesoutcomeid) |
 | `GET` | `/api/outcomes/export` | Export bounded signal outcomes as JSONL or CSV | [Signal Outcomes](docs/signal-outcomes.md#get-apioutcomesexport) |
+| `POST` | `/api/watchlist/decisions` | Read-only entry-review / exit-review / wait explanations for a bounded watchlist signal list | [OpenAPI Spec](/openapi.json) |
 | `GET` | `/api/pretrade-check` | Pre-trade decision-support snapshot (price + outcome hit-rate) for one symbol | [OpenAPI Spec](/openapi.json) |
 | `POST` | `/api/premarket` | Combined pre-market brief (price, levels, HTF alignment, 24h news, 24h cache) for one or more symbols | [OpenAPI Spec](/openapi.json) |
 | `GET` | `/api/portfolio/snapshot` | Implied-paper portfolio snapshot from recent alerts | [OpenAPI Spec](/openapi.json) |
@@ -508,6 +510,8 @@ Paging is coordinated across web replicas via a bounded Firestore lease and shar
 | `render-worker` | Jobs are enqueued to BullMQ and executed by `worker.js`. Requires `REDIS_URL` **and** durable Firestore job storage. |
 | `firestore-poller` | Jobs are claimed directly from Firestore without Redis. Requires durable job storage. |
 
+The Render blueprint declares `firestore-poller` on both the web service and `cabros-crypto-bot-telegram-worker` (issue #710; PR previews stay in `local` mode), so durable job execution needs no Key Value broker. `render-worker` remains available by setting `JOB_EXECUTION_MODE=render-worker` on **both** services once `REDIS_URL` is provisioned — never flip only one service, or queued jobs will have no consumer.
+
 `GET /api/status` and `GET /api/capabilities` report the queue under `dependencies.jobExecutionQueue`. A bounded, fail-open **broker readiness probe** runs at web startup when `JOB_EXECUTION_MODE=render-worker`, so `brokerReachable` is *proven* connectivity rather than the mere presence of a `REDIS_URL` string:
 
 | `status` | Meaning | Operator action |
@@ -598,6 +602,13 @@ The production topology names **two** candidate evaluators: the web service (`SI
 - **Cursor resumption & retention**: Returns chronological terminal transitions (`evaluated` / `unavailable` for `1h`, `4h`, `1D`, `1W`) with an opaque `nextCursor` and `hasMore` flag. Cursors older than `SIGNAL_OUTCOME_RETENTION_DAYS` return `410 CURSOR_EXPIRED`, signaling callers to reset their cursor and resume from the current retention window.
 - **Empty pages may advance the cursor**: A filtered scan that finds no matching event still advances `nextCursor` past the non-matching records it safely inspected, so repeat polls do no re-read the same tail. The cursor never moves past the first matching event that was not returned (the `hasMore` lookahead), which arrives on the next poll. Consumers should always save `nextCursor` after they have successfully processed a page — including an empty one — so a restart resumes from the last inspected record rather than replaying a traversed tail.
 - **Polling example**: See [`docs/examples/outcome-changes-poller.mjs`](docs/examples/outcome-changes-poller.mjs) for a reference consumer loop using `OUTCOME_CHANGES_API_KEY` and `nextCursor`.
+
+#### Resumable Watchlist Feed (`GET /api/watchlist/feed`, issue #1599)
+
+- **Feature gate & auth**: Gated by `ENABLE_WATCHLIST_FEED=true` (Remote Config eligible; `403 FEATURE_DISABLED` when disabled). Accepts `admin.viewer` credentials or the dedicated read-only `WATCHLIST_FEED_API_KEY` in `x-api-key`, strictly scoped to this route and server-enforced to the `WATCHLIST_FEED_SYMBOLS` allowlist (environment-only scope; an out-of-scope `symbols` request returns `403 SYMBOL_SCOPE_VIOLATION`). The key stays isolated from `OUTCOME_CHANGES_API_KEY`. Chat ids, balances, and raw payloads are never returned.
+- **Sources**: Confirmed native UT Bot closes (delivery mode only; shadow is excluded, UT Long/UT Short stay informational) and accepted, normalized directional webhook signals. Shadow, replay, test/canary, and dry-run traffic is excluded, and each occurrence is tracked once independent of notification fan-out, so two destinations never duplicate a feed event.
+- **Cursor semantics**: Without a cursor (or with `reset=true`) the response is a fresh snapshot of active signals only (`mode: "snapshot"`). With `nextCursor` it resumes in durable publication order (`mode: "resume"`), including late inserts, timestamp ties, and `superseded`/`expired` occurrences. Empty resume pages preserve the cursor, and filtered scans may advance `nextCursor` past inspected non-matching records — always save `nextCursor` after processing a page. Cursors older than `WATCHLIST_FEED_RETENTION_DAYS` (default 30) return `410 CURSOR_EXPIRED`; reset by omitting the cursor or passing `reset=true`. An opposite confirmed close supersedes only the same strategy + venue + symbol + timeframe.
+- **Polling example**: See [`docs/examples/watchlist-feed-poller.mjs`](docs/examples/watchlist-feed-poller.mjs) for a Dot/Navi-style loop that checkpoints after processing and stays silent on unchanged polls.
 - **The lease fails open.** If Firestore is unavailable or the lease write cannot be attempted, the sweep proceeds exactly as before. A lock-service blip must never be able to silently stop outcome evaluation. Only *proven* ownership loss stops a sweep.
 - **It is observable.** `dependencies.signalOutcomeWorker` reports `leaseMs`, `lastRunLeaseHeld` and `leaseHeldSkipCount`, so `leaseHeldSkipCount` climbing on one replica while the other reports `lastRunEvaluatedCount` growth identifies the active evaluator without guessing from the dashboard. Both counters are also rendered on the `/admin` Status explorer card.
 
@@ -625,6 +636,22 @@ curl -s -H "x-api-key: $WEBHOOK_API_KEY" \
 | `SIGNAL_OUTCOME_WORKER_ROLE` | `web` | `web`/`worker`/`disabled` | Which entrypoint may start the sweep. Environment-only. |
 | `SIGNAL_OUTCOME_EVALUATION_LEASE_MS` | `120000` | `10000`–`600000` | Distributed sweep lease duration. Environment-only. |
 
+### Watchlist Decision Explanations (#1600)
+
+`POST /api/watchlist/decisions` explains, per supplied normalized signal (for example from the #1599 watchlist feed), whether the setup warrants **entry review**, **exit review**, or **waiting**. It is read-only and advisory: no order, reservation, cooldown, persistence, or message side effects, and the endpoint only ever explains signals the caller supplies — it never invents levels or holdings.
+
+- **Evidence per signal.** Each decision carries the signal identity, evidence timestamps (`detectedAt`, `expiresAt`, quote `observedAt`, `evaluatedAt`), price movement since detection, trigger/invalidation/target with their sources, and matching historical sample size, horizon, and net expectancy when supported (at least 10 matching R-bearing samples — outcomes carrying an R multiple; sparse or missing history stays explicit with `expectancyR: null`). `levelsProvenance` distinguishes `observed` levels (`tradingview-mcp`, `gemini-grounding`) from `provisional` ones (`derived-quote`, `fallback-trade-plan`); anything else is `unknown`. Historical expectancy is descriptive only and is not presented as a forecast.
+- **Freshness and blocking reasons.** Expired signals, signals detected more than 24 hours ago, quotes older than 5 minutes or unavailable, missing/invalid levels, opposite-side conflicts on the same exchange/symbol/timeframe, prices that already crossed invalidation or reached the target, and supported negative expectancy all force `wait` with machine-readable `reasons[].code` values. Provider failures degrade per symbol (`partial: true`) instead of failing the whole shortlist; provider calls are deduped and bounded to at most 20 signals with one quote per venue/symbol, one history lookup per matching key, and one account read per request.
+- **Account scope.** Market-only mode (the default, admin-viewer scope) never consults or infers Spot holdings, so a bearish signal there is always `wait` (`ACCOUNT_STATE_UNKNOWN`). `accountMode: true` additionally requires Binance trading access — `BINANCE_TRADING_API_KEY` when configured, mirroring the balances endpoint — and distinguishes available (`free`) inventory from locked inventory and ledger discrepancies. A `SELL` only becomes `exit-review` when available base-asset inventory is proven with no ledger discrepancy; zero holdings wait as `NO_HOLDINGS`, locked-only as `INSUFFICIENT_AVAILABLE_INVENTORY`, and missing account access stays `unknown`. Paper holdings are never substituted and a short order is never inferred.
+- **Ordering and stable revision.** The shortlist is ordered exit-review first, then entry-review, then wait; within a group by supported expectancy, sample size, recency, then `signalId`. Only evidence for the requested `horizon` (default `1D`) is compared. Each decision carries a `decisionRevision` hash over material facts with price movement quantized into 0.5% bands, so identical reads — and reads differing only by insignificant quote noise — produce the same revision for scheduled readers to suppress repeats.
+
+```bash
+curl -s -X POST -H "x-api-key: $WEBHOOK_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"signals":[{"signalId":"sig-1","exchange":"BINANCE","symbol":"BTCUSDT","timeframe":"4h","side":"BUY","detectedAt":"2026-09-01T11:00:00.000Z","referencePrice":100,"triggerPrice":100,"invalidationLevel":95,"targetLevel":110,"levelsSource":"tradingview-mcp"}]}' \
+  https://cabros-crypto-bot-telegram.onrender.com/api/watchlist/decisions
+```
+
+No new environment variable was added: the freshness/sample thresholds are fixed safety constants in `src/services/watchlist/WatchlistDecisionService.js`, and account access reuses the existing Binance trading gate.
 ### Signal Outcome Daily Rollups and Trend (#749)
 
 `GET /api/outcomes/trend` queries pre-aggregated daily outcome cohorts over a time range (default 30 days, max 180 days). Daily snapshots are computed and finalized by `SignalOutcomeDailyRollupService` following cohort maturity windows (`1h`, `4h`, `1D`, `1W`) and stored in the `tradingSignalOutcomesDaily` Firestore collection.

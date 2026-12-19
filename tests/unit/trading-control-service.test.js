@@ -92,6 +92,21 @@ describe('TradingControlService', () => {
 		expect(unavailableInactive.isBlocked()).toBe(false);
 	});
 
+	it('reports effective state and clears a transient read failure on recovery', async () => {
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		const { firestore, docApi } = makeFirestoreMock({ doc: {
+			get: jest.fn().mockRejectedValueOnce(new Error('secret backend detail'))
+				.mockResolvedValueOnce({ exists: false }),
+		} });
+		const service = createTradingControlService({ firestoreFactory: () => firestore, log: {} });
+		const failed = await service.getPauseState();
+		expect(failed.toJSON()).toMatchObject({ effectiveState: 'unavailable', blocked: true, unavailableReason: 'backend_error' });
+		expect(JSON.stringify(failed)).not.toContain('secret backend detail');
+		const recovered = await service.getPauseState();
+		expect(recovered.toJSON()).toMatchObject({ effectiveState: 'open', blocked: false, unavailableReason: null });
+		expect(docApi.get).toHaveBeenCalledTimes(2);
+	});
+
 	it('returns an inactive state when trading is disabled, even with prior pause memory', async () => {
 		const service = createTradingControlService({
 			firestoreFactory: () => { throw new Error('should not initialize'); },
@@ -115,6 +130,7 @@ describe('TradingControlService', () => {
 			storage: 'memory',
 		});
 		expect(snapshot.isBlocked()).toBe(false);
+		expect(snapshot.toJSON()).toMatchObject({ effectiveState: 'inactive', blocked: false, unavailableReason: null });
 	});
 
 	it('fails closed when trading is enabled but Firestore is not configured', async () => {
@@ -133,6 +149,16 @@ describe('TradingControlService', () => {
 			storage: 'memory',
 		});
 		expect(snapshot.isBlocked()).toBe(true);
+		expect(snapshot.toJSON()).toMatchObject({ effectiveState: 'unavailable', blocked: true, unavailableReason: 'configuration_unavailable' });
+	});
+
+	it('preserves the initialization failure reason when configuration changes later', async () => {
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		firestoreConfig.isFirestoreConfigured.mockReturnValue(false);
+		const service = createTradingControlService({ firestoreFactory: () => null });
+		expect((await service.getPauseState()).toJSON().unavailableReason).toBe('configuration_unavailable');
+		firestoreConfig.isFirestoreConfigured.mockReturnValue(true);
+		expect((await service.getPauseState()).toJSON().unavailableReason).toBe('configuration_unavailable');
 	});
 
 	it('fails closed when the Firestore pause-state read times out', async () => {
@@ -157,6 +183,7 @@ describe('TradingControlService', () => {
 				inactive: false,
 			});
 			expect(docApi.get).toHaveBeenCalledTimes(1);
+			expect(snapshot.toJSON()).toMatchObject({ effectiveState: 'unavailable', blocked: true, unavailableReason: 'read_timeout' });
 		} finally {
 			jest.useRealTimers();
 		}

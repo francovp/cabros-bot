@@ -85,6 +85,7 @@ const { crossTimeframeCooldown } = require('../services/alerts/crossTimeframeCoo
 const { burstAggregator } = require('../services/alerts/burstAggregator');
 const { userPriceAlertService } = require('../services/alerts/UserPriceAlertService');
 const { utBotAlertService } = require('../services/utBot/UtBotAlertService');
+const { watchlistFeedService } = require('../services/watchlist/WatchlistFeedService');
 const { alertModeration } = require('../services/alerts/alertModeration');
 const { getCoalescingStatus } = require('../services/grounding/grounding');
 const conditionalGet = require('../lib/conditionalGet');
@@ -773,6 +774,7 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			symbolAliasResolver: aliasResolver.isEnabled(),
 			userPriceAlerts: userPriceAlertService.isEnabled(),
 			utBotAlerts: utBotAlertService.isEnabled(),
+			watchlistFeed: watchlistFeedService.isEnabled(),
 			alertFeedback: alertFeedbackStorageService.isEnabled(),
 			symbolAnalysisStorage: symbolAnalysisStorageService.isEnabled(),
 			symbolAnalysisMultiAgent: runtimeConfig.ENABLE_SYMBOL_ANALYSIS_MULTI_AGENT,
@@ -919,6 +921,7 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			chatEnrollments: chatEnrollmentsService.getStorageStatus(),
 			userPriceAlertWorker: userPriceAlertService.getStatus(),
 			utBotAlertWorker: utBotAlertService.getStatus(),
+			watchlistFeed: watchlistFeedService.getStatus(),
 			newsMonitorScheduler: newsMonitorSchedulerService.getStatus(),
 			chatSubscriptionWorker: chatSubscriptionSchedulerService.getStatus(),
 			alertScheduler: alertSchedulerService.getStatus(),

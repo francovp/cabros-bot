@@ -8,6 +8,7 @@ const {
 	isValidAdminApiKey,
 	isValidBinanceTradingApiKey,
 	isValidOutcomeChangesApiKey,
+	isValidWatchlistFeedApiKey,
 	_isQueryApiKeyPresent,
 	_isQueryAuthSunsetReached,
 	rejectQueryApiKeyAfterSunset,
@@ -429,6 +430,18 @@ function validateOutcomeChangesAccess(req, res, next) {
 	return validateAdminAccess(req, res, () => requireAdminRole(ADMIN_VIEWER)(req, res, next));
 }
 
+function validateWatchlistFeedAccess(req, res, next) {
+	const feedKey = String(process.env.WATCHLIST_FEED_API_KEY || '').trim();
+	if (feedKey && req.headers['x-api-key'] !== undefined && isValidWatchlistFeedApiKey(req)) {
+		// Server-enforced symbol scope for the dedicated credential; the
+		// controller resolves it via the feed service and never trusts a
+		// caller-supplied superset (issue #1599).
+		req.watchlistFeedScope = 'scoped';
+		return requestDeadline.guard(req, res, next);
+	}
+	return validateAdminAccess(req, res, () => requireAdminRole(ADMIN_VIEWER)(req, res, next));
+}
+
 module.exports = {
 	ADMIN_OPERATOR,
 	ADMIN_VIEWER,
@@ -447,4 +460,5 @@ module.exports = {
 	validateAdminAccess,
 	validateBinanceTradingAccess,
 	validateOutcomeChangesAccess,
+	validateWatchlistFeedAccess,
 };

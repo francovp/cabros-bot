@@ -4,6 +4,7 @@ const { enrichAlert, ENRICHMENT_PROVIDER_OUTCOMES } = require('./grounding');
 const { validateAlert } = require('../../../../lib/validation');
 const { v4: uuidv4 } = require('uuid');
 const signalOutcomeService = require('../../../../services/storage/SignalOutcomeService');
+const { watchlistFeedService } = require('../../../../services/watchlist/WatchlistFeedService');
 const MarkdownV2Formatter = require('../../../../services/notification/formatters/markdownV2Formatter');
 const sentryService = require('../../../../services/monitoring/SentryService');
 const { TokenUsageTracker, tokenCostBudgetService } = require('../../../../lib/tokenUsage');
@@ -1448,6 +1449,42 @@ function postAlert(botOrGetter) {
 							: (alert.enriched?.prompt_provenance ? { promptProvenance: alert.enriched.prompt_provenance } : {})),
 					}).catch(() => {});
 				}
+			}
+
+			// Watchlist feed (issue #1599): publish accepted, normalized,
+			// directional signals independently of outcome tracking and of
+			// notification fan-out. Dry runs returned earlier, suppressed
+			// repeats are excluded via deliverySuppressed, and replays use
+			// a different handler, so none of that traffic reaches here.
+			// Publication is fail-open and tracked as a background task.
+			if (!deliverySuppressed && parsedSignal && parsedSignal.symbol && parsedSignal.side) {
+				const feedPrice = (alert.enriched && typeof alert.enriched.current_price === 'number' && Number.isFinite(alert.enriched.current_price) && alert.enriched.current_price > 0)
+					? alert.enriched.current_price
+					: (alert.enriched && alert.enriched.price_data && typeof alert.enriched.price_data.current_price === 'number' && Number.isFinite(alert.enriched.price_data.current_price) && alert.enriched.price_data.current_price > 0)
+						? alert.enriched.price_data.current_price
+						: null;
+				const feedRisk = getCalibratedRiskMetadata(alert.enriched);
+				const feedPriceSource = feedPrice !== null
+					? resolveSignalOutcomePriceSource(alert.enriched, parsedSignal)
+					: undefined;
+				const feedTask = watchlistFeedService.publishSignal({
+					signalId: `webhook-alert:${requestId}`,
+					source,
+					strategy: 'webhook-signal',
+					venue: parsedSignal.exchange || 'BINANCE',
+					symbol: parsedSignal.symbol,
+					timeframe: parsedSignal.timeframe || parsedSignal.rawTimeframe,
+					direction: parsedSignal.side,
+					observedAt: new Date().toISOString(),
+					referencePrice: feedPrice || undefined,
+					invalidationLevel: feedRisk ? (feedRisk.invalidation_level !== undefined ? feedRisk.invalidation_level : feedRisk.invalidationLevel) : undefined,
+					targetLevel: feedRisk ? (feedRisk.target_level !== undefined ? feedRisk.target_level : feedRisk.targetLevel) : undefined,
+					levelProvenance: feedPriceSource,
+					priceSource: feedPriceSource,
+				}).catch((err) => {
+					console.warn('[WebhookAlert] Watchlist feed publication failed (fail-open):', err && err.message);
+				});
+				trackBackgroundTask(Promise.resolve(feedTask).catch(() => {}));
 			}
 		} catch (error) {
 			if (error instanceof NotificationRoutingValidationError) {

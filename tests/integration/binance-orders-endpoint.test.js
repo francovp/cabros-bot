@@ -17,7 +17,7 @@ const mockTradingControl = {
 
 jest.mock('../../src/services/trading/TradingControlService', () => {
 	const actual = jest.requireActual('../../src/services/trading/TradingControlService');
-	const openState = () => ({
+	const openState = () => new actual.TradingControlState({
 		paused: mockTradingControl.paused,
 		pausedBy: mockTradingControl.pausedBy,
 		pausedAt: mockTradingControl.pausedAt,
@@ -28,11 +28,9 @@ jest.mock('../../src/services/trading/TradingControlService', () => {
 		lastChangedBy: null,
 		lastAction: mockTradingControl.paused ? 'pause' : null,
 		unavailable: mockTradingControl.unavailable,
+		unavailableReason: mockTradingControl.unavailable ? 'read_timeout' : null,
 		inactive: false,
 		storage: 'memory',
-		isBlocked() {
-			return this.paused || (this.unavailable && !this.inactive);
-		},
 	});
 	const realHelper = actual.createTradingControlService({
 		firestoreFactory: () => null,
@@ -2032,7 +2030,22 @@ describe('Binance runtime kill-switch API', () => {
 				paused: true,
 				pausedBy: 'incident-commander',
 				pausedReason: 'lockdown',
+				blocked: true,
+				effectiveState: 'paused',
+				unavailableReason: null,
 			},
+		});
+	});
+
+	it('reports a read timeout as blocked without exposing backend details', async () => {
+		mockTradingControl.unavailable = true;
+		const response = await request(app)
+			.get('/api/trading/binance/pause')
+			.set('x-api-key', 'test-key')
+			.expect(200);
+		expect(response.body.state).toMatchObject({
+			paused: false, unavailable: true, blocked: true,
+			effectiveState: 'unavailable', unavailableReason: 'read_timeout',
 		});
 	});
 
