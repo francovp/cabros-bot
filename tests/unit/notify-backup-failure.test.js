@@ -169,6 +169,36 @@ describe('ops/notify-backup-failure', () => {
 		expect(elapsedMs).toBeLessThan(1500);
 	});
 
+	it('does not follow HTTP redirects on the authenticated webhook request', async () => {
+		let redirectTargetHit = false;
+		const targetServer = http.createServer((_req, res) => {
+			redirectTargetHit = true;
+			res.writeHead(200);
+			res.end('ok');
+		});
+		await new Promise((resolve) => targetServer.listen(0, '127.0.0.1', resolve));
+		const targetUrl = `http://127.0.0.1:${targetServer.address().port}/redirected`;
+
+		try {
+			await startStubServer((_req, res) => {
+				res.writeHead(302, { Location: targetUrl });
+				res.end();
+			});
+
+			const result = await notifyBackupFailure({
+				env: baseEnv(),
+				logger: { log: () => {}, error: () => {} },
+			});
+
+			expect(result.exitCode).toBe(1);
+			expect(result.status).toBe('failed');
+			expect(result.httpStatus).toBe(302);
+			expect(redirectTargetHit).toBe(false);
+		} finally {
+			await new Promise((resolve) => targetServer.close(resolve));
+		}
+	});
+
 	it('workflow file removes implicit legacy-host fallback, hardcoded chat ID, and || true', () => {
 		const workflowPath = path.join(__dirname, '../../.github/workflows/firestore-backup.yml');
 		const content = fs.readFileSync(workflowPath, 'utf8');

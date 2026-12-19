@@ -98,6 +98,7 @@ async function notifyBackupFailure({ env = process.env, fetchImpl = fetch, logge
 	try {
 		const response = await fetchImpl(webhookUrl, {
 			method: 'POST',
+			redirect: 'manual',
 			headers: {
 				'Content-Type': 'application/json',
 				'x-api-key': apiKey,
