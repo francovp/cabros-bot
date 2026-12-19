@@ -80,8 +80,13 @@ services:
     value: web
   - key: SIGNAL_OUTCOME_EVALUATION_LEASE_MS
     value: 120000
+  # Durable TradingView jobs (#710): the Redis-free firestore-poller mode on
+  # BOTH the web producer and the dedicated worker below, so execution needs
+  # no Key Value broker. Previews stay in local mode and never queue work
+  # against the production collection. The REDIS_URL wiring further down is
+  # retained so an operator can still choose render-worker on both services.
   - key: JOB_EXECUTION_MODE
-    value: local
+    value: firestore-poller
     previewValue: local
   # BullMQ queue contract. Declared at the code defaults so an operator can see and
   # change them in the Render dashboard; until the paid Key Value is provisioned
@@ -161,6 +166,24 @@ services:
   - key: ENABLE_TRADINGVIEW_CONFLUENCE_MULTI_TIMEFRAME
     value: 'true'
     previewValue: 'false'
+  # Twelve Data equity outcomes (#708): web service only, previews off. The web
+  # process records signals (entry-price resolution), serves equity `/precio`
+  # lookups and reports the readiness block, so declaring these keys only on the
+  # signal-outcome worker below left production disabled. The API key stays
+  # `sync: false` — an operator secret set in the dashboard, never inlined here.
+  # `dependencies.equityMarketData.ready` additionally requires an observed
+  # successful provider call; a placeholder key reports `misconfigured`.
+  - key: ENABLE_EQUITY_MARKET_DATA
+    value: 'true'
+    previewValue: 'false'
+  - key: EQUITY_MARKET_DATA_PROVIDER
+    value: twelve-data
+  - key: TWELVE_DATA_API_KEY
+    sync: false
+  - key: TWELVE_DATA_BASE_URL
+    value: https://api.twelvedata.com
+  - key: EQUITY_MARKET_DATA_TIMEOUT_MS
+    value: 5000
   # Job execution environment controls (#855). Declared on web and mirrored to
   # cabros-crypto-bot-telegram-worker so worker cutover cannot silently diverge.
   - key: TRADINGVIEW_MCP_DEFAULT_EXCHANGE
@@ -207,8 +230,10 @@ services:
   startCommand: corepack enable && pnpm run start-worker
   maxShutdownDelaySeconds: 120
   envVars:
+  # Firestore-poller (#710): matches the web service so queued jobs always
+  # have a consumer; no Redis broker required.
   - key: JOB_EXECUTION_MODE
-    value: render-worker
+    value: firestore-poller
   # Mirrored from web so both sides resolve the same queue contract; the values
   # below are the in-code defaults.
   - key: JOB_QUEUE_ATTEMPTS

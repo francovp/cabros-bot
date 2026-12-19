@@ -41,16 +41,22 @@ describe('Render BullMQ job queue blueprint (#1117)', () => {
 		}
 	});
 
-	it('keeps the web service on local mode and the worker on render-worker', () => {
-		// The render-worker cutover is a deliberate operator step gated on the paid
-		// Key Value existing; flipping the web service here would return
-		// 503 JOB_QUEUE_UNAVAILABLE for every job on a deployment with no broker.
+	it('runs web and worker in firestore-poller mode without a broker (#710)', () => {
+		// Issue #710: durable TradingView job execution must not depend on the paid
+		// Key Value broker. The blueprint therefore declares the Redis-free
+		// firestore-poller mode on BOTH services coherently — a split mode would
+		// leave queued jobs with no consumer. Previews stay in local mode so a
+		// throwaway PR deploy never queues against the production collection, and
+		// the REDIS_URL wiring asserted below remains available for an operator
+		// who later chooses the render-worker override on both services.
 		const web = serviceBlock('cabros-crypto-bot-telegram-iac');
 		const worker = serviceBlock('cabros-crypto-bot-telegram-worker');
 
-		expect(web).toContain('- key: JOB_EXECUTION_MODE\n    value: local');
+		expect(web).toContain('- key: JOB_EXECUTION_MODE\n    value: firestore-poller');
+		expect(web).toContain('- key: JOB_EXECUTION_MODE\n    value: firestore-poller\n    previewValue: local');
 		expect(web).not.toContain('- key: JOB_EXECUTION_MODE\n    value: render-worker');
-		expect(worker).toContain('- key: JOB_EXECUTION_MODE\n    value: render-worker');
+		expect(worker).toContain('- key: JOB_EXECUTION_MODE\n    value: firestore-poller');
+		expect(worker).not.toContain('- key: JOB_EXECUTION_MODE\n    value: render-worker');
 	});
 
 	it('wires both services to the same Key Value broker', () => {
@@ -216,6 +222,28 @@ describe('Render signal outcome worker blueprint', () => {
 		// `src/controllers/webhooks/handlers/symbolAnalysis/symbolAnalysis.js`; `worker.js`
 		// never mounts routes, so the worker stays off instead of becoming a second writer.
 		expect(workerBlueprint).not.toContain('ENABLE_SYMBOL_ANALYSIS_STORAGE');
+	});
+
+	// Issue #708 enables Twelve Data equity outcomes in production. The four keys
+	// were declared only on the signal-outcome worker below, so the web service —
+	// the process that records signals, resolves entry prices in `recordSignal()`,
+	// and serves equity `/precio` lookups — kept the disabled default even with a
+	// key in its dashboard (the dangling-mirror shape from #1109). Previews stay
+	// off so a throwaway PR deploy cannot spend the production provider quota.
+	it('enables equity market data on the web service with previews off', () => {
+		const blueprint = fs.readFileSync(path.join(__dirname, '../../render.yaml'), 'utf8');
+		const webBlueprint = blueprint.slice(0, blueprint.indexOf('- type: worker'));
+
+		expect(webBlueprint).toContain(
+			"- key: ENABLE_EQUITY_MARKET_DATA\n    value: 'true'\n    previewValue: 'false'",
+		);
+		expect(webBlueprint).toContain('- key: EQUITY_MARKET_DATA_PROVIDER\n    value: twelve-data');
+		expect(webBlueprint).toContain('- key: TWELVE_DATA_BASE_URL\n    value: https://api.twelvedata.com');
+		expect(webBlueprint).toContain('- key: EQUITY_MARKET_DATA_TIMEOUT_MS\n    value: 5000');
+		// The key is an operator secret: declared for dashboard visibility only,
+		// never inlined into the blueprint.
+		expect(webBlueprint).toContain('- key: TWELVE_DATA_API_KEY\n    sync: false');
+		expect(webBlueprint).not.toMatch(/TWELVE_DATA_API_KEY\n\s+value:/);
 	});
 
 	it('declares the symbol analysis retention window so the TTL horizon is dashboard-visible', () => {

@@ -245,7 +245,7 @@ describe('OpenAPI contract', () => {
 			'POST /api/alert-subscribers/{id}/test',
 			'POST /api/jobs/tradingview-analysis', 'GET /api/jobs', 'GET /api/jobs/{jobId}',
 			'POST /api/jobs/{jobId}/cancel', 'POST /api/jobs/{jobId}/retry',
-			'POST /api/jobs/{jobId}/retry-failed', 'GET /api/outcomes', 'GET /api/outcomes/changes', 'GET /api/outcomes/summary', 'GET /api/outcomes/leaderboard', 'GET /api/outcomes/cooccurrence',
+			'POST /api/jobs/{jobId}/retry-failed', 'GET /api/outcomes', 'GET /api/outcomes/changes', 'GET /api/watchlist/feed', 'GET /api/outcomes/summary', 'GET /api/outcomes/leaderboard', 'GET /api/outcomes/cooccurrence',
 			'GET /api/outcomes/calibration', 'GET /api/outcomes/trend', 'GET /api/outcomes/export', 'GET /api/outcomes/{outcomeId}',
 			'GET /api/portfolio/snapshot', 'GET /api/pretrade-check', 'POST /api/premarket',
 			'GET /api/symbol-analyses', 'GET /api/symbol-analyses/summary',
@@ -263,6 +263,7 @@ describe('OpenAPI contract', () => {
 			'POST /api/admin/test-alert', 'GET /api/admin/events',
 			'GET /api/preferences/{channel}/{chatId}', 'PUT /api/preferences/{channel}/{chatId}', 'DELETE /api/preferences/{channel}/{chatId}',
 			'GET /api/selftest', 'POST /api/selftest/run',
+			'POST /api/watchlist/decisions',
 			'GET /api/ops/snooze', 'POST /api/ops/snooze', 'DELETE /api/ops/snooze',
 			'GET /api/release-notes', 'GET /api/release-notes/{version}',
 			'GET /api/chat-subscriptions', 'POST /api/chat-subscriptions', 'DELETE /api/chat-subscriptions', 'DELETE /api/chat-subscriptions/{subscriptionId}', 'GET /api/chat-subscriptions/status',
@@ -284,6 +285,7 @@ describe('OpenAPI contract', () => {
 			'GET /api/trading/binance/reconciliation',
 			'GET /api/trading/binance/reconciliation/{reservationId}',
 			'POST /api/trading/binance/reconciliation/{reservationId}',
+			'POST /api/watchlist/decisions',
 		]);
 
 		// Public operations opt out of API-key auth by declaring `security: []`.
@@ -292,6 +294,9 @@ describe('OpenAPI contract', () => {
 		]);
 		const outcomeChangesOperations = new Set([
 			'GET /api/outcomes/changes',
+		]);
+		const watchlistFeedOperations = new Set([
+			'GET /api/watchlist/feed',
 		]);
 
 		for (const operation of operations) {
@@ -305,6 +310,8 @@ describe('OpenAPI contract', () => {
 				expected.unshift({ BinanceTradingApiKeyHeader: [] }, { AdminApiKeyHeader: [] });
 			} else if (outcomeChangesOperations.has(operationKey)) {
 				expected.unshift({ OutcomeChangesApiKeyHeader: [] }, { AdminApiKeyHeader: [] });
+			} else if (watchlistFeedOperations.has(operationKey)) {
+				expected.unshift({ WatchlistFeedApiKeyHeader: [] }, { AdminApiKeyHeader: [] });
 			} else if (firebaseAdminOperations.has(operationKey)) {
 				expected.unshift({ AdminApiKeyHeader: [] });
 			}
@@ -338,6 +345,7 @@ describe('OpenAPI contract', () => {
 			'GET /api/delivery-incidents': 'admin.viewer',
 			'GET /api/outcomes': 'admin.viewer',
 			'GET /api/outcomes/changes': 'admin.viewer',
+			'GET /api/watchlist/feed': 'admin.viewer',
 			'GET /api/outcomes/summary': 'admin.viewer',
 			'GET /api/outcomes/leaderboard': 'admin.viewer',
 			'GET /api/outcomes/cooccurrence': 'admin.viewer',
@@ -390,6 +398,7 @@ describe('OpenAPI contract', () => {
 			'DELETE /api/preferences/{channel}/{chatId}': 'admin.operator',
 			'GET /api/selftest': 'admin.viewer',
 			'POST /api/selftest/run': 'admin.operator',
+			'POST /api/watchlist/decisions': 'admin.viewer',
 			'GET /api/chat-subscriptions': 'admin.viewer',
 			'POST /api/chat-subscriptions': 'admin.operator',
 			'DELETE /api/chat-subscriptions': 'admin.operator',
@@ -1360,6 +1369,7 @@ describe('status dependency contract drift', () => {
 			['/api/trading/binance/orders/preview', 'post'],
 			['/api/status', 'get'],
 			['/api/capabilities', 'get'],
+			['/api/watchlist/decisions', 'post'],
 		];
 
 		for (const [routePath, method] of tieredOperations) {

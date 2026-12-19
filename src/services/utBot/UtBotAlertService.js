@@ -158,6 +158,16 @@ function defaultSendWithNotificationRouting(...args) {
 	return require('../notification/requestRouting').sendWithNotificationRouting(...args);
 }
 
+function defaultPublishWatchlistSignal(input) {
+	// Lazy require: publication is an independent side effect of a confirmed
+	// close (issue #1599) and must never break UT delivery when it fails.
+	return require('../watchlist/WatchlistFeedService').watchlistFeedService.publishSignal(input);
+}
+
+function defaultSweepWatchlistExpirations() {
+	return require('../watchlist/WatchlistFeedService').watchlistFeedService.sweepExpirations();
+}
+
 function normalizeKlines(rows) {
 	if (!Array.isArray(rows)) return { error: 'malformed' };
 	const candles = [];
@@ -185,6 +195,8 @@ class UtBotAlertService {
 			reserve: deps.reserve || defaultReserve(),
 			getNotificationManager: deps.getNotificationManager || defaultGetNotificationManager,
 			sendWithNotificationRouting: deps.sendWithNotificationRouting || defaultSendWithNotificationRouting,
+			publishWatchlistSignal: deps.publishWatchlistSignal || defaultPublishWatchlistSignal,
+			sweepWatchlistExpirations: deps.sweepWatchlistExpirations || defaultSweepWatchlistExpirations,
 			sleep: deps.sleep || ((ms) => new Promise((resolve) => {
 				const t = setTimeout(resolve, ms);
 				if (typeof t.unref === 'function') t.unref();
@@ -198,6 +210,18 @@ class UtBotAlertService {
 		this.lastRunAt = null;
 		this.lastRunCompletedAt = null;
 		this.botGetter = null;
+		this.backgroundPublishes = new Set();
+	}
+
+	// Watchlist publication is optional side work (issue #1599): it runs as
+	// tracked background work so a slow/stalled Firestore transaction can
+	// never delay notification delivery or later symbols in the sweep
+	// (Codex P1 on PR #1610). Shutdown drains the set when asked.
+	_trackBackgroundPublish(promise) {
+		const tracked = Promise.resolve(promise).catch(() => {});
+		this.backgroundPublishes.add(tracked);
+		tracked.finally(() => this.backgroundPublishes.delete(tracked));
+		return tracked;
 	}
 
 	setBotGetter(getter) {
@@ -346,6 +370,34 @@ class UtBotAlertService {
 		this.counters.signals += 1;
 		state.lastSignal = { ...signal, detectedAt: new Date(now).toISOString() };
 
+		if (this.getMode() === 'delivery') {
+			// Publish the confirmed close to the watchlist feed exactly once
+			// per signal, independent of how many destinations fan out below
+			// (issue #1599). Shadow signals are excluded by construction.
+			// Publication is tracked background work, never awaited here:
+			// catching a rejection would not protect delivery while the
+			// Firestore transaction is still pending (Codex P1 on PR #1610).
+			this._trackBackgroundPublish((async () => {
+				try {
+					await this.deps.publishWatchlistSignal({
+						signalId: signal.signalId,
+						source: 'ut-bot',
+						strategy: 'ut-bot',
+						venue: signal.venue,
+						symbol: signal.symbol,
+						timeframe: signal.timeframe,
+						direction: signal.direction,
+						observedAt: signal.candleCloseTime,
+						referencePrice: signal.close,
+						invalidationLevel: signal.stop,
+						levelProvenance: 'ut-bot-trailing-stop',
+					});
+				} catch (publishError) {
+					console.warn(`[UtBotAlertService] Watchlist feed publication failed for ${signal.signalId} (fail-open): ${publishError && publishError.message}`);
+				}
+			})());
+		}
+
 		if (this.getMode() !== 'delivery') {
 			this.counters.shadowSignals += 1;
 			console.log(`[UtBotAlertService] Shadow signal ${signal.signalId}`);
@@ -424,6 +476,18 @@ class UtBotAlertService {
 	}
 
 	async runOnce() {
+		// Track every sweep as the active run (also when invoked directly,
+		// not via _schedule) so shutdown drain waits for publications it
+		// queues (Codex P2 on PR #1610).
+		const runPromise = this._runOnceImpl();
+		this.activeRun = runPromise;
+		runPromise.finally(() => {
+			if (this.activeRun === runPromise) this.activeRun = null;
+		});
+		return runPromise;
+	}
+
+	async _runOnceImpl() {
 		if (!this.isEnabled()) return [];
 		this.counters.ticks += 1;
 		this.lastRunAt = new Date(this.deps.now()).toISOString();
@@ -437,6 +501,15 @@ class UtBotAlertService {
 				results.push({ symbol, status: 'error' });
 			}
 		}
+		// Expiry materialization is optional side work too: tracked in the
+		// background so a stalled sweep cannot hold up the poll cadence.
+		this._trackBackgroundPublish((async () => {
+			try {
+				await this.deps.sweepWatchlistExpirations();
+			} catch {
+				// Fail-open: never blocks the sweep.
+			}
+		})());
 		this.lastRunCompletedAt = new Date(this.deps.now()).toISOString();
 		return results;
 	}
@@ -473,20 +546,37 @@ class UtBotAlertService {
 		this.running = false;
 		clearTimeout(this.timer);
 		this.timer = null;
-		if (options.drain && this.activeRun) {
-			const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : 30000;
+		if (!options.drain) return;
+		const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : 30000;
+		const deadline = Date.now() + timeoutMs;
+		const raceWithRemainingBudget = async (promise) => {
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) return;
 			let t;
 			try {
 				await Promise.race([
-					this.activeRun.catch(() => undefined),
+					promise,
 					new Promise((resolve) => {
-						t = setTimeout(resolve, timeoutMs);
+						t = setTimeout(resolve, remaining);
 						if (typeof t.unref === 'function') t.unref();
 					}),
 				]);
 			} finally {
 				clearTimeout(t);
 			}
+		};
+		// Phase 1: let the in-flight sweep finish queueing its publications
+		// (Codex P2 on PR #1610: capturing the background set before the
+		// active run settles misses tasks it adds afterwards).
+		if (this.activeRun) {
+			await raceWithRemainingBudget(this.activeRun.catch(() => undefined));
+		}
+		// Phase 2: drain whatever the finished sweep queued, within the
+		// remaining shutdown budget.
+		while (this.backgroundPublishes.size > 0 && Date.now() < deadline) {
+			const pending = [...this.backgroundPublishes];
+
+			await raceWithRemainingBudget(Promise.allSettled(pending));
 		}
 	}
 
