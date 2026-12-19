@@ -11,6 +11,7 @@ const { applyStartupJitter, resolveStartupJitterMs } = require('../../lib/startu
 const { signalRepeatCooldown, nextMonotonicGeneration } = require('../alerts/signalRepeatCooldown');
 const { signalFlipGuard } = require('../alerts/signalFlipGuard');
 const { snoozeService } = require('./SnoozeService');
+const { isPreviewEnvironment } = require('../../lib/deploymentEnvironment');
 
 const COLLECTION_NAME = 'notificationDeadLetters';
 const DEFAULT_REDRIVE_INTERVAL_MS = 60000;
@@ -338,6 +339,22 @@ function extractChunkResumeContext(failure) {
 	};
 }
 
+function hasIsolatedFirestoreStorage(env = process.env) {
+	const targetEnv = env && typeof env === 'object' ? env : {};
+	return Boolean(targetEnv.FIRESTORE_EMULATOR_HOST && String(targetEnv.FIRESTORE_EMULATOR_HOST).trim());
+}
+
+function resolveNotificationRedriveEnabled(env = process.env) {
+	const targetEnv = env && typeof env === 'object' ? env : {};
+	if (targetEnv.ENABLE_NOTIFICATION_REDRIVE !== 'true') {
+		return false;
+	}
+	if (isPreviewEnvironment(targetEnv) && !hasIsolatedFirestoreStorage(targetEnv)) {
+		return false;
+	}
+	return true;
+}
+
 class NotificationRedriveService {
 	constructor(options = {}) {
 		this.inMemoryStore = new Map();
@@ -529,7 +546,7 @@ class NotificationRedriveService {
 	}
 
 	isEnabled() {
-		return process.env.ENABLE_NOTIFICATION_REDRIVE === 'true';
+		return resolveNotificationRedriveEnabled(process.env);
 	}
 
 	getWorkerRole() {
@@ -2591,6 +2608,8 @@ const notificationRedriveService = new NotificationRedriveService();
 module.exports = {
 	NotificationRedriveService,
 	notificationRedriveService,
+	resolveNotificationRedriveEnabled,
+	hasIsolatedFirestoreStorage,
 	stripUndefinedFieldsDeep,
 	calculateBackoffMs,
 	buildRedriveIdempotencyKey,

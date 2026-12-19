@@ -69,7 +69,7 @@ To report a vulnerability, see [`SECURITY.md`](../SECURITY.md) — the project d
 
 #### Notification Dead-Letter & Redrive
 
-- `ENABLE_NOTIFICATION_REDRIVE` - Enable dead-letter recording and background redrive for failed channel deliveries (`true` or `false`, default: `false`)
+- `ENABLE_NOTIFICATION_REDRIVE` - Enable dead-letter recording and background redrive for failed channel deliveries (`true` or `false`, default: `false`). PR preview environments (including OpenClaw previews) automatically resolve this to `false` when using shared Firestore, even if the base environment sets `true`, unless isolated test storage is configured via `FIRESTORE_EMULATOR_HOST`. Production workers are unchanged.
 - `NOTIFICATION_REDRIVE_WORKER_ROLE` - Scheduler execution role (`web`, `worker`, or `disabled`, default: `web`)
 - `NOTIFICATION_REDRIVE_INTERVAL_MS` - Background sweep interval in milliseconds (default: `60000`, Remote Config supported)
 - `NOTIFICATION_REDRIVE_BATCH_LIMIT` - Maximum candidate records per sweep (default: `50`, Remote Config supported)

@@ -155,6 +155,72 @@ describe('NotificationRedriveService', () => {
 			expect(service.isEnabled()).toBe(false);
 		});
 
+		it('disables redrive on OpenClaw and other PR previews sharing production Firestore even when ENABLE_NOTIFICATION_REDRIVE=true', () => {
+			const { resolveNotificationRedriveEnabled } = require('../../src/services/notification/NotificationRedriveService');
+			const previewEnvs = [
+				{ ENABLE_NOTIFICATION_REDRIVE: 'true', OPENCLAW_PREVIEW: 'true' },
+				{ ENABLE_NOTIFICATION_REDRIVE: 'true', OPENCLAW_PREVIEW_NAME: 'cabros-bot-pr-1619' },
+				{ ENABLE_NOTIFICATION_REDRIVE: 'true', IS_PULL_REQUEST: 'true', OPENCLAW_HOST: 'openclaw.tail5e4271.ts.net' },
+				{ ENABLE_NOTIFICATION_REDRIVE: 'true', IS_PULL_REQUEST: 'true', name: 'cabros-bot-pr-1619' },
+				{ ENABLE_NOTIFICATION_REDRIVE: 'true', pm_id: '12', pm_cwd: '/home/ubuntu/cabros-bot-prs/pr-1619' },
+				{ ENABLE_NOTIFICATION_REDRIVE: 'true', RENDER: 'true', IS_PULL_REQUEST: 'true' },
+				{ ENABLE_NOTIFICATION_REDRIVE: 'true', VERCEL_ENV: 'preview' },
+				{ ENABLE_NOTIFICATION_REDRIVE: 'true', RAILWAY_ENVIRONMENT_NAME: 'cabros-bot-pr-1619' },
+			];
+
+			for (const env of previewEnvs) {
+				expect(resolveNotificationRedriveEnabled(env)).toBe(false);
+			}
+
+			// Explicit opt-in backed by isolated emulator storage is allowed on previews
+			expect(resolveNotificationRedriveEnabled({
+				ENABLE_NOTIFICATION_REDRIVE: 'true',
+				OPENCLAW_PREVIEW: 'true',
+				FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080',
+			})).toBe(true);
+
+			// Emulator alone never enables redrive when flag is false/unset
+			expect(resolveNotificationRedriveEnabled({
+				ENABLE_NOTIFICATION_REDRIVE: 'false',
+				OPENCLAW_PREVIEW: 'true',
+				FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080',
+			})).toBe(false);
+
+			// Whitespace-only FIRESTORE_EMULATOR_HOST is not isolated storage
+			expect(resolveNotificationRedriveEnabled({
+				ENABLE_NOTIFICATION_REDRIVE: 'true',
+				OPENCLAW_PREVIEW: 'true',
+				FIRESTORE_EMULATOR_HOST: '   ',
+			})).toBe(false);
+
+			// Production worker (including PM2 production process) stays unchanged
+			expect(resolveNotificationRedriveEnabled({
+				ENABLE_NOTIFICATION_REDRIVE: 'true',
+				NODE_ENV: 'production',
+				pm_id: '0',
+				name: 'cabros-bot',
+				pm_cwd: '/home/ubuntu/cabros-bot',
+			})).toBe(true);
+		});
+
+		it('does not start worker or touch Firestore in preview mode even with ENABLE_NOTIFICATION_REDRIVE=true', () => {
+			process.env.ENABLE_NOTIFICATION_REDRIVE = 'true';
+			process.env.OPENCLAW_PREVIEW = 'true';
+			delete process.env.FIRESTORE_EMULATOR_HOST;
+
+			const AlertStorageService = require('../../src/services/storage/AlertStorageService');
+			const getFirestoreSpy = jest.spyOn(AlertStorageService, 'getFirestore');
+			expect(service.isEnabled()).toBe(false);
+			expect(service.getFirestore()).toBeNull();
+			expect(service.startWorker({ source: 'web' })).toBe(false);
+
+			const status = service.getStatus();
+			expect(status.enabled).toBe(false);
+			expect(status.ready).toBe(false);
+			expect(status.status).toBe('disabled');
+			expect(getFirestoreSpy).not.toHaveBeenCalled();
+		});
+
 		it('reports correct status payload without secret leak', () => {
 			const status = service.getStatus();
 			expect(status).toEqual({
