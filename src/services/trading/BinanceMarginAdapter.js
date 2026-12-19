@@ -354,6 +354,30 @@ function createBinanceMarginAdapter(options = {}) {
 		return effectivePause();
 	}
 
+	function unverifiableState(message) {
+		setError('MARGIN_STATE_UNVERIFIABLE');
+		countFailure();
+		throw new BinanceMarginServiceError(message, 'MARGIN_STATE_UNVERIFIABLE', 503);
+	}
+
+	function assertDecimalVerifiable(value, message) {
+		if (!decimalParts(value)) unverifiableState(message);
+	}
+
+	const LOAN_DECIMAL_FIELDS = [
+		'borrowedQty', 'soldQty', 'repurchasedQty', 'repaidQty', 'availableInventory',
+		'principal', 'interest', 'repaid', 'residualDebt', 'entryPrice',
+	];
+
+	function assertLoanVerifiable(active) {
+		for (const field of LOAN_DECIMAL_FIELDS) {
+			assertDecimalVerifiable(
+				active[field],
+				'Binance Margin loan amounts could not be verified; refusing state-changing step',
+			);
+		}
+	}
+
 	async function preflight({ symbol, scope, notional } = {}) {
 		requireEnabled();
 		requireSimulatorMode();
@@ -380,24 +404,18 @@ function createBinanceMarginAdapter(options = {}) {
 			);
 		}
 
-		if (exchange.available === false || exchange.balancesAvailable === false || exchange.debtVerified === false) {
-			setError('MARGIN_STATE_UNVERIFIABLE');
-			countFailure();
-			throw new BinanceMarginServiceError(
-				'Binance Margin balances, debt or exchange availability could not be verified',
-				'MARGIN_STATE_UNVERIFIABLE',
-				503,
-			);
+		if (exchange.available !== true || exchange.balancesAvailable !== true || exchange.debtVerified !== true) {
+			unverifiableState('Binance Margin balances, debt or exchange availability could not be verified');
 		}
-		if (compareDecimals(exchange.marginRatio, minMarginRatio) === null) {
-			setError('MARGIN_STATE_UNVERIFIABLE');
-			countFailure();
-			throw new BinanceMarginServiceError(
-				'Binance Margin ratio could not be verified',
-				'MARGIN_STATE_UNVERIFIABLE',
-				503,
-			);
-		}
+		// Every numeric exchange/config field a mutation will arithmetic on
+		// must be verifiable first: compareDecimals() returns null for
+		// malformed values, and a null comparison must never read as
+		// "within limits" or silently collapse a balance to '0'.
+		assertDecimalVerifiable(exchange.borrowableQty, 'Binance Margin borrowable quantity could not be verified');
+		assertDecimalVerifiable(exchange.quoteBalance, 'Binance Margin quote balance could not be verified');
+		assertDecimalVerifiable(exchange.marginRatio, 'Binance Margin ratio could not be verified');
+		assertDecimalVerifiable(minMarginRatio, 'Binance Margin minimum ratio configuration could not be verified');
+		assertDecimalVerifiable(maxNotional, 'Binance Margin maximum notional configuration could not be verified');
 		if (compareDecimals(exchange.marginRatio, minMarginRatio) < 0) {
 			setError('MARGIN_MINIMUM_NOT_MET');
 			countFailure();
@@ -643,8 +661,17 @@ function createBinanceMarginAdapter(options = {}) {
 					counters.duplicateLoanRequests += 1;
 					return sanitize(reservedLoan);
 				}
-				counters.duplicateLoanRequests += 1;
-				return reservation.promise;
+				if (!reservedLoan && reservation.settled) {
+					// Restored claim whose loan never landed (restart during
+					// preflight): the fingerprint matched above, so clear the
+					// stale entry and let this retry recreate the deterministic
+					// loan instead of awaiting a promise that will never settle.
+					borrowReservations.delete(key);
+					idempotencyKeys.delete(key);
+				} else {
+					counters.duplicateLoanRequests += 1;
+					return reservation.promise;
+				}
 			}
 			const existing = loans.get(claimed && claimed.fingerprint === fingerprint ? claimed.loanRef : loanRef);
 			if (existing) {
@@ -689,10 +716,18 @@ function createBinanceMarginAdapter(options = {}) {
 			entryPromise.catch(() => {});
 			const entry = { fingerprint, loanRef, promise: entryPromise, settled: false };
 			borrowReservations.set(key, entry);
+			// Claim the idempotency key synchronously with the reservation, so
+			// a snapshot taken mid-preflight preserves the fingerprint: after
+			// restart a conflicting reuse still conflicts instead of creating
+			// a second loan under a key whose first attempt never landed.
+			idempotencyKeys.set(key, { loanRef, fingerprint });
 			try {
 				await preflight({ symbol: normalizedSymbol, scope, notional });
 				counters.borrowAttempts += 1;
 
+				if (compareDecimals(exchange.borrowableQty, qty) === null) {
+					unverifiableState('Binance Margin borrowable quantity could not be verified');
+				}
 				if (compareDecimals(exchange.borrowableQty, qty) < 0) {
 					setError('MARGIN_INSUFFICIENT_BORROWABLE');
 					countFailure();
@@ -746,6 +781,10 @@ function createBinanceMarginAdapter(options = {}) {
 				return result;
 			} catch (error) {
 				borrowReservations.delete(key);
+				// A definitively rejected attempt releases its claim so the key
+				// can be reused; only a snapshot taken before this catch (a
+				// restart mid-preflight) keeps the claim, handled on restore.
+				if (!loans.has(loanRef)) idempotencyKeys.delete(key);
 				entryReject(error);
 				throw error;
 			}
@@ -754,6 +793,7 @@ function createBinanceMarginAdapter(options = {}) {
 		async sell({ loanRef, quantity, price } = {}) {
 			const active = requireRecord(loanRef);
 			assertNotIndeterminate(active);
+			assertLoanVerifiable(active);
 			const qty = readPositive(quantity, 'quantity');
 			const fillPrice = readPositive(price, 'price');
 			const notional = multiplyDecimals(qty, fillPrice);
@@ -800,6 +840,7 @@ function createBinanceMarginAdapter(options = {}) {
 		async buyback({ loanRef, quantity, price } = {}) {
 			const active = requireRecord(loanRef);
 			assertNotIndeterminate(active);
+			assertLoanVerifiable(active);
 			const qty = readPositive(quantity, 'quantity');
 			const fillPrice = readPositive(price, 'price');
 			const notional = multiplyDecimals(qty, fillPrice);
@@ -815,6 +856,9 @@ function createBinanceMarginAdapter(options = {}) {
 					'MARGIN_INSUFFICIENT_INVENTORY',
 					409,
 				);
+			}
+			if (compareDecimals(exchange.quoteBalance, notional) === null) {
+				unverifiableState('Binance Margin quote balance could not be verified');
 			}
 			if (compareDecimals(exchange.quoteBalance, notional) < 0) {
 				setError('MARGIN_INSUFFICIENT_BALANCE');
@@ -856,6 +900,7 @@ function createBinanceMarginAdapter(options = {}) {
 		async repay({ loanRef } = {}) {
 			const active = requireRecord(loanRef);
 			assertNotIndeterminate(active);
+			assertLoanVerifiable(active);
 			accrueInterest(active);
 			refreshDerived(active);
 			await preflight({ symbol: active.symbol, scope: MARGIN_SCOPE, notional: active.residualDebt });
@@ -884,6 +929,9 @@ function createBinanceMarginAdapter(options = {}) {
 			// Principal is settled by returning borrowed base (repaidQty), which
 			// was never credited to quoteBalance; only the interest portion is
 			// payable in quote. Accrual above ensures interestPart is current.
+			if (compareDecimals(exchange.quoteBalance, interestPart) === null) {
+				unverifiableState('Binance Margin quote balance could not be verified');
+			}
 			if (compareDecimals(exchange.quoteBalance, interestPart) < 0) {
 				setError('MARGIN_INSUFFICIENT_BALANCE');
 				countFailure();
@@ -919,6 +967,7 @@ function createBinanceMarginAdapter(options = {}) {
 		async reconcile({ loanRef } = {}) {
 			requireEnabled();
 			const active = requireRecord(loanRef);
+			assertLoanVerifiable(active);
 			if (takeEffect('reconcileUnavailable')) {
 				active.requiresReconciliation = true;
 				setError('MARGIN_RECONCILIATION_UNAVAILABLE');
@@ -995,8 +1044,12 @@ function createBinanceMarginAdapter(options = {}) {
 				borrowReservations.set(key, { fingerprint: value.fingerprint, loanRef: value.loanRef, promise: Promise.resolve(null), settled: true });
 			}
 		}
-		if (saved.record && loans.has(saved.record.loanRef)) record = loans.get(saved.record.loanRef);
-		else if (saved.record) { record = clone(saved.record); loans.set(record.loanRef, record); }
+		if (saved.record && loans.has(saved.record.loanRef)) {
+			record = loans.get(saved.record.loanRef);
+		} else if (saved.record) {
+			record = clone(saved.record);
+			loans.set(record.loanRef, record);
+		}
 		// A restored snapshot must project the outstanding loan, not whichever
 		// historical loan the saved record happened to point at.
 		record = [...loans.values()].find(isOutstandingLoan) || record;

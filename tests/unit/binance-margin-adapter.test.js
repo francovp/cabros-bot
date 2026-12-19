@@ -633,6 +633,95 @@ describe('Binance Margin adapter — idempotency, reconciliation, repay failure 
 		});
 	});
 
+	test('review: malformed borrowableQty and quoteBalance are rejected in preflight', async () => {
+		for (const exchange of [{ borrowableQty: null }, { borrowableQty: 'abc' }, { quoteBalance: null }, { quoteBalance: 'abc' }]) {
+			const { adapter } = makeAdapter({ exchange });
+			await expect(openLoan(adapter)).rejects.toMatchObject({
+				code: 'MARGIN_STATE_UNVERIFIABLE', statusCode: 503,
+			});
+			expect(adapter.getStatus()).toMatchObject({ state: 'idle', borrowAttempts: 0, borrowSuccesses: 0 });
+		}
+		// An unverifiable availability flag is not proof of availability either.
+		const donor = makeAdapter();
+		const snapshot = donor.adapter.snapshot();
+		snapshot.exchange.balancesAvailable = null;
+		const restored = makeAdapter({ initialState: snapshot }).adapter;
+		await expect(openLoan(restored)).rejects.toMatchObject({
+			code: 'MARGIN_STATE_UNVERIFIABLE', statusCode: 503,
+		});
+	});
+
+	test('review: a restored snapshot with a null quote balance cannot buy back', async () => {
+		const donor = makeAdapter();
+		const loan = await openLoan(donor.adapter);
+		await donor.adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		const snapshot = donor.adapter.snapshot();
+		snapshot.exchange.quoteBalance = null;
+		const restored = makeAdapter({ initialState: snapshot }).adapter;
+		await expect(restored.buyback({ loanRef: loan.loanRef, quantity: '1', price: '1000' }))
+			.rejects.toMatchObject({ code: 'MARGIN_STATE_UNVERIFIABLE', statusCode: 503 });
+		const position = restored.getPosition({ loanRef: loan.loanRef });
+		expect(position).toMatchObject({ soldQty: '1', repurchasedQty: '0', state: 'sold' });
+	});
+
+	test('review: malformed loan amounts in a restored snapshot block mutation', async () => {
+		const donor = makeAdapter();
+		const loan = await openLoan(donor.adapter);
+		await donor.adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		await donor.adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		const snapshot = donor.adapter.snapshot();
+		snapshot.loans.find(([, value]) => value.loanRef === loan.loanRef)[1].principal = 'abc';
+		const restored = makeAdapter({ initialState: snapshot }).adapter;
+		await expect(restored.repay({ loanRef: loan.loanRef })).rejects.toMatchObject({
+			code: 'MARGIN_STATE_UNVERIFIABLE', statusCode: 503,
+		});
+	});
+
+	test('review: a borrow reservation claimed before preflight survives restart', async () => {
+		let releaseGate;
+		const gate = new Promise((resolvePromise) => { releaseGate = resolvePromise; });
+		const gatedControl = makeControl({
+			getPauseState: () => gate.then(() => ({ paused: false, unavailable: false, inactive: false, storage: 'memory' })),
+		});
+		const { adapter } = makeAdapter({ controlService: gatedControl });
+		const inFlight = adapter.borrow({
+			idempotencyKey: 'restart-reservation',
+			symbol: SYMBOL,
+			scope: 'isolated',
+			quantity: '1',
+			price: '100',
+		});
+		// The synchronous reservation is already recorded while preflight pends.
+		const restarted = makeAdapter({ initialState: adapter.snapshot() }).adapter;
+		await expect(openLoan(restarted, { idempotencyKey: 'restart-reservation', quantity: '2' }))
+			.rejects.toMatchObject({ code: 'MARGIN_IDEMPOTENCY_CONFLICT', statusCode: 409 });
+		const retried = await openLoan(restarted, { idempotencyKey: 'restart-reservation' });
+		expect(retried).toMatchObject({ loanRef: expect.any(String), borrowedQty: '1' });
+		releaseGate();
+		await expect(inFlight).resolves.toMatchObject({ borrowedQty: '1' });
+	});
+
+	test('review: reconciliation state and per-attempt failures survive restart', async () => {
+		const donor = makeAdapter({ effects: { sellError: [true, true] } });
+		const loan = await openLoan(donor.adapter);
+		const firstFailure = await donor.adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		expect(firstFailure).toMatchObject({ state: 'sell_failed', requiresReconciliation: true, soldQty: '0' });
+
+		const restarted = makeAdapter({ initialState: donor.adapter.snapshot(), effects: { sellError: [true] } }).adapter;
+		await expect(restarted.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' }))
+			.rejects.toMatchObject({ code: 'MARGIN_RECONCILIATION_REQUIRED', statusCode: 409 });
+		await restarted.reconcile({ loanRef: loan.loanRef });
+		// The next attempt is a new attempt: it may fail (and require a new
+		// reconciliation) independently of the first.
+		const secondFailure = await restarted.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		expect(secondFailure).toMatchObject({ state: 'sell_failed', requiresReconciliation: true, soldQty: '0' });
+		// The donor's second one-shot effect is a separate attempt history; the
+		// restarted adapter's own exhausted effect now lets the sell through.
+		await restarted.reconcile({ loanRef: loan.loanRef });
+		const sold = await restarted.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		expect(sold).toMatchObject({ state: 'sold', soldQty: '1', requiresReconciliation: false });
+	});
+
 	test('error classes carry machine-readable codes and bounded error categories', () => {
 		const requestError = new BinanceMarginRequestError('bad', 'INVALID_MARGIN_REQUEST', 400);
 		const serviceError = new BinanceMarginServiceError('down', 'MARGIN_UNAVAILABLE', 503);
