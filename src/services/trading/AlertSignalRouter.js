@@ -1,6 +1,6 @@
 'use strict';
 
-const { binanceOrderService, getConfig, sellableQuantity, roundDownToStep: binanceRoundDownToStep } = require('./BinanceOrderService');
+const { binanceOrderService, getConfig, sellableQuantity, multiplyDecimals, formatDecimalParts, roundDownToStep: binanceRoundDownToStep } = require('./BinanceOrderService');
 const { TIMEFRAME_BAR_MS } = require('../alerts/signalRepeatCooldown');
 const { TIMEFRAME_MAP } = require('../tradingview/parseTradingViewSignal');
 const { reserveAutoTrade, finishAutoTrade } = require('./AutoTradeReservationService');
@@ -732,13 +732,14 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			? addDecimalStrings(sellResolution && sellResolution.freeBalance, sellResolution && sellResolution.lockedBalance)
 			: null;
 		const projectedInventoryQty = projectedDecimalTotal !== null
-			? Number(projectedDecimalTotal)
+			? projectedDecimalTotal
 			: (projectedSellable && projectedSellable.sellable
-				? ((sellFreeQty || 0) + (sellLockedQty || 0))
-				: sellFreeQty);
-		const authorizedFreeInventoryQuote = projectedInventoryQty !== null && sellPrice !== null
-			? projectedInventoryQty * sellPrice
-			: undefined;
+				? String((sellFreeQty || 0) + (sellLockedQty || 0))
+				: sellResolution && sellResolution.freeBalance);
+		const inventoryValue = projectedInventoryQty != null && sellPrice !== null
+			? multiplyDecimals(String(projectedInventoryQty), String(sellResolution.effectivePrice))
+			: null;
+		const authorizedFreeInventoryQuote = inventoryValue ? Number(formatDecimalParts(inventoryValue)) : undefined;
 		// Fresh dispatch quote for drift comparison; the evidence price must
 		// never be compared against itself.
 		let freshPrice;

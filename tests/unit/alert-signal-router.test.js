@@ -30,6 +30,8 @@ jest.mock('../../src/services/trading/BinanceOrderService', () => {
 		},
 		getConfig: () => mockConfig,
 		sellableQuantity: actual.sellableQuantity,
+		multiplyDecimals: actual.multiplyDecimals,
+		formatDecimalParts: actual.formatDecimalParts,
 	};
 });
 
@@ -1842,6 +1844,29 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		expect(result.reason).toBe('STRATEGY_NOT_ALLOWED');
 		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
 		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it('authorizes an exactly covered SELL when decimal inventory value rounds down in binary', async () => {
+		enableGate();
+		process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({
+			...JSON.parse(process.env.AUTO_TRADE_POLICY_JSON), sides: ['SELL'], maxNotional: 1000,
+		});
+		enableLiveAutoTrade();
+		const balance = {
+			symbol: 'BTCUSDT', sellable: true, quantity: '0.0003', freeBalance: '0.0003',
+			lockedBalance: '0', stepSize: '0.0001', minQty: '0.0001', minNotional: '5',
+			effectivePrice: '50000', estimatedNotional: '15', reason: null,
+		};
+		mockGetSellableQuantity.mockResolvedValue(balance);
+		mockPlaceOrder.mockResolvedValue({ success: true, dryRun: false, environment: 'testnet', order: { orderId: 903 } });
+		const result = await routeAlertToOrder({
+			alert: gateBuyAlert({ enriched: { sentiment: 'BEARISH', sentiment_score: -0.85, current_price: 50000 } }),
+			parsed: buyParsed({ side: 'SELL' }), signalId: 'gate-sell-decimal-value', requestId: 'r1', ...GATE_PARAMS,
+		});
+		expect(result.reason).toBe('ORDER_PENDING');
+		await waitForBackgroundTasks();
+		expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+		expect(gate.getStatus('gate-sell-decimal-value')).toMatchObject({ state: 'submitted' });
 	});
 
 	it('sums projected free and locked balances with exact decimal arithmetic', async () => {
