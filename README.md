@@ -500,7 +500,7 @@ Paging is coordinated across web replicas via a bounded Firestore lease and shar
 | `JOB_BACKLOG_PAGE_COOLDOWN_MS` | `900000` | `1000`–`86400000` | Minimum gap between repeat pages, so a sustained stall cannot storm the operator. Remote Config eligible. |
 | `JOB_BACKLOG_PROBE_INTERVAL_MS` | `60000` | `1000`–`3600000` | Background probe cadence. Remote Config eligible. |
 | `JOB_BACKLOG_PROBE_TIMEOUT_MS` | `10000` | `1000`–`300000` | Per-dependency probe deadline. Environment-only. |
-| `ENABLE_JOB_BACKLOG_MONITOR` | `true` | — | Master monitor gate. **Environment-only** — a process-startup gate, deliberately excluded from Remote Config. |
+| `ENABLE_JOB_BACKLOG_MONITOR` | `true` | — | Master monitor gate. **Environment-only** — a process-startup gate, deliberately excluded from Remote Config. PR preview environments (including OpenClaw PR previews) automatically resolve it to `false` when sharing production Firestore unless `FIRESTORE_EMULATOR_HOST` is set; status reports `backlogMonitorEnabled: false` and `backlogMonitorRunning: false`. (`ENABLE_NEWS_MONITOR_SCHEDULER` applies the same preview override, reporting `featureFlags.newsMonitorScheduler: false` and `dependencies.newsMonitorScheduler.status: "disabled"`.) |
 
 ### Job Queue Mode & Broker Readiness
 

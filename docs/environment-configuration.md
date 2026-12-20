@@ -375,7 +375,7 @@ Until that runs, the collection grows without bound. This is a deployment step â
 
 #### Async Job Backlog Monitoring
 
-- `ENABLE_JOB_BACKLOG_MONITOR` - Enable the periodic background async job backlog depth probe and operator paging (`true` or `false`, default: `true`)
+- `ENABLE_JOB_BACKLOG_MONITOR` - Enable the periodic background async job backlog depth probe and operator paging (`true` or `false`, default: `true`). PR preview environments (including OpenClaw PR previews) resolve this to `false` when sharing production Firestore unless isolated storage is configured via `FIRESTORE_EMULATOR_HOST`.
 - `JOB_BACKLOG_ALERT_THRESHOLD_MS` - Age in milliseconds at which the oldest queued job triggers an operator page (`1000`-`86400000`, default: `900000` / 15m, Remote Config supported)
 - `JOB_BACKLOG_PAGE_COOLDOWN_MS` - Cooldown in milliseconds between repeated backlog pages so a sustained stall cannot storm the operator (`1000`-`86400000`, default: `900000` / 15m, Remote Config supported)
 - `JOB_BACKLOG_PROBE_INTERVAL_MS` - Interval in milliseconds between background backlog depth probes (`1000`-`3600000`, default: `60000` / 1m, Remote Config supported)
@@ -720,7 +720,7 @@ Manual and scheduled runs resolve the same saved destinations. The manual `POST 
 
 #### News Monitor Scheduler
 
-- `ENABLE_NEWS_MONITOR_SCHEDULER` - Enable built-in recurring execution of news-monitor sweeps (default: `false`)
+- `ENABLE_NEWS_MONITOR_SCHEDULER` - Enable built-in recurring execution of news-monitor sweeps (default: `false`). PR preview environments (including OpenClaw PR previews) resolve this to `false` when sharing production Firestore unless isolated storage is configured via `FIRESTORE_EMULATOR_HOST`.
 - `NEWS_MONITOR_SCHEDULER_WORKER_ROLE` - Scheduler worker role: `web` (default), `worker`, or `disabled`.
 - `NEWS_MONITOR_SCHEDULER_INTERVAL_MS` - Background sweep interval in milliseconds (default: `300000`, bounds `10000`-`3600000`).
 - `NEWS_MONITOR_SCHEDULER_BATCH_LIMIT` - Maximum default news-monitor symbols processed per sweep (default: `50`, bounds `1`-`500`).
