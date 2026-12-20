@@ -282,7 +282,7 @@ class UtBotAlertService {
 		return this.symbolState[symbol];
 	}
 
-	_skip(symbol, reason) {
+	_skip(symbol, reason, meta = {}) {
 		const key = {
 			provider_error: 'providerError',
 			malformed: 'malformed',
@@ -293,12 +293,12 @@ class UtBotAlertService {
 		}[reason];
 		this.counters.skipped[key] += 1;
 		this._state(symbol).lastError = reason;
-		return { symbol, status: 'skipped', reason };
+		return { symbol, status: 'skipped', reason, ...meta };
 	}
 
-	async _fetchWithRetry(symbol) {
+	async _fetchWithRetry(symbol, warmupCandles = this.getWarmupCandles()) {
 		// Request one extra bar so dropping the in-progress candle preserves warmupCandles closed bars.
-		const limit = Math.min(MAX_WARMUP_CANDLES, this.getWarmupCandles() + 1);
+		const limit = Math.min(MAX_WARMUP_CANDLES, warmupCandles + 1);
 		let lastError;
 		for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt += 1) {
 			try {
@@ -314,11 +314,12 @@ class UtBotAlertService {
 	async evaluateSymbol(symbol) {
 		const state = this._state(symbol);
 		const now = this.deps.now();
+		const requiredCandles = this.getWarmupCandles();
 		state.lastCheckedAt = new Date(now).toISOString();
 
 		let rows;
 		try {
-			rows = await this._fetchWithRetry(symbol);
+			rows = await this._fetchWithRetry(symbol, requiredCandles);
 		} catch (error) {
 			console.warn(`[UtBotAlertService] Kline fetch failed for ${symbol}: ${error && error.message}`);
 			return this._skip(symbol, 'provider_error');
@@ -336,7 +337,12 @@ class UtBotAlertService {
 			if (closed[i].closeTime !== closed[i].openTime + FOUR_HOURS_MS - 1) return this._skip(symbol, 'malformed');
 			if (i > 0 && closed[i].openTime !== closed[i - 1].openTime + FOUR_HOURS_MS) return this._skip(symbol, 'gap');
 		}
-		if (closed.length < MIN_WARMUP_CANDLES) return this._skip(symbol, 'insufficient_history');
+		if (closed.length < requiredCandles) {
+			return this._skip(symbol, 'insufficient_history', {
+				requiredCandles,
+				receivedCandles: closed.length,
+			});
+		}
 
 		const latest = closed[closed.length - 1];
 		if (now - latest.closeTime > STALE_AFTER_MS) return this._skip(symbol, 'stale');

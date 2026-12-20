@@ -50,6 +50,7 @@ describe('UtBotAlertService', () => {
 		for (const k of ENV_KEYS) delete process.env[k];
 		process.env.ENABLE_UT_BOT_ALERTS = 'true';
 		process.env.UT_BOT_SYMBOLS = 'BTCUSDT';
+		process.env.UT_BOT_WARMUP_CANDLES = '12';
 	});
 
 	afterAll(() => {
@@ -207,8 +208,108 @@ describe('UtBotAlertService', () => {
 	it('skips insufficient history', async () => {
 		const { service, deps, lastClose } = makeService();
 		deps.fetchKlines.mockResolvedValueOnce(klines(SHORT_CLOSES.slice(0, 8), lastClose));
-		await service.runOnce();
+		const [result] = await service.runOnce();
+		expect(result).toEqual({
+			symbol: 'BTCUSDT',
+			status: 'skipped',
+			reason: 'insufficient_history',
+			requiredCandles: 12,
+			receivedCandles: 8,
+		});
 		expect(service.getStatus().counters.skipped.insufficientHistory).toBe(1);
+		expect(service.getStatus().symbols.BTCUSDT.lastEvaluatedCloseTime).toBeNull();
+	});
+
+	it('skips truncated 12-bar response when default 200 warm-up candles are required and evaluates once full history arrives (#1620)', async () => {
+		delete process.env.UT_BOT_WARMUP_CANDLES;
+		process.env.UT_BOT_MODE = 'delivery';
+		process.env.UT_BOT_TELEGRAM_CHAT_IDS = '-100123';
+		const { service, deps, lastClose } = makeService();
+
+		// Exact offline reproduction fixture from #1620:
+		// 188 bars closing at 100 (high 110, low 90), 11 bars closing at 100 (high 101, low 99), final bar closing at 97 (high 98, low 96).
+		const fullBars = [
+			...Array.from({ length: 188 }, () => ({ close: 100, high: 110, low: 90 })),
+			...Array.from({ length: 11 }, () => ({ close: 100, high: 101, low: 99 })),
+			{ close: 97, high: 98, low: 96 },
+		];
+		const toRows = (bars) => {
+			const firstOpen = lastClose + 1 - bars.length * FOUR_HOURS_MS;
+			return bars.map((bar, i) => {
+				const openTime = firstOpen + i * FOUR_HOURS_MS;
+				return [openTime, '100', String(bar.high), String(bar.low), String(bar.close), '10', openTime + FOUR_HOURS_MS - 1];
+			});
+		};
+
+		// Truncated 12-bar response skips without emitting, reserving, or advancing watermark.
+		deps.fetchKlines.mockResolvedValueOnce(toRows(fullBars.slice(-12)));
+		const [skipped] = await service.runOnce();
+		expect(skipped).toEqual({
+			symbol: 'BTCUSDT',
+			status: 'skipped',
+			reason: 'insufficient_history',
+			requiredCandles: 200,
+			receivedCandles: 12,
+		});
+		expect(deps.reserve).not.toHaveBeenCalled();
+		expect(deps.sendWithNotificationRouting).not.toHaveBeenCalled();
+		expect(service.getStatus().symbols.BTCUSDT.lastEvaluatedCloseTime).toBeNull();
+
+		// Later complete 200-bar response evaluates the exact same close once with no UT Short cross.
+		deps.fetchKlines.mockResolvedValueOnce(toRows(fullBars));
+		const [evaluated] = await service.runOnce();
+		expect(evaluated).toEqual({ symbol: 'BTCUSDT', status: 'evaluated', signal: null });
+		expect(deps.reserve).not.toHaveBeenCalled();
+		expect(deps.sendWithNotificationRouting).not.toHaveBeenCalled();
+		expect(service.getStatus().counters.signals).toBe(0);
+		expect(service.getStatus().counters.evaluations).toBe(1);
+		expect(service.getStatus().symbols.BTCUSDT.lastEvaluatedCloseTime).toBe(new Date(lastClose).toISOString());
+
+		// Repeated poll at the same close is deduplicated via the watermark.
+		deps.fetchKlines.mockResolvedValueOnce(toRows(fullBars));
+		const [repeat] = await service.runOnce();
+		expect(repeat).toEqual({ symbol: 'BTCUSDT', status: 'already_evaluated' });
+		expect(service.getStatus().counters.evaluations).toBe(1);
+	});
+
+	it('does not count an open bar toward the required warm-up count (#1620)', async () => {
+		delete process.env.UT_BOT_WARMUP_CANDLES;
+		const { service, deps, lastClose } = makeService();
+		const closes = Array.from({ length: 200 }, () => 100);
+		// 199 closed bars + 1 in-progress bar = 200 total rows.
+		deps.fetchKlines.mockResolvedValueOnce(klines(closes, lastClose + FOUR_HOURS_MS));
+		const [result] = await service.runOnce();
+		expect(result).toEqual({
+			symbol: 'BTCUSDT',
+			status: 'skipped',
+			reason: 'insufficient_history',
+			requiredCandles: 200,
+			receivedCandles: 199,
+		});
+		expect(service.getStatus().symbols.BTCUSDT.lastEvaluatedCloseTime).toBeNull();
+	});
+
+	it('enforces the MAX_WARMUP_CANDLES=1000 cap boundary (#1620)', async () => {
+		process.env.UT_BOT_WARMUP_CANDLES = '1000';
+		const { service, deps, lastClose } = makeService();
+		const closes = Array.from({ length: 1000 }, () => 100);
+
+		// 999 closed + 1 open skips when capped at 1000.
+		deps.fetchKlines.mockResolvedValueOnce(klines(closes, lastClose + FOUR_HOURS_MS));
+		const [skipped] = await service.runOnce();
+		expect(deps.fetchKlines).toHaveBeenCalledWith({ symbol: 'BTCUSDT', interval: '4h', limit: 1000 });
+		expect(skipped).toEqual({
+			symbol: 'BTCUSDT',
+			status: 'skipped',
+			reason: 'insufficient_history',
+			requiredCandles: 1000,
+			receivedCandles: 999,
+		});
+
+		// 1000 closed bars evaluates cleanly.
+		deps.fetchKlines.mockResolvedValueOnce(klines(closes, lastClose));
+		const [evaluated] = await service.runOnce();
+		expect(evaluated).toEqual({ symbol: 'BTCUSDT', status: 'evaluated', signal: null });
 	});
 
 	it('skips malformed rows', async () => {
