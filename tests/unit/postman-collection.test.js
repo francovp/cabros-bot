@@ -2612,7 +2612,92 @@ describe('Binance Spot contingent order contracts (issue #805)', () => {
 
 		const getOperation = contract.paths['/api/trading/binance/orders'].get;
 		const queryNames = getOperation.parameters.map((parameter) => parameter.name);
-		expect(queryNames).toEqual(expect.arrayContaining(['orderListId', 'listClientOrderId']));
+		expect(queryNames).toEqual(expect.arrayContaining(['orderListId', 'listClientOrderId', 'mode']));
+		const observationMode = getOperation.parameters.find((parameter) => parameter.name === 'mode');
+		expect(observationMode.schema.enum).toEqual(['observation']);
+		expect(contract.components.schemas.BinanceOrdersQueryResult.properties).toEqual(expect.objectContaining({
+			mode: expect.any(Object),
+			reconciled: expect.any(Object),
+			persisted: expect.any(Object),
+		}));
+		const queryExamples = contract.components.responses.BinanceOrdersQueryResult.content['application/json'].examples;
+		expect(queryExamples.observationOrderList.value).toMatchObject({
+			success: true,
+			mode: 'observation',
+			reconciled: false,
+			persisted: false,
+		});
+		const observationItem = findItem(collection.item, 'GET Binance Orders (by listClientOrderId, observation mode)');
+		expect(observationItem).toBeDefined();
+		expect(observationItem.request.url.raw).toContain('mode=observation');
+		expect(observationItem.request.url.query).toEqual(expect.arrayContaining([
+			expect.objectContaining({ key: 'mode', value: 'observation' }),
+		]));
+		const observationTestScript = observationItem.event?.find((event) => event.listen === 'test')?.script?.exec?.join('\n') || '';
+		expect(observationTestScript).toContain('pm.test(');
+		expect(observationTestScript).toContain('pm.response.to.have.status(200)');
+		expect(observationTestScript).toContain('json.mode');
+		expect(observationTestScript).toContain('json.reconciled');
+		expect(observationTestScript).toContain('json.persisted');
+		const observationFound = JSON.parse(observationItem.response.find((response) => response.code === 200).body);
+		expect(observationFound).toMatchObject({
+			success: true,
+			mode: 'observation',
+			reconciled: false,
+			persisted: false,
+			orderList: { orderListId: 77, listClientOrderId: 'cb-list-77' },
+		});
+		const observationNotFound = JSON.parse(observationItem.response.find((response) => response.code === 404).body);
+		expect(observationNotFound).toMatchObject({
+			success: false,
+			code: 'ORDER_LIST_NOT_FOUND',
+			mode: 'observation',
+			reconciled: false,
+			persisted: false,
+			retryable: false,
+		});
+		const observationUnavailable = JSON.parse(observationItem.response.find((response) => response.code === 502).body);
+		expect(observationUnavailable).toMatchObject({
+			success: false,
+			code: 'BINANCE_QUERY_FAILED',
+			mode: 'observation',
+			reconciled: false,
+			persisted: false,
+			retryable: true,
+		});
+		const invalidModeItem = findItem(collection.item, 'GET Binance Orders (invalid mode - 400)');
+		expect(invalidModeItem).toBeDefined();
+		expect(invalidModeItem.request.url.query).toEqual(expect.arrayContaining([
+			expect.objectContaining({ key: 'mode', value: 'invalid' }),
+		]));
+		const invalidModeScript = invalidModeItem.event?.find((event) => event.listen === 'test')?.script?.exec?.join('\n') || '';
+		expect(invalidModeScript).toContain('pm.test(');
+		expect(invalidModeScript).toContain('pm.response.to.have.status(400)');
+		expect(invalidModeScript).toContain('INVALID_ORDER_REQUEST');
+		expect(invalidModeScript).toContain('json.retryable');
+		expect(invalidModeScript).toContain('json.requestId');
+		expect(JSON.parse(invalidModeItem.response.find((response) => response.code === 400).body)).toMatchObject({
+			success: false,
+			code: 'INVALID_ORDER_REQUEST',
+			retryable: false,
+		});
+		const incompatibleModeItem = findItem(collection.item, 'GET Binance Orders (observation mode with reconciliation=ambiguous - 400)');
+		expect(incompatibleModeItem).toBeDefined();
+		expect(incompatibleModeItem.request.url.query).toEqual(expect.arrayContaining([
+			expect.objectContaining({ key: 'mode', value: 'observation' }),
+			expect.objectContaining({ key: 'reconciliation', value: 'ambiguous' }),
+		]));
+		const incompatibleModeScript = incompatibleModeItem.event?.find((event) => event.listen === 'test')?.script?.exec?.join('\n') || '';
+		expect(incompatibleModeScript).toContain('pm.test(');
+		expect(incompatibleModeScript).toContain('pm.response.to.have.status(400)');
+		expect(incompatibleModeScript).toContain('INVALID_ORDER_REQUEST');
+		expect(incompatibleModeScript).toContain('json.retryable');
+		expect(incompatibleModeScript).toContain('json.requestId');
+		expect(JSON.parse(incompatibleModeItem.response.find((response) => response.code === 400).body)).toMatchObject({
+			success: false,
+			code: 'INVALID_ORDER_REQUEST',
+			retryable: false,
+		});
 		const orderTypes = contract.components.schemas.BinanceOrderRequest.properties.type.enum;
 		expect(orderTypes).toEqual(expect.arrayContaining(examples.map(([, type]) => type)));
 		expect(contract.components.schemas.BinanceOrderRequest.properties).toEqual(expect.objectContaining({

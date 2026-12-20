@@ -1338,6 +1338,19 @@ function normalizeOrderQuery(query = {}) {
 		throw new BinanceOrderRequestError('order queries may include only one order or order-list identifier');
 	}
 
+	// Explicit opt-in observation mode (issue #1622): a read-only exchange
+	// lookup with no bracket-storage, audit, or fill-ledger writes. Any
+	// other mode value is rejected instead of silently falling back to the
+	// default reconciliation path.
+	let observation = false;
+	if (query.mode !== undefined && query.mode !== null) {
+		if (query.mode === 'observation') {
+			observation = true;
+		} else {
+			throw new BinanceOrderRequestError('mode must be "observation" when provided; omit mode for default reconciliation');
+		}
+	}
+
 	let limit = 50;
 	if (hasQueryParam(query.limit)) {
 		const limitStr = String(query.limit).trim();
@@ -1355,6 +1368,7 @@ function normalizeOrderQuery(query = {}) {
 		orderListId,
 		listClientOrderId,
 		limit,
+		observation,
 	};
 }
 
@@ -1863,6 +1877,7 @@ function createBinanceOrderService({
 				orderListId,
 				listClientOrderId,
 				limit,
+				observation,
 			} = normalizeOrderQuery(query);
 
 			if (!config.allowedSymbols.includes(symbol)) {
@@ -1901,6 +1916,19 @@ function createBinanceOrderService({
 				}
 				orderList = await hydrateOrderListReports(client, orderList, config.timeoutMs);
 				const sanitizedOrderList = sanitizeOrderListResponse(orderList || {});
+				if (observation) {
+					// No-write diagnostic read (issue #1622): return the exchange
+					// evidence only. Bracket storage is neither written nor read,
+					// so no persisted origin/alert/setup provenance is invented.
+					return {
+						success: true,
+						environment: config.environment,
+						mode: 'observation',
+						reconciled: false,
+						persisted: false,
+						orderList: sanitizedOrderList,
+					};
+				}
 				let persistedRecord = null;
 				try {
 					persistedRecord = await bracketOrderStorageService.recordOrderList({
@@ -1944,6 +1972,7 @@ function createBinanceOrderService({
 					return {
 						success: true,
 						environment: config.environment,
+						...(observation ? { mode: 'observation', reconciled: false, persisted: false } : {}),
 						order: sanitizeOrderResponse(order || {}),
 					};
 				} catch (error) {
@@ -1963,6 +1992,7 @@ function createBinanceOrderService({
 				return {
 					success: true,
 					environment: config.environment,
+					...(observation ? { mode: 'observation', reconciled: false, persisted: false } : {}),
 					orders: sanitizedOrders,
 					count: sanitizedOrders.length,
 				};

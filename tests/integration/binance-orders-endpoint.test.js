@@ -956,6 +956,172 @@ describe('Binance orders API', () => {
 				error: 'Binance order not found',
 			});
 		});
+
+		describe('observation mode (issue #1622)', () => {
+			const orderListFixture = {
+				orderListId: 77,
+				symbol: 'BTCUSDT',
+				listClientOrderId: 'cb-list-77',
+				listStatusType: 'EXEC_STARTED',
+				listOrderStatus: 'EXECUTING',
+				orders: [{ symbol: 'BTCUSDT', orderId: 78, clientOrderId: 'cb-working-77' }],
+				orderReports: [{
+					symbol: 'BTCUSDT',
+					orderId: 78,
+					clientOrderId: 'cb-working-77',
+					status: 'FILLED',
+					type: 'LIMIT',
+					side: 'BUY',
+					origQty: '0.001',
+					price: '60000',
+					fills: [{ tradeId: 1, price: '60000', qty: '0.001', commission: '0.000001', commissionAsset: 'BTC' }],
+				}],
+			};
+
+			function spyOnWriters() {
+				return {
+					auditSpy: jest.spyOn(binanceOrderAuditService, 'recordMutation').mockResolvedValue({}),
+					ledgerSpy: jest.spyOn(tradeLedgerService, 'recordOrderFills').mockResolvedValue({}),
+					bracketStorageSpy: jest.spyOn(bracketOrderStorageService, 'recordOrderList').mockResolvedValue({
+						orderListId: 77,
+						terminal: false,
+						request: { origin: 'admin_alert', alertId: 'alert-77', setupType: 'breakout' },
+					}),
+					getBracketSpy: jest.spyOn(bracketOrderStorageService, 'getBracketOrder').mockResolvedValue({
+						request: { origin: 'admin_alert', alertId: 'alert-77', setupType: 'breakout' },
+					}),
+				};
+			}
+
+			function restoreWriters(spies) {
+				Object.values(spies).forEach((spy) => spy.mockRestore());
+			}
+
+			function expectZeroStateChangingCalls(spies) {
+				expect(spies.bracketStorageSpy).not.toHaveBeenCalled();
+				expect(spies.getBracketSpy).not.toHaveBeenCalled();
+				expect(spies.auditSpy).not.toHaveBeenCalled();
+				expect(spies.ledgerSpy).not.toHaveBeenCalled();
+				expect(client.submitNewOrder).not.toHaveBeenCalled();
+				if (client.cancelOrder) expect(client.cancelOrder).not.toHaveBeenCalled();
+			}
+
+			it('returns sanitized order-list evidence with zero persistence calls when found', async () => {
+				client.getOCO = jest.fn().mockResolvedValue(orderListFixture);
+				client.cancelOrder = jest.fn().mockResolvedValue({});
+				const spies = spyOnWriters();
+				try {
+					const response = await request(app)
+						.get('/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation')
+						.set('x-api-key', 'test-key')
+						.expect(200);
+
+					expect(client.getOCO).toHaveBeenCalledWith({ origClientOrderId: 'cb-list-77' });
+					expect(response.body).toMatchObject({
+						success: true,
+						environment: 'testnet',
+						mode: 'observation',
+						reconciled: false,
+						persisted: false,
+						orderList: { orderListId: 77, listClientOrderId: 'cb-list-77' },
+					});
+					// Persisted provenance must not be invented from storage in observation mode.
+					expect(response.body).not.toHaveProperty('origin');
+					expect(response.body).not.toHaveProperty('alertId');
+					expect(response.body).not.toHaveProperty('setupType');
+					expectZeroStateChangingCalls(spies);
+				} finally {
+					restoreWriters(spies);
+				}
+			});
+
+			it('distinguishes Binance-not-found as 404 with zero persistence calls', async () => {
+				const notFound = new Error('Unknown order sent.');
+				notFound.code = -2013;
+				client.getOCO = jest.fn().mockRejectedValue(notFound);
+				const spies = spyOnWriters();
+				try {
+					const response = await request(app)
+						.get('/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation')
+						.set('x-api-key', 'test-key')
+						.expect(404);
+
+					expect(response.body).toMatchObject({
+						success: false,
+						code: 'ORDER_LIST_NOT_FOUND',
+						mode: 'observation',
+						reconciled: false,
+						persisted: false,
+						retryable: false,
+					});
+					expectZeroStateChangingCalls(spies);
+				} finally {
+					restoreWriters(spies);
+				}
+			});
+
+			it('distinguishes status-unavailable timeout as retryable 502 with zero persistence calls', async () => {
+				const timeoutError = new Error('operation timed out after 10000ms');
+				timeoutError.code = 'ETIMEDOUT';
+				client.getOCO = jest.fn().mockRejectedValue(timeoutError);
+				const spies = spyOnWriters();
+				try {
+					const response = await request(app)
+						.get('/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation')
+						.set('x-api-key', 'test-key')
+						.expect(502);
+
+					expect(response.body).toMatchObject({
+						success: false,
+						code: 'BINANCE_QUERY_FAILED',
+						mode: 'observation',
+						reconciled: false,
+						persisted: false,
+						retryable: true,
+					});
+					expectZeroStateChangingCalls(spies);
+				} finally {
+					restoreWriters(spies);
+				}
+			});
+
+			it('rejects unrecognised mode values with 400 before touching Binance or writers', async () => {
+				client.getOCO = jest.fn().mockResolvedValue(orderListFixture);
+				const spies = spyOnWriters();
+				try {
+					const response = await request(app)
+						.get('/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observaton')
+						.set('x-api-key', 'test-key')
+						.expect(400);
+
+					expect(response.body.code).toBe('INVALID_ORDER_REQUEST');
+					expect(MainClient).not.toHaveBeenCalled();
+					expect(client.getOCO).not.toHaveBeenCalled();
+					expectZeroStateChangingCalls(spies);
+				} finally {
+					restoreWriters(spies);
+				}
+			});
+
+			it('rejects mode=observation combined with reconciliation=ambiguous', async () => {
+				const response = await request(app)
+					.get('/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation&reconciliation=ambiguous')
+					.set('x-api-key', 'test-key')
+					.expect(400);
+
+				expect(response.body.code).toBe('INVALID_ORDER_REQUEST');
+				expect(MainClient).not.toHaveBeenCalled();
+			});
+
+			it('still requires authentication in observation mode', async () => {
+				const response = await request(app)
+					.get('/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation')
+					.expect(401);
+
+				expect(response.body.error).toContain('Missing API key');
+				expect(MainClient).not.toHaveBeenCalled();
+			});
+		});
 	});
 
 	describe('demo environment integration', () => {
