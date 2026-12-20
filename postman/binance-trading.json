@@ -5373,6 +5373,28 @@
 			},
 			{
 				"name": "GET Binance Orders (by listClientOrderId, observation mode)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"exec": [
+								"pm.test(\"status is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"observation response preserves no-write flags\", function () {",
+								"    var json = pm.response.json();",
+								"    pm.expect(json.success).to.be.true;",
+								"    pm.expect(json.environment).to.be.a(\"string\").and.not.empty;",
+								"    pm.expect(json.mode).to.eql(\"observation\");",
+								"    pm.expect(json.reconciled).to.be.false;",
+								"    pm.expect(json.persisted).to.be.false;",
+								"    pm.expect(json.orderList).to.be.an(\"object\");",
+								"});"
+							],
+							"type": "text/javascript"
+						}
+					}
+				],
 				"request": {
 					"method": "GET",
 					"header": [
@@ -5428,6 +5450,148 @@
 						"status": "Bad Gateway",
 						"code": 502,
 						"body": "{\n  \"success\": false,\n  \"error\": \"Binance order-list query failed\",\n  \"code\": \"BINANCE_QUERY_FAILED\",\n  \"mode\": \"observation\",\n  \"reconciled\": false,\n  \"persisted\": false,\n  \"retryable\": true\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Binance Orders (invalid mode - 400)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"exec": [
+								"pm.test(\"status is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"error envelope reports INVALID_ORDER_REQUEST\", function () {",
+								"    var json = pm.response.json();",
+								"    pm.expect(json.success).to.be.false;",
+								"    pm.expect(json.error).to.be.a(\"string\").and.not.empty;",
+								"    pm.expect(json.code).to.eql(\"INVALID_ORDER_REQUEST\");",
+								"    pm.expect(json.retryable).to.be.false;",
+								"    pm.expect(json.requestId).to.be.a(\"string\").and.not.empty;",
+								"});"
+							],
+							"type": "text/javascript"
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Rejects unsupported mode values instead of silently falling back to default reconciliation.",
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=invalid",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"orders"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "listClientOrderId",
+								"value": "cb-list-77"
+							},
+							{
+								"key": "mode",
+								"value": "invalid"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Bad Request",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"mode must be \\\"observation\\\" when provided; omit mode for default reconciliation\",\n  \"code\": \"INVALID_ORDER_REQUEST\",\n  \"requestId\": \"req-invalid-mode-example\",\n  \"retryable\": false\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Binance Orders (observation mode with reconciliation=ambiguous - 400)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"exec": [
+								"pm.test(\"status is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"error envelope reports INVALID_ORDER_REQUEST\", function () {",
+								"    var json = pm.response.json();",
+								"    pm.expect(json.success).to.be.false;",
+								"    pm.expect(json.error).to.be.a(\"string\").and.not.empty;",
+								"    pm.expect(json.code).to.eql(\"INVALID_ORDER_REQUEST\");",
+								"    pm.expect(json.retryable).to.be.false;",
+								"    pm.expect(json.requestId).to.be.a(\"string\").and.not.empty;",
+								"});"
+							],
+							"type": "text/javascript"
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Rejects combining mode=observation with reconciliation=ambiguous instead of silently ignoring one parameter.",
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation&reconciliation=ambiguous",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"orders"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "listClientOrderId",
+								"value": "cb-list-77"
+							},
+							{
+								"key": "mode",
+								"value": "observation"
+							},
+							{
+								"key": "reconciliation",
+								"value": "ambiguous"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Bad Request",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"mode=observation cannot be combined with reconciliation=ambiguous\",\n  \"code\": \"INVALID_ORDER_REQUEST\",\n  \"requestId\": \"req-incompatible-mode-example\",\n  \"retryable\": false\n}"
 					}
 				]
 			},
