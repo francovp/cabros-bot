@@ -1,0 +1,346 @@
+{
+	"sameCloseDifferentOhlcv": {
+		"asOf": "2026-01-02T00:00:00Z",
+		"left": {
+			"meta": {
+				"source": "synthetic-feed-a",
+				"venue": "SYNTH_VENUE_A",
+				"symbol": "TESTUSDT",
+				"interval": "4h",
+				"volumeUnit": "base",
+				"retrievedAt": "2026-01-02T00:01:00Z"
+			},
+			"candles": [
+				{
+					"openTime": "2026-01-01T16:00:00Z",
+					"closeTime": "2026-01-01T20:00:00Z",
+					"open": 100,
+					"high": 105,
+					"low": 95,
+					"close": 102,
+					"volume": 40,
+					"isClosed": true
+				}
+			]
+		},
+		"right": {
+			"meta": {
+				"source": "synthetic-feed-b",
+				"venue": "SYNTH_VENUE_B",
+				"symbol": "TESTUSDT",
+				"interval": "4h",
+				"volumeUnit": "base",
+				"retrievedAt": "2026-01-02T00:02:00Z",
+				"note": "normalized operator export"
+			},
+			"candles": [
+				{
+					"openTime": "2026-01-01T16:00:00Z",
+					"closeTime": "2026-01-01T20:00:00Z",
+					"open": 100,
+					"high": 106,
+					"low": 95,
+					"close": 102,
+					"volume": 41,
+					"isClosed": true
+				}
+			]
+		}
+	},
+	"incompatibleUnits": {
+		"asOf": "2026-01-02T00:00:00Z",
+		"left": {
+			"meta": {
+				"source": "synthetic-base",
+				"venue": "SYNTH_A",
+				"symbol": "TESTUSDT",
+				"interval": "1h",
+				"volumeUnit": "base"
+			},
+			"candles": [
+				{
+					"openTime": "2026-01-01T19:00:00Z",
+					"closeTime": "2026-01-01T20:00:00Z",
+					"open": 100,
+					"high": 104,
+					"low": 98,
+					"close": 101,
+					"volume": 50
+				}
+			]
+		},
+		"right": {
+			"meta": {
+				"source": "synthetic-quote",
+				"venue": "SYNTH_B",
+				"symbol": "TESTUSDT",
+				"interval": "1h",
+				"volumeUnit": "quote"
+			},
+			"candles": [
+				{
+					"openTime": "2026-01-01T19:00:00Z",
+					"closeTime": "2026-01-01T20:00:00Z",
+					"open": 100,
+					"high": 104,
+					"low": 98,
+					"close": 101,
+					"volume": 5050
+				}
+			]
+		}
+	},
+	"timestampMismatch": {
+		"asOf": "2026-01-02T00:00:00Z",
+		"left": {
+			"meta": {
+				"source": "synthetic-a",
+				"venue": "SYNTH_A",
+				"symbol": "TESTUSDT",
+				"interval": "1h",
+				"volumeUnit": "base"
+			},
+			"candles": [
+				{
+					"openTime": "2026-01-01T18:00:00Z",
+					"closeTime": "2026-01-01T19:00:00Z",
+					"open": 100,
+					"high": 102,
+					"low": 99,
+					"close": 101,
+					"volume": 10
+				},
+				{
+					"openTime": "2026-01-01T19:00:00Z",
+					"closeTime": "2026-01-01T20:00:00Z",
+					"open": 101,
+					"high": 103,
+					"low": 100,
+					"close": 102,
+					"volume": 12
+				}
+			]
+		},
+		"right": {
+			"meta": {
+				"source": "synthetic-b",
+				"venue": "SYNTH_B",
+				"symbol": "TESTUSDT",
+				"interval": "1h",
+				"volumeUnit": "base"
+			},
+			"candles": [
+				{
+					"openTime": "2026-01-01T18:00:00Z",
+					"closeTime": "2026-01-01T19:00:00Z",
+					"open": 100,
+					"high": 102,
+					"low": 99,
+					"close": 101,
+					"volume": 10
+				},
+				{
+					"openTime": "2026-01-01T19:30:00Z",
+					"closeTime": "2026-01-01T20:30:00Z",
+					"open": 101,
+					"high": 103,
+					"low": 100,
+					"close": 102,
+					"volume": 12
+				}
+			]
+		}
+	},
+	"duplicates": {
+		"asOf": "2026-01-02T00:00:00Z",
+		"left": {
+			"meta": {
+				"source": "synthetic-a",
+				"venue": "SYNTH_A",
+				"symbol": "TESTUSDT",
+				"interval": "4h",
+				"volumeUnit": "base"
+			},
+			"candles": [
+				{
+					"openTime": "2026-01-01T12:00:00Z",
+					"closeTime": "2026-01-01T16:00:00Z",
+					"open": 100,
+					"high": 105,
+					"low": 99,
+					"close": 104,
+					"volume": 20
+				},
+				{
+					"openTime": "2026-01-01T16:00:00Z",
+					"closeTime": "2026-01-01T20:00:00Z",
+					"open": 104,
+					"high": 106,
+					"low": 101,
+					"close": 105,
+					"volume": 30
+				},
+				{
+					"openTime": "2026-01-01T16:00:00Z",
+					"closeTime": "2026-01-01T20:00:00Z",
+					"open": 104,
+					"high": 107,
+					"low": 101,
+					"close": 105,
+					"volume": 31
+				}
+			]
+		},
+		"right": {
+			"meta": {
+				"source": "synthetic-b",
+				"venue": "SYNTH_B",
+				"symbol": "TESTUSDT",
+				"interval": "4h",
+				"volumeUnit": "base"
+			},
+			"candles": [
+				{
+					"openTime": "2026-01-01T12:00:00Z",
+					"closeTime": "2026-01-01T16:00:00Z",
+					"open": 100,
+					"high": 105,
+					"low": 99,
+					"close": 104,
+					"volume": 20
+				},
+				{
+					"openTime": "2026-01-01T16:00:00Z",
+					"closeTime": "2026-01-01T20:00:00Z",
+					"open": 104,
+					"high": 106,
+					"low": 101,
+					"close": 105,
+					"volume": 30
+				}
+			]
+		}
+	},
+	"openCandle": {
+		"asOf": "2026-01-01T20:00:00Z",
+		"left": {
+			"meta": {
+				"source": "synthetic-a",
+				"venue": "SYNTH_A",
+				"symbol": "TESTUSDT",
+				"interval": "4h",
+				"volumeUnit": "base"
+			},
+			"candles": [
+				{
+					"openTime": "2026-01-01T12:00:00Z",
+					"closeTime": "2026-01-01T16:00:00Z",
+					"open": 100,
+					"high": 105,
+					"low": 99,
+					"close": 104,
+					"volume": 20,
+					"isClosed": true
+				},
+				{
+					"openTime": "2026-01-01T16:00:00Z",
+					"closeTime": "2026-01-01T20:00:00Z",
+					"open": 104,
+					"high": 108,
+					"low": 102,
+					"close": 107,
+					"volume": 25,
+					"isClosed": false
+				},
+				{
+					"openTime": "2026-01-01T20:00:00Z",
+					"closeTime": "2026-01-02T00:00:00Z",
+					"open": 107,
+					"high": 109,
+					"low": 106,
+					"close": 108,
+					"volume": 5
+				}
+			]
+		},
+		"right": {
+			"meta": {
+				"source": "synthetic-b",
+				"venue": "SYNTH_B",
+				"symbol": "TESTUSDT",
+				"interval": "4h",
+				"volumeUnit": "base"
+			},
+			"candles": [
+				{
+					"openTime": "2026-01-01T12:00:00Z",
+					"closeTime": "2026-01-01T16:00:00Z",
+					"open": 100,
+					"high": 105,
+					"low": 99,
+					"close": 104,
+					"volume": 20,
+					"isClosed": true
+				},
+				{
+					"openTime": "2026-01-01T16:00:00Z",
+					"closeTime": "2026-01-01T20:00:00Z",
+					"open": 104,
+					"high": 108,
+					"low": 102,
+					"close": 107,
+					"volume": 25,
+					"isClosed": true
+				}
+			]
+		}
+	},
+	"metadataDifferenceValidPair": {
+		"asOf": "2026-01-02T00:00:00Z",
+		"left": {
+			"meta": {
+				"source": "operator-export-a",
+				"venue": "SYNTH_EXCHANGE_1",
+				"feed": "spot-normalized",
+				"symbol": "TESTUSDT",
+				"interval": "4h",
+				"volumeUnit": "base",
+				"retrievedAt": "2026-01-02T00:01:00Z"
+			},
+			"candles": [
+				{
+					"openTime": "2026-01-01T16:00:00Z",
+					"closeTime": "2026-01-01T20:00:00Z",
+					"open": 100,
+					"high": 105,
+					"low": 95,
+					"close": 102,
+					"volume": 40
+				}
+			]
+		},
+		"right": {
+			"meta": {
+				"source": "operator-export-b",
+				"venue": "SYNTH_EXCHANGE_2",
+				"feed": "synthetic-mirror",
+				"symbol": "TESTUSDT",
+				"interval": "4h",
+				"volumeUnit": "base",
+				"retrievedAt": "2026-01-02T00:05:00Z",
+				"note": "benign metadata difference"
+			},
+			"candles": [
+				{
+					"openTime": "2026-01-01T16:00:00Z",
+					"closeTime": "2026-01-01T20:00:00Z",
+					"open": 100,
+					"high": 105,
+					"low": 95,
+					"close": 102,
+					"volume": 40
+				}
+			]
+		}
+	}
+}
