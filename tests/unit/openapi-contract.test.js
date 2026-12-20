@@ -861,6 +861,43 @@ describe('OpenAPI contract', () => {
 		});
 	});
 
+	it('documents BinanceMarginDependency and exposes the margin simulator flag in the Status contract (#1604)', () => {
+		if (!fs.existsSync(contractPath)) return;
+		const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'));
+
+		expect(contract.components.schemas.Status.properties.dependencies.properties.binanceMargin)
+			.toEqual({ $ref: '#/components/schemas/BinanceMarginDependency' });
+
+		const marginSchema = contract.components.schemas.BinanceMarginDependency;
+		expect(marginSchema.type).toBe('object');
+		expect(marginSchema.additionalProperties).toBe(false);
+		expect(marginSchema.properties.mode.enum).toEqual(['simulator']);
+		expect(marginSchema.properties.scope.enum).toEqual(['isolated']);
+		expect(marginSchema.required).toEqual(expect.arrayContaining([
+			'enabled', 'mode', 'supportedModes', 'noLiveFallback', 'scope',
+			'status', 'state', 'flat', 'complete', 'residualDebt',
+			'paused', 'blocked', 'lastErrorCategory',
+		]));
+
+		expect(contract.components.schemas.Status.description).toContain('featureFlags.binanceMarginSimulator reports ENABLE_BINANCE_MARGIN_SIMULATOR');
+		expect(contract.components.schemas.Status.description).toContain('dependencies.binanceMargin reports the isolated Binance Margin simulator state');
+
+		const statusExample = contract.components.responses.StatusResult.content['application/json'].example;
+		expect(statusExample.featureFlags.binanceMarginSimulator).toBe(false);
+		expect(statusExample.dependencies.binanceMargin).toMatchObject({
+			enabled: false,
+			mode: 'simulator',
+			supportedModes: ['simulator'],
+			noLiveFallback: true,
+			scope: 'isolated',
+			status: 'disabled',
+			state: 'idle',
+			flat: false,
+			complete: false,
+			residualDebt: '0',
+		});
+	});
+
 	describe('news-monitor alert barrier fields (GH-712)', () => {
 		it('types results[].alert as a structured NewsAlert schema with optional stop/target', () => {
 			if (!fs.existsSync(contractPath)) return;

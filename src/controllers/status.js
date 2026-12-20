@@ -45,6 +45,7 @@ const { nativeMarketAnalysisService } = require('../services/marketData/NativeMa
 const { resolveProviderMode } = require('../services/marketData/capabilityMatrix');
 const { binanceOrderService } = require('../services/trading/BinanceOrderService');
 const { getDemoStatus } = require('./demo');
+const { binanceMarginAdapter } = require('../services/trading/BinanceMarginAdapter');
 const { binanceOrderAuditService } = require('../services/trading/BinanceOrderAuditService');
 const autoTradeReservationService = require('../services/trading/AutoTradeReservationService');
 const { tradeLedgerService } = require('../services/trading/TradeLedgerService');
@@ -440,6 +441,12 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 	const binanceTradingEnabled = isEnabled(process.env.ENABLE_BINANCE_TRADING);
 	const binanceTradingStatus = binanceOrderService.getStatus();
 	const binanceTradingKillSwitchEnabled = binanceTradingEnabled;
+	let binanceMarginStatus = null;
+	try {
+		binanceMarginStatus = binanceMarginAdapter.getStatus();
+	} catch {
+		binanceMarginStatus = null;
+	}
 	const llmAlertEnrichmentEnabled = typeof runtimeConfig.ENABLE_LLM_ALERT_ENRICHMENT === 'boolean'
 		? runtimeConfig.ENABLE_LLM_ALERT_ENRICHMENT
 		: isEnabled(process.env.ENABLE_LLM_ALERT_ENRICHMENT);
@@ -735,6 +742,7 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 			tradeLedger: tradeLedgerService.isEnabled(),
 			binanceTradingKillSwitch: binanceTradingKillSwitchEnabled,
 			canaryAlert: canaryAlertEnabled,
+			binanceMarginSimulator: binanceMarginStatus ? Boolean(binanceMarginStatus.enabled) : isEnabled(process.env.ENABLE_BINANCE_MARGIN_SIMULATOR),
 			llmAlertEnrichment: llmAlertEnrichmentEnabled,
 			cloudflareAig: cloudflareAigEnabled,
 			messageFooterMetadata: messageFooterMetadataEnabled,
@@ -1016,6 +1024,38 @@ function getStatus({ skipTelemetrySync = false, env = process.env } = {}) {
 					: 'disabled',
 				storage: firestore.configured ? 'firestore' : 'memory',
 				alertStorageEnabled: firestore.enabled,
+			},
+			binanceMargin: binanceMarginStatus || {
+				enabled: false,
+				mode: 'simulator',
+				supportedModes: ['simulator'],
+				noLiveFallback: true,
+				scope: 'isolated',
+				allowedSymbols: [],
+				maxNotional: '10000',
+				minMarginRatio: '1.5',
+				status: 'disabled',
+				state: 'idle',
+				loanRef: null,
+				flat: false,
+				complete: false,
+				residualDebt: '0',
+				paused: false,
+				blocked: true,
+				lastErrorCategory: 'NONE',
+				borrowAttempts: 0,
+				borrowSuccesses: 0,
+				sellAttempts: 0,
+				sellSuccesses: 0,
+				buybackAttempts: 0,
+				buybackSuccesses: 0,
+				repayAttempts: 0,
+				repaySuccesses: 0,
+				partialFills: 0,
+				duplicateLoanRequests: 0,
+				reconciliations: 0,
+				retriesBlocked: 0,
+				failures: 0,
 			},
 			startupJitter: (() => {
 				const global = resolveStartupJitterMs({
