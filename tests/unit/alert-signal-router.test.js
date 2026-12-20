@@ -11,7 +11,7 @@ const mockFinishAutoTrade = jest.fn();
 const mockGetPauseState = jest.fn();
 
 jest.mock('../../src/services/trading/TradingControlService', () => ({
-	getPauseState: (...args) => mockGetPauseState(...args),
+	tradingControlService: { getPauseState: (...args) => mockGetPauseState(...args) },
 }));
 
 jest.mock('../../src/services/trading/AutoTradeReservationService', () => ({
@@ -54,6 +54,7 @@ const {
 	getAutoTradeConfig,
 	__resetForTesting,
 } = require('../../src/services/trading/AlertSignalRouter');
+const realRouteAlertToOrder = routeAlertToOrder;
 const gate = require('../../src/services/trading/AutoTradeExecutionGate');
 const { waitForBackgroundTasks } = require('../../src/lib/backgroundTaskTracker');
 
@@ -1492,6 +1493,36 @@ describe('routeAlertToOrder', () => {
 });
 
 describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
+	// Existing gate tests exercise policy/routing with a pre-existing trusted
+	// record. Dedicated cases below use the real loader or explicit records.
+	const routeWithStoredFixture = realRouteAlertToOrder;
+	const feed = require('../../src/services/watchlist/WatchlistFeedService').watchlistFeedService;
+	const { executionSignalFingerprint } = require('../../src/services/trading/executionSignalEvidence');
+	const { classifySignal } = require('../../src/services/alerts/signalClassifier');
+	const fixtureRecords = new Map();
+	let fixtureRead;
+	beforeEach(() => {
+		fixtureRecords.clear();
+		fixtureRead = jest.spyOn(feed, 'getExecutionOccurrence').mockImplementation(async (id) => fixtureRecords.get(id) || null);
+	});
+	afterEach(() => { fixtureRead.mockRestore(); });
+	async function routeAlertToOrder(params) {
+		const enriched = params.alert?.enriched || {};
+		const strategy = typeof enriched.setup_type === 'string' && enriched.setup_type.trim()
+			? enriched.setup_type.trim() : classifySignal(params.alert?.text);
+		const price = enriched.current_price || enriched.price_data?.current_price;
+		const fingerprint = executionSignalFingerprint(params.parsed, { strategy, sentiment: enriched.sentiment_score, price,
+			stop: enriched.invalidation_level, target: enriched.target_level });
+		fixtureRecords.set(params.signalId, {
+			signalId: params.signalId, symbol: params.parsed?.symbol, side: params.parsed?.side?.toLowerCase(),
+			venue: params.parsed?.exchange, timeframe: params.parsed?.timeframe,
+			observedAt: params.observedAt || new Date().toISOString(), referencePrice: price,
+			executionEvidence: { provenance: 'original-webhook', executionOptIn: true,
+				fingerprint, strategy, sentiment: enriched.sentiment_score },
+		});
+		return routeWithStoredFixture(params);
+	}
+
 	// The occurrence is built server-side by the router from the parsed,
 	// enriched intent; tests only forward the server-observed opt-in/strategy
 	// signals, mirroring the alert handler. Caller-supplied occurrence
@@ -1603,6 +1634,103 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		expect(result.reason).toBe('NOTIONAL_EXCEEDS_CAP');
 		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
 		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it('submits only for a matching durable occurrence and rechecks it before order submission', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		const feed = require('../../src/services/watchlist/WatchlistFeedService').watchlistFeedService;
+		const { executionSignalFingerprint } = require('../../src/services/trading/executionSignalEvidence');
+		const parsed = buyParsed();
+		const record = { signalId: 'gate-stored', status: 'active', symbol: 'BTCUSDT', venue: 'BINANCE', side: 'buy', timeframe: parsed.timeframe, observedAt: new Date().toISOString(),
+			referencePrice: 50000, executionEvidence: { provenance: 'original-webhook', executionOptIn: true,
+				strategy: 'breakout', sentiment: 0.8,
+				fingerprint: executionSignalFingerprint(parsed, { strategy: 'breakout', sentiment: 0.8, price: 50000 }) } };
+		const read = jest.spyOn(feed, 'getExecutionOccurrence').mockResolvedValue(record);
+		try {
+			const result = await routeWithStoredFixture({ alert: gateBuyAlert(), parsed, signalId: 'gate-stored',
+				requestId: 'r1', ...GATE_PARAMS });
+			expect(result.reason).toBe('ORDER_PENDING');
+			await waitForBackgroundTasks();
+			expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+			expect(read).toHaveBeenCalledTimes(3);
+		} finally { read.mockRestore(); }
+	});
+
+	it('does not place an order when the stored occurrence is superseded after reservation', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		const feed = require('../../src/services/watchlist/WatchlistFeedService').watchlistFeedService;
+		const { executionSignalFingerprint } = require('../../src/services/trading/executionSignalEvidence');
+		const parsed = buyParsed();
+		const record = { signalId: 'gate-superseded', status: 'active', symbol: 'BTCUSDT', venue: 'BINANCE', side: 'buy', timeframe: parsed.timeframe, observedAt: new Date().toISOString(),
+			referencePrice: 50000, executionEvidence: { provenance: 'original-webhook', executionOptIn: true,
+				strategy: 'breakout', sentiment: 0.8,
+				fingerprint: executionSignalFingerprint(parsed, { strategy: 'breakout', sentiment: 0.8, price: 50000 }) } };
+		const read = jest.spyOn(feed, 'getExecutionOccurrence').mockResolvedValueOnce(record).mockResolvedValue(null);
+		try {
+			const result = await routeWithStoredFixture({ alert: gateBuyAlert(), parsed, signalId: 'gate-superseded',
+				requestId: 'r1', ...GATE_PARAMS });
+			expect(result.reason).toBe('ORDER_PENDING');
+			await waitForBackgroundTasks();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+			expect(gate.getStatus('gate-superseded')).toMatchObject({ state: 'rejected' });
+		} finally { read.mockRestore(); }
+	});
+
+	it('rejects changed signal evidence even when the stored occurrence is active', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		const { executionSignalFingerprint: makeFingerprint } = require('../../src/services/trading/executionSignalEvidence');
+		const parsed = buyParsed();
+		const record = { signalId: 'gate-changed', status: 'active', symbol: 'BTCUSDT', venue: 'BINANCE', side: 'buy', timeframe: parsed.timeframe, observedAt: new Date().toISOString(),
+			referencePrice: 50000, executionEvidence: { provenance: 'original-webhook', executionOptIn: true,
+				strategy: 'breakout', sentiment: 0.8,
+				fingerprint: makeFingerprint(parsed, { strategy: 'breakout', sentiment: 0.8, price: 51000 }) } };
+		const read = jest.spyOn(feed, 'getExecutionOccurrence').mockResolvedValue(record);
+		try {
+			const result = await routeWithStoredFixture({ alert: gateBuyAlert(), parsed, signalId: 'gate-changed',
+				requestId: 'r1', ...GATE_PARAMS });
+			expect(result.reason).toBe('INPUTS_CHANGED');
+			expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+		} finally { read.mockRestore(); }
+	});
+
+	it('rejects an occurrence whose persisted symbol differs from the signal', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		const parsed = buyParsed();
+		const record = { signalId: 'wrong-symbol', status: 'active', symbol: 'ETHUSDT', venue: 'BINANCE',
+			side: 'buy', timeframe: parsed.timeframe, observedAt: new Date().toISOString(), referencePrice: 50000,
+			executionEvidence: { provenance: 'original-webhook', executionOptIn: true, strategy: 'breakout', sentiment: 0.8,
+				fingerprint: executionSignalFingerprint(parsed, { strategy: 'breakout', sentiment: 0.8, price: 50000 }) } };
+		const read = jest.spyOn(feed, 'getExecutionOccurrence').mockResolvedValue(record);
+		try {
+			const result = await routeWithStoredFixture({ alert: gateBuyAlert(), parsed, signalId: 'wrong-symbol',
+				requestId: 'r1', ...GATE_PARAMS });
+			expect(result.reason).toBe('INPUTS_CHANGED');
+			expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		} finally { read.mockRestore(); }
+	});
+
+	it('blocks live policy execution when no trusted stored occurrence is available', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		fixtureRead.mockRestore();
+		const storage = require('../../src/services/storage/AlertStorageService');
+		const firestore = jest.spyOn(storage, 'getFirestore').mockReturnValue(null);
+		try {
+			const result = await routeWithStoredFixture({
+				alert: gateBuyAlert(), parsed: buyParsed(), signalId: 'gate-no-stored-occurrence',
+				requestId: 'r1', ...GATE_PARAMS,
+			});
+			expect(result.reason).toBe('SIGNAL_NOT_VERIFIED');
+			expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+		} finally {
+			firestore.mockRestore();
+		}
 	});
 
 	it('ignores caller-supplied occurrence assertions entirely', async () => {
@@ -2149,6 +2277,17 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		await waitForBackgroundTasks();
 		expect(mockPlaceOrder).not.toHaveBeenCalled();
 		expect(gate.getStatus('gate-sell-failure')).toMatchObject({ state: 'rejected' });
+	});
+
+	it('blocks execution when the pause service returns no state', async () => {
+		enableGate();
+		enableLiveAutoTrade();
+		mockGetPauseState.mockResolvedValue(null);
+		const result = await routeAlertToOrder({ alert: gateBuyAlert(), parsed: buyParsed(),
+			signalId: 'gate-pause-missing', requestId: 'r1', ...GATE_PARAMS });
+		expect(result.reason).toBe('PAUSED');
+		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
 	});
 
 	it('blocks live execution when the kill-switch is engaged between evaluation and dispatch', async () => {

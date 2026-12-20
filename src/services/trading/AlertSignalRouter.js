@@ -7,11 +7,13 @@ const { reserveAutoTrade, finishAutoTrade } = require('./AutoTradeReservationSer
 const { trackBackgroundTask } = require('../../lib/backgroundTaskTracker');
 const sentryService = require('../monitoring/SentryService');
 const executionGate = require('./AutoTradeExecutionGate');
-const tradingControlService = require('./TradingControlService');
+const { tradingControlService } = require('./TradingControlService');
 const { recordAutoTradeOutcome } = require('./autoTradeOutcomeRecorder');
 const { outcomeAnnotationService } = require('../alerts/outcomeAnnotationService');
 const { portfolioRiskGuardService } = require('./PortfolioRiskGuardService');
 const { classifySignal } = require('../alerts/signalClassifier');
+const { watchlistFeedService } = require('../watchlist/WatchlistFeedService');
+const { executionSignalFingerprint } = require('./executionSignalEvidence');
 
 const DEFAULT_MAX_NOTIONAL = 100;
 const DEFAULT_MIN_ABS_SENTIMENT = 0.3;
@@ -494,7 +496,7 @@ async function buildExecutionContext({ alert, parsed, order, binanceConfig, fing
 		paused = true;
 		try {
 			const state = await tradingControlService.getPauseState();
-			paused = Boolean(state && (state.paused === true || state.unavailable === true));
+			paused = !(state && state.paused === false && state.unavailable === false);
 		} catch (error) {
 			console.warn('[AlertSignalRouter] pause state unavailable (failing closed)', { message: error && error.message });
 		}
@@ -517,34 +519,20 @@ async function buildExecutionContext({ alert, parsed, order, binanceConfig, fing
 	};
 }
 
-/**
- * Build the verified occurrence entirely from server-side state: the parsed
- * signal, the derived order intent, and server-side enrichment. No field is
- * taken from the caller's request body, so a fabricated
- * `verified`/`provenance`/risk assertion cannot authorize execution. The
- * occurrence is registered server-side keyed by signal ID and resolved back
- * by ID for evaluation.
- */
-function buildServerOccurrence({ alert, parsed, order, intent, signalId, executionOptIn, strategy, fingerprint, orderNotional, observedAt, authorizedFreeInventoryQuote }) {
-	const enriched = alert && typeof alert.enriched === 'object' && alert.enriched !== null
-		? alert.enriched
-		: {};
+/** Build the gate input only after matching independently stored evidence. */
+function buildServerOccurrence({ stored, order, intent, signalId, executionOptIn, fingerprint, orderNotional, authorizedFreeInventoryQuote }) {
 	return {
 		signalId,
 		verified: true,
-		provenance: 'original-webhook',
-		executionOptIn: executionOptIn === true,
+		provenance: stored.executionEvidence.provenance,
+		executionOptIn: executionOptIn === true && stored.executionEvidence.executionOptIn === true,
 		source: 'webhook',
-		strategy: typeof strategy === 'string' && strategy.trim() ? strategy.trim() : 'unknown',
+		strategy: stored.executionEvidence.strategy,
 		symbol: order && order.symbol,
 		side: order && order.side,
 		fingerprint,
-		// Evidence time is when the signal was observed at ingest (carried
-		// through from the handler), not when authorization happens to run:
-		// freshness must measure the age of the authorizing evidence.
-		observedAt: typeof observedAt === 'string' && observedAt ? observedAt : new Date().toISOString(),
-		evidencePrice: toPositiveNumber(enriched.current_price)
-			|| toPositiveNumber(enriched.price_data && enriched.price_data.current_price),
+		observedAt: stored.observedAt,
+		evidencePrice: stored.referencePrice,
 		// The actual notional that will be submitted, so the policy cap binds
 		// the real order rather than a caller-declared amount.
 		quoteNotional: orderNotional,
@@ -650,10 +638,9 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 
 	// Issue #1601: opt-in policy gate. The fingerprint is shared with the durable
 	// reservation below, so the occurrence authorizes exactly the intent that is
-	// actually submitted. The occurrence is built server-side from the parsed,
-	// enriched intent and resolved by signal ID; caller-supplied occurrence
-	// assertions are never trusted. Simulation short-circuits before any side
-	// effect.
+	// actually submitted. The signal itself must match an independently stored
+	// active occurrence; caller-supplied occurrence assertions are never trusted.
+	// Simulation short-circuits before any order or reservation.
 	const fingerprint = buildExecutionFingerprint({ parsed, order, binanceConfig, intent });
 	// Captured at authorization and rechecked inside the submission task:
 	// pre-submission waits (portfolio guard, durable reservation, SELL
@@ -662,6 +649,19 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 	let gatePolicy = null;
 	let gateObservedAtMs = NaN;
 	let gateEvidencePrice = null;
+	let gateSignalFingerprint = null;
+	let gateStoredOccurrence = null;
+	const matchesStoredOccurrence = (current) => Boolean(current && gateStoredOccurrence
+		&& current.signalId === gateStoredOccurrence.signalId
+		&& current.symbol === gateStoredOccurrence.symbol && current.side === gateStoredOccurrence.side
+		&& current.venue === gateStoredOccurrence.venue && current.timeframe === gateStoredOccurrence.timeframe
+		&& current.observedAt === gateStoredOccurrence.observedAt
+		&& current.referencePrice === gateStoredOccurrence.referencePrice
+		&& current.executionEvidence?.provenance === 'original-webhook'
+		&& current.executionEvidence?.executionOptIn === true
+		&& current.executionEvidence?.fingerprint === gateSignalFingerprint
+		&& current.executionEvidence?.strategy === gateStoredOccurrence.executionEvidence.strategy
+		&& current.executionEvidence?.sentiment === gateStoredOccurrence.executionEvidence.sentiment);
 	const isGateEvidenceStale = () => {
 		if (!executionGate.isGateEnabled()) return false;
 		const maxAgeMs = gatePolicy && Number.isFinite(gatePolicy.maxAgeMs) ? gatePolicy.maxAgeMs : null;
@@ -764,14 +764,33 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		const serverStrategy = typeof enrichedForGate.setup_type === 'string' && enrichedForGate.setup_type.trim()
 			? enrichedForGate.setup_type.trim()
 			: classifySignal(alert && alert.text);
-		const serverOccurrence = executionGate.recordVerifiedOccurrence(buildServerOccurrence({
-			alert, parsed, order, intent, signalId, executionOptIn, strategy: serverStrategy, fingerprint,
-			orderNotional: actualNotional, observedAt, authorizedFreeInventoryQuote,
-		}));
-		const resolvedOccurrence = serverOccurrence
-			&& typeof signalId === 'string'
-			? executionGate.getVerifiedOccurrence(signalId)
-			: null;
+		const observedPrice = toPositiveNumber(enrichedForGate.current_price)
+			|| toPositiveNumber(enrichedForGate.price_data && enrichedForGate.price_data.current_price);
+		gateSignalFingerprint = executionSignalFingerprint(parsed, {
+			strategy: serverStrategy, sentiment: enrichedForGate.sentiment_score, price: observedPrice,
+			stop: enrichedForGate.invalidation_level, target: enrichedForGate.target_level,
+		});
+		const stored = await watchlistFeedService.getExecutionOccurrence(signalId);
+		const evidence = stored && stored.executionEvidence;
+		const identityMatches = stored && stored.signalId === signalId && stored.symbol === symbol
+			&& String(stored.side).toUpperCase() === side && stored.venue === parsed.exchange
+			&& stored.timeframe === parsed.timeframe;
+		const evidenceMatches = evidence && gateSignalFingerprint && evidence.fingerprint === gateSignalFingerprint
+			&& evidence.strategy === serverStrategy && evidence.sentiment === enrichedForGate.sentiment_score
+			&& stored.referencePrice === observedPrice;
+		if (!stored || !evidence || evidence.provenance !== 'original-webhook'
+			|| evidence.executionOptIn !== true || !identityMatches || !evidenceMatches) {
+			const reason = stored && evidence && (!identityMatches || !evidenceMatches)
+				? 'INPUTS_CHANGED' : 'SIGNAL_NOT_VERIFIED';
+			executionGate.recordDecision(signalId, { signalId, verdict: 'blocked', reason });
+			return { executed: false, reason };
+		}
+		gateStoredOccurrence = stored;
+		const serverOccurrence = buildServerOccurrence({
+			stored, order, intent, signalId, executionOptIn, fingerprint,
+			orderNotional: actualNotional, authorizedFreeInventoryQuote,
+		});
+		const resolvedOccurrence = serverOccurrence;
 		gatePolicy = executionGate.getConfiguredPolicy();
 		gateObservedAtMs = serverOccurrence ? Date.parse(serverOccurrence.observedAt) : NaN;
 		gateEvidencePrice = serverOccurrence ? serverOccurrence.evidencePrice : null;
@@ -923,6 +942,13 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 				});
 			};
 			try {
+				if (gateStoredOccurrence) {
+					const current = await watchlistFeedService.getExecutionOccurrence(signalId);
+					if (!matchesStoredOccurrence(current)) {
+						await failLivePreSubmit('SIGNAL_NOT_VERIFIED');
+						return;
+					}
+				}
 				if (intent.needsBalanceLookup) {
 					let preCheckSellable = null;
 					try {
@@ -1108,6 +1134,17 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 					return;
 				}
 
+				if (gateStoredOccurrence) {
+					const current = await watchlistFeedService.getExecutionOccurrence(signalId);
+					if (!matchesStoredOccurrence(current)) {
+						await failLivePreSubmit('SIGNAL_NOT_VERIFIED');
+						return;
+					}
+				}
+				if (isGateEvidenceStale()) {
+					await failLivePreSubmit('STALE_EVIDENCE');
+					return;
+				}
 				const result = await binanceOrderService.placeOrder(order, { idempotencyKey });
 				const orderListId = result?.orderList?.orderListId ?? null;
 				const orderId = result?.order?.orderId ?? orderListId;

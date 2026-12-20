@@ -326,6 +326,69 @@ describe('WatchlistFeedService (#1599)', () => {
 
 	afterAll(() => { process.env = savedEnv; });
 
+	it('binds execution evidence to the parsed signal and enrichment', () => {
+		const { executionSignalFingerprint } = require('../../src/services/trading/executionSignalEvidence');
+		const parsed = { exchange: 'BINANCE', symbol: 'BTCUSDT', side: 'BUY', timeframe: '1h' };
+		const evidence = { strategy: 'breakout', sentiment: 0.8, price: 50000 };
+		const fingerprint = executionSignalFingerprint(parsed, evidence);
+		expect(fingerprint).toBeTruthy();
+		expect(executionSignalFingerprint({ ...parsed, side: 'SELL' }, evidence)).not.toBe(fingerprint);
+		expect(executionSignalFingerprint(parsed, { ...evidence, price: 51000 })).not.toBe(fingerprint);
+		expect(executionSignalFingerprint(parsed, { ...evidence, stop: 49000, target: 52000 }))
+			.not.toBe(executionSignalFingerprint(parsed, { ...evidence, stop: 48000, target: 52000 }));
+		expect(executionSignalFingerprint(parsed, { ...evidence, sentiment: null })).toBeNull();
+	});
+
+	it('does not upgrade an existing signal with a later execution opt-in', async () => {
+		const { db } = createInMemoryFirestore();
+		const service = makeService(db);
+		await service.publishSignal(webhookSignal({ signalId: 'no-opt-in' }));
+		await service.publishSignal(webhookSignal({ signalId: 'no-opt-in', executionEvidence: {
+			provenance: 'original-webhook', executionOptIn: true, fingerprint: 'changed', strategy: 'breakout', sentiment: 0.8,
+		} }));
+		expect(await service.getExecutionOccurrence('no-opt-in')).toBeNull();
+	});
+
+	it('does not authorize expired, excluded or informational signals', async () => {
+		const { db } = createInMemoryFirestore();
+		const evidence = { provenance: 'original-webhook', executionOptIn: true,
+			fingerprint: 'f', strategy: 'breakout', sentiment: 0.8 };
+		const service = makeService(db);
+		await service.publishSignal(webhookSignal({ signalId: 'expired', timeframe: '1m', executionEvidence: evidence }));
+		expect(await makeService(db, T0 + 60001).getExecutionOccurrence('expired')).toBeNull();
+		await service.publishSignal(webhookSignal({ signalId: 'excluded', source: 'test-alert', executionEvidence: evidence }));
+		expect(await service.getExecutionOccurrence('excluded')).toBeNull();
+		await service.publishSignal(utSignal({ signalId: 'informational', executionEvidence: evidence }));
+		expect(await service.getExecutionOccurrence('informational')).toBeNull();
+	});
+
+	it('rejects malformed observation times and storage failures', async () => {
+		const fake = createInMemoryFirestore();
+		const service = makeService(fake.db);
+		await service.publishSignal(webhookSignal({ signalId: 'bad-time', executionEvidence: {
+			provenance: 'original-webhook', executionOptIn: true, fingerprint: 'f', strategy: 'breakout', sentiment: 0.8,
+		} }));
+		fake.storeFor('watchlistSignals').get('bad-time').observedAt = 'not-a-date';
+		expect(await service.getExecutionOccurrence('bad-time')).toBeNull();
+		const unavailable = new WatchlistFeedService({ getFirestore: () => { throw new Error('offline'); }, now: () => T0 });
+		await expect(unavailable.getExecutionOccurrence('bad-time')).resolves.toBeNull();
+	});
+
+	it('stores execution opt-in privately and rejects superseded occurrences', async () => {
+		const { db } = createInMemoryFirestore();
+		const service = makeService(db);
+		const executionEvidence = { provenance: 'original-webhook', executionOptIn: true,
+			fingerprint: 'original-signal', strategy: 'breakout', sentiment: 0.8 };
+		await service.publishSignal(webhookSignal({ signalId: 'signal-trusted', executionEvidence }));
+		expect(await service.getExecutionOccurrence('signal-trusted')).toMatchObject({
+			signalId: 'signal-trusted', status: 'active', executionEvidence,
+		});
+		const page = await service.listFeed();
+		expect(page.events[0]).not.toHaveProperty('executionEvidence');
+		await makeService(db, T0 + 1000).publishSignal(webhookSignal({ signalId: 'opposite', direction: 'sell' }));
+		expect(await makeService(db, T0 + 1000).getExecutionOccurrence('signal-trusted')).toBeNull();
+	});
+
 	it('publishes a UT long and serves it on a fresh snapshot with stable ids and provenance', async () => {
 		const { db } = createInMemoryFirestore();
 		const service = makeService(db);
