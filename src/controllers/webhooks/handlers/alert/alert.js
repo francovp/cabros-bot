@@ -46,6 +46,8 @@ const { alertSubscriberService } = require('../../../../services/subscribers/Ale
 const { alertCoalescer, fingerprint: coalesceFingerprint } = require('../../../../services/alerts/alertCoalescer');
 const { buildReplyMarkup } = require('../../../../services/alerts/telegramAlertKeyboard');
 const { routeAlertToOrder, isEnabled: isAutoTradeEnabled } = require('../../../../services/trading/AlertSignalRouter');
+const { executionSignalFingerprint } = require('../../../../services/trading/executionSignalEvidence');
+const executionGate = require('../../../../services/trading/AutoTradeExecutionGate');
 const {
 	buildErrorEnvelope,
 	sendError,
@@ -354,13 +356,19 @@ function resolveAutoTradeRequest(req) {
  * delivered alert into an error response. Live submission is tracked after a
  * durable reservation; dry-run validation completes before the response.
  */
-async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId }) {
+async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId, executionOptIn, observedAt }) {
 	try {
 		const outcome = await routeAlertToOrder({
 			alert,
 			parsed: parsedSignal,
 			requestId,
 			signalId,
+			// Issue #1601: execution authority is resolved server-side by
+			// signal ID from the server-parsed/enriched intent. Caller-supplied
+			// occurrence assertions in the request body are never trusted;
+			// only the server-observed opt-in and signal class are forwarded.
+			executionOptIn,
+			observedAt,
 		});
 		console.info('[Alert] auto-trade outcome', {
 			requestId,
@@ -377,6 +385,8 @@ async function dispatchAutoTrade({ alert, parsedSignal, requestId, signalId }) {
 			...(outcome && outcome.orderListId !== undefined ? { orderListId: outcome.orderListId } : {}),
 			...(outcome && outcome.plan ? { plan: outcome.plan } : {}),
 			...(outcome && outcome.expectancySnapshot ? { expectancySnapshot: outcome.expectancySnapshot } : {}),
+			...(outcome && outcome.policyGate ? { policyGate: outcome.policyGate } : {}),
+			...(outcome && outcome.simulated ? { simulated: outcome.simulated } : {}),
 		};
 	} catch (error) {
 		console.warn('[Alert] auto-trade bridge failed (fail-open)', {
@@ -1270,11 +1280,45 @@ function postAlert(botOrGetter) {
 
 			// Live Binance submission is tracked after the durable reservation.
 			let autoTrade = null;
+			let executionFeedRecorded = false;
 			if (autoTradeRequested && !suppressedRepeat) {
+				// Persist the original opt-in and server-observed evidence before the
+				// execution gate reads it. Failure never blocks alert delivery.
+				if (executionGate.isGateEnabled() && !deliverySuppressed
+					&& typeof body?.signalId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(body.signalId)
+					&& parsedSignal && alert.enriched) {
+					const signalEnrichment = alert.enriched;
+					const strategy = typeof signalEnrichment.setup_type === 'string' ? signalEnrichment.setup_type.trim() : '';
+					const price = typeof signalEnrichment.current_price === 'number' ? signalEnrichment.current_price
+						: signalEnrichment.price_data?.current_price;
+					const evidence = { strategy, sentiment: signalEnrichment.sentiment_score, price,
+						stop: signalEnrichment.invalidation_level, target: signalEnrichment.target_level };
+					const signalFingerprint = executionSignalFingerprint(parsedSignal, evidence);
+					if (signalFingerprint) {
+						let timer;
+						const publication = Promise.resolve().then(() => watchlistFeedService.publishSignal({
+							signalId: body.signalId, source, strategy: 'webhook-signal',
+							venue: parsedSignal.exchange, symbol: parsedSignal.symbol,
+							timeframe: parsedSignal.timeframe, direction: parsedSignal.side,
+							observedAt: new Date(startTime).toISOString(), referencePrice: price,
+							test: body?.test === true, shadow: body?.shadow === true, replay: body?.replay === true,
+							executionEvidence: { provenance: 'original-webhook', executionOptIn: true,
+								fingerprint: signalFingerprint, strategy, sentiment: evidence.sentiment },
+						})).catch(() => null);
+						trackBackgroundTask(publication);
+						try {
+							const result = await Promise.race([publication,
+								new Promise((resolve) => { timer = setTimeout(() => resolve(null), 2000); })]);
+							executionFeedRecorded = Boolean(result?.published || result?.duplicate);
+						} finally { clearTimeout(timer); }
+					}
+				}
 				autoTrade = {
 					requested: true,
 					...(await dispatchAutoTrade({ alert, parsedSignal, requestId,
-						signalId: body && typeof body === 'object' ? body.signalId : undefined })),
+						signalId: body && typeof body === 'object' ? body.signalId : undefined,
+						executionOptIn: true,
+						observedAt: new Date(startTime).toISOString() })),
 				};
 			}
 
@@ -1457,7 +1501,7 @@ function postAlert(botOrGetter) {
 			// repeats are excluded via deliverySuppressed, and replays use
 			// a different handler, so none of that traffic reaches here.
 			// Publication is fail-open and tracked as a background task.
-			if (!deliverySuppressed && parsedSignal && parsedSignal.symbol && parsedSignal.side) {
+			if (!executionFeedRecorded && !deliverySuppressed && parsedSignal && parsedSignal.symbol && parsedSignal.side) {
 				const feedPrice = (alert.enriched && typeof alert.enriched.current_price === 'number' && Number.isFinite(alert.enriched.current_price) && alert.enriched.current_price > 0)
 					? alert.enriched.current_price
 					: (alert.enriched && alert.enriched.price_data && typeof alert.enriched.price_data.current_price === 'number' && Number.isFinite(alert.enriched.price_data.current_price) && alert.enriched.price_data.current_price > 0)

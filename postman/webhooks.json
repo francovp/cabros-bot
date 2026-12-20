@@ -937,6 +937,54 @@
 								"value": "application/json"
 							}
 						]
+					},
+					{
+						"name": "Auto-trade blocked (trusted occurrence unavailable)",
+						"status": "OK",
+						"code": 200,
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"text\": \"BINANCE:BTCUSDT(1h) COMPRA\",\n  \"signalClass\": \"breakout\",\n  \"autoTrade\": true,\n  \"signalId\": \"bar-123\"\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/webhook/alert?autoTrade=true",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"webhook",
+									"alert"
+								],
+								"query": [
+									{
+										"key": "autoTrade",
+										"value": "true"
+									}
+								]
+							}
+						},
+						"body": "{\"success\": true, \"requestId\": \"req-missing-evidence\", \"results\": [{\"channel\": \"telegram\", \"success\": true}], \"requestedChannels\": [\"telegram\"], \"deliveredChannels\": [\"telegram\"], \"autoTrade\": {\"requested\": true, \"executed\": false, \"reason\": \"SIGNAL_NOT_VERIFIED\"}}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						]
 					}
 				]
 			},

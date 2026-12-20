@@ -1,11 +1,13 @@
 /* global jest, describe, it, beforeEach, afterEach, expect */
 
 jest.mock('../../src/services/trading/BinanceOrderService', () => ({
-	binanceOrderService: { placeOrder: (...args) => mockPlaceOrder(...args) },
+	binanceOrderService: { placeOrder: (...args) => mockPlaceOrder(...args),
+		getAveragePrice: (...args) => mockGetAveragePrice(...args) },
 	getConfig: () => mockBinanceConfig,
 }));
 
 const mockPlaceOrder = jest.fn();
+const mockGetAveragePrice = jest.fn();
 const mockReserveAutoTrade = jest.fn();
 const mockFinishAutoTrade = jest.fn();
 jest.mock('../../src/services/trading/AutoTradeReservationService', () => ({
@@ -30,7 +32,7 @@ jest.mock('../../src/controllers/webhooks/handlers/alert/grounding', () => ({
 const request = require('supertest');
 const app = require('../../app');
 const { getRoutes } = require('../../src/routes');
-const { initializeNotificationServices } = require('../../src/controllers/webhooks/handlers/alert/alert');
+const { initializeNotificationServices, resetNotificationManagerForTesting } = require('../../src/controllers/webhooks/handlers/alert/alert');
 const { enrichAlert } = require('../../src/controllers/webhooks/handlers/alert/grounding');
 const { waitForBackgroundTasks } = require('../../src/lib/backgroundTaskTracker');
 
@@ -84,6 +86,7 @@ describe('Alert auto-trade endpoint wiring', () => {
 		jest.clearAllMocks();
 		enrichAlert.mockReset();
 		mockPlaceOrder.mockReset();
+		mockGetAveragePrice.mockReset().mockResolvedValue({ price: '50000' });
 		mockReserveAutoTrade.mockReset();
 		mockFinishAutoTrade.mockReset();
 		mockReserveAutoTrade.mockResolvedValue({ state: 'reserved' });
@@ -110,6 +113,7 @@ describe('Alert auto-trade endpoint wiring', () => {
 			},
 		};
 
+		resetNotificationManagerForTesting();
 		await initializeNotificationServices(mockBot);
 		app.use('/api', getRoutes(mockBot));
 	});
@@ -167,6 +171,92 @@ describe('Alert auto-trade endpoint wiring', () => {
 		expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
 		const [orderBody] = mockPlaceOrder.mock.calls[0];
 		expect(orderBody).toMatchObject({ symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', dryRun: true });
+	});
+
+	it.each([{ dryRun: false, timeframe: '1D' }, { dryRun: true, timeframe: '1W' }])
+	('uses a persisted opted-in occurrence for dryRun=$dryRun', async ({ dryRun, timeframe }) => {
+		Object.assign(process.env, {
+			ENABLE_AUTO_TRADE: 'true', ENABLE_AUTO_TRADE_POLICY_GATE: 'true', AUTO_TRADE_DRY_RUN: String(dryRun),
+			ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION: 'true', ENABLE_WATCHLIST_FEED: 'true',
+			AUTO_TRADE_POLICY_JSON: JSON.stringify({ version: 'v1', sources: ['webhook'], strategies: ['breakout'],
+				symbols: ['BTCUSDT'], sides: ['BUY'], maxNotional: 100, maxAgeMs: 60000, maxPriceDriftPct: 2 }),
+		});
+		enrichAlert.mockResolvedValue({ ...BULLISH_ENRICHMENT, setup_type: 'breakout' });
+		mockPlaceOrder.mockResolvedValue({ success: true, dryRun: false, order: { orderId: 777 } });
+		const collections = new Map();
+		const mapFor = (name) => {
+			if (!collections.has(name)) collections.set(name, new Map());
+			return collections.get(name);
+		};
+		const doc = (name, id) => ({ name, id, get: async () => ({
+			exists: mapFor(name).has(id), data: () => mapFor(name).get(id),
+		}) });
+		const emptyQuery = { where: () => emptyQuery, orderBy: () => emptyQuery,
+			limit: () => emptyQuery, get: async () => ({ docs: [] }), query: true };
+		const db = {
+			collection: (name) => ({ doc: (id) => doc(name, id), where: () => emptyQuery }),
+			runTransaction: async (callback) => callback({
+				get: async (ref) => (ref.query ? ref.get() : ref.get()),
+				set: (ref, data) => mapFor(ref.name).set(ref.id, data),
+			}),
+		};
+		const storage = require('../../src/services/storage/AlertStorageService');
+		const { tradingControlService: control } = require('../../src/services/trading/TradingControlService');
+		const firestore = jest.spyOn(storage, 'getFirestore').mockReturnValue(db);
+		const pause = jest.spyOn(control, 'getPauseState').mockResolvedValue({ paused: false, unavailable: false });
+		try {
+			const response = await request(app).post('/api/webhook/alert').set('x-api-key', 'test-key')
+				.send({ text: `BINANCE:BTCUSDT(${timeframe}) COMPRA`, autoTrade: true, signalId: 'persisted-e2e' }).expect(200);
+			expect(response.body.autoTrade).toMatchObject({ reason: dryRun ? 'SIMULATION_ONLY' : 'ORDER_PENDING' });
+			if (dryRun) expect(response.body.autoTrade.simulated).toMatchObject({ verdict: 'would-submit', approved: false });
+			await waitForBackgroundTasks();
+			expect(mapFor('watchlistSignals').get('persisted-e2e')).toMatchObject({
+				status: 'active', executionEvidence: { executionOptIn: true, provenance: 'original-webhook' },
+			});
+			expect(mockReserveAutoTrade).toHaveBeenCalledTimes(dryRun ? 0 : 1);
+			expect(mockPlaceOrder).toHaveBeenCalledTimes(dryRun ? 0 : 1);
+		} finally { firestore.mockRestore(); pause.mockRestore(); }
+	});
+
+	it('delivers the alert and blocks trading if durable evidence cannot be written', async () => {
+		Object.assign(process.env, { ENABLE_AUTO_TRADE: 'true', ENABLE_AUTO_TRADE_POLICY_GATE: 'true',
+			AUTO_TRADE_DRY_RUN: 'false', ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION: 'true' });
+		enrichAlert.mockResolvedValue({ ...BULLISH_ENRICHMENT, setup_type: 'breakout' });
+		mockBinanceConfig.allowedSymbols.push('ETHUSDT');
+		const feed = require('../../src/services/watchlist/WatchlistFeedService').watchlistFeedService;
+		const publish = jest.spyOn(feed, 'publishSignal').mockRejectedValue(new Error('storage down'));
+		const read = jest.spyOn(feed, 'getExecutionOccurrence').mockResolvedValue(null);
+		try {
+			const response = await request(app).post('/api/webhook/alert').set('x-api-key', 'test-key')
+				.send({ text: 'BINANCE:ETHUSDT(5m) COMPRA', autoTrade: true, signalId: 'offline-e2e' }).expect(200);
+			expect(response.body.success).toBe(true);
+			expect(response.body.autoTrade).toMatchObject({ reason: 'SIGNAL_NOT_VERIFIED' });
+			expect(mockTelegramSendMessage).toHaveBeenCalled();
+			expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+		} finally { publish.mockRestore(); read.mockRestore(); }
+	});
+
+	it('persists trusted ingest evidence before dispatching a gated auto-trade', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.ENABLE_AUTO_TRADE_POLICY_GATE = 'true';
+		process.env.AUTO_TRADE_DRY_RUN = 'false';
+		process.env.ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION = 'true';
+		enrichAlert.mockResolvedValue({ ...BULLISH_ENRICHMENT, setup_type: 'breakout' });
+		const feed = require('../../src/services/watchlist/WatchlistFeedService').watchlistFeedService;
+		const publish = jest.spyOn(feed, 'publishSignal').mockResolvedValue({ published: true });
+		try {
+			await request(app).post('/api/webhook/alert').set('x-api-key', 'test-key')
+				.send({ text: 'BINANCE:BTCUSDT(4h) COMPRA', autoTrade: true, signalId: 'trusted-bar-1' }).expect(200);
+			expect(publish).toHaveBeenCalledWith(expect.objectContaining({
+				signalId: 'trusted-bar-1', executionEvidence: expect.objectContaining({
+					provenance: 'original-webhook', executionOptIn: true, strategy: 'breakout',
+				}),
+			}));
+			expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		} finally {
+			publish.mockRestore();
+		}
 	});
 
 	it('accepts the body-only autoTrade flag', async () => {

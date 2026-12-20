@@ -108,6 +108,7 @@ const {
 	getBinanceReconciliationById,
 	postResolveAmbiguousReservation,
 } = require('../controllers/trading/binanceReconciliation');
+const { getAutoTradeGateStatus } = require('../controllers/trading/autoTradeGate');
 const { postWatchlistDecisions } = require('../controllers/watchlist/watchlistDecisions');
 const {
 	requireFuturesSandboxEnabled,
@@ -263,6 +264,7 @@ function getRoutes(botOrGetter) {
 	router.get('/trading/binance/pause', ...binanceOrderRead, conditionalGet(getBinancePause));
 	router.post('/trading/binance/pause', ...binanceOrderWrite, idempotencyMiddleware, postBinancePause);
 	router.post('/trading/binance/resume', ...binanceOrderWrite, idempotencyMiddleware, postBinanceResume);
+	router.get('/trading/auto-trade/status/:signalId', ...adminRead, getAutoTradeGateStatus);
 	router.get('/trading/binance/reconciliation', ...binanceOrderRead, conditionalGet(getBinanceReconciliation));
 	router.get('/trading/binance/reconciliation/:reservationId', ...binanceOrderRead, conditionalGet(getBinanceReconciliationById));
 	router.post('/trading/binance/reconciliation/:reservationId', ...binanceOrderWrite, idempotencyMiddleware, postResolveAmbiguousReservation);

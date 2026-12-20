@@ -1,14 +1,19 @@
 'use strict';
 
-const { binanceOrderService, getConfig, sellableQuantity, roundDownToStep: binanceRoundDownToStep } = require('./BinanceOrderService');
+const { binanceOrderService, getConfig, sellableQuantity, multiplyDecimals, formatDecimalParts, roundDownToStep: binanceRoundDownToStep } = require('./BinanceOrderService');
 const { TIMEFRAME_BAR_MS } = require('../alerts/signalRepeatCooldown');
 const { TIMEFRAME_MAP } = require('../tradingview/parseTradingViewSignal');
 const { reserveAutoTrade, finishAutoTrade } = require('./AutoTradeReservationService');
 const { trackBackgroundTask } = require('../../lib/backgroundTaskTracker');
 const sentryService = require('../monitoring/SentryService');
+const executionGate = require('./AutoTradeExecutionGate');
+const { tradingControlService } = require('./TradingControlService');
 const { recordAutoTradeOutcome } = require('./autoTradeOutcomeRecorder');
 const { outcomeAnnotationService } = require('../alerts/outcomeAnnotationService');
 const { portfolioRiskGuardService } = require('./PortfolioRiskGuardService');
+const { classifySignal } = require('../alerts/signalClassifier');
+const { watchlistFeedService } = require('../watchlist/WatchlistFeedService');
+const { executionSignalFingerprint } = require('./executionSignalEvidence');
 
 const DEFAULT_MAX_NOTIONAL = 100;
 const DEFAULT_MIN_ABS_SENTIMENT = 0.3;
@@ -393,12 +398,171 @@ async function resolveSellOrderQuantity({ symbol, intent, refresh = false, usePr
 }
 
 /**
+ * Project the sellable quantity after protective orders are cancelled and
+ * locked inventory becomes free, mirroring the full-position exit flow in
+ * the submission task. Returns null when projection is not applicable or the
+ * filter inputs needed for sizing are unavailable. Used by the policy gate
+ * so authorization covers the quantity that will actually be submitted
+ * (including all-locked positions), and by the pre-cancel recheck so a
+ * predictable post-unlock mismatch rejects before protection is cancelled.
+ */
+/**
+ * Exact sum of two non-negative decimal strings via BigInt scaling. Float
+ * addition (0.0001 + 0.0003 = 0.00039999999999999996) would project one step
+ * less than the exact unlocked balance and spuriously reject the exit.
+ */
+function addDecimalStrings(a, b) {
+	const parse = (value) => {
+		if (typeof value !== 'string' && typeof value !== 'number') return null;
+		const text = String(value).trim();
+		if (!/^\d+(\.\d+)?$/.test(text)) return null;
+		const [intPart, fracPart = ''] = text.split('.');
+		return { intPart, fracPart };
+	};
+	const pa = parse(a);
+	const pb = parse(b);
+	if (!pa || !pb) return null;
+	const scale = Math.max(pa.fracPart.length, pb.fracPart.length);
+	const toScaled = (p) => BigInt(p.intPart + p.fracPart.padEnd(scale, '0'));
+	const digits = (toScaled(pa) + toScaled(pb)).toString().padStart(scale + 1, '0');
+	const intPart = digits.slice(0, digits.length - scale) || '0';
+	const fracPart = scale ? digits.slice(digits.length - scale).replace(/0+$/, '') : '';
+	return fracPart ? `${intPart}.${fracPart}` : intPart;
+}
+
+function projectUnlockedSellable(base) {
+	if (!base || typeof sellableQuantity !== 'function') return null;
+	const freeBal = toPositiveNumber(base.freeBalance) || 0;
+	const lockedBal = toPositiveNumber(base.lockedBalance) || 0;
+	const totalBal = freeBal + lockedBal;
+	if (lockedBal <= 0 || totalBal <= 0) return null;
+	if (!base.stepSize || (base.minNotionalApplies !== false && !base.minNotional)) return null;
+	try {
+		return sellableQuantity({
+			symbol: base.symbol,
+			freeBalance: addDecimalStrings(base.freeBalance, base.lockedBalance) ?? String(totalBal),
+			stepSize: base.stepSize,
+			minQty: base.minQty,
+			maxQty: base.maxQty,
+			minNotional: base.minNotionalApplies === false ? null : base.minNotional,
+			price: toPositiveNumber(base.effectivePrice),
+			orderType: 'MARKET',
+		});
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Stable fingerprint of the actual order intent. The gate compares the stored,
+ * verified occurrence against this value so a replayed or edited signal can
+ * never inherit authority from an earlier occurrence. The same value is used
+ * for the durable reservation, keeping one source of truth for the intent.
+ */
+function buildExecutionFingerprint({ parsed, order, binanceConfig, intent }) {
+	return JSON.stringify({
+		exchange: (parsed && parsed.exchange) || 'BINANCE',
+		symbol: order && order.symbol,
+		timeframe: parsed && parsed.timeframe,
+		side: order && order.side,
+		type: order && order.type,
+		...(intent && intent.needsBalanceLookup
+			? { sellCapToMaxNotional: Boolean(intent.maxNotional), maxNotional: intent.maxNotional }
+			: {}),
+		...(order && order.quoteOrderQty !== undefined ? { quoteOrderQty: order.quoteOrderQty } : {}),
+		...(order && order.quantity !== undefined ? { quantity: order.quantity } : {}),
+		...(order && order.price !== undefined ? { price: order.price } : {}),
+		...(order && order.stopPrice !== undefined ? { stopPrice: order.stopPrice } : {}),
+		...(order && order.takeProfitPrice !== undefined ? { takeProfitPrice: order.takeProfitPrice } : {}),
+		environment: binanceConfig && binanceConfig.environment,
+	});
+}
+
+/**
+ * Assemble the revalidation evidence consumed by the policy gate immediately
+ * before submission from server-side state only (enrichment, Binance config,
+ * kill-switch). Missing evidence stays undefined so the gate returns `unknown`
+ * (fail closed) rather than inferring it from alert text or caller assertions.
+ */
+async function buildExecutionContext({ alert, parsed, order, binanceConfig, fingerprint, signalId, freshPrice, simulation = false }) {
+	const enriched = alert && typeof alert.enriched === 'object' && alert.enriched !== null
+		? alert.enriched
+		: {};
+	// Simulation performs no submission, so there is nothing for the kill-switch
+	// to pause; it must not issue the extra state read. A real submission fails
+	// closed when the pause state cannot be proven.
+	let paused = false;
+	if (!simulation) {
+		paused = true;
+		try {
+			const state = await tradingControlService.getPauseState();
+			paused = !(state && state.paused === false && state.unavailable === false);
+		} catch (error) {
+			console.warn('[AlertSignalRouter] pause state unavailable (failing closed)', { message: error && error.message });
+		}
+	}
+	return {
+		expectedFingerprint: fingerprint,
+		// Bind the authorization to the same identity the durable reservation
+		// and idempotency key use; a mismatch is rejected by the gate.
+		expectedSignalId: signalId,
+		// Fresh dispatch quote when the gate fetched one; comparing the
+		// evidence price against itself would always report zero drift.
+		currentPrice: toPositiveNumber(freshPrice),
+		sentiment: typeof enriched.sentiment_score === 'number' ? enriched.sentiment_score : undefined,
+		// Actual environment only. The policy environment is applied inside
+		// the gate as an independent constraint and must never be overridden
+		// by the actual value.
+		environment: binanceConfig && binanceConfig.environment,
+		allowedSymbols: binanceConfig && binanceConfig.allowedSymbols,
+		paused,
+	};
+}
+
+/** Build the gate input only after matching independently stored evidence. */
+function buildServerOccurrence({ stored, order, intent, signalId, executionOptIn, fingerprint, orderNotional, authorizedFreeInventoryQuote }) {
+	return {
+		signalId,
+		verified: true,
+		provenance: stored.executionEvidence.provenance,
+		executionOptIn: executionOptIn === true && stored.executionEvidence.executionOptIn === true,
+		source: 'webhook',
+		strategy: stored.executionEvidence.strategy,
+		symbol: order && order.symbol,
+		side: order && order.side,
+		fingerprint,
+		observedAt: stored.observedAt,
+		evidencePrice: stored.referencePrice,
+		// The actual notional that will be submitted, so the policy cap binds
+		// the real order rather than a caller-declared amount.
+		quoteNotional: orderNotional,
+		// Free-inventory value in quote terms, resolved before evaluation for
+		// balance-lookup SELL intents so exits are not disabled by the gate.
+		...(Number.isFinite(authorizedFreeInventoryQuote) && authorizedFreeInventoryQuote > 0
+			? { authorizedFreeInventory: authorizedFreeInventoryQuote }
+			: {}),
+		...(intent && intent.needsBalanceLookup ? { short: false } : {}),
+	};
+}
+
+function gateOutcome(reason, decision) {
+	return {
+		executed: false,
+		reason,
+		policyGate: {
+			...(executionGate.toPublicDecision(decision) || {}),
+			approved: false,
+		},
+	};
+}
+
+/**
  * Bridge an enriched alert signal to a Binance Spot order.
  *
  * Fail-open by contract: never throws, so the calling webhook alert handler can
  * keep delivering notifications regardless of trading state.
  */
-async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
+async function routeAlertToOrder({ alert, parsed, requestId, signalId, executionOptIn, observedAt }) {
 	if (!isEnabled()) {
 		return { executed: false, reason: 'AUTO_TRADE_DISABLED' };
 	}
@@ -472,6 +636,209 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 		}
 	}
 
+	// Issue #1601: opt-in policy gate. The fingerprint is shared with the durable
+	// reservation below, so the occurrence authorizes exactly the intent that is
+	// actually submitted. The signal itself must match an independently stored
+	// active occurrence; caller-supplied occurrence assertions are never trusted.
+	// Simulation short-circuits before any order or reservation.
+	const fingerprint = buildExecutionFingerprint({ parsed, order, binanceConfig, intent });
+	// Captured at authorization and rechecked inside the submission task:
+	// pre-submission waits (portfolio guard, durable reservation, SELL
+	// balance refreshes, protective cancellation) must not let evidence or
+	// sizing estimates outlive the policy window unchecked.
+	let gatePolicy = null;
+	let gateObservedAtMs = NaN;
+	let gateEvidencePrice = null;
+	let gateSignalFingerprint = null;
+	let gateStoredOccurrence = null;
+	const matchesStoredOccurrence = (current) => Boolean(current && gateStoredOccurrence
+		&& current.signalId === gateStoredOccurrence.signalId
+		&& current.symbol === gateStoredOccurrence.symbol && current.side === gateStoredOccurrence.side
+		&& current.venue === gateStoredOccurrence.venue && current.timeframe === gateStoredOccurrence.timeframe
+		&& current.observedAt === gateStoredOccurrence.observedAt
+		&& current.referencePrice === gateStoredOccurrence.referencePrice
+		&& current.executionEvidence?.provenance === 'original-webhook'
+		&& current.executionEvidence?.executionOptIn === true
+		&& current.executionEvidence?.fingerprint === gateSignalFingerprint
+		&& current.executionEvidence?.strategy === gateStoredOccurrence.executionEvidence.strategy
+		&& current.executionEvidence?.sentiment === gateStoredOccurrence.executionEvidence.sentiment);
+	const isGateEvidenceStale = () => {
+		if (!executionGate.isGateEnabled()) return false;
+		const maxAgeMs = gatePolicy && Number.isFinite(gatePolicy.maxAgeMs) ? gatePolicy.maxAgeMs : null;
+		if (maxAgeMs === null || maxAgeMs <= 0 || !Number.isFinite(gateObservedAtMs)) return true;
+		const ageMs = Date.now() - gateObservedAtMs;
+		return ageMs < 0 || ageMs > maxAgeMs;
+	};
+	const gateRefreshedNotionalExceedsCap = (refreshedNotional) => {
+		if (!executionGate.isGateEnabled() || !gatePolicy) return false;
+		const cap = toPositiveNumber(gatePolicy.maxNotional);
+		const refreshed = toPositiveNumber(refreshedNotional);
+		return cap !== null && refreshed !== null && refreshed > cap;
+	};
+	// SELL balance refreshes carry a provider price that can drift from the
+	// evidence price after authorization; the policy drift limit must bind
+	// those refreshed prices too, not only the initial dispatch quote.
+	const gateRefreshedPriceDriftExceeded = (refreshedPrice) => {
+		if (!executionGate.isGateEnabled() || !gatePolicy) return false;
+		const evidence = toPositiveNumber(gateEvidencePrice);
+		const refreshed = toPositiveNumber(refreshedPrice);
+		const maxDriftPct = toPositiveNumber(gatePolicy.maxPriceDriftPct);
+		if (evidence === null || refreshed === null || maxDriftPct === null) return false;
+		return (Math.abs(refreshed - evidence) / evidence) * 100 > maxDriftPct;
+	};
+	if (executionGate.isGateEnabled()) {
+		// Resolve balance-lookup SELL sizing before evaluation so the policy
+		// cap and inventory bound are checked against the real exit size
+		// instead of disabling every SELL behind the gate.
+		let sellResolution = null;
+		if (intent && intent.needsBalanceLookup) {
+			try {
+				sellResolution = await resolveSellOrderQuantity({
+					symbol, intent, refresh: true, useProviderPrice: true,
+				});
+			} catch (sellError) {
+				console.warn('[AlertSignalRouter] gate SELL pre-check balance lookup failed', {
+					symbol, side, requestId, code: sellError && sellError.code,
+				});
+			}
+			if (sellResolution && sellResolution.sellable && sellResolution.quantity) {
+				order.quantity = sellResolution.quantity;
+			}
+		}
+		// Full-position exits cancel protective orders and unlock locked
+		// inventory before submitting. Authorize against that projected
+		// post-unlock quantity (not just the initial free balance) so the
+		// policy cap binds the final order and all-locked positions can exit.
+		// Capped partial exits never cancel protection and keep free sizing.
+		const projectedSellable = intent && intent.needsBalanceLookup && !intent.maxNotional
+			? projectUnlockedSellable(sellResolution)
+			: null;
+		if (projectedSellable && projectedSellable.sellable && projectedSellable.quantity) {
+			order.quantity = projectedSellable.quantity;
+		}
+		const sellEstimatedNotional = projectedSellable && projectedSellable.sellable
+			? (toPositiveNumber(projectedSellable.estimatedNotional)
+				?? toPositiveNumber(sellResolution && sellResolution.estimatedNotional))
+			: toPositiveNumber(sellResolution && sellResolution.estimatedNotional);
+		const actualNotional = sellEstimatedNotional !== null
+			? sellEstimatedNotional
+			: (Number.isFinite(order.quoteOrderQty)
+				? order.quoteOrderQty
+				: (Number.isFinite(intent.plan?.notionalQuote) ? intent.plan.notionalQuote : 0));
+		const sellPrice = toPositiveNumber(sellResolution && sellResolution.effectivePrice);
+		const sellLockedQty = toPositiveNumber(sellResolution && sellResolution.lockedBalance);
+		const sellFreeQty = toPositiveNumber(sellResolution && sellResolution.freeBalance);
+		const projectedDecimalTotal = projectedSellable && projectedSellable.sellable
+			? addDecimalStrings(sellResolution && sellResolution.freeBalance, sellResolution && sellResolution.lockedBalance)
+			: null;
+		const projectedInventoryQty = projectedDecimalTotal !== null
+			? projectedDecimalTotal
+			: (projectedSellable && projectedSellable.sellable
+				? String((sellFreeQty || 0) + (sellLockedQty || 0))
+				: sellResolution && sellResolution.freeBalance);
+		const inventoryValue = projectedInventoryQty != null && sellPrice !== null
+			? multiplyDecimals(String(projectedInventoryQty), String(sellResolution.effectivePrice))
+			: null;
+		const authorizedFreeInventoryQuote = inventoryValue ? Number(formatDecimalParts(inventoryValue)) : undefined;
+		// Fresh dispatch quote for drift comparison; the evidence price must
+		// never be compared against itself.
+		let freshPrice;
+		if (typeof binanceOrderService.getAveragePrice === 'function') {
+			try {
+				const quote = await binanceOrderService.getAveragePrice(symbol);
+				freshPrice = quote && quote.price !== undefined ? quote.price : undefined;
+			} catch (quoteError) {
+				console.warn('[AlertSignalRouter] gate fresh quote fetch failed', {
+					symbol, side, requestId, code: quoteError && quoteError.code,
+				});
+			}
+		}
+		// Execution strategy is resolved from trusted server evidence only:
+		// the server-generated enrichment setup type, or classification of the
+		// alert text without any caller-supplied explicit class. The handler's
+		// forwarded notification classification (caller-overridable via
+		// signalClass) is deliberately not used as execution evidence.
+		const enrichedForGate = alert && typeof alert.enriched === 'object' && alert.enriched !== null
+			? alert.enriched
+			: {};
+		const serverStrategy = typeof enrichedForGate.setup_type === 'string' && enrichedForGate.setup_type.trim()
+			? enrichedForGate.setup_type.trim()
+			: classifySignal(alert && alert.text);
+		const observedPrice = toPositiveNumber(enrichedForGate.current_price)
+			|| toPositiveNumber(enrichedForGate.price_data && enrichedForGate.price_data.current_price);
+		gateSignalFingerprint = executionSignalFingerprint(parsed, {
+			strategy: serverStrategy, sentiment: enrichedForGate.sentiment_score, price: observedPrice,
+			stop: enrichedForGate.invalidation_level, target: enrichedForGate.target_level,
+		});
+		const stored = await watchlistFeedService.getExecutionOccurrence(signalId);
+		const evidence = stored && stored.executionEvidence;
+		const identityMatches = stored && stored.signalId === signalId && stored.symbol === symbol
+			&& String(stored.side).toUpperCase() === side && stored.venue === parsed.exchange
+			&& stored.timeframe === parsed.timeframe;
+		const evidenceMatches = evidence && gateSignalFingerprint && evidence.fingerprint === gateSignalFingerprint
+			&& evidence.strategy === serverStrategy && evidence.sentiment === enrichedForGate.sentiment_score
+			&& stored.referencePrice === observedPrice;
+		if (!stored || !evidence || evidence.provenance !== 'original-webhook'
+			|| evidence.executionOptIn !== true || !identityMatches || !evidenceMatches) {
+			const reason = stored && evidence && (!identityMatches || !evidenceMatches)
+				? 'INPUTS_CHANGED' : 'SIGNAL_NOT_VERIFIED';
+			executionGate.recordDecision(signalId, { signalId, verdict: 'blocked', reason });
+			return { executed: false, reason };
+		}
+		gateStoredOccurrence = stored;
+		const serverOccurrence = buildServerOccurrence({
+			stored, order, intent, signalId, executionOptIn, fingerprint,
+			orderNotional: actualNotional, authorizedFreeInventoryQuote,
+		});
+		const resolvedOccurrence = serverOccurrence;
+		gatePolicy = executionGate.getConfiguredPolicy();
+		gateObservedAtMs = serverOccurrence ? Date.parse(serverOccurrence.observedAt) : NaN;
+		gateEvidencePrice = serverOccurrence ? serverOccurrence.evidencePrice : null;
+		const gateArgs = {
+			occurrence: resolvedOccurrence,
+			policy: gatePolicy,
+			fingerprint,
+		};
+		if (config.dryRun) {
+			const simulation = executionGate.simulateExecution({
+				...gateArgs,
+				context: await buildExecutionContext({
+					alert, parsed, order, binanceConfig,
+					fingerprint, signalId, freshPrice, simulation: true,
+				}),
+			});
+			console.info('[AlertSignalRouter] execution policy simulation', {
+				requestId, verdict: simulation.verdict, reason: simulation.reason,
+			});
+			return {
+				executed: false,
+				reason: 'SIMULATION_ONLY',
+				simulated: simulation,
+				symbol,
+				side,
+			};
+		}
+		const decision = executionGate.authorizeExecution({
+			...gateArgs,
+			context: await buildExecutionContext({
+				alert, parsed, order, binanceConfig,
+				fingerprint, signalId, freshPrice,
+			}),
+			nowMs: Date.now(),
+		});
+		// Still scope a block that carries no occurrence id to the request's
+		// signal ID so operators can find it in the status endpoint.
+		if (!decision.signalId && typeof signalId === 'string' && signalId) {
+			executionGate.recordDecision(signalId, decision);
+		}
+		if (decision.verdict !== 'would-submit') {
+			console.info('[AlertSignalRouter] execution policy blocked', {
+				requestId, verdict: decision.verdict, reason: decision.reason,
+			});
+			return gateOutcome(decision.reason, decision);
+		}
+	}
+
 	const cooldownKey = buildAutoTradeKey({ exchange: parsed.exchange, symbol, timeframe, side });
 	if (config.dryRun && cooldownKey && isInCooldown(cooldownKey, config.cooldownBars)) {
 		return { executed: false, reason: 'COOLDOWN_ACTIVE' };
@@ -510,22 +877,6 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 	const idempotencyKey = `auto-trade:${config.dryRun ? '' : `${signalId}:`}${cooldownKey || symbol}`;
 
 	if (!config.dryRun) {
-		const fingerprint = JSON.stringify({
-			exchange: parsed.exchange || 'BINANCE',
-			symbol,
-			timeframe,
-			side,
-			type: order.type,
-			...(intent.needsBalanceLookup
-				? { sellCapToMaxNotional: Boolean(intent.maxNotional), maxNotional: intent.maxNotional }
-				: {}),
-			...(order.quoteOrderQty !== undefined ? { quoteOrderQty: order.quoteOrderQty } : {}),
-			...(order.quantity !== undefined ? { quantity: order.quantity } : {}),
-			...(order.price !== undefined ? { price: order.price } : {}),
-			...(order.stopPrice !== undefined ? { stopPrice: order.stopPrice } : {}),
-			...(order.takeProfitPrice !== undefined ? { takeProfitPrice: order.takeProfitPrice } : {}),
-			environment: binanceConfig.environment,
-		});
 		const reserveOptions = {
 			cooldownKey,
 			cooldownMs: config.cooldownBars * TIMEFRAME_BAR_MS[timeframe],
@@ -563,12 +914,22 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 		}
 		if (reservation.state !== 'reserved') return { executed: false, reason: 'DURABLE_RESERVATION_UNAVAILABLE' };
 
+		if (executionGate.isGateEnabled()) {
+			executionGate.recordLifecycle(signalId, 'reserved', { reservationId: reservation.id });
+		}
+
 		// The durable claim is committed before Binance work starts. The task is
 		// tracked for shutdown; retries see the claim even after a process crash.
 		const submission = (async () => {
 			const startedAt = Date.now();
 			const failLivePreSubmit = async (errorCode, error) => {
 				await finishAutoTrade(reservation, 'failed', { errorCode });
+				if (executionGate.isGateEnabled()) {
+					// Terminal gate lifecycle for every pre-submit failure path
+					// (balance lookup, protective cancel, sizing), not only the
+					// outer exception handler; otherwise status stays 'reserved'.
+					executionGate.recordLifecycle(signalId, 'rejected', { reason: errorCode });
+				}
 				await recordAutoTradeOutcome({
 					status: 'failed',
 					order,
@@ -581,6 +942,13 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 				});
 			};
 			try {
+				if (gateStoredOccurrence) {
+					const current = await watchlistFeedService.getExecutionOccurrence(signalId);
+					if (!matchesStoredOccurrence(current)) {
+						await failLivePreSubmit('SIGNAL_NOT_VERIFIED');
+						return;
+					}
+				}
 				if (intent.needsBalanceLookup) {
 					let preCheckSellable = null;
 					try {
@@ -597,6 +965,47 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 						sentryService.captureRuntimeError({ channel: 'alert-signal-router', error: preBalanceError });
 						await failLivePreSubmit('BALANCE_UNAVAILABLE', preBalanceError);
 						return;
+					}
+
+					// The quantity is part of the policy-approved fingerprint. Abort before
+					// cancelling protection if refreshed balances change that intent.
+					// For full-position exits the authorized quantity is the projected
+					// post-unlock quantity, so compare against that projection here:
+					// a predictable mismatch rejects while protection is still intact,
+					// instead of cancelling first and then refusing to submit.
+					if (executionGate.isGateEnabled()) {
+						const projectedPreCheck = !intent.maxNotional
+							? projectUnlockedSellable(preCheckSellable)
+							: null;
+						const candidateQty = projectedPreCheck && projectedPreCheck.sellable
+							? projectedPreCheck.quantity
+							: (preCheckSellable?.sellable ? preCheckSellable.quantity : null);
+						if (candidateQty !== null && String(candidateQty) !== String(order.quantity)) {
+							await failLivePreSubmit('INPUTS_CHANGED');
+							return;
+						}
+						// Quantity alone does not keep the policy cap binding: a
+						// price rise after authorization grows the refreshed
+						// notional for the same quantity. Revalidate against the
+						// policy cap before cancelling any protection.
+						const refreshedNotional = projectedPreCheck && projectedPreCheck.sellable
+							? projectedPreCheck.estimatedNotional
+							: preCheckSellable?.estimatedNotional;
+						if (gateRefreshedNotionalExceedsCap(refreshedNotional)) {
+							await failLivePreSubmit('NOTIONAL_EXCEEDS_CAP');
+							return;
+						}
+						const refreshedPrice = projectedPreCheck && projectedPreCheck.sellable
+							? projectedPreCheck.effectivePrice
+							: preCheckSellable?.effectivePrice;
+						if (gateRefreshedPriceDriftExceeded(refreshedPrice)) {
+							await failLivePreSubmit('QUOTE_DRIFT_EXCEEDED');
+							return;
+						}
+						if (isGateEvidenceStale()) {
+							await failLivePreSubmit('STALE_EVIDENCE');
+							return;
+						}
 					}
 
 					const freeBal = toPositiveNumber(preCheckSellable?.freeBalance) || 0;
@@ -702,9 +1111,40 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 						return;
 					}
 
+					if (executionGate.isGateEnabled() && String(sellable.quantity) !== String(order.quantity)) {
+						await failLivePreSubmit('INPUTS_CHANGED');
+						return;
+					}
+					if (gateRefreshedNotionalExceedsCap(sellable.estimatedNotional)) {
+						await failLivePreSubmit('NOTIONAL_EXCEEDS_CAP');
+						return;
+					}
+					if (gateRefreshedPriceDriftExceeded(sellable.effectivePrice)) {
+						await failLivePreSubmit('QUOTE_DRIFT_EXCEEDED');
+						return;
+					}
 					order.quantity = sellable.quantity;
 				}
 
+				// Final freshness recheck immediately before execution: waits
+				// in the portfolio guard, reservation, balance refreshes and
+				// protective cancellation must not let expired evidence submit.
+				if (isGateEvidenceStale()) {
+					await failLivePreSubmit('STALE_EVIDENCE');
+					return;
+				}
+
+				if (gateStoredOccurrence) {
+					const current = await watchlistFeedService.getExecutionOccurrence(signalId);
+					if (!matchesStoredOccurrence(current)) {
+						await failLivePreSubmit('SIGNAL_NOT_VERIFIED');
+						return;
+					}
+				}
+				if (isGateEvidenceStale()) {
+					await failLivePreSubmit('STALE_EVIDENCE');
+					return;
+				}
 				const result = await binanceOrderService.placeOrder(order, { idempotencyKey });
 				const orderListId = result?.orderList?.orderListId ?? null;
 				const orderId = result?.order?.orderId ?? orderListId;
@@ -712,6 +1152,9 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 					orderId,
 					...(orderListId !== null ? { orderListId } : {}),
 				});
+				if (executionGate.isGateEnabled()) {
+					executionGate.recordLifecycle(signalId, 'submitted', { orderId });
+				}
 				console.info('[AlertSignalRouter] live auto-trade submitted', { symbol, side, requestId, orderId, ...(orderListId !== null ? { orderListId } : {}) });
 				await recordAutoTradeOutcome({
 					status: 'submitted',
@@ -726,6 +1169,11 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId }) {
 			} catch (error) {
 				const status = error?.code === 'BINANCE_ORDER_STATUS_UNKNOWN' ? 'unknown' : 'failed';
 				await finishAutoTrade(reservation, status, { errorCode: error?.code });
+				if (executionGate.isGateEnabled()) {
+					executionGate.recordLifecycle(signalId, status === 'unknown' ? 'indeterminate' : 'rejected', {
+						reason: error?.code,
+					});
+				}
 				console.warn('[AlertSignalRouter] live auto-trade failed', { symbol, side, requestId, code: error?.code });
 				sentryService.captureRuntimeError({ channel: 'alert-signal-router', error });
 				await recordAutoTradeOutcome({
@@ -845,6 +1293,7 @@ module.exports = {
 	routeAlertToOrder,
 	deriveOrderIntent,
 	buildAutoTradeKey,
+	buildExecutionFingerprint,
 	getAutoTradeConfig,
 	isEnabled,
 	clearAutoTradeCooldown,

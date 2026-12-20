@@ -364,6 +364,31 @@ class WatchlistFeedService {
 		} catch { /* telemetry must never break reads */ }
 	}
 
+	/** Read execution evidence from the durable active occurrence, fail closed. */
+	async getExecutionOccurrence(signalId) {
+		if (typeof signalId !== 'string' || !isValidFirestoreDocumentId(signalId)) return null;
+		let timer;
+		try {
+			const firestore = this.deps.getFirestore();
+			if (!firestore) return null;
+			const snapshot = await Promise.race([
+				firestore.collection(SIGNALS_COLLECTION).doc(signalId).get(),
+				new Promise((resolve) => { timer = setTimeout(() => resolve(null), 2000); }),
+			]);
+			const data = snapshot && snapshot.exists ? snapshot.data() : null;
+			if (!data || data.signalId !== signalId || data.status !== 'active'
+				|| !Number.isFinite(data.expiresAtMs) || data.expiresAtMs <= this.deps.now()
+				|| !Number.isFinite(data.observedAtMs) || data.observedAtMs !== Date.parse(data.observedAt)
+				|| data.observedAtMs > this.deps.now()
+				|| data.informational === true || !data.executionEvidence) return null;
+			return data;
+		} catch {
+			return null;
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
 	/**
 	 * Publish one confirmed occurrence. Never throws.
 	 * @returns {Promise<{published: boolean, reason?: string, eventId?: string}>}
@@ -446,6 +471,19 @@ class WatchlistFeedService {
 				retentionExpiresAtMs: Math.max(nowMs, expiresAtMs) + (retentionDays * DAY_MS),
 				retentionExpiresAt: retentionTimestamp(Math.max(nowMs, expiresAtMs) + (retentionDays * DAY_MS)),
 			};
+			// Internal webhook ingestion owns this private field. It is intentionally
+			// omitted by formatEvent and can never be added to an existing occurrence.
+			const evidence = input.executionEvidence;
+			if (evidence && evidence.provenance === 'original-webhook' && evidence.executionOptIn === true
+				&& typeof evidence.fingerprint === 'string' && evidence.fingerprint.length <= 1024
+				&& typeof evidence.strategy === 'string' && evidence.strategy.length <= 64
+				&& typeof evidence.sentiment === 'number' && Number.isFinite(evidence.sentiment)
+				&& !isExcludedSource(input.source) && String(input.source || '').trim().toLowerCase() !== 'ut-bot') {
+				signalData.executionEvidence = {
+					provenance: 'original-webhook', executionOptIn: true, fingerprint: evidence.fingerprint,
+					strategy: evidence.strategy, sentiment: evidence.sentiment,
+				};
+			}
 			const referencePrice = positiveFinite(input.referencePrice);
 			if (referencePrice !== undefined) signalData.referencePrice = referencePrice;
 			for (const field of ['invalidationLevel', 'targetLevel']) {
