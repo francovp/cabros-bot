@@ -70,6 +70,7 @@ const TRADING_ENV_KEYS = [
 	'AUTO_TRADE_RISK_PER_TRADE_QUOTE',
 	'AUTO_TRADE_MIN_RISK_REWARD',
 	'AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT',
+	'AUTO_TRADE_STOP_LIMIT_OFFSET_BPS',
 	'ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION',
 	'ENABLE_AUTO_TRADE_POLICY_GATE',
 	'AUTO_TRADE_POLICY_JSON',
@@ -1490,6 +1491,95 @@ describe('routeAlertToOrder', () => {
 				status: 'submitted',
 				result: expect.objectContaining({ orderList: expect.objectContaining({ orderListId: 9001 }) }),
 			}));
+		});
+
+		it('defaults AUTO_TRADE_STOP_LIMIT_OFFSET_BPS to 0 and preserves stopLimitPrice === stopPrice (#1639)', () => {
+			delete process.env.AUTO_TRADE_STOP_LIMIT_OFFSET_BPS;
+			const cfg = getAutoTradeConfig();
+			expect(cfg.stopLimitOffsetBps).toBe(0);
+
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 95, target_level: 115 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...bracketConfig, stopLimitOffsetBps: cfg.stopLimitOffsetBps },
+				symbolFilters: { tickSize: '0.01', stepSize: '0.1', minQty: '0.1', minNotional: '10' },
+			});
+			expect(intent.skip).toBeUndefined();
+			expect(intent.order.stopPrice).toBe('95');
+			expect(intent.order.stopLimitPrice).toBe('95');
+			expect(intent.plan.stopLimitPrice).toBe('95');
+			expect(intent.plan.stopLimitOffsetBps).toBe(0);
+		});
+
+		it('applies positive stop-limit offset in bps, rounded down to tickSize (#1639)', () => {
+			process.env.AUTO_TRADE_STOP_LIMIT_OFFSET_BPS = '25';
+			const cfg = getAutoTradeConfig();
+			expect(cfg.stopLimitOffsetBps).toBe(25);
+
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 95, target_level: 115 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...bracketConfig, stopLimitOffsetBps: cfg.stopLimitOffsetBps },
+				symbolFilters: { tickSize: '0.01', stepSize: '0.1', minQty: '0.1', minNotional: '10' },
+			});
+			// 95 * (1 - 25 / 10000) = 94.7625 -> floored to tickSize 0.01 => 94.76
+			expect(intent.skip).toBeUndefined();
+			expect(intent.order.stopPrice).toBe('95');
+			expect(intent.order.stopLimitPrice).toBe('94.76');
+			expect(intent.plan).toMatchObject({
+				stopPrice: '95',
+				stopLimitPrice: '94.76',
+				stopLimitOffsetBps: 25,
+			});
+		});
+
+		it('checks minNotional against the lower buffered stopLimitPrice (#1639)', () => {
+			// qty = 1, stopPrice = 10.05 (10.05 >= 10), stopLimitPrice at 100 bps = 9.94 (< 10)
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 11, invalidation_level: 10.05, target_level: 13 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...bracketConfig, maxNotional: 13, riskPerTradeQuote: 0.95, stopLimitOffsetBps: 100 },
+				symbolFilters: { tickSize: '0.01', stepSize: '1', minQty: '1', minNotional: '10' },
+			});
+			expect(intent.skip).toBe('RISK_QUANTITY_BELOW_MINIMUM');
+		});
+
+		it('clamps out-of-range AUTO_TRADE_STOP_LIMIT_OFFSET_BPS and falls back to 0 on invalid input (#1639)', () => {
+			process.env.AUTO_TRADE_STOP_LIMIT_OFFSET_BPS = '-15';
+			expect(getAutoTradeConfig().stopLimitOffsetBps).toBe(0);
+
+			process.env.AUTO_TRADE_STOP_LIMIT_OFFSET_BPS = '999';
+			expect(getAutoTradeConfig().stopLimitOffsetBps).toBe(500);
+
+			process.env.AUTO_TRADE_STOP_LIMIT_OFFSET_BPS = 'not-a-number';
+			expect(getAutoTradeConfig().stopLimitOffsetBps).toBe(0);
+		});
+
+		it('steps down one tick when a tiny positive offset would round equal to stopPrice (#1639)', () => {
+			// 10 * (1 - 1 / 10000) = 9.999 -> with tickSize 0.01, step down to 9.99
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 12, invalidation_level: 10, target_level: 16 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...bracketConfig, stopLimitOffsetBps: 1 },
+				symbolFilters: { tickSize: '0.01', stepSize: '0.1', minQty: '0.1', minNotional: '10' },
+			});
+			expect(intent.skip).toBeUndefined();
+			expect(intent.order.stopPrice).toBe('10');
+			expect(intent.order.stopLimitPrice).toBe('9.99');
+			expect(Number(intent.order.stopLimitPrice)).toBeLessThan(Number(intent.order.stopPrice));
+		});
+
+		it('avoids float-subtraction drift during coarse tickSize step-down (#1639)', () => {
+			// In JS float math: 0.3 - 0.1 === 0.19999999999999998; must step down to 0.2, not 0.1
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 0.5, invalidation_level: 0.3, target_level: 0.9 }),
+				parsed: { exchange: 'BINANCE', symbol: 'ADAUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...bracketConfig, stopLimitOffsetBps: 1 },
+				symbolFilters: { tickSize: '0.1', stepSize: '1', minQty: '1', minNotional: '5' },
+			});
+			expect(intent.skip).toBeUndefined();
+			expect(intent.order.stopPrice).toBe('0.3');
+			expect(intent.order.stopLimitPrice).toBe('0.2');
 		});
 	});
 });

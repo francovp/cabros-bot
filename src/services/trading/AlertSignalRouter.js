@@ -21,6 +21,9 @@ const DEFAULT_COOLDOWN_BARS = 1;
 const DEFAULT_FLIP_COOLDOWN_BARS = 0;
 const DEFAULT_RISK_PER_TRADE_QUOTE = 10;
 const DEFAULT_MIN_RISK_REWARD = 1.5;
+const DEFAULT_STOP_LIMIT_OFFSET_BPS = 0;
+const MIN_STOP_LIMIT_OFFSET_BPS = 0;
+const MAX_STOP_LIMIT_OFFSET_BPS = 500;
 const MAX_TRACKED_ENTRIES = 500;
 
 // Process-local cooldown for auto-trade. Deliberately separate from the
@@ -46,13 +49,13 @@ function readIntEnv(name, fallback, { min, max }) {
 	return parsed;
 }
 
-function readFloatEnv(name, fallback, { min, max }) {
+function readFloatEnv(name, fallback, { min, max, clamp = false }) {
 	const raw = process.env[name];
 	if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
 	const parsed = Number(String(raw).trim());
 	if (!Number.isFinite(parsed)) return fallback;
-	if (min !== undefined && parsed < min) return fallback;
-	if (max !== undefined && parsed > max) return fallback;
+	if (min !== undefined && parsed < min) return clamp ? min : fallback;
+	if (max !== undefined && parsed > max) return clamp ? max : fallback;
 	return parsed;
 }
 
@@ -81,6 +84,11 @@ function getAutoTradeConfig() {
 		// Monetary-risk & protective-exit controls (environment-only, excluded from Remote Config).
 		riskPerTradeQuote: readFloatEnv('AUTO_TRADE_RISK_PER_TRADE_QUOTE', DEFAULT_RISK_PER_TRADE_QUOTE, { min: 1e-8, max: 1000000 }),
 		minRiskReward: readFloatEnv('AUTO_TRADE_MIN_RISK_REWARD', DEFAULT_MIN_RISK_REWARD, { min: 0, max: 100 }),
+		stopLimitOffsetBps: readFloatEnv('AUTO_TRADE_STOP_LIMIT_OFFSET_BPS', DEFAULT_STOP_LIMIT_OFFSET_BPS, {
+			min: MIN_STOP_LIMIT_OFFSET_BPS,
+			max: MAX_STOP_LIMIT_OFFSET_BPS,
+			clamp: true,
+		}),
 		requireProtectiveExit: readBoolEnv('AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT', true),
 		// Preserve the alert repeat-suppression defense in depth for live mode.
 		requireRepeatSuppression: readBoolEnv('ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION', false),
@@ -183,7 +191,13 @@ function roundStepFallback(value, stepSize) {
 	return String(Number(stepped.toFixed(decimals)));
 }
 
-function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters }) {
+function normalizeStopLimitOffsetBps(value) {
+	if (!Number.isFinite(value) || value <= MIN_STOP_LIMIT_OFFSET_BPS) return MIN_STOP_LIMIT_OFFSET_BPS;
+	if (value > MAX_STOP_LIMIT_OFFSET_BPS) return MAX_STOP_LIMIT_OFFSET_BPS;
+	return value;
+}
+
+function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters, stopLimitOffsetBps = 0 }) {
 	const rawStop = toPositiveNumber(enriched.invalidation_level);
 	const rawTarget = toPositiveNumber(enriched.target_level);
 	if (rawStop === null || rawTarget === null) {
@@ -203,6 +217,27 @@ function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters 
 		return { valid: false, reason: 'PROTECTIVE_EXIT_UNAVAILABLE' };
 	}
 
+	const offsetBps = normalizeStopLimitOffsetBps(stopLimitOffsetBps);
+	let stopLimitStr = stopStr;
+	let stopLimitPrice = stopPrice;
+	if (offsetBps > 0) {
+		const rawStopLimit = stopPrice * (1 - offsetBps / 10000);
+		stopLimitStr = roundStepFallback(rawStopLimit, tickSize);
+		stopLimitPrice = Number(stopLimitStr);
+		if (Number.isFinite(stopLimitPrice) && stopLimitPrice >= stopPrice && tickSize) {
+			const tickNum = Number(tickSize);
+			if (Number.isFinite(tickNum) && tickNum > 0 && stopPrice > tickNum) {
+				const tickDecimals = (String(tickSize).split('.')[1] || '').replace(/0+$/, '').length;
+				const steppedDown = (stopPrice - tickNum).toFixed(tickDecimals);
+				stopLimitStr = roundStepFallback(steppedDown, tickSize);
+				stopLimitPrice = Number(stopLimitStr);
+			}
+		}
+		if (!Number.isFinite(stopLimitPrice) || stopLimitPrice <= 0 || stopLimitPrice > stopPrice) {
+			return { valid: false, reason: 'PROTECTIVE_EXIT_UNAVAILABLE' };
+		}
+	}
+
 	const computedRR = Number(((takeProfitPrice - entryPrice) / (entryPrice - stopPrice)).toFixed(9));
 	if (!Number.isFinite(computedRR) || computedRR < minRiskReward) {
 		return { valid: false, reason: 'RISK_REWARD_BELOW_THRESHOLD' };
@@ -212,9 +247,12 @@ function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters 
 		valid: true,
 		entryStr,
 		stopStr,
+		stopLimitStr,
 		targetStr,
 		entryPrice,
 		stopPrice,
+		stopLimitPrice,
+		stopLimitOffsetBps: offsetBps,
 		takeProfitPrice,
 		riskRewardRatio: computedRR,
 	};
@@ -283,7 +321,13 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 		? config.riskPerTradeQuote
 		: DEFAULT_RISK_PER_TRADE_QUOTE;
 
-	const riskPlan = extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters });
+	const riskPlan = extractRiskPlan({
+		enriched,
+		currentPrice,
+		minRiskReward,
+		symbolFilters,
+		stopLimitOffsetBps: config.stopLimitOffsetBps,
+	});
 	if (!riskPlan.valid) {
 		if (requireProtectiveExit) {
 			return { skip: riskPlan.reason };
@@ -313,7 +357,7 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 	const minQty = symbolFilters && symbolFilters.minQty ? Number(symbolFilters.minQty) : 0;
 	const minNotional = symbolFilters && symbolFilters.minNotional ? Number(symbolFilters.minNotional) : 0;
 
-	const minLegNotional = quantity * Math.min(riskPlan.entryPrice, riskPlan.stopPrice);
+	const minLegNotional = quantity * Math.min(riskPlan.entryPrice, riskPlan.stopLimitPrice);
 	if (!Number.isFinite(quantity) || quantity <= 0
 		|| (minQty > 0 && quantity < minQty)
 		|| (minNotional > 0 && minLegNotional < minNotional)) {
@@ -340,6 +384,8 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 		plan: {
 			entryPrice: riskPlan.entryStr,
 			stopPrice: riskPlan.stopStr,
+			stopLimitPrice: riskPlan.stopLimitStr,
+			stopLimitOffsetBps: riskPlan.stopLimitOffsetBps,
 			takeProfitPrice: riskPlan.targetStr,
 			quantity: qtyStr,
 			riskQuote: Number((quantity * riskPerUnit).toFixed(8)),
@@ -355,7 +401,7 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 			quantity: qtyStr,
 			price: riskPlan.entryStr,
 			stopPrice: riskPlan.stopStr,
-			stopLimitPrice: riskPlan.stopStr,
+			stopLimitPrice: riskPlan.stopLimitStr,
 			takeProfitPrice: riskPlan.targetStr,
 			dryRun: config.dryRun,
 		},
@@ -509,6 +555,7 @@ function buildExecutionFingerprint({ parsed, order, binanceConfig, intent }) {
 		...(order && order.quantity !== undefined ? { quantity: order.quantity } : {}),
 		...(order && order.price !== undefined ? { price: order.price } : {}),
 		...(order && order.stopPrice !== undefined ? { stopPrice: order.stopPrice } : {}),
+		...(order && order.stopLimitPrice !== undefined && order.stopLimitPrice !== order.stopPrice ? { stopLimitPrice: order.stopLimitPrice } : {}),
 		...(order && order.takeProfitPrice !== undefined ? { takeProfitPrice: order.takeProfitPrice } : {}),
 		environment: binanceConfig && binanceConfig.environment,
 	});
