@@ -65,6 +65,8 @@ const TRADING_ENV_KEYS = [
 	'AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL',
 	'AUTO_TRADE_MIN_ABS_SENTIMENT',
 	'AUTO_TRADE_COOLDOWN_BARS',
+	'AUTO_TRADE_FLIP_COOLDOWN_BARS',
+	'AUTO_TRADE_REQUIRE_HTF_ALIGNMENT',
 	'AUTO_TRADE_RISK_PER_TRADE_QUOTE',
 	'AUTO_TRADE_MIN_RISK_REWARD',
 	'AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT',
@@ -2353,5 +2355,240 @@ describe('AlertSignalRouter — execution policy gate (issue #1601)', () => {
 		await waitForBackgroundTasks();
 		expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
 		expect(gate.getStatus('gate-signal-1')).toMatchObject({ state: 'submitted' });
+	});
+});
+
+describe('cross-side flip cooldown and HTF trend alignment (#1642)', () => {
+	function fourHourParsed(overrides = {}) {
+		return buyParsed({ rawTimeframe: '240', timeframe: '4h', ...overrides });
+	}
+
+	function dailyParsed(overrides = {}) {
+		return buyParsed({ rawTimeframe: 'D', timeframe: '1D', ...overrides });
+	}
+
+	function sellAlertFor(overrides = {}) {
+		return buyAlert({ enriched: { sentiment: 'BEARISH', sentiment_score: -0.8, ...(overrides.enriched || {}) } });
+	}
+
+	it('defaults flipCooldownBars to 0 and requireHtfAlignment to false', () => {
+		const config = getAutoTradeConfig();
+		expect(config.flipCooldownBars).toBe(0);
+		expect(config.requireHtfAlignment).toBe(false);
+	});
+
+	it('clamps AUTO_TRADE_FLIP_COOLDOWN_BARS to 0-10 and rejects non-integers', () => {
+		process.env.AUTO_TRADE_FLIP_COOLDOWN_BARS = '-3';
+		expect(getAutoTradeConfig().flipCooldownBars).toBe(0);
+
+		process.env.AUTO_TRADE_FLIP_COOLDOWN_BARS = '99';
+		expect(getAutoTradeConfig().flipCooldownBars).toBe(10);
+
+		process.env.AUTO_TRADE_FLIP_COOLDOWN_BARS = '1.5';
+		expect(getAutoTradeConfig().flipCooldownBars).toBe(0);
+
+		process.env.AUTO_TRADE_FLIP_COOLDOWN_BARS = 'abc';
+		expect(getAutoTradeConfig().flipCooldownBars).toBe(0);
+
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+		expect(getAutoTradeConfig().requireHtfAlignment).toBe(true);
+
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'yes';
+		expect(getAutoTradeConfig().requireHtfAlignment).toBe(false);
+	});
+
+	it('preserves immediate SELL->BUY flips when flipCooldownBars is 0 (default)', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		const sell = await routeAlertToOrder({ alert: sellAlertFor(), parsed: fourHourParsed({ side: 'SELL' }), requestId: 's1' });
+		const buy = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'b1' });
+		expect(sell.executed).toBe(true);
+		expect(buy.executed).toBe(true);
+		expect(mockPlaceOrder).toHaveBeenCalledTimes(2);
+	});
+
+	it('blocks BUY within N bars after opposite-side SELL in dry-run and allows after expiry', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_FLIP_COOLDOWN_BARS = '2';
+		const fourHoursMs = 4 * 60 * 60 * 1000;
+		let now = 1_700_000_000_000;
+		const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+		try {
+			const sell = await routeAlertToOrder({ alert: sellAlertFor(), parsed: fourHourParsed({ side: 'SELL' }), requestId: 's1' });
+			expect(sell.executed).toBe(true);
+
+			now += fourHoursMs; // 1 bar elapsed (< 2 bars)
+			const blocked = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'b1' });
+			expect(blocked).toMatchObject({ executed: false, reason: 'FLIP_COOLDOWN_ACTIVE', symbol: 'BTCUSDT', side: 'BUY' });
+			expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+
+			// Other symbol or timeframe is unaffected.
+			const otherSym = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ symbol: 'ETHUSDT', side: 'BUY' }), requestId: 'b-eth' });
+			const otherTf = await routeAlertToOrder({ alert: buyAlert(), parsed: buyParsed({ side: 'BUY' }), requestId: 'b-1h' });
+			expect(otherSym.executed).toBe(true);
+			expect(otherTf.executed).toBe(true);
+
+			now += fourHoursMs; // 2 bars elapsed (>= 2 bars)
+			const allowed = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'b2' });
+			expect(allowed.executed).toBe(true);
+			expect(mockPlaceOrder).toHaveBeenCalledTimes(4);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it('never blocks protective SELL exits even immediately after a BUY when flip cooldown is maxed', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_FLIP_COOLDOWN_BARS = '10';
+		const buy = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'b1' });
+		const sell = await routeAlertToOrder({ alert: sellAlertFor(), parsed: fourHourParsed({ side: 'SELL' }), requestId: 's1' });
+		expect(buy.executed).toBe(true);
+		expect(sell.executed).toBe(true);
+		expect(mockPlaceOrder).toHaveBeenCalledTimes(2);
+	});
+
+	it('passes opposite-side flip cooldown options to reserveAutoTrade in live mode and maps flip_cooldown', async () => {
+		enableLiveAutoTrade();
+		process.env.AUTO_TRADE_FLIP_COOLDOWN_BARS = '3';
+		mockReserveAutoTrade.mockResolvedValueOnce({ state: 'flip_cooldown' });
+
+		const blocked = await routeAlertToOrder({
+			alert: buyAlert(),
+			parsed: fourHourParsed({ side: 'BUY' }),
+			signalId: 'sig-flip-1',
+			requestId: 'r-flip-1',
+		});
+
+		expect(mockReserveAutoTrade).toHaveBeenCalledWith('sig-flip-1', expect.any(String), {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|4h|BUY',
+			cooldownMs: 4 * 60 * 60 * 1000,
+			flipCooldownKey: 'autotrade|BINANCE|BTCUSDT|4h|SELL',
+			flipCooldownMs: 3 * 4 * 60 * 60 * 1000,
+		});
+		expect(blocked).toMatchObject({ executed: false, reason: 'FLIP_COOLDOWN_ACTIVE', symbol: 'BTCUSDT', side: 'BUY' });
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+		// Protective SELL never passes flipCooldownKey/flipCooldownMs.
+		mockReserveAutoTrade.mockClear();
+		mockReserveAutoTrade.mockResolvedValueOnce({ state: 'reserved' });
+		const sellRes = await routeAlertToOrder({
+			alert: sellAlertFor(),
+			parsed: fourHourParsed({ side: 'SELL' }),
+			signalId: 'sig-sell-1',
+			requestId: 'r-sell-1',
+		});
+		expect(sellRes.reason).toBe('ORDER_PENDING');
+		expect(mockReserveAutoTrade).toHaveBeenCalledWith('sig-sell-1', expect.any(String), {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|4h|SELL',
+			cooldownMs: 4 * 60 * 60 * 1000,
+		});
+		await waitForBackgroundTasks();
+	});
+
+	it('allows BUY when HTF alignment is enabled and no daily signal has been recorded yet', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+		const res = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'b1' });
+		expect(res.executed).toBe(true);
+	});
+
+	it('preserves 4h BUY after daily SELL when AUTO_TRADE_REQUIRE_HTF_ALIGNMENT is false (default)', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		await routeAlertToOrder({ alert: sellAlertFor(), parsed: dailyParsed({ side: 'SELL' }), requestId: 'd1' });
+		const res = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'b1' });
+		expect(res.executed).toBe(true);
+	});
+
+	it('blocks 4h BUY when latest daily signal is SELL (even if flat), allows SELL exits, other symbols, and daily BUY reversal', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+
+		// Simulate flat balance so the daily SELL returns NO_POSITION_TO_SELL, yet still records HTF trend.
+		mockGetSellableQuantity.mockResolvedValueOnce({ symbol: 'BTCUSDT', sellable: false, reason: 'ZERO_BALANCE' });
+		const dailySell = await routeAlertToOrder({ alert: sellAlertFor(), parsed: dailyParsed({ side: 'SELL' }), requestId: 'd-sell' });
+		expect(dailySell.reason).toBe('NO_POSITION_TO_SELL');
+
+		const blockedBuy = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'b-4h' });
+		expect(blockedBuy).toMatchObject({ executed: false, reason: 'HTF_TREND_MISALIGNED', symbol: 'BTCUSDT', side: 'BUY' });
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+		// Protective SELL on the same symbol is never blocked.
+		const sell4h = await routeAlertToOrder({ alert: sellAlertFor(), parsed: fourHourParsed({ side: 'SELL' }), requestId: 's-4h' });
+		expect(sell4h.executed).toBe(true);
+
+		// Different symbol without a daily SELL is unaffected.
+		const ethBuy = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ symbol: 'ETHUSDT', side: 'BUY' }), requestId: 'b-eth' });
+		expect(ethBuy.executed).toBe(true);
+
+		// New daily BUY updates HTF state and is not blocked by the prior daily SELL.
+		const dailyBuy = await routeAlertToOrder({ alert: buyAlert(), parsed: dailyParsed({ side: 'BUY' }), requestId: 'd-buy' });
+		expect(dailyBuy.executed).toBe(true);
+
+		const alignedBuy = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'b-4h-2' });
+		expect(alignedBuy.executed).toBe(true);
+	});
+
+	it('does not overwrite live HTF state when a conflicting daily signalId is rejected', async () => {
+		enableLiveAutoTrade();
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+
+		mockReserveAutoTrade.mockResolvedValueOnce({ state: 'reserved' });
+		const dBuy = await routeAlertToOrder({ alert: buyAlert(), parsed: dailyParsed({ side: 'BUY' }), signalId: 'd-buy-1', requestId: 'r1' });
+		expect(dBuy.reason).toBe('ORDER_PENDING');
+		await waitForBackgroundTasks();
+
+		mockReserveAutoTrade.mockResolvedValueOnce({ state: 'conflict' });
+		const conflictSell = await routeAlertToOrder({ alert: sellAlertFor(), parsed: dailyParsed({ side: 'SELL' }), signalId: 'd-buy-1', requestId: 'r2' });
+		expect(conflictSell.reason).toBe('SIGNAL_ID_CONFLICT');
+
+		mockReserveAutoTrade.mockResolvedValueOnce({ state: 'reserved' });
+		const h4Buy = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), signalId: 'h4-buy-1', requestId: 'r3' });
+		expect(h4Buy.reason).toBe('ORDER_PENDING');
+		await waitForBackgroundTasks();
+	});
+
+	it('reduces 4h whipsaw BUYs across a representative BTCUSDT(D)/(240) replay sequence', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		const hourMs = 60 * 60 * 1000;
+		const sequence = [
+			{ t: 0, tf: '1D', rawTf: 'D', side: 'SELL' },
+			{ t: 12, tf: '4h', rawTf: '240', side: 'BUY' },
+			{ t: 24, tf: '4h', rawTf: '240', side: 'SELL' },
+			{ t: 48, tf: '4h', rawTf: '240', side: 'BUY' },
+			{ t: 76, tf: '4h', rawTf: '240', side: 'SELL' },
+			{ t: 92, tf: '4h', rawTf: '240', side: 'BUY' },
+		];
+
+		async function replay() {
+			let executedBuys = 0;
+			let now = 1_700_000_000_000;
+			const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+			try {
+				for (let i = 0; i < sequence.length; i += 1) {
+					const step = sequence[i];
+					now = 1_700_000_000_000 + step.t * hourMs;
+					const res = await routeAlertToOrder({
+						alert: step.side === 'BUY' ? buyAlert() : sellAlertFor(),
+						parsed: buyParsed({ rawTimeframe: step.rawTf, timeframe: step.tf, side: step.side }),
+						requestId: `replay-${i}`,
+					});
+					if (step.side === 'BUY' && res.executed) executedBuys += 1;
+				}
+			} finally {
+				clock.mockRestore();
+			}
+			return executedBuys;
+		}
+
+		const baselineBuys = await replay();
+		__resetForTesting();
+		process.env.AUTO_TRADE_FLIP_COOLDOWN_BARS = '5';
+		const cooldownBuys = await replay();
+		__resetForTesting();
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+		const htfBuys = await replay();
+
+		expect(baselineBuys).toBe(3);
+		expect(cooldownBuys).toBeLessThan(baselineBuys);
+		expect(htfBuys).toBe(0);
 	});
 });

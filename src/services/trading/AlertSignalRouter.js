@@ -18,6 +18,7 @@ const { executionSignalFingerprint } = require('./executionSignalEvidence');
 const DEFAULT_MAX_NOTIONAL = 100;
 const DEFAULT_MIN_ABS_SENTIMENT = 0.3;
 const DEFAULT_COOLDOWN_BARS = 1;
+const DEFAULT_FLIP_COOLDOWN_BARS = 0;
 const DEFAULT_RISK_PER_TRADE_QUOTE = 10;
 const DEFAULT_MIN_RISK_REWARD = 1.5;
 const MAX_TRACKED_ENTRIES = 500;
@@ -26,6 +27,11 @@ const MAX_TRACKED_ENTRIES = 500;
 // notification signalRepeatCooldown store so order suppression can never
 // interfere with alert delivery suppression (or the reverse).
 const autoTradeCooldown = new Map();
+
+// Process-local latest Daily (1D) signal side per exchange|symbol for the
+// opt-in HTF alignment filter (#1642). Follow-up: persist durably in Firestore
+// if cross-restart / multi-replica HTF trend memory is required.
+const htfSignalSide = new Map();
 
 // Mirrors resolveCooldownBars() in signalRepeatCooldown.js: out-of-range integers
 // are clamped to the documented bounds rather than discarded, so an operator typo
@@ -69,6 +75,9 @@ function getAutoTradeConfig() {
 		sellCapToMaxNotional: readBoolEnv('AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL', false),
 		minAbsSentiment: readFloatEnv('AUTO_TRADE_MIN_ABS_SENTIMENT', DEFAULT_MIN_ABS_SENTIMENT, { min: 0, max: 1 }),
 		cooldownBars: readIntEnv('AUTO_TRADE_COOLDOWN_BARS', DEFAULT_COOLDOWN_BARS, { min: 1, max: 10 }),
+		// Cross-side flip hysteresis and HTF alignment controls (#1642); environment-only, excluded from Remote Config.
+		flipCooldownBars: readIntEnv('AUTO_TRADE_FLIP_COOLDOWN_BARS', DEFAULT_FLIP_COOLDOWN_BARS, { min: 0, max: 10 }),
+		requireHtfAlignment: readBoolEnv('AUTO_TRADE_REQUIRE_HTF_ALIGNMENT', false),
 		// Monetary-risk & protective-exit controls (environment-only, excluded from Remote Config).
 		riskPerTradeQuote: readFloatEnv('AUTO_TRADE_RISK_PER_TRADE_QUOTE', DEFAULT_RISK_PER_TRADE_QUOTE, { min: 1e-8, max: 1000000 }),
 		minRiskReward: readFloatEnv('AUTO_TRADE_MIN_RISK_REWARD', DEFAULT_MIN_RISK_REWARD, { min: 0, max: 100 }),
@@ -109,6 +118,33 @@ function recordAutoTradeFire(key, timeframe, { reservationId, signalId } = {}) {
 		if (!oldest.done) autoTradeCooldown.delete(oldest.value);
 	}
 	autoTradeCooldown.set(key, { firedAt: Date.now(), timeframe, reservationId, signalId });
+}
+
+function buildHtfKey({ exchange, symbol }) {
+	if (!symbol) return null;
+	return [
+		String(exchange || 'BINANCE').toUpperCase(),
+		String(symbol).toUpperCase(),
+	].join('|');
+}
+
+function recordHtfSignal({ exchange, symbol, side }) {
+	const key = buildHtfKey({ exchange, symbol });
+	const normalizedSide = typeof side === 'string' ? side.trim().toUpperCase() : '';
+	if (!key || (normalizedSide !== 'BUY' && normalizedSide !== 'SELL')) return;
+	if (htfSignalSide.has(key)) {
+		htfSignalSide.delete(key);
+	} else if (htfSignalSide.size >= MAX_TRACKED_ENTRIES) {
+		const oldest = htfSignalSide.keys().next();
+		if (!oldest.done) htfSignalSide.delete(oldest.value);
+	}
+	htfSignalSide.set(key, normalizedSide);
+}
+
+function isHtfMisaligned({ exchange, symbol }) {
+	const key = buildHtfKey({ exchange, symbol });
+	if (!key) return false;
+	return htfSignalSide.get(key) === 'SELL';
 }
 
 function toPositiveNumber(value) {
@@ -844,6 +880,43 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		return { executed: false, reason: 'COOLDOWN_ACTIVE' };
 	}
 
+	const oppositeCooldownKey = side === 'BUY' && config.flipCooldownBars > 0
+		? buildAutoTradeKey({ exchange: parsed.exchange, symbol, timeframe, side: 'SELL' })
+		: null;
+	if (config.dryRun && oppositeCooldownKey && isInCooldown(oppositeCooldownKey, config.flipCooldownBars)) {
+		console.info('[AlertSignalRouter] auto-trade skipped: flip cooldown active', {
+			symbol,
+			side,
+			timeframe: timeframe || null,
+			flipCooldownBars: config.flipCooldownBars,
+			requestId: requestId || null,
+		});
+		return {
+			executed: false,
+			reason: 'FLIP_COOLDOWN_ACTIVE',
+			symbol,
+			side,
+			...(expectancySnapshot ? { expectancySnapshot } : {}),
+		};
+	}
+
+	if (side === 'BUY' && config.requireHtfAlignment && timeframe !== '1D'
+		&& isHtfMisaligned({ exchange: parsed.exchange, symbol })) {
+		console.info('[AlertSignalRouter] auto-trade skipped: HTF trend misaligned', {
+			symbol,
+			side,
+			timeframe: timeframe || null,
+			requestId: requestId || null,
+		});
+		return {
+			executed: false,
+			reason: 'HTF_TREND_MISALIGNED',
+			symbol,
+			side,
+			...(expectancySnapshot ? { expectancySnapshot } : {}),
+		};
+	}
+
 	const orderNotional = Number.isFinite(order.quoteOrderQty)
 		? order.quoteOrderQty
 		: (Number.isFinite(intent.plan?.notionalQuote) ? intent.plan.notionalQuote : 0);
@@ -865,6 +938,10 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		}
 	}
 
+	if (config.dryRun && timeframe === '1D') {
+		recordHtfSignal({ exchange: parsed.exchange, symbol, side });
+	}
+
 	// The idempotency key MUST be derived from the signal itself, never from the
 	// per-request id. resolveRequestId() returns a fresh randomUUID() whenever the
 	// caller omits x-request-id (TradingView does not send one), so a key built
@@ -881,6 +958,10 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			cooldownKey,
 			cooldownMs: config.cooldownBars * TIMEFRAME_BAR_MS[timeframe],
 		};
+		if (oppositeCooldownKey) {
+			reserveOptions.flipCooldownKey = oppositeCooldownKey;
+			reserveOptions.flipCooldownMs = config.flipCooldownBars * TIMEFRAME_BAR_MS[timeframe];
+		}
 		if (
 			side === 'BUY'
 			&& guardResult
@@ -903,6 +984,22 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		if (reservation.state === 'conflict') return { executed: false, reason: 'SIGNAL_ID_CONFLICT' };
 		if (reservation.state === 'duplicate') return { executed: false, reason: 'SIGNAL_ALREADY_RESERVED' };
 		if (reservation.state === 'cooldown') return { executed: false, reason: 'COOLDOWN_ACTIVE' };
+		if (reservation.state === 'flip_cooldown') {
+			console.info('[AlertSignalRouter] auto-trade skipped: flip cooldown active', {
+				symbol,
+				side,
+				timeframe: timeframe || null,
+				flipCooldownBars: config.flipCooldownBars,
+				requestId: requestId || null,
+			});
+			return {
+				executed: false,
+				reason: 'FLIP_COOLDOWN_ACTIVE',
+				symbol,
+				side,
+				...(expectancySnapshot ? { expectancySnapshot } : {}),
+			};
+		}
 		if (reservation.state === 'risk_limit') {
 			return {
 				executed: false,
@@ -913,6 +1010,10 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			};
 		}
 		if (reservation.state !== 'reserved') return { executed: false, reason: 'DURABLE_RESERVATION_UNAVAILABLE' };
+
+		if (timeframe === '1D') {
+			recordHtfSignal({ exchange: parsed.exchange, symbol, side });
+		}
 
 		if (executionGate.isGateEnabled()) {
 			executionGate.recordLifecycle(signalId, 'reserved', { reservationId: reservation.id });
@@ -1299,5 +1400,6 @@ module.exports = {
 	clearAutoTradeCooldown,
 	__resetForTesting: () => {
 		autoTradeCooldown.clear();
+		htfSignalSide.clear();
 	},
 };
