@@ -1196,9 +1196,18 @@ describe('Firestore Backup & Export Tooling', () => {
 
 		it('authenticates gcloud before running a managed export', () => {
 			const workflowPath = path.join(__dirname, '../../.github/workflows/firestore-backup.yml');
-			const content = fs.readFileSync(workflowPath, 'utf8');
+			const workflow = fs.readFileSync(workflowPath, 'utf8');
+			const runnerPath = path.join(__dirname, '../../ops/run-firestore-backup.js');
+			const runner = fs.readFileSync(runnerPath, 'utf8');
 
-			expect(content).toContain('gcloud auth activate-service-account --key-file="$GOOGLE_APPLICATION_CREDENTIALS"');
+			// The workflow is a thin caller; the managed exporter in the
+			// runner authenticates gcloud before invoking the managed script.
+			expect(workflow).toContain('node ops/run-firestore-backup.js');
+			expect(runner).toContain('\'activate-service-account\'');
+			expect(runner).toContain('--key-file=${keyFile}');
+			expect(runner.indexOf('\'activate-service-account\'')).toBeLessThan(
+				runner.indexOf('export-firestore-managed.sh'),
+			);
 		});
 
 		it('export-firestore-managed.sh requires project and bucket', () => {
@@ -1248,24 +1257,31 @@ describe('Firestore Backup & Export Tooling', () => {
 			expect(content).not.toContain('|| true');
 			expect(notifier).toContain('DEFAULT_TIMEOUT_MS = 30000');
 			expect(notifier).toContain('new AbortController()');
-			expect(notifier).toContain("redirect: 'manual'");
+			expect(notifier).toContain('redirect: \'manual\'');
 		});
 
 		it('encrypts fallback backup archive before uploading artifact', () => {
 			const workflowPath = path.join(__dirname, '../../.github/workflows/firestore-backup.yml');
-			const content = fs.readFileSync(workflowPath, 'utf8');
+			const workflow = fs.readFileSync(workflowPath, 'utf8');
+			const runnerPath = path.join(__dirname, '../../ops/run-firestore-backup.js');
+			const runner = fs.readFileSync(runnerPath, 'utf8');
 
-			expect(content).toContain('openssl enc -aes-256-cbc -pbkdf2');
-			expect(content).toContain('FIRESTORE_BACKUP_PASSPHRASE');
-			expect(content).toContain('tar.gz.enc');
+			expect(runner).toContain('openssl enc -aes-256-cbc -pbkdf2');
+			expect(runner).toContain('FIRESTORE_BACKUP_PASSPHRASE');
+			expect(runner).toContain('tar.gz.enc');
+			// Encryption happens inside the runner, before the workflow
+			// upload step, which is gated on the fallback mode output.
+			expect(workflow).toContain('steps.backup.outputs.mode == \'fallback\'');
+			expect(workflow).toContain('if-no-files-found: error');
 		});
 
 		it('fails closed when GCS bucket is unset and FIRESTORE_BACKUP_PASSPHRASE is missing', () => {
-			const workflowPath = path.join(__dirname, '../../.github/workflows/firestore-backup.yml');
-			const content = fs.readFileSync(workflowPath, 'utf8');
+			const runnerPath = path.join(__dirname, '../../ops/run-firestore-backup.js');
+			const runner = fs.readFileSync(runnerPath, 'utf8');
 
-			expect(content).toContain('GCS_BACKUP_BUCKET is unset and FIRESTORE_BACKUP_PASSPHRASE secret is missing');
-			expect(content).toContain('exit 1');
+			expect(runner).toContain('GCS_BACKUP_BUCKET is unset and FIRESTORE_BACKUP_PASSPHRASE secret is missing');
+			expect(runner).toContain('No Firestore documents were read');
+			expect(runner).toContain('process.exitCode = result.exitCode');
 		});
 	});
 
