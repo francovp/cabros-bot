@@ -70,6 +70,8 @@ These rules override older deployment/label guidance in bundled references and h
 
 **Run completion gate:** Inventory, a selected issue, a label, or a written plan is not a terminal outcome. After discovery, execute the next authorized step: inspect the current item's claim and canonical PR, attempt applicable recovery, then implement, skip, or hand off under the rules below. When asked to recover interrupted sessions, inspect available session records and their linked issue/PR state before selecting new work; record a concrete inaccessible source if session records cannot be read.
 
+**Resume the action, not the diagnosis:** Follow [recovery-checkpoints.md](references/recovery-checkpoints.md) to execute the next authorized action, complete review checkpoints, verify preview evidence and preserve interrupted work. Respect ownership, write budgets, user instructions and all required gates.
+
 Before ending a run, identify the applicable terminal outcome or verified queue exhaustion and its current evidence (including claim ownership, PR/check/review state when applicable, and attempted recovery where relevant). If no terminal outcome applies and an authorized next action is available, perform it instead of returning an incomplete status. A no-write skip advances the cursor when the skip-loop rules allow; retain the explicitly assigned issue exception. If execution is externally interrupted, record the exact unfinished action and evidence without representing it as a completed audit. Never claim a blocker merely because work remains or a label exists.
 
 1. Linear issue creation is unavailable. Use GitHub only; do not attempt Linear creation or treat its absence as a blocker.
