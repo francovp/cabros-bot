@@ -23,14 +23,22 @@
  * never touches the Spot `tradingControl/state` document. Cross margin is
  * unreachable: only `scope: 'isolated'` is accepted.
  *
- * The simulator keeps a truthful liability ledger. A short is not flat until
- * borrowed inventory is repurchased/returned AND principal plus interest are
- * repaid; a failed or indeterminate step blocks every further mutation until
- * `reconcile()` confirms the exchange state. All decimal arithmetic is
+ * The simulator keeps a truthful, Firestore-backed liability ledger. A short
+ * is not flat until borrowed inventory is repurchased/returned AND principal
+ * plus interest are repaid; a failed or indeterminate step writes a durable
+ * reservation/lock before simulated execution and blocks every further
+ * mutation (including across restarts) until `reconcile()` confirms terminal
+ * exchange state tied to the exact attempt ID. All decimal arithmetic is
  * BigInt fixed-point, matching the Spot trading services (no float rounding).
  */
 
 const crypto = require('crypto');
+const { getFirestore: getDefaultFirestore } = require('../storage/AlertStorageService');
+const {
+	BinanceMarginStorageError,
+	hashValue,
+	createBinanceMarginReservationService,
+} = require('./BinanceMarginReservationService');
 
 const MARGIN_MODES = Object.freeze(['simulator']);
 const MARGIN_SCOPE = 'isolated';
@@ -47,6 +55,7 @@ const ERROR_CATEGORIES = Object.freeze([
 	'MARGIN_ACCOUNT_PAUSED',
 	'MARGIN_CONTROL_UNAVAILABLE',
 	'MARGIN_STATE_UNVERIFIABLE',
+	'MARGIN_STORAGE_UNAVAILABLE',
 	'MARGIN_MINIMUM_NOT_MET',
 	'MARGIN_NOTIONAL_EXCEEDED',
 	'MARGIN_INVALID_REQUEST',
@@ -83,6 +92,7 @@ class BinanceMarginServiceError extends Error {
 
 function decimalParts(value) {
 	if ((typeof value !== 'number' && typeof value !== 'string') || String(value).trim() === '') return null;
+	if (typeof value === 'number' && !Number.isFinite(value)) return null;
 	const source = String(value).trim().toLowerCase();
 	if (!/^\+?(?:(?:\d+(?:\.\d*)?)|(?:\.\d+))(?:e[+-]?\d+)?$/.test(source)) return null;
 	const normalizedSource = source.startsWith('+') ? source.slice(1) : source;
@@ -158,6 +168,11 @@ function isPositiveDecimal(value) {
 	return compareDecimals(value, '0') === 1;
 }
 
+function isNonNegativeDecimal(value) {
+	const cmp = compareDecimals(value, '0');
+	return cmp !== null && cmp >= 0;
+}
+
 function clone(value) {
 	return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
@@ -218,7 +233,11 @@ function createMarginControlService(clock) {
 		},
 		getStatus() { return clone(state); },
 		snapshot() { return clone(state); },
-		restore(saved) { if (saved && typeof saved === 'object') state = clone(saved); },
+		restore(saved) {
+			if (saved && typeof saved === 'object') {
+				state = clone(saved);
+			}
+		},
 	};
 }
 
@@ -232,6 +251,7 @@ function createBinanceMarginAdapter(options = {}) {
 		minMarginRatio = DEFAULT_MIN_MARGIN_RATIO,
 		interestRatePerHour = DEFAULT_INTEREST_RATE_PER_HOUR,
 		effects = {},
+		getFirestore = getDefaultFirestore,
 	} = options;
 
 	const defaultControlService = createMarginControlService(clock);
@@ -251,7 +271,8 @@ function createBinanceMarginAdapter(options = {}) {
 		loanStates: {},
 		debts: {},
 	};
-	let exchange = { ...defaultExchange, ...(options.exchange && typeof options.exchange === 'object' ? options.exchange : {}) };
+	const explicitExchange = options.exchange && typeof options.exchange === 'object' ? options.exchange : null;
+	let exchange = { ...defaultExchange, ...(explicitExchange || {}) };
 
 	const counters = {
 		borrowAttempts: 0,
@@ -275,11 +296,28 @@ function createBinanceMarginAdapter(options = {}) {
 	const borrowReservations = new Map();
 	let lastErrorCategory = 'NONE';
 	let pauseOverride = null;
+	let storageUnavailable = false;
+	let hydrated = false;
+	let hydrationPromise = null;
+	let initialSeeded = false;
 	let controlSnapshot = {
 		paused: false, unavailable: false, inactive: false, storage: 'memory',
 		pausedBy: null, pausedAt: null, pausedReason: null,
 		lastChangedAt: null, lastChangedBy: null, lastAction: null,
 	};
+
+	// A loan is outstanding until it reaches a terminal repaid/failed state
+	// with reconciliation settled and no pending attempt; a terminal-but-
+	// indeterminate record must still block a new borrow and stay projected.
+	function isOutstandingLoan(loan) {
+		return Boolean(loan && (loan.requiresReconciliation || loan.pendingAttempt || !['repaid', 'failed'].includes(loan.state)));
+	}
+
+	const reservationService = options.reservationService || createBinanceMarginReservationService({
+		getFirestore,
+		now: clock,
+		isOutstandingLoan,
+	});
 
 	function setError(category) {
 		lastErrorCategory = ERROR_CATEGORIES.includes(category) ? category : 'MARGIN_INVALID_REQUEST';
@@ -287,6 +325,20 @@ function createBinanceMarginAdapter(options = {}) {
 
 	function countFailure() {
 		counters.failures += 1;
+	}
+
+	function mapStorageError(error) {
+		storageUnavailable = true;
+		setError('MARGIN_STORAGE_UNAVAILABLE');
+		countFailure();
+		if (error instanceof BinanceMarginServiceError || error instanceof BinanceMarginRequestError) {
+			return error;
+		}
+		return new BinanceMarginServiceError(
+			error?.message || 'Binance Margin simulator storage is unavailable',
+			'MARGIN_STORAGE_UNAVAILABLE',
+			503,
+		);
 	}
 
 	function requireEnabled() {
@@ -332,6 +384,56 @@ function createBinanceMarginAdapter(options = {}) {
 		}
 	}
 
+	function assertVerifiableExchangeState({ requireMinimumMarginRatio = true } = {}) {
+		if (exchange.available !== true || exchange.balancesAvailable !== true || exchange.debtVerified !== true) {
+			setError('MARGIN_STATE_UNVERIFIABLE');
+			countFailure();
+			throw new BinanceMarginServiceError(
+				'Binance Margin balances, debt or exchange availability could not be verified',
+				'MARGIN_STATE_UNVERIFIABLE',
+				503,
+			);
+		}
+		if (!isNonNegativeDecimal(exchange.borrowableQty)) {
+			setError('MARGIN_STATE_UNVERIFIABLE');
+			countFailure();
+			throw new BinanceMarginServiceError(
+				'Binance Margin borrowable quantity could not be verified',
+				'MARGIN_STATE_UNVERIFIABLE',
+				503,
+			);
+		}
+		if (!isNonNegativeDecimal(exchange.quoteBalance)) {
+			setError('MARGIN_STATE_UNVERIFIABLE');
+			countFailure();
+			throw new BinanceMarginServiceError(
+				'Binance Margin quote balance could not be verified',
+				'MARGIN_STATE_UNVERIFIABLE',
+				503,
+			);
+		}
+		if (compareDecimals(exchange.marginRatio, minMarginRatio) === null) {
+			setError('MARGIN_STATE_UNVERIFIABLE');
+			countFailure();
+			throw new BinanceMarginServiceError(
+				'Binance Margin ratio could not be verified',
+				'MARGIN_STATE_UNVERIFIABLE',
+				503,
+			);
+		}
+		assertDecimalVerifiable(minMarginRatio, 'Binance Margin minimum ratio configuration could not be verified');
+		assertDecimalVerifiable(maxNotional, 'Binance Margin maximum notional configuration could not be verified');
+		if (requireMinimumMarginRatio && compareDecimals(exchange.marginRatio, minMarginRatio) < 0) {
+			setError('MARGIN_MINIMUM_NOT_MET');
+			countFailure();
+			throw new BinanceMarginRequestError(
+				`Binance Margin ratio is below the configured minimum of ${minMarginRatio}`,
+				'MARGIN_MINIMUM_NOT_MET',
+				400,
+			);
+		}
+	}
+
 	function effectivePause() {
 		// An authoritative control failure always wins over a local resume
 		// override: never let a stale override mask unavailable state.
@@ -346,7 +448,7 @@ function createBinanceMarginAdapter(options = {}) {
 			// unpaused account: only an object carrying boolean blocking
 			// fields may replace the cached snapshot. Anything else is
 			// classified exactly like a thrown read — fail closed.
-			if (!snapshot || typeof snapshot !== 'object'
+			if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)
 				|| typeof snapshot.paused !== 'boolean' || typeof snapshot.unavailable !== 'boolean') {
 				throw new Error('malformed pause snapshot');
 			}
@@ -384,7 +486,95 @@ function createBinanceMarginAdapter(options = {}) {
 		}
 	}
 
-	async function preflight({ symbol, scope, notional, enforceNotionalCap = true } = {}) {
+	async function ensureHydrated() {
+		if (hydrated) return;
+		if (hydrationPromise) return hydrationPromise;
+		hydrationPromise = (async () => {
+			try {
+				if (options.initialState && !initialSeeded) {
+					initialSeeded = true;
+					const saved = options.initialState;
+					const seedLoans = Array.isArray(saved.loans)
+						? saved.loans.map(([, value]) => clone(value)).filter(Boolean)
+						: [];
+					const seedLoanRefs = new Set(seedLoans.map((l) => l.loanRef));
+					const seedIdempotency = Array.isArray(saved.idempotencyKeys)
+						? saved.idempotencyKeys.map(([key, value]) => ({
+							keyHash: /^[a-f0-9]{64}$/i.test(String(key)) ? key : hashValue(key),
+							fingerprint: value.fingerprint,
+							loanRef: value.loanRef,
+							state: seedLoanRefs.has(value.loanRef) ? 'COMPLETED' : 'PREFLIGHT_CLAIMED',
+						}))
+						: [];
+					await reservationService.seedState({
+						stateDoc: {
+							activeLoanRef: saved.record ? saved.record.loanRef : null,
+							counters: saved.counters || counters,
+							lastErrorCategory: saved.lastErrorCategory || 'NONE',
+							pauseOverride: saved.pauseOverride !== undefined ? saved.pauseOverride : null,
+							exchange: saved.exchange && typeof saved.exchange === 'object'
+								? { quoteBalance: saved.exchange.quoteBalance }
+								: undefined,
+						},
+						loans: seedLoans,
+						idempotencyKeys: seedIdempotency,
+					});
+				}
+				const loaded = await reservationService.loadState();
+				storageUnavailable = false;
+				if (Array.isArray(loaded.loans)) {
+					for (const loan of loaded.loans) {
+						if (loan && loan.loanRef) {
+							loans.set(loan.loanRef, clone(loan));
+						}
+					}
+				}
+				if (Array.isArray(loaded.idempotencyKeys)) {
+					for (const entry of loaded.idempotencyKeys) {
+						if (entry && entry.keyHash && entry.loanRef) {
+							idempotencyKeys.set(entry.keyHash, clone(entry));
+						}
+					}
+				}
+				if (loaded.stateDoc && typeof loaded.stateDoc === 'object') {
+					if (loaded.stateDoc.counters && typeof loaded.stateDoc.counters === 'object') {
+						for (const key of Object.keys(counters)) {
+							if (Number.isFinite(loaded.stateDoc.counters[key])) {
+								counters[key] = loaded.stateDoc.counters[key];
+							}
+						}
+					}
+					if (typeof loaded.stateDoc.lastErrorCategory === 'string') {
+						lastErrorCategory = loaded.stateDoc.lastErrorCategory;
+					}
+					if (loaded.stateDoc.pauseOverride !== undefined) {
+						pauseOverride = clone(loaded.stateDoc.pauseOverride);
+					}
+					if (loaded.stateDoc.exchange && typeof loaded.stateDoc.exchange === 'object') {
+						const persistedExchange = loaded.stateDoc.exchange;
+						if (persistedExchange.quoteBalance !== undefined && (!explicitExchange || explicitExchange.quoteBalance === undefined)) {
+							exchange.quoteBalance = persistedExchange.quoteBalance;
+						}
+					}
+					if (loaded.stateDoc.activeLoanRef && loans.has(loaded.stateDoc.activeLoanRef)) {
+						record = loans.get(loaded.stateDoc.activeLoanRef);
+					}
+				}
+				record = [...loans.values()].find(isOutstandingLoan) || record;
+				hydrated = true;
+			} catch (error) {
+				if (error instanceof BinanceMarginStorageError || error?.code === 'MARGIN_STORAGE_UNAVAILABLE') {
+					throw mapStorageError(error);
+				}
+				throw mapStorageError(error);
+			} finally {
+				hydrationPromise = null;
+			}
+		})();
+		return hydrationPromise;
+	}
+
+	async function preflight({ symbol, scope, notional, enforceMaxNotional = true } = {}) {
 		requireEnabled();
 		requireSimulatorMode();
 		assertScope(scope);
@@ -410,27 +600,8 @@ function createBinanceMarginAdapter(options = {}) {
 			);
 		}
 
-		if (exchange.available !== true || exchange.balancesAvailable !== true || exchange.debtVerified !== true) {
-			unverifiableState('Binance Margin balances, debt or exchange availability could not be verified');
-		}
-		// Every numeric exchange/config field a mutation will arithmetic on
-		// must be verifiable first: compareDecimals() returns null for
-		// malformed values, and a null comparison must never read as
-		// "within limits" or silently collapse a balance to '0'.
-		assertDecimalVerifiable(exchange.borrowableQty, 'Binance Margin borrowable quantity could not be verified');
-		assertDecimalVerifiable(exchange.quoteBalance, 'Binance Margin quote balance could not be verified');
-		assertDecimalVerifiable(exchange.marginRatio, 'Binance Margin ratio could not be verified');
-		assertDecimalVerifiable(minMarginRatio, 'Binance Margin minimum ratio configuration could not be verified');
-		assertDecimalVerifiable(maxNotional, 'Binance Margin maximum notional configuration could not be verified');
-		if (compareDecimals(exchange.marginRatio, minMarginRatio) < 0) {
-			setError('MARGIN_MINIMUM_NOT_MET');
-			countFailure();
-			throw new BinanceMarginRequestError(
-				`Binance Margin ratio is below the configured minimum of ${minMarginRatio}`,
-				'MARGIN_MINIMUM_NOT_MET',
-				400,
-			);
-		}
+		assertVerifiableExchangeState({ requireMinimumMarginRatio: true });
+
 		if (notional !== undefined) {
 			if (!isPositiveDecimal(notional)) {
 				setError('MARGIN_INVALID_REQUEST');
@@ -438,10 +609,10 @@ function createBinanceMarginAdapter(options = {}) {
 				throw new BinanceMarginRequestError('notional must be a positive decimal', 'MARGIN_INVALID_REQUEST', 400);
 			}
 			// The cap bounds new entry exposure only. Repayment passes
-			// enforceNotionalCap:false: accrued interest can legitimately push
+			// enforceMaxNotional:false: accrued interest can legitimately push
 			// an opened-at-cap loan above maxNotional, and debt-reducing
 			// repayment must never be blocked by the entry cap.
-			if (enforceNotionalCap && compareDecimals(notional, maxNotional) > 0) {
+			if (enforceMaxNotional && compareDecimals(notional, maxNotional) > 0) {
 				setError('MARGIN_NOTIONAL_EXCEEDED');
 				countFailure();
 				throw new BinanceMarginRequestError(
@@ -464,7 +635,7 @@ function createBinanceMarginAdapter(options = {}) {
 	}
 
 	function assertNotIndeterminate(active) {
-		if (active.requiresReconciliation || active.state === 'indeterminate' || active.state === 'borrow_requested') {
+		if (active.requiresReconciliation || active.pendingAttempt || active.state === 'indeterminate' || active.state === 'borrow_requested') {
 			setError('MARGIN_RECONCILIATION_REQUIRED');
 			counters.retriesBlocked += 1;
 			countFailure();
@@ -474,6 +645,24 @@ function createBinanceMarginAdapter(options = {}) {
 				409,
 			);
 		}
+	}
+
+	function projectLoan(active) {
+		if (!active) return null;
+		if (['repaid', 'failed'].includes(active.state) || !decimalParts(active.principal) || !decimalParts(active.interest)) {
+			return active;
+		}
+		const now = clock();
+		const elapsed = Math.max(0, Math.floor((now - Number(active.lastAccrualMs || now)) / HOUR_MS));
+		if (elapsed === 0 || !decimalParts(interestRatePerHour)) return active;
+		const accrued = multiplyDecimals(multiplyDecimals(active.principal, String(interestRatePerHour)), String(elapsed));
+		const interest = addDecimals(active.interest, accrued);
+		const residualDebt = addDecimals(active.principal, interest);
+		return {
+			...active,
+			interest,
+			residualDebt,
+		};
 	}
 
 	function accrueInterest(active) {
@@ -490,26 +679,28 @@ function createBinanceMarginAdapter(options = {}) {
 	// Read-only twin of accrueInterest(): the same elapsed-hour math applied
 	// to a projection, so getStatus()/getPosition() report clock-current
 	// liability while idle without mutating stored state (no version bump,
-	// no lastAccrualMs advance). Mutation-time accrual therefore agrees
-	// exactly with what readers already saw. Malformed stored amounts fall
-	// back to the stored values rather than a silently-zeroed projection.
+	// no lastAccrualMs advance).
 	function projectedAccrual(active) {
-		if (!active || !decimalParts(active.principal) || !decimalParts(active.interest)
+		if (!active || ['repaid', 'failed'].includes(active.state)
+			|| !decimalParts(active.principal) || !decimalParts(active.interest)
 			|| typeof active.lastAccrualMs !== 'number' || !Number.isFinite(active.lastAccrualMs)) {
 			return { interest: active ? active.interest : '0', residualDebt: active ? active.residualDebt : '0' };
 		}
 		const elapsed = Math.max(0, Math.floor((clock() - active.lastAccrualMs) / HOUR_MS));
-		if (elapsed === 0) return { interest: active.interest, residualDebt: active.residualDebt };
+		if (elapsed === 0 || !decimalParts(interestRatePerHour)) {
+			return { interest: active.interest, residualDebt: active.residualDebt };
+		}
 		const accrued = multiplyDecimals(multiplyDecimals(active.principal, String(interestRatePerHour)), String(elapsed));
 		const interest = addDecimals(active.interest, accrued);
 		return { interest, residualDebt: addDecimals(active.principal, interest) };
 	}
 
-	// A loan is outstanding until it reaches a terminal repaid/failed state
-	// with reconciliation settled; a terminal-but-indeterminate record must
-	// still block a new borrow and stay the status projection.
-	function isOutstandingLoan(loan) {
-		return Boolean(loan && (loan.requiresReconciliation || !['repaid', 'failed'].includes(loan.state)));
+	function isFlat(active) {
+		return compareDecimals(active.residualDebt, '0') === 0
+			&& compareDecimals(active.availableInventory, '0') === 0
+			&& active.requiresReconciliation === false
+			&& !active.pendingAttempt
+			&& !['borrow_requested', 'indeterminate', 'sell_failed', 'buyback_failed', 'repay_failed'].includes(active.state);
 	}
 
 	function refreshDerived(active) {
@@ -528,13 +719,6 @@ function createBinanceMarginAdapter(options = {}) {
 		// Status projection tracks the outstanding loan, never a historical
 		// repaid loan that happened to be touched last.
 		record = [...loans.values()].find(isOutstandingLoan) || active;
-	}
-
-	function isFlat(active) {
-		return compareDecimals(active.residualDebt, '0') === 0
-			&& compareDecimals(active.availableInventory, '0') === 0
-			&& active.requiresReconciliation === false
-			&& !['borrow_requested', 'indeterminate', 'sell_failed', 'buyback_failed', 'repay_failed'].includes(active.state);
 	}
 
 	function sanitize(active) {
@@ -556,6 +740,9 @@ function createBinanceMarginAdapter(options = {}) {
 			residualDebt: projected.residualDebt,
 			orderRefs: clone(active.orderRefs),
 			requiresReconciliation: active.requiresReconciliation,
+			lastAttemptId: active.lastAttemptId || null,
+			lastCompletedAttemptId: active.lastCompletedAttemptId || null,
+			pendingAttempt: active.pendingAttempt ? clone(active.pendingAttempt) : null,
 			version: active.version,
 			createdAt: active.createdAt,
 			updatedAt: active.updatedAt,
@@ -589,15 +776,35 @@ function createBinanceMarginAdapter(options = {}) {
 		return value;
 	}
 
+	async function persistMutation(active, { exchangePatch } = {}) {
+		try {
+			const persisted = await reservationService.commitMutation({
+				loan: active,
+				exchangePatch,
+				counters,
+				lastErrorCategory,
+				activeLoanRef: record ? record.loanRef : active.loanRef,
+			});
+			storageUnavailable = false;
+			if (persisted && persisted.loanRef) {
+				loans.set(persisted.loanRef, clone(persisted));
+				record = [...loans.values()].find(isOutstandingLoan) || loans.get(persisted.loanRef);
+			}
+			return persisted;
+		} catch (error) {
+			throw mapStorageError(error);
+		}
+	}
+
 	const service = {
 		getStatus() {
 			const enabled = Boolean(enable());
 			const pause = effectivePause();
-			const blocked = Boolean(pause.paused || pause.unavailable);
+			const blocked = Boolean(pause.paused || pause.unavailable || storageUnavailable);
 			let status = 'ready';
 			if (!enabled) status = 'disabled';
 			else if (mode !== 'simulator') status = 'misconfigured';
-			else if (pause.unavailable) status = 'unavailable';
+			else if (pause.unavailable || storageUnavailable) status = 'unavailable';
 			else if (pause.paused) status = 'paused';
 			const active = record ? loans.get(record.loanRef) : null;
 			return {
@@ -650,6 +857,7 @@ function createBinanceMarginAdapter(options = {}) {
 
 		async borrow({ idempotencyKey, symbol = symbolAllowlist[0], scope = MARGIN_SCOPE, quantity, price } = {}) {
 			requireEnabled();
+			requireSimulatorMode();
 			if (typeof idempotencyKey !== 'string' || idempotencyKey.trim() === '') {
 				setError('MARGIN_INVALID_REQUEST');
 				countFailure();
@@ -661,21 +869,12 @@ function createBinanceMarginAdapter(options = {}) {
 			const notional = multiplyDecimals(qty, entryPrice);
 			const fingerprint = [normalizedSymbol, scope, qty, entryPrice].join(':');
 			const key = idempotencyKey.trim();
+			const keyHash = hashValue(key);
 			const loanRef = deriveRef('loan', [key, fingerprint]);
 
-			const claimed = idempotencyKeys.get(key);
-			if (claimed && claimed.fingerprint !== fingerprint) {
-				setError('MARGIN_IDEMPOTENCY_CONFLICT');
-				countFailure();
-				throw new BinanceMarginServiceError(
-					'idempotencyKey was already used for a different margin loan request',
-					'MARGIN_IDEMPOTENCY_CONFLICT',
-					409,
-				);
-			}
-			const reservation = borrowReservations.get(key);
-			if (reservation) {
-				if (reservation.fingerprint !== fingerprint) {
+			function checkInMemoryConflicts() {
+				const claimed = idempotencyKeys.get(keyHash);
+				if (claimed && claimed.fingerprint !== fingerprint) {
 					setError('MARGIN_IDEMPOTENCY_CONFLICT');
 					countFailure();
 					throw new BinanceMarginServiceError(
@@ -684,58 +883,74 @@ function createBinanceMarginAdapter(options = {}) {
 						409,
 					);
 				}
-				const reservedLoan = loans.get(reservation.loanRef);
-				if (reservedLoan && reservation.settled) {
-					assertNotIndeterminate(reservedLoan);
-					counters.duplicateLoanRequests += 1;
-					return sanitize(reservedLoan);
+				const reservation = borrowReservations.get(keyHash);
+				if (reservation) {
+					if (reservation.fingerprint !== fingerprint) {
+						setError('MARGIN_IDEMPOTENCY_CONFLICT');
+						countFailure();
+						throw new BinanceMarginServiceError(
+							'idempotencyKey was already used for a different margin loan request',
+							'MARGIN_IDEMPOTENCY_CONFLICT',
+							409,
+						);
+					}
+					const reservedLoan = loans.get(reservation.loanRef);
+					if (reservedLoan && reservation.settled) {
+						assertNotIndeterminate(reservedLoan);
+						counters.duplicateLoanRequests += 1;
+						return sanitize(reservedLoan);
+					}
+					if (!reservedLoan && reservation.settled) {
+						// Restored claim whose loan never landed (restart during
+						// preflight): the fingerprint matched above, so clear the
+						// stale entry and let this retry recreate the deterministic
+						// loan instead of awaiting a promise that will never settle.
+						borrowReservations.delete(keyHash);
+						idempotencyKeys.delete(keyHash);
+					} else {
+						counters.duplicateLoanRequests += 1;
+						return reservation.promise;
+					}
 				}
-				if (!reservedLoan && reservation.settled) {
-					// Restored claim whose loan never landed (restart during
-					// preflight): the fingerprint matched above, so clear the
-					// stale entry and let this retry recreate the deterministic
-					// loan instead of awaiting a promise that will never settle.
-					borrowReservations.delete(key);
-					idempotencyKeys.delete(key);
-				} else {
+				const existing = loans.get(claimed && claimed.fingerprint === fingerprint ? claimed.loanRef : loanRef);
+				if (existing) {
+					if (existing.requestFingerprint !== fingerprint) {
+						setError('MARGIN_IDEMPOTENCY_CONFLICT');
+						countFailure();
+						throw new BinanceMarginServiceError(
+							'idempotencyKey was already used for a different margin loan request',
+							'MARGIN_IDEMPOTENCY_CONFLICT',
+							409,
+						);
+					}
+					assertNotIndeterminate(existing);
 					counters.duplicateLoanRequests += 1;
-					return reservation.promise;
+					return sanitize(existing);
 				}
-			}
-			const existing = loans.get(claimed && claimed.fingerprint === fingerprint ? claimed.loanRef : loanRef);
-			if (existing) {
-				if (existing.requestFingerprint !== fingerprint) {
-					setError('MARGIN_IDEMPOTENCY_CONFLICT');
+				if ([...loans.values()].some(isOutstandingLoan)) {
+					setError('MARGIN_ACTIVE_LOAN_EXISTS');
 					countFailure();
 					throw new BinanceMarginServiceError(
-						'idempotencyKey was already used for a different margin loan request',
-						'MARGIN_IDEMPOTENCY_CONFLICT',
+						'an isolated margin loan is already active for this adapter',
+						'MARGIN_ACTIVE_LOAN_EXISTS',
 						409,
 					);
 				}
-				assertNotIndeterminate(existing);
-				counters.duplicateLoanRequests += 1;
-				return sanitize(existing);
-			}
-			if ([...loans.values()].some(isOutstandingLoan)) {
-				setError('MARGIN_ACTIVE_LOAN_EXISTS');
-				countFailure();
-				throw new BinanceMarginServiceError(
-					'an isolated margin loan is already active for this adapter',
-					'MARGIN_ACTIVE_LOAN_EXISTS',
-					409,
-				);
+				if ([...borrowReservations.values()].some((r) => !r.settled)) {
+					setError('MARGIN_ACTIVE_LOAN_EXISTS');
+					countFailure();
+					throw new BinanceMarginServiceError(
+						'an isolated margin loan is already active for this adapter',
+						'MARGIN_ACTIVE_LOAN_EXISTS',
+						409,
+					);
+				}
+				return null;
 			}
 
-			if ([...borrowReservations.values()].some((r) => !r.settled)) {
-				setError('MARGIN_ACTIVE_LOAN_EXISTS');
-				countFailure();
-				throw new BinanceMarginServiceError(
-					'an isolated margin loan is already active for this adapter',
-					'MARGIN_ACTIVE_LOAN_EXISTS',
-					409,
-				);
-			}
+			const earlyMatch = checkInMemoryConflicts();
+			if (earlyMatch) return earlyMatch;
+
 			let entryResolve;
 			let entryReject;
 			const entryPromise = new Promise((resolvePromise, rejectPromise) => {
@@ -744,20 +959,31 @@ function createBinanceMarginAdapter(options = {}) {
 			});
 			entryPromise.catch(() => {});
 			const entry = { fingerprint, loanRef, promise: entryPromise, settled: false };
-			borrowReservations.set(key, entry);
+			borrowReservations.set(keyHash, entry);
 			// Claim the idempotency key synchronously with the reservation, so
 			// a snapshot taken mid-preflight preserves the fingerprint: after
 			// restart a conflicting reuse still conflicts instead of creating
 			// a second loan under a key whose first attempt never landed.
-			idempotencyKeys.set(key, { loanRef, fingerprint });
+			idempotencyKeys.set(keyHash, { keyHash, loanRef, fingerprint });
 			try {
+				await ensureHydrated();
+				const postHydrateClaim = idempotencyKeys.get(keyHash);
+				if (postHydrateClaim && postHydrateClaim.fingerprint !== fingerprint) {
+					setError('MARGIN_IDEMPOTENCY_CONFLICT');
+					countFailure();
+					throw new BinanceMarginServiceError(
+						'idempotencyKey was already used for a different margin loan request',
+						'MARGIN_IDEMPOTENCY_CONFLICT',
+						409,
+					);
+				}
 				await preflight({ symbol: normalizedSymbol, scope, notional });
-				counters.borrowAttempts += 1;
 
 				if (compareDecimals(exchange.borrowableQty, qty) === null) {
 					unverifiableState('Binance Margin borrowable quantity could not be verified');
 				}
 				if (compareDecimals(exchange.borrowableQty, qty) < 0) {
+					counters.borrowAttempts += 1;
 					setError('MARGIN_INSUFFICIENT_BORROWABLE');
 					countFailure();
 					throw new BinanceMarginServiceError(
@@ -767,14 +993,15 @@ function createBinanceMarginAdapter(options = {}) {
 					);
 				}
 
-				const borrowIndeterminate = Boolean(takeEffect('borrowIndeterminate'));
+				const attemptId = deriveRef('attempt', [loanRef, 'borrow', clock(), crypto.randomUUID()]);
 				const at = new Date(clock()).toISOString();
-				const active = {
+				const draftLoan = {
 					loanRef,
+					idempotencyKeyHash: keyHash,
 					requestFingerprint: fingerprint,
 					symbol: normalizedSymbol,
 					scope: MARGIN_SCOPE,
-					state: borrowIndeterminate ? 'indeterminate' : 'borrowed',
+					state: 'borrow_requested',
 					borrowedQty: qty,
 					soldQty: '0',
 					repurchasedQty: '0',
@@ -787,7 +1014,9 @@ function createBinanceMarginAdapter(options = {}) {
 					orderRefs: {
 						borrow: deriveRef('borrow', [loanRef, qty, entryPrice]),
 					},
-					requiresReconciliation: borrowIndeterminate,
+					requiresReconciliation: true,
+					lastAttemptId: attemptId,
+					lastCompletedAttemptId: null,
 					version: 1,
 					createdAt: at,
 					updatedAt: at,
@@ -796,30 +1025,108 @@ function createBinanceMarginAdapter(options = {}) {
 					flat: false,
 					complete: false,
 				};
+
+				let reserveOutcome;
+				try {
+					reserveOutcome = await reservationService.reserveBorrow({
+						keyHash,
+						fingerprint,
+						loan: draftLoan,
+						attemptId,
+						statePatch: { counters, lastErrorCategory },
+					});
+					storageUnavailable = false;
+				} catch (error) {
+					throw mapStorageError(error);
+				}
+
+				if (reserveOutcome.outcome === 'conflict') {
+					setError('MARGIN_IDEMPOTENCY_CONFLICT');
+					countFailure();
+					throw new BinanceMarginServiceError(
+						'idempotencyKey was already used for a different margin loan request',
+						'MARGIN_IDEMPOTENCY_CONFLICT',
+						409,
+					);
+				}
+				if (reserveOutcome.outcome === 'active_loan_exists') {
+					setError('MARGIN_ACTIVE_LOAN_EXISTS');
+					countFailure();
+					throw new BinanceMarginServiceError(
+						'an isolated margin loan is already active for this adapter',
+						'MARGIN_ACTIVE_LOAN_EXISTS',
+						409,
+					);
+				}
+				if (reserveOutcome.outcome === 'existing') {
+					const existingLoan = reserveOutcome.loan;
+					if (existingLoan) {
+						loans.set(existingLoan.loanRef, clone(existingLoan));
+						idempotencyKeys.set(keyHash, { keyHash, loanRef: existingLoan.loanRef, fingerprint });
+						assertNotIndeterminate(existingLoan);
+						counters.duplicateLoanRequests += 1;
+						entry.settled = true;
+						const result = sanitize(existingLoan);
+						entryResolve(result);
+						return result;
+					}
+					setError('MARGIN_RECONCILIATION_REQUIRED');
+					countFailure();
+					throw new BinanceMarginServiceError(
+						'Binance Margin state is indeterminate; reconcile with the exchange before retrying',
+						'MARGIN_RECONCILIATION_REQUIRED',
+						409,
+					);
+				}
+
+				counters.borrowAttempts += 1;
+				const borrowIndeterminate = Boolean(takeEffect('borrowIndeterminate'));
+				const active = clone(reserveOutcome.loan);
+				active.state = borrowIndeterminate ? 'indeterminate' : 'borrowed';
+				active.requiresReconciliation = borrowIndeterminate;
+				active.pendingAttempt = borrowIndeterminate
+					? { attemptId, action: 'borrow', status: 'AMBIGUOUS', updatedAt: new Date(clock()).toISOString() }
+					: null;
+				active.lastCompletedAttemptId = borrowIndeterminate ? null : attemptId;
 				refreshDerived(active);
-				idempotencyKeys.set(key, { loanRef, fingerprint });
+				idempotencyKeys.set(keyHash, { keyHash, loanRef, fingerprint });
 				if (!borrowIndeterminate) {
 					counters.borrowSuccesses += 1;
 					lastErrorCategory = 'NONE';
 				} else {
 					setError('MARGIN_RECONCILIATION_REQUIRED');
 				}
+				try {
+					await reservationService.commitBorrow({
+						keyHash,
+						loan: active,
+						counters,
+						lastErrorCategory,
+						indeterminate: borrowIndeterminate,
+					});
+					storageUnavailable = false;
+				} catch (error) {
+					throw mapStorageError(error);
+				}
 				entry.settled = true;
 				const result = sanitize(loans.get(loanRef));
 				entryResolve(result);
 				return result;
 			} catch (error) {
-				borrowReservations.delete(key);
+				borrowReservations.delete(keyHash);
 				// A definitively rejected attempt releases its claim so the key
 				// can be reused; only a snapshot taken before this catch (a
 				// restart mid-preflight) keeps the claim, handled on restore.
-				if (!loans.has(loanRef)) idempotencyKeys.delete(key);
+				if (!loans.has(loanRef)) idempotencyKeys.delete(keyHash);
 				entryReject(error);
 				throw error;
 			}
 		},
 
 		async sell({ loanRef, quantity, price } = {}) {
+			requireEnabled();
+			requireSimulatorMode();
+			await ensureHydrated();
 			const active = requireRecord(loanRef);
 			assertNotIndeterminate(active);
 			assertLoanVerifiable(active);
@@ -827,9 +1134,10 @@ function createBinanceMarginAdapter(options = {}) {
 			const fillPrice = readPositive(price, 'price');
 			const notional = multiplyDecimals(qty, fillPrice);
 			await preflight({ symbol: active.symbol, scope: MARGIN_SCOPE, notional });
-			assertNotIndeterminate(active);
-			counters.sellAttempts += 1;
-			if (compareDecimals(active.availableInventory, qty) < 0) {
+			const latest = requireRecord(loanRef);
+			assertNotIndeterminate(latest);
+			if (compareDecimals(latest.availableInventory, qty) < 0) {
+				counters.sellAttempts += 1;
 				setError('MARGIN_INSUFFICIENT_INVENTORY');
 				countFailure();
 				throw new BinanceMarginServiceError(
@@ -838,15 +1146,49 @@ function createBinanceMarginAdapter(options = {}) {
 					409,
 				);
 			}
+
+			const attemptId = deriveRef('attempt', [latest.loanRef, 'sell', latest.version, clock(), crypto.randomUUID()]);
+			let reserveResult;
+			try {
+				reserveResult = await reservationService.reserveMutation({
+					loanRef: latest.loanRef,
+					action: 'sell',
+					attemptId,
+					expectedVersion: latest.version,
+				});
+				storageUnavailable = false;
+			} catch (error) {
+				throw mapStorageError(error);
+			}
+			if (reserveResult.outcome === 'not_found') {
+				setError('MARGIN_UNKNOWN_LOAN');
+				countFailure();
+				throw new BinanceMarginRequestError('loan reference was not found', 'MARGIN_UNKNOWN_LOAN', 404);
+			}
+			if (reserveResult.outcome !== 'reserved') {
+				if (reserveResult.loan) loans.set(latest.loanRef, clone(reserveResult.loan));
+				assertNotIndeterminate(reserveResult.loan || latest);
+			}
+			const working = clone(reserveResult.loan);
+			loans.set(working.loanRef, clone(working));
+
+			counters.sellAttempts += 1;
 			if (takeEffect('sellError')) {
-				active.state = 'sell_failed';
-				active.requiresReconciliation = true;
+				working.state = 'sell_failed';
+				working.requiresReconciliation = true;
+				working.pendingAttempt = {
+					attemptId,
+					action: 'sell',
+					status: 'AMBIGUOUS',
+					updatedAt: new Date(clock()).toISOString(),
+				};
 				setError('MARGIN_ORDER_FAILED');
 				countFailure();
-				refreshDerived(active);
-				return sanitize(active);
+				refreshDerived(working);
+				await persistMutation(working, { failed: true });
+				return sanitize(working);
 			}
-			accrueInterest(active);
+			accrueInterest(working);
 			const fillValue = takeEffect('sellFill');
 			const fill = fillValue && typeof fillValue === 'object' ? fillValue : {};
 			const executed = fill.executedQty !== undefined ? String(fill.executedQty).trim() : qty;
@@ -856,17 +1198,24 @@ function createBinanceMarginAdapter(options = {}) {
 				throw new BinanceMarginRequestError('sell fill quantity is invalid', 'MARGIN_INVALID_REQUEST', 400);
 			}
 			exchange.quoteBalance = addDecimals(exchange.quoteBalance, multiplyDecimals(executed, fillPrice));
-			active.soldQty = addDecimals(active.soldQty, executed);
-			active.orderRefs.sell = deriveRef('order', [active.loanRef, 'sell', executed, fillPrice]);
-			active.state = compareDecimals(active.soldQty, active.borrowedQty) >= 0 ? 'sold' : 'sell_partial';
+			working.soldQty = addDecimals(working.soldQty, executed);
+			working.orderRefs.sell = deriveRef('order', [working.loanRef, 'sell', executed, fillPrice]);
+			working.state = compareDecimals(working.soldQty, working.borrowedQty) >= 0 ? 'sold' : 'sell_partial';
+			working.pendingAttempt = null;
+			working.requiresReconciliation = false;
+			working.lastCompletedAttemptId = attemptId;
 			if (compareDecimals(executed, qty) < 0) counters.partialFills += 1;
 			counters.sellSuccesses += 1;
 			lastErrorCategory = 'NONE';
-			refreshDerived(active);
-			return sanitize(active);
+			refreshDerived(working);
+			await persistMutation(working, { exchangePatch: { quoteBalance: exchange.quoteBalance } });
+			return sanitize(working);
 		},
 
 		async buyback({ loanRef, quantity, price } = {}) {
+			requireEnabled();
+			requireSimulatorMode();
+			await ensureHydrated();
 			const active = requireRecord(loanRef);
 			assertNotIndeterminate(active);
 			assertLoanVerifiable(active);
@@ -874,10 +1223,11 @@ function createBinanceMarginAdapter(options = {}) {
 			const fillPrice = readPositive(price, 'price');
 			const notional = multiplyDecimals(qty, fillPrice);
 			await preflight({ symbol: active.symbol, scope: MARGIN_SCOPE, notional });
-			assertNotIndeterminate(active);
-			counters.buybackAttempts += 1;
-			const outstanding = subtractDecimals(active.soldQty, active.repurchasedQty);
+			const latest = requireRecord(loanRef);
+			assertNotIndeterminate(latest);
+			const outstanding = subtractDecimals(latest.soldQty, latest.repurchasedQty);
 			if (compareDecimals(outstanding, qty) < 0) {
+				counters.buybackAttempts += 1;
 				setError('MARGIN_INSUFFICIENT_INVENTORY');
 				countFailure();
 				throw new BinanceMarginServiceError(
@@ -890,6 +1240,7 @@ function createBinanceMarginAdapter(options = {}) {
 				unverifiableState('Binance Margin quote balance could not be verified');
 			}
 			if (compareDecimals(exchange.quoteBalance, notional) < 0) {
+				counters.buybackAttempts += 1;
 				setError('MARGIN_INSUFFICIENT_BALANCE');
 				countFailure();
 				throw new BinanceMarginServiceError(
@@ -898,15 +1249,49 @@ function createBinanceMarginAdapter(options = {}) {
 					409,
 				);
 			}
+
+			const attemptId = deriveRef('attempt', [latest.loanRef, 'buyback', latest.version, clock(), crypto.randomUUID()]);
+			let reserveResult;
+			try {
+				reserveResult = await reservationService.reserveMutation({
+					loanRef: latest.loanRef,
+					action: 'buyback',
+					attemptId,
+					expectedVersion: latest.version,
+				});
+				storageUnavailable = false;
+			} catch (error) {
+				throw mapStorageError(error);
+			}
+			if (reserveResult.outcome === 'not_found') {
+				setError('MARGIN_UNKNOWN_LOAN');
+				countFailure();
+				throw new BinanceMarginRequestError('loan reference was not found', 'MARGIN_UNKNOWN_LOAN', 404);
+			}
+			if (reserveResult.outcome !== 'reserved') {
+				if (reserveResult.loan) loans.set(latest.loanRef, clone(reserveResult.loan));
+				assertNotIndeterminate(reserveResult.loan || latest);
+			}
+			const working = clone(reserveResult.loan);
+			loans.set(working.loanRef, clone(working));
+
+			counters.buybackAttempts += 1;
 			if (takeEffect('buybackError')) {
-				active.state = 'buyback_failed';
-				active.requiresReconciliation = true;
+				working.state = 'buyback_failed';
+				working.requiresReconciliation = true;
+				working.pendingAttempt = {
+					attemptId,
+					action: 'buyback',
+					status: 'AMBIGUOUS',
+					updatedAt: new Date(clock()).toISOString(),
+				};
 				setError('MARGIN_ORDER_FAILED');
 				countFailure();
-				refreshDerived(active);
-				return sanitize(active);
+				refreshDerived(working);
+				await persistMutation(working, { failed: true });
+				return sanitize(working);
 			}
-			accrueInterest(active);
+			accrueInterest(working);
 			const fillValue = takeEffect('buybackFill');
 			const fill = fillValue && typeof fillValue === 'object' ? fillValue : {};
 			const executed = fill.executedQty !== undefined ? String(fill.executedQty).trim() : qty;
@@ -916,29 +1301,42 @@ function createBinanceMarginAdapter(options = {}) {
 				throw new BinanceMarginRequestError('buyback fill quantity is invalid', 'MARGIN_INVALID_REQUEST', 400);
 			}
 			exchange.quoteBalance = subtractDecimals(exchange.quoteBalance, multiplyDecimals(executed, fillPrice));
-			active.repurchasedQty = addDecimals(active.repurchasedQty, executed);
-			active.orderRefs.buyback = deriveRef('order', [active.loanRef, 'buyback', executed, fillPrice]);
-			active.state = compareDecimals(active.repurchasedQty, active.soldQty) >= 0 ? 'buyback_filled' : 'buyback_partial';
+			working.repurchasedQty = addDecimals(working.repurchasedQty, executed);
+			working.orderRefs.buyback = deriveRef('order', [working.loanRef, 'buyback', executed, fillPrice]);
+			working.state = compareDecimals(working.repurchasedQty, working.soldQty) >= 0 ? 'buyback_filled' : 'buyback_partial';
+			working.pendingAttempt = null;
+			working.requiresReconciliation = false;
+			working.lastCompletedAttemptId = attemptId;
 			if (compareDecimals(executed, qty) < 0) counters.partialFills += 1;
 			counters.buybackSuccesses += 1;
 			lastErrorCategory = 'NONE';
-			refreshDerived(active);
-			return sanitize(active);
+			refreshDerived(working);
+			await persistMutation(working, { exchangePatch: { quoteBalance: exchange.quoteBalance } });
+			return sanitize(working);
 		},
 
 		async repay({ loanRef } = {}) {
+			requireEnabled();
+			requireSimulatorMode();
+			await ensureHydrated();
 			const active = requireRecord(loanRef);
 			assertNotIndeterminate(active);
 			assertLoanVerifiable(active);
-			accrueInterest(active);
-			refreshDerived(active);
+			const working = clone(active);
+			accrueInterest(working);
+			refreshDerived(working);
+			// Separate debt-reducing repayment validation from the entry exposure
+			// cap so loans opened at maxNotional remain repayable after interest.
 			await preflight({
-				symbol: active.symbol, scope: MARGIN_SCOPE, notional: active.residualDebt, enforceNotionalCap: false,
+				symbol: working.symbol,
+				scope: MARGIN_SCOPE,
+				notional: working.residualDebt,
+				enforceMaxNotional: false,
 			});
-			assertNotIndeterminate(active);
-			counters.repayAttempts += 1;
-			if (compareDecimals(active.soldQty, active.repurchasedQty) !== 0) {
-				setError('MARGIN_BUYBACK_INCOMPLETE');
+			const latest = requireRecord(loanRef);
+			assertNotIndeterminate(latest);
+			if (compareDecimals(working.soldQty, working.repurchasedQty) !== 0) {
+				counters.repayAttempts += 1;
 				countFailure();
 				throw new BinanceMarginServiceError('the short must be fully bought back before repayment', 'MARGIN_BUYBACK_INCOMPLETE', 409);
 			}
@@ -946,13 +1344,14 @@ function createBinanceMarginAdapter(options = {}) {
 			const fill = fillValue && typeof fillValue === 'object' ? fillValue : {};
 			const principalPart = fill.principal !== undefined
 				? String(fill.principal).trim()
-				: active.principal;
+				: working.principal;
 			const interestPart = fill.interest !== undefined
 				? String(fill.interest).trim()
-				: active.interest;
-			if (!decimalParts(principalPart) || compareDecimals(principalPart, '0') < 0 || compareDecimals(principalPart, active.principal) > 0
-				|| !decimalParts(interestPart) || compareDecimals(interestPart, '0') < 0 || compareDecimals(interestPart, active.interest) > 0
+				: working.interest;
+			if (!decimalParts(principalPart) || compareDecimals(principalPart, '0') < 0 || compareDecimals(principalPart, working.principal) > 0
+				|| !decimalParts(interestPart) || compareDecimals(interestPart, '0') < 0 || compareDecimals(interestPart, working.interest) > 0
 				|| compareDecimals(addDecimals(principalPart, interestPart), '0') <= 0) {
+				counters.repayAttempts += 1;
 				setError('MARGIN_INVALID_REQUEST');
 				countFailure();
 				throw new BinanceMarginRequestError('repay amounts are invalid', 'MARGIN_INVALID_REQUEST', 400);
@@ -964,39 +1363,84 @@ function createBinanceMarginAdapter(options = {}) {
 				unverifiableState('Binance Margin quote balance could not be verified');
 			}
 			if (compareDecimals(exchange.quoteBalance, interestPart) < 0) {
+				counters.repayAttempts += 1;
 				setError('MARGIN_INSUFFICIENT_BALANCE');
 				countFailure();
 				throw new BinanceMarginServiceError('insufficient quote balance to repay debt', 'MARGIN_INSUFFICIENT_BALANCE', 409);
 			}
+
+			const attemptId = deriveRef('attempt', [latest.loanRef, 'repay', latest.version, clock(), crypto.randomUUID()]);
+			let reserveResult;
+			try {
+				reserveResult = await reservationService.reserveMutation({
+					loanRef: latest.loanRef,
+					action: 'repay',
+					attemptId,
+					expectedVersion: latest.version,
+				});
+				storageUnavailable = false;
+			} catch (error) {
+				throw mapStorageError(error);
+			}
+			if (reserveResult.outcome === 'not_found') {
+				setError('MARGIN_UNKNOWN_LOAN');
+				countFailure();
+				throw new BinanceMarginRequestError('loan reference was not found', 'MARGIN_UNKNOWN_LOAN', 404);
+			}
+			if (reserveResult.outcome !== 'reserved') {
+				if (reserveResult.loan) loans.set(latest.loanRef, clone(reserveResult.loan));
+				assertNotIndeterminate(reserveResult.loan || latest);
+			}
+			// Preserve accrued interest/lastAccrualMs computed above while taking
+			// durable pendingAttempt & version from reservation.
+			working.pendingAttempt = clone(reserveResult.loan.pendingAttempt);
+			working.lastAttemptId = reserveResult.loan.lastAttemptId;
+			working.version = reserveResult.loan.version;
+			loans.set(working.loanRef, clone(working));
+
+			counters.repayAttempts += 1;
 			if (takeEffect('repayError')) {
-				active.state = 'repay_failed';
-				active.requiresReconciliation = true;
+				working.state = 'repay_failed';
+				working.requiresReconciliation = true;
+				working.pendingAttempt = {
+					attemptId,
+					action: 'repay',
+					status: 'AMBIGUOUS',
+					updatedAt: new Date(clock()).toISOString(),
+				};
 				setError('MARGIN_REPAY_FAILED');
 				countFailure();
-				refreshDerived(active);
-				return sanitize(active);
+				refreshDerived(working);
+				await persistMutation(working, { failed: true });
+				return sanitize(working);
 			}
 			exchange.quoteBalance = subtractDecimals(exchange.quoteBalance, interestPart);
-			active.principal = subtractDecimals(active.principal, principalPart);
-			active.interest = subtractDecimals(active.interest, interestPart);
-			active.repaid = addDecimals(active.repaid, addDecimals(principalPart, interestPart));
+			working.principal = subtractDecimals(working.principal, principalPart);
+			working.interest = subtractDecimals(working.interest, interestPart);
+			working.repaid = addDecimals(working.repaid, addDecimals(principalPart, interestPart));
 			// The final principal payment settles against the exact remaining
 			// borrowed base instead of another truncated quotient, so repeated
 			// divisions (e.g. price 3) cannot strand inventory at zero debt.
-			const returnedBase = compareDecimals(active.principal, '0') === 0
-				? subtractDecimals(active.borrowedQty, active.repaidQty)
-				: divideDecimals(principalPart, active.entryPrice);
-			active.repaidQty = addDecimals(active.repaidQty, returnedBase);
-			active.orderRefs.repay = deriveRef('repay', [active.loanRef, principalPart, interestPart]);
-			active.state = compareDecimals(addDecimals(active.principal, active.interest), '0') === 0 ? 'repaid' : 'repay_partial';
+			const returnedBase = compareDecimals(working.principal, '0') === 0
+				? subtractDecimals(working.borrowedQty, working.repaidQty)
+				: divideDecimals(principalPart, working.entryPrice);
+			working.repaidQty = addDecimals(working.repaidQty, returnedBase);
+			working.orderRefs.repay = deriveRef('repay', [working.loanRef, principalPart, interestPart]);
+			working.state = compareDecimals(addDecimals(working.principal, working.interest), '0') === 0 ? 'repaid' : 'repay_partial';
+			working.pendingAttempt = null;
+			working.requiresReconciliation = false;
+			working.lastCompletedAttemptId = attemptId;
 			counters.repaySuccesses += 1;
 			lastErrorCategory = 'NONE';
-			refreshDerived(active);
-			return sanitize(active);
+			refreshDerived(working);
+			await persistMutation(working, { exchangePatch: { quoteBalance: exchange.quoteBalance } });
+			return sanitize(working);
 		},
 
-		async reconcile({ loanRef } = {}) {
+		async reconcile({ loanRef, attemptId } = {}) {
 			requireEnabled();
+			requireSimulatorMode();
+			await ensureHydrated();
 			const active = requireRecord(loanRef);
 			assertLoanVerifiable(active);
 			if (takeEffect('reconcileUnavailable')) {
@@ -1004,40 +1448,189 @@ function createBinanceMarginAdapter(options = {}) {
 				setError('MARGIN_RECONCILIATION_UNAVAILABLE');
 				countFailure();
 				refreshDerived(active);
+				await persistMutation(active, { failed: true }).catch(() => {});
 				throw new BinanceMarginServiceError(
 					'exchange reconciliation is unavailable; margin state remains indeterminate',
 					'MARGIN_RECONCILIATION_UNAVAILABLE',
 					503,
 				);
 			}
-			counters.reconciliations += 1;
-			const exchangeDebt = exchange.debts && exchange.debts[active.loanRef];
-			if (exchangeDebt !== undefined && compareDecimals(exchangeDebt, active.residualDebt) !== 0) {
+
+			try {
+				assertVerifiableExchangeState({ requireMinimumMarginRatio: false });
+			} catch (error) {
+				active.requiresReconciliation = true;
+				refreshDerived(active);
+				await persistMutation(active, { failed: true }).catch(() => {});
+				throw error;
+			}
+
+			const expectedAttemptId = (active.pendingAttempt && active.pendingAttempt.attemptId)
+				|| active.lastAttemptId
+				|| null;
+			if (attemptId !== undefined) {
+				if (typeof attemptId !== 'string' || !attemptId.trim() || !expectedAttemptId || attemptId.trim() !== expectedAttemptId) {
+					active.requiresReconciliation = true;
+					setError('MARGIN_RECONCILIATION_UNAVAILABLE');
+					countFailure();
+					refreshDerived(active);
+					await persistMutation(active, { failed: true }).catch(() => {});
+					throw new BinanceMarginServiceError(
+						'reconciliation attemptId does not match the pending attempt',
+						'MARGIN_RECONCILIATION_UNAVAILABLE',
+						503,
+					);
+				}
+			}
+
+			const attemptEvidenceMap = exchange.attemptEvidence && typeof exchange.attemptEvidence === 'object'
+				? exchange.attemptEvidence
+				: null;
+			let attemptEvidence = null;
+			if (attemptEvidenceMap && Object.keys(attemptEvidenceMap).length > 0) {
+				attemptEvidence = expectedAttemptId ? attemptEvidenceMap[expectedAttemptId] : null;
+				if (!attemptEvidence || typeof attemptEvidence !== 'object'
+					|| (attemptEvidence.attemptId && attemptEvidence.attemptId !== expectedAttemptId)
+					|| (attemptEvidence.loanRef && attemptEvidence.loanRef !== active.loanRef)) {
+					active.requiresReconciliation = true;
+					setError('MARGIN_RECONCILIATION_UNAVAILABLE');
+					countFailure();
+					refreshDerived(active);
+					await persistMutation(active, { failed: true }).catch(() => {});
+					throw new BinanceMarginServiceError(
+						'no terminal reconciliation evidence matches the pending attempt',
+						'MARGIN_RECONCILIATION_UNAVAILABLE',
+						503,
+					);
+				}
+			}
+
+			const rawLoanState = exchange.loanStates && exchange.loanStates[active.loanRef];
+			let stateEvidence = attemptEvidence;
+			let confirmedState = null;
+			if (rawLoanState && typeof rawLoanState === 'object') {
+				if (rawLoanState.attemptId && rawLoanState.attemptId !== expectedAttemptId) {
+					active.requiresReconciliation = true;
+					setError('MARGIN_RECONCILIATION_UNAVAILABLE');
+					countFailure();
+					refreshDerived(active);
+					await persistMutation(active, { failed: true }).catch(() => {});
+					throw new BinanceMarginServiceError(
+						'exchange loanStates evidence belongs to a different attempt',
+						'MARGIN_RECONCILIATION_UNAVAILABLE',
+						503,
+					);
+				}
+				stateEvidence = stateEvidence || rawLoanState;
+				if (typeof rawLoanState.state === 'string' && rawLoanState.state.length > 0) {
+					confirmedState = rawLoanState.state;
+				}
+			} else if (typeof rawLoanState === 'string' && rawLoanState.length > 0) {
+				confirmedState = rawLoanState;
+			}
+			if (!confirmedState && attemptEvidence && typeof attemptEvidence.state === 'string' && attemptEvidence.state.length > 0) {
+				confirmedState = attemptEvidence.state;
+			}
+
+			const outcome = stateEvidence && typeof stateEvidence.outcome === 'string' ? stateEvidence.outcome : null;
+			const isBorrowNotPlaced = outcome === 'not_placed' && ['indeterminate', 'borrow_requested'].includes(active.state);
+
+			const exchangeDebt = exchange.debts && exchange.debts[active.loanRef] !== undefined
+				? exchange.debts[active.loanRef]
+				: (stateEvidence && stateEvidence.debt !== undefined ? stateEvidence.debt : undefined);
+			if (exchangeDebt !== undefined) {
+				const expectedDebt = isBorrowNotPlaced ? '0' : active.residualDebt;
+				if (!isNonNegativeDecimal(exchangeDebt) || compareDecimals(exchangeDebt, expectedDebt) !== 0) {
+					active.requiresReconciliation = true;
+					setError('MARGIN_RECONCILIATION_UNAVAILABLE');
+					countFailure();
+					refreshDerived(active);
+					await persistMutation(active, { failed: true }).catch(() => {});
+					throw new BinanceMarginServiceError(
+						'exchange debt does not match the local ledger; refusing to retry',
+						'MARGIN_RECONCILIATION_UNAVAILABLE',
+						503,
+					);
+				}
+			}
+
+			let nextState = confirmedState;
+			if (!nextState) {
+				if (isBorrowNotPlaced) {
+					nextState = 'failed';
+				} else if (active.state === 'indeterminate' || active.state === 'borrow_requested') {
+					nextState = 'borrowed';
+				} else if (active.state === 'sell_failed') {
+					nextState = 'sell_ready';
+				} else if (active.state === 'buyback_failed') {
+					nextState = 'buyback_ready';
+				} else if (active.state === 'repay_failed') {
+					nextState = 'repay_ready';
+				} else {
+					nextState = active.state;
+				}
+			}
+
+			if (['indeterminate', 'borrow_requested', 'sell_failed', 'buyback_failed', 'repay_failed'].includes(nextState)) {
 				active.requiresReconciliation = true;
 				setError('MARGIN_RECONCILIATION_UNAVAILABLE');
 				countFailure();
 				refreshDerived(active);
+				await persistMutation(active, { failed: true }).catch(() => {});
 				throw new BinanceMarginServiceError(
-					'exchange debt does not match the local ledger; refusing to retry',
+					'exchange reconciliation returned a non-terminal indeterminate state',
 					'MARGIN_RECONCILIATION_UNAVAILABLE',
 					503,
 				);
 			}
-			const confirmedState = exchange.loanStates && exchange.loanStates[active.loanRef];
-			if (typeof confirmedState === 'string' && confirmedState.length > 0) {
-				active.state = confirmedState;
-			} else if (active.state === 'indeterminate' || active.state === 'borrow_requested') {
-				active.state = 'borrowed';
-			} else if (active.state === 'sell_failed') {
-				active.state = 'sell_ready';
-			} else if (active.state === 'buyback_failed') {
-				active.state = 'buyback_ready';
-			} else if (active.state === 'repay_failed') {
-				active.state = 'repay_ready';
+
+			if (isBorrowNotPlaced && nextState === 'failed') {
+				active.borrowedQty = '0';
+				active.availableInventory = '0';
+				active.principal = '0';
+				active.interest = '0';
+				active.residualDebt = '0';
 			}
+
+			const projectedInventory = subtractDecimals(
+				addDecimals(active.borrowedQty, active.repurchasedQty),
+				addDecimals(active.soldQty, active.repaidQty),
+			);
+			const projectedDebt = addDecimals(active.principal, active.interest);
+			if (['repaid', 'failed'].includes(nextState)
+				&& (compareDecimals(projectedDebt, '0') !== 0 || compareDecimals(projectedInventory, '0') !== 0)) {
+				active.requiresReconciliation = true;
+				setError('MARGIN_RECONCILIATION_UNAVAILABLE');
+				countFailure();
+				refreshDerived(active);
+				await persistMutation(active, { failed: true }).catch(() => {});
+				throw new BinanceMarginServiceError(
+					'terminal reconciliation state conflicts with outstanding debt or inventory',
+					'MARGIN_RECONCILIATION_UNAVAILABLE',
+					503,
+				);
+			}
+
+			counters.reconciliations += 1;
+			active.state = nextState;
 			active.requiresReconciliation = false;
+			active.pendingAttempt = null;
+			if (expectedAttemptId) active.lastCompletedAttemptId = expectedAttemptId;
 			lastErrorCategory = 'NONE';
 			refreshDerived(active);
+			try {
+				await reservationService.commitReconcile({
+					loan: active,
+					keyHash: active.idempotencyKeyHash || null,
+					idempotencyState: nextState === 'failed' ? 'REJECTED' : 'COMPLETED',
+					counters,
+					lastErrorCategory,
+					activeLoanRef: record ? record.loanRef : active.loanRef,
+				});
+				storageUnavailable = false;
+			} catch (error) {
+				throw mapStorageError(error);
+			}
 			return sanitize(active);
 		},
 
@@ -1070,9 +1663,10 @@ function createBinanceMarginAdapter(options = {}) {
 			for (const [key, value] of saved.loans) loans.set(key, clone(value));
 		}
 		if (Array.isArray(saved.idempotencyKeys)) {
-			for (const [key, value] of saved.idempotencyKeys) idempotencyKeys.set(key, clone(value));
-			for (const [key, value] of idempotencyKeys.entries()) {
-				borrowReservations.set(key, { fingerprint: value.fingerprint, loanRef: value.loanRef, promise: Promise.resolve(null), settled: true });
+			for (const [key, value] of saved.idempotencyKeys) {
+				const keyHash = /^[a-f0-9]{64}$/i.test(String(key)) ? key : hashValue(key);
+				idempotencyKeys.set(keyHash, clone(value));
+				borrowReservations.set(keyHash, { fingerprint: value.fingerprint, loanRef: value.loanRef, promise: Promise.resolve(null), settled: true });
 			}
 		}
 		if (saved.record && loans.has(saved.record.loanRef)) {

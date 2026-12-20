@@ -40,10 +40,88 @@ function makeControl(overrides = {}) {
 	};
 }
 
+function makeMemoryFirestore(seed = {}) {
+	const collections = new Map();
+	for (const [colName, docs] of Object.entries(seed)) {
+		const map = new Map();
+		for (const [docId, data] of Object.entries(docs)) {
+			map.set(docId, JSON.parse(JSON.stringify(data)));
+		}
+		collections.set(colName, map);
+	}
+	function getCol(name) {
+		if (!collections.has(name)) collections.set(name, new Map());
+		return collections.get(name);
+	}
+	function makeDocRef(colName, docId) {
+		return {
+			id: docId,
+			async get() {
+				const col = getCol(colName);
+				const data = col.get(docId);
+				return {
+					exists: data !== undefined,
+					id: docId,
+					data: () => (data === undefined ? undefined : JSON.parse(JSON.stringify(data))),
+				};
+			},
+			async set(data, opts = {}) {
+				const col = getCol(colName);
+				const existing = col.get(docId);
+				const next = opts && opts.merge && existing
+					? { ...existing, ...JSON.parse(JSON.stringify(data)) }
+					: JSON.parse(JSON.stringify(data));
+				col.set(docId, next);
+			},
+			async create(data) {
+				const col = getCol(colName);
+				if (col.has(docId)) throw new Error(`Document already exists: ${colName}/${docId}`);
+				col.set(docId, JSON.parse(JSON.stringify(data)));
+			},
+			async delete() {
+				getCol(colName).delete(docId);
+			},
+		};
+	}
+	let txQueue = Promise.resolve();
+	return {
+		_collections: collections,
+		collection(name) {
+			return {
+				doc(id) {
+					return makeDocRef(name, id);
+				},
+				async get() {
+					const col = getCol(name);
+					const docs = Array.from(col.entries()).map(([id, data]) => ({
+						id,
+						exists: true,
+						data: () => JSON.parse(JSON.stringify(data)),
+					}));
+					return { docs };
+				},
+			};
+		},
+		runTransaction(fn) {
+			const tx = {
+				async get(ref) { return ref.get(); },
+				set(ref, data, opts) { return ref.set(data, opts); },
+				create(ref, data) { return ref.create(data); },
+				delete(ref) { return ref.delete(); },
+			};
+			const run = txQueue.then(() => fn(tx));
+			txQueue = run.catch(() => {});
+			return run;
+		},
+	};
+}
+
 function makeAdapter(options = {}) {
 	const clock = options.clock || makeClock();
+	const firestore = options.firestore || makeMemoryFirestore();
 	return {
 		clock,
+		firestore,
 		adapter: createBinanceMarginAdapter({
 			enable: () => options.enabled !== false,
 			clock: clock.now,
@@ -56,6 +134,7 @@ function makeAdapter(options = {}) {
 			exchange: options.exchange,
 			interestRatePerHour: options.interestRatePerHour,
 			effects: options.effects || {},
+			getFirestore: options.getFirestore || (() => firestore),
 		}),
 	};
 }
@@ -182,6 +261,7 @@ describe('Binance Margin adapter — borrow → sell → buy back → repay', ()
 
 	function makeClockAdapter() {
 		const clock = makeClock();
+		const firestore = makeMemoryFirestore();
 		return {
 			clock,
 			adapter: createBinanceMarginAdapter({
@@ -192,6 +272,7 @@ describe('Binance Margin adapter — borrow → sell → buy back → repay', ()
 				maxNotional: '10000',
 				minMarginRatio: '1.5',
 				interestRatePerHour: '0.01',
+				getFirestore: () => firestore,
 			}),
 		};
 	}
@@ -768,6 +849,94 @@ describe('Binance Margin adapter — idempotency, reconciliation, repay failure 
 		await restarted.reconcile({ loanRef: loan.loanRef });
 		const sold = await restarted.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
 		expect(sold).toMatchObject({ state: 'sold', soldQty: '1', requiresReconciliation: false });
+	});
+
+	test('review: repayment succeeds when accrued debt exceeds maxNotional', async () => {
+		const clock = makeClock();
+		const { adapter } = makeAdapter({
+			clock,
+			maxNotional: '100',
+			interestRatePerHour: '0.1',
+		});
+		const loan = await openLoan(adapter, { quantity: '1', price: '100' });
+		await adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		await adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		clock.advance(3600000);
+		const repaid = await adapter.repay({ loanRef: loan.loanRef });
+		expect(repaid).toMatchObject({
+			state: 'repaid',
+			principal: '0',
+			interest: '0',
+			residualDebt: '0',
+			flat: true,
+			complete: true,
+		});
+	});
+
+	test('review: missing or malformed authoritative pause snapshots fail closed', async () => {
+		for (const badSnapshot of [null, undefined, {}, [], { paused: 'false', unavailable: false }]) {
+			const { adapter } = makeAdapter({
+				controlService: makeControl({
+					getPauseState: async () => badSnapshot,
+				}),
+			});
+			await expect(openLoan(adapter)).rejects.toMatchObject({
+				code: 'MARGIN_CONTROL_UNAVAILABLE',
+				statusCode: 503,
+			});
+			expect(adapter.getStatus()).toMatchObject({
+				status: 'unavailable',
+				blocked: true,
+				lastErrorCategory: 'MARGIN_CONTROL_UNAVAILABLE',
+			});
+		}
+	});
+
+	test('review: read-only status and position project clock-current accrued interest', async () => {
+		const clock = makeClock();
+		const { adapter } = makeAdapter({
+			clock,
+			interestRatePerHour: '0.1',
+		});
+		const loan = await openLoan(adapter, { quantity: '1', price: '100' });
+		expect(adapter.getStatus()).toMatchObject({ residualDebt: '100' });
+		expect(adapter.getPosition({ loanRef: loan.loanRef })).toMatchObject({ interest: '0', residualDebt: '100' });
+
+		clock.advance(3600000);
+		expect(adapter.getStatus()).toMatchObject({ residualDebt: '110' });
+		expect(adapter.getPosition({ loanRef: loan.loanRef })).toMatchObject({ interest: '10', residualDebt: '110' });
+	});
+
+	test('review: durable Firestore storage persists state across restart without snapshot', async () => {
+		const sharedFirestore = makeMemoryFirestore();
+		const first = makeAdapter({
+			firestore: sharedFirestore,
+			effects: { sellError: { code: 'ORDER_CANCELED' } },
+		});
+		const loan = await openLoan(first.adapter, { idempotencyKey: 'durable-1' });
+		const failedSell = await first.adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		expect(failedSell).toMatchObject({ state: 'sell_failed', requiresReconciliation: true });
+		expect(failedSell.pendingAttempt).toMatchObject({ action: 'sell', status: 'AMBIGUOUS' });
+
+		// Restart with a fresh adapter backed only by the shared Firestore (no initialState snapshot).
+		const restarted = makeAdapter({ firestore: sharedFirestore });
+		await expect(restarted.adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' }))
+			.rejects.toMatchObject({ code: 'MARGIN_RECONCILIATION_REQUIRED', statusCode: 409 });
+		await expect(openLoan(restarted.adapter, { idempotencyKey: 'durable-2' }))
+			.rejects.toMatchObject({ code: 'MARGIN_ACTIVE_LOAN_EXISTS', statusCode: 409 });
+
+		// Mismatched attemptId fails closed.
+		await expect(restarted.adapter.reconcile({ loanRef: loan.loanRef, attemptId: 'cb_margin_wrong' }))
+			.rejects.toMatchObject({ code: 'MARGIN_RECONCILIATION_UNAVAILABLE', statusCode: 503 });
+
+		// Matching attemptId reconciles and allows completion.
+		const reconciled = await restarted.adapter.reconcile({
+			loanRef: loan.loanRef,
+			attemptId: failedSell.pendingAttempt.attemptId,
+		});
+		expect(reconciled).toMatchObject({ state: 'sell_ready', requiresReconciliation: false, pendingAttempt: null });
+		const sold = await restarted.adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		expect(sold).toMatchObject({ state: 'sold', soldQty: '1' });
 	});
 
 	test('error classes carry machine-readable codes and bounded error categories', () => {
