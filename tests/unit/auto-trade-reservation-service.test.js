@@ -414,3 +414,88 @@ describe('ambiguous reservations and reconciliation (#1466)', () => {
 		expect(getAmbiguousCount()).toBe(globalCountBefore);
 	});
 });
+
+describe('cross-side flip cooldown persistence (#1642)', () => {
+	const sellKey = 'autotrade|BINANCE|BTCUSDT|4h|SELL';
+	const buyKey = 'autotrade|BINANCE|BTCUSDT|4h|BUY';
+	const fourHoursMs = 4 * 60 * 60 * 1000;
+
+	it('blocks a BUY reservation across restart while the opposite-side SELL cooldown doc is within flipCooldownMs', async () => {
+		const clock = jest.spyOn(Date, 'now').mockReturnValue(10_000);
+		try {
+			const sellRes = await reserveAutoTrade('sell-1', 'intent-sell', {
+				cooldownKey: sellKey,
+				cooldownMs: fourHoursMs,
+			});
+			expect(sellRes.state).toBe('reserved');
+
+			// Simulate process restart by resetting in-memory caches.
+			__resetForTesting();
+
+			clock.mockReturnValue(10_000 + fourHoursMs); // 1 bar elapsed (< 2 bars flip cooldown)
+			const blocked = await reserveAutoTrade('buy-1', 'intent-buy', {
+				cooldownKey: buyKey,
+				cooldownMs: fourHoursMs,
+				flipCooldownKey: sellKey,
+				flipCooldownMs: 2 * fourHoursMs,
+			});
+			expect(blocked).toEqual({ state: 'flip_cooldown' });
+			// Must not persist a reservation or consume the BUY cooldown slot.
+			expect(mockRecords.has(`autoTradeReservations/${digest('buy-1')}`)).toBe(false);
+			expect(mockRecords.has(`autoTradeCooldowns/${digest(buyKey)}`)).toBe(false);
+
+			clock.mockReturnValue(10_000 + 2 * fourHoursMs); // 2 bars elapsed
+			const allowed = await reserveAutoTrade('buy-2', 'intent-buy', {
+				cooldownKey: buyKey,
+				cooldownMs: fourHoursMs,
+				flipCooldownKey: sellKey,
+				flipCooldownMs: 2 * fourHoursMs,
+			});
+			expect(allowed.state).toBe('reserved');
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it('allows BUY immediately when the ambiguous SELL that wrote the cooldown doc is resolved as not_placed', async () => {
+		const clock = jest.spyOn(Date, 'now').mockReturnValue(10_000);
+		try {
+			const sellRes = await reserveAutoTrade('sell-amb', 'intent-sell', {
+				cooldownKey: sellKey,
+				cooldownMs: fourHoursMs,
+			});
+			await finishAutoTrade(sellRes, 'unknown', { errorCode: 'BINANCE_ORDER_STATUS_UNKNOWN' });
+			await resolveAmbiguousReservation('sell-amb', { resolvedAs: 'not_placed' });
+
+			const buyRes = await reserveAutoTrade('buy-after-np', 'intent-buy', {
+				cooldownKey: buyKey,
+				cooldownMs: fourHoursMs,
+				flipCooldownKey: sellKey,
+				flipCooldownMs: 2 * fourHoursMs,
+			});
+			expect(buyRes.state).toBe('reserved');
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it('ignores malformed opposite-side cooldown docs without firedAtMs and missing flipCooldownMs', async () => {
+		mockRecords.set(`autoTradeCooldowns/${digest(sellKey)}`, { updatedAt: new Date() });
+		const res1 = await reserveAutoTrade('buy-malformed', 'intent-buy', {
+			cooldownKey: buyKey,
+			cooldownMs: fourHoursMs,
+			flipCooldownKey: sellKey,
+			flipCooldownMs: 2 * fourHoursMs,
+		});
+		expect(res1.state).toBe('reserved');
+
+		mockRecords.set(`autoTradeCooldowns/${digest(sellKey)}`, { firedAtMs: Date.now() });
+		const res2 = await reserveAutoTrade('buy-disabled', 'intent-buy-2', {
+			cooldownKey: `${buyKey}-disabled`,
+			cooldownMs: fourHoursMs,
+			flipCooldownKey: sellKey,
+			flipCooldownMs: 0,
+		});
+		expect(res2.state).toBe('reserved');
+	});
+});

@@ -93,7 +93,7 @@ function getAmbiguousCount() {
 
 /** Atomically claim a permanent occurrence and a shared cooldown slot. */
 async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
-	const { cooldownKey, cooldownMs, context, intent, portfolioCapacity } = options;
+	const { cooldownKey, cooldownMs, flipCooldownKey, flipCooldownMs, context, intent, portfolioCapacity } = options;
 	const firestore = getFirestore();
 	if (!firestore || typeof firestore.runTransaction !== 'function' || !cooldownKey
 		|| !Number.isFinite(cooldownMs) || cooldownMs <= 0) return { state: 'unavailable' };
@@ -101,6 +101,12 @@ async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
 	const docRef = firestore.collection(COLLECTION).doc(docId);
 	const cooldownDocId = digest(cooldownKey);
 	const cooldownRef = firestore.collection(COOLDOWN_COLLECTION).doc(cooldownDocId);
+	const enforceFlipCooldown = Boolean(
+		flipCooldownKey && Number.isFinite(flipCooldownMs) && flipCooldownMs > 0,
+	);
+	const flipCooldownRef = enforceFlipCooldown
+		? firestore.collection(COOLDOWN_COLLECTION).doc(digest(flipCooldownKey))
+		: null;
 	const enforceCapacity = Boolean(
 		portfolioCapacity
 		&& portfolioCapacity.environment
@@ -115,8 +121,12 @@ async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
 			// Firestore requires all transaction reads before writes. A concurrent
 			// reservation retries against the latest cooldown document.
 			const reads = [transaction.get(docRef), transaction.get(cooldownRef)];
-			if (capacityRef) reads.push(transaction.get(capacityRef));
-			const [occurrence, cooldown, capacitySnap] = await Promise.all(reads);
+			const flipIdx = flipCooldownRef ? reads.push(transaction.get(flipCooldownRef)) - 1 : -1;
+			const capacityIdx = capacityRef ? reads.push(transaction.get(capacityRef)) - 1 : -1;
+			const snaps = await Promise.all(reads);
+			const [occurrence, cooldown] = snaps;
+			const flipCooldownSnap = flipIdx >= 0 ? snaps[flipIdx] : null;
+			const capacitySnap = capacityIdx >= 0 ? snaps[capacityIdx] : null;
 			if (occurrence.exists) {
 				const existing = occurrence.data();
 				return existing.fingerprint === fingerprint
@@ -126,6 +136,12 @@ async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
 			const nowMs = Date.now();
 			if (cooldown.exists && nowMs - cooldown.data().firedAtMs < cooldownMs) {
 				return { state: 'cooldown' };
+			}
+			if (flipCooldownSnap && flipCooldownSnap.exists) {
+				const flipFiredAtMs = flipCooldownSnap.data()?.firedAtMs;
+				if (Number.isFinite(flipFiredAtMs) && nowMs - flipFiredAtMs < flipCooldownMs) {
+					return { state: 'flip_cooldown' };
+				}
 			}
 			let nextPendingReservations = null;
 			if (capacityRef) {
