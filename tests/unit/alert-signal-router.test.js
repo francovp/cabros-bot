@@ -69,6 +69,8 @@ const TRADING_ENV_KEYS = [
 	'AUTO_TRADE_REQUIRE_HTF_ALIGNMENT',
 	'AUTO_TRADE_RISK_PER_TRADE_QUOTE',
 	'AUTO_TRADE_MIN_RISK_REWARD',
+	'AUTO_TRADE_FEE_BPS_PER_LEG',
+	'AUTO_TRADE_STOP_SLIPPAGE_BPS',
 	'AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT',
 	'AUTO_TRADE_STOP_LIMIT_OFFSET_BPS',
 	'ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION',
@@ -1580,6 +1582,233 @@ describe('routeAlertToOrder', () => {
 			expect(intent.skip).toBeUndefined();
 			expect(intent.order.stopPrice).toBe('0.3');
 			expect(intent.order.stopLimitPrice).toBe('0.2');
+		});
+	});
+
+	describe('net fee- and slippage-adjusted R:R sizing (#1640)', () => {
+		const bracketAlert = (overrides = {}) => ({
+			text: 'BINANCE:BTCUSDT(1h) COMPRA',
+			enriched: {
+				sentiment_score: 0.8,
+				current_price: 100,
+				invalidation_level: 95,
+				target_level: 115,
+				risk_reward_ratio: 3,
+				...overrides,
+			},
+		});
+
+		const baseConfig = {
+			dryRun: true,
+			maxNotional: 2000,
+			minAbsSentiment: 0.3,
+			cooldownBars: 1,
+			requireRepeatSuppression: false,
+			riskPerTradeQuote: 10,
+			minRiskReward: 1.5,
+			requireProtectiveExit: true,
+		};
+
+		it('defaults feeBpsPerLeg and stopSlippageBps to 0 and keeps plan sizing identical', () => {
+			const cfg = getAutoTradeConfig();
+			expect(cfg.feeBpsPerLeg).toBe(0);
+			expect(cfg.stopSlippageBps).toBe(0);
+
+			const intent = deriveOrderIntent({
+				alert: bracketAlert(),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...baseConfig, feeBpsPerLeg: 0, stopSlippageBps: 0 },
+				symbolFilters: { tickSize: '0.01', stepSize: '0.01', minQty: '0.01', minNotional: '10' },
+			});
+			expect(intent.skip).toBeUndefined();
+			expect(intent.plan).toEqual({
+				entryPrice: '100',
+				stopPrice: '95',
+				stopLimitPrice: '95',
+				stopLimitOffsetBps: 0,
+				takeProfitPrice: '115',
+				quantity: '2',
+				riskQuote: 10,
+				notionalQuote: 200,
+				riskRewardRatio: 3,
+				grossRiskRewardRatio: 3,
+				netRiskRewardRatio: 3,
+				feeBpsPerLeg: 0,
+				stopSlippageBps: 0,
+				estimatedRoundTripCostAtStopQuote: 0,
+				estimatedRoundTripCostAtTargetQuote: 0,
+			});
+		});
+
+		it('reduces netRiskRewardRatio and quantity with standard 10 bps/leg Spot fees', () => {
+			const intent = deriveOrderIntent({
+				alert: bracketAlert(),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...baseConfig, feeBpsPerLeg: 10, stopSlippageBps: 0 },
+				symbolFilters: { tickSize: '0.01', stepSize: '0.01', minQty: '0.01', minNotional: '10' },
+			});
+			// netReward = (115-100) - 0.1 - 0.115 = 14.785
+			// netRisk = (100-95) + 0.1 + 0.095 = 5.195
+			// rawQty = 10 / 5.195 = 1.9249... -> stepped down to 1.92
+			expect(intent.skip).toBeUndefined();
+			expect(intent.order.quantity).toBe('1.92');
+			expect(intent.plan).toEqual({
+				entryPrice: '100',
+				stopPrice: '95',
+				stopLimitPrice: '95',
+				stopLimitOffsetBps: 0,
+				takeProfitPrice: '115',
+				quantity: '1.92',
+				riskQuote: 9.9744,
+				notionalQuote: 192,
+				riskRewardRatio: 2.846,
+				grossRiskRewardRatio: 3,
+				netRiskRewardRatio: 2.846,
+				feeBpsPerLeg: 10,
+				stopSlippageBps: 0,
+				estimatedRoundTripCostAtStopQuote: 0.3744,
+				estimatedRoundTripCostAtTargetQuote: 0.4128,
+			});
+		});
+
+		it('rejects a tight-stop setup that passes gross minRiskReward but fails net minRiskReward', () => {
+			const alert = bracketAlert({ current_price: 100, invalidation_level: 99, target_level: 101.6 });
+			const grossOnly = deriveOrderIntent({
+				alert,
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...baseConfig, feeBpsPerLeg: 0, stopSlippageBps: 0 },
+			});
+			expect(grossOnly.skip).toBeUndefined();
+			expect(grossOnly.plan.grossRiskRewardRatio).toBe(1.6);
+
+			const netGated = deriveOrderIntent({
+				alert,
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...baseConfig, feeBpsPerLeg: 10, stopSlippageBps: 0 },
+			});
+			// netReward = 1.6 - 0.1 - 0.1016 = 1.3984; netRisk = 1 + 0.1 + 0.099 = 1.199; netRR = 1.1663 < 1.5
+			expect(netGated.skip).toBe('RISK_REWARD_BELOW_THRESHOLD');
+		});
+
+		it('accounts for stop slippage in both net R:R gating and position sizing', () => {
+			const alert = bracketAlert({ current_price: 100, invalidation_level: 99, target_level: 102 });
+			const rejected = deriveOrderIntent({
+				alert,
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...baseConfig, feeBpsPerLeg: 0, stopSlippageBps: 50 },
+			});
+			// stopSlippage = 99 * 0.005 = 0.495; netRisk = 1.495; netRR = 2 / 1.495 = 1.3378 < 1.5
+			expect(rejected.skip).toBe('RISK_REWARD_BELOW_THRESHOLD');
+
+			const sized = deriveOrderIntent({
+				alert,
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...baseConfig, feeBpsPerLeg: 0, stopSlippageBps: 20 },
+				symbolFilters: { tickSize: '0.01', stepSize: '0.01', minQty: '0.01', minNotional: '10' },
+			});
+			// stopSlippage = 99 * 0.002 = 0.198; netRisk = 1.198; netRR = 2 / 1.198 = 1.6694
+			// rawQty = 10 / 1.198 = 8.3472... -> stepped down to 8.34
+			expect(sized.skip).toBeUndefined();
+			expect(sized.order.quantity).toBe('8.34');
+			expect(sized.plan.grossRiskRewardRatio).toBe(2);
+			expect(sized.plan.netRiskRewardRatio).toBe(1.6694);
+			expect(sized.plan.riskRewardRatio).toBe(1.6694);
+			expect(sized.plan.estimatedRoundTripCostAtStopQuote).toBe(Number((8.34 * 0.198).toFixed(8)));
+			expect(sized.plan.estimatedRoundTripCostAtTargetQuote).toBe(0);
+		});
+
+		it('rejects setups whose fees push net reward negative even when minRiskReward is 0', () => {
+			const negativeNet = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 99, target_level: 100.1 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...baseConfig, minRiskReward: 0, feeBpsPerLeg: 10, stopSlippageBps: 0 },
+			});
+			// netReward = 0.1 - 0.1 - 0.1001 = -0.1001 < 0
+			expect(negativeNet.skip).toBe('RISK_REWARD_BELOW_THRESHOLD');
+
+			// Tiny negative net reward that rounds to -0 after .toFixed(9) must still reject.
+			const nearZeroRounded = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 10000000, invalidation_level: 1, target_level: 10020020.019 }),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...baseConfig, minRiskReward: 0, feeBpsPerLeg: 10, stopSlippageBps: 0 },
+			});
+			// entryFee = 10000, tpFee = 10020.020019 -> netReward = -0.001019; ratio ≈ -1.02e-10 -> -0 with toFixed(9)
+			expect(nearZeroRounded.skip).toBe('RISK_REWARD_BELOW_THRESHOLD');
+		});
+
+		it('clamps out-of-range fee/slippage values to [0, 100] bps and falls back to 0 on invalid values', () => {
+			process.env.AUTO_TRADE_FEE_BPS_PER_LEG = '10';
+			process.env.AUTO_TRADE_STOP_SLIPPAGE_BPS = '5.5';
+			expect(getAutoTradeConfig()).toMatchObject({ feeBpsPerLeg: 10, stopSlippageBps: 5.5 });
+
+			process.env.AUTO_TRADE_FEE_BPS_PER_LEG = '100';
+			process.env.AUTO_TRADE_STOP_SLIPPAGE_BPS = '0';
+			expect(getAutoTradeConfig()).toMatchObject({ feeBpsPerLeg: 100, stopSlippageBps: 0 });
+
+			process.env.AUTO_TRADE_FEE_BPS_PER_LEG = '-1';
+			process.env.AUTO_TRADE_STOP_SLIPPAGE_BPS = '150';
+			expect(getAutoTradeConfig()).toMatchObject({ feeBpsPerLeg: 0, stopSlippageBps: 100 });
+
+			process.env.AUTO_TRADE_FEE_BPS_PER_LEG = '100.01';
+			process.env.AUTO_TRADE_STOP_SLIPPAGE_BPS = '-0';
+			const clamped = getAutoTradeConfig();
+			expect(clamped.feeBpsPerLeg).toBe(100);
+			expect(Object.is(clamped.stopSlippageBps, 0)).toBe(true);
+
+			for (const bad of ['abc', 'Infinity', 'NaN', '']) {
+				process.env.AUTO_TRADE_FEE_BPS_PER_LEG = bad;
+				process.env.AUTO_TRADE_STOP_SLIPPAGE_BPS = bad;
+				expect(getAutoTradeConfig()).toMatchObject({ feeBpsPerLeg: 0, stopSlippageBps: 0 });
+			}
+
+			// Direct deriveOrderIntent config clamps out-of-range values fail-safely to [0, 100].
+			const clampedIntent = deriveOrderIntent({
+				alert: bracketAlert(),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...baseConfig, feeBpsPerLeg: -5, stopSlippageBps: 250 },
+				symbolFilters: { tickSize: '0.01', stepSize: '0.01', minQty: '0.01', minNotional: '10' },
+			});
+			expect(clampedIntent.skip).toBeUndefined();
+			expect(clampedIntent.plan.feeBpsPerLeg).toBe(0);
+			expect(clampedIntent.plan.stopSlippageBps).toBe(100);
+			expect(clampedIntent.plan.grossRiskRewardRatio).toBe(3);
+			expect(clampedIntent.plan.netRiskRewardRatio).toBeLessThan(3);
+
+			// Non-finite direct values fall back to 0.
+			const fallbackIntent = deriveOrderIntent({
+				alert: bracketAlert(),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...baseConfig, feeBpsPerLeg: NaN, stopSlippageBps: -0 },
+				symbolFilters: { tickSize: '0.01', stepSize: '0.01', minQty: '0.01', minNotional: '10' },
+			});
+			expect(fallbackIntent.skip).toBeUndefined();
+			expect(Object.is(fallbackIntent.plan.feeBpsPerLeg, 0)).toBe(true);
+			expect(Object.is(fallbackIntent.plan.stopSlippageBps, 0)).toBe(true);
+			expect(fallbackIntent.plan.quantity).toBe('2');
+		});
+
+		it('reads AUTO_TRADE_FEE_BPS_PER_LEG and AUTO_TRADE_STOP_SLIPPAGE_BPS during routeAlertToOrder dry-run', async () => {
+			process.env.ENABLE_AUTO_TRADE = 'true';
+			process.env.AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT = 'true';
+			process.env.AUTO_TRADE_RISK_PER_TRADE_QUOTE = '10';
+			process.env.AUTO_TRADE_MAX_NOTIONAL = '500';
+			process.env.AUTO_TRADE_FEE_BPS_PER_LEG = '10';
+			process.env.AUTO_TRADE_STOP_SLIPPAGE_BPS = '5';
+			const res = await routeAlertToOrder({
+				alert: bracketAlert(),
+				parsed: { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				requestId: 'r-net-rr-dry',
+			});
+			// netReward = 15 - 0.1 - 0.115 = 14.785
+			// netRisk = 5 + 0.1 + 0.095 + 0.0475 = 5.2425
+			// netRR = 14.785 / 5.2425 = 2.820219... -> 2.8202
+			expect(res.executed).toBe(true);
+			expect(res.plan.grossRiskRewardRatio).toBe(3);
+			expect(res.plan.netRiskRewardRatio).toBe(2.8202);
+			expect(res.plan.riskRewardRatio).toBe(2.8202);
+			expect(res.plan.feeBpsPerLeg).toBe(10);
+			expect(res.plan.stopSlippageBps).toBe(5);
+			expect(Number(res.plan.quantity)).toBeLessThan(2);
 		});
 	});
 });
