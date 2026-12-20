@@ -1239,9 +1239,16 @@ describe('Firestore Backup & Export Tooling', () => {
 
 		it('bounds failure notification requests in the scheduled workflow', () => {
 			const workflowPath = path.join(__dirname, '../../.github/workflows/firestore-backup.yml');
+			const notifierPath = path.join(__dirname, '../../ops/notify-backup-failure.js');
 			const content = fs.readFileSync(workflowPath, 'utf8');
+			const notifier = fs.readFileSync(notifierPath, 'utf8');
 
-			expect(content).toContain('curl --connect-timeout 10 --max-time 30');
+			expect(content).toContain('run: node ops/notify-backup-failure.js');
+			expect(content).not.toContain('cabros-crypto-bot-telegram.onrender.com');
+			expect(content).not.toContain('|| true');
+			expect(notifier).toContain('DEFAULT_TIMEOUT_MS = 30000');
+			expect(notifier).toContain('new AbortController()');
+			expect(notifier).toContain("redirect: 'manual'");
 		});
 
 		it('encrypts fallback backup archive before uploading artifact', () => {
