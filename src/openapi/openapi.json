@@ -31106,7 +31106,32 @@
                 "type": "number"
               },
               "riskRewardRatio": {
-                "type": "number"
+                "type": "number",
+                "description": "Effective (fee- and slippage-adjusted net) risk-reward ratio used to gate minRiskReward."
+              },
+              "grossRiskRewardRatio": {
+                "type": "number",
+                "description": "Gross price-only risk-reward ratio before fee and stop-slippage adjustments."
+              },
+              "netRiskRewardRatio": {
+                "type": "number",
+                "description": "Net risk-reward ratio after AUTO_TRADE_FEE_BPS_PER_LEG and AUTO_TRADE_STOP_SLIPPAGE_BPS adjustments, anchored on the stopPrice trigger (not stopLimitPrice, to avoid double-counting AUTO_TRADE_STOP_LIMIT_OFFSET_BPS)."
+              },
+              "feeBpsPerLeg": {
+                "type": "number",
+                "description": "Per-leg fee assumption in basis points applied when sizing the bracket."
+              },
+              "stopSlippageBps": {
+                "type": "number",
+                "description": "Stop-leg slippage assumption in basis points anchored on stopPrice when sizing the bracket."
+              },
+              "estimatedRoundTripCostAtStopQuote": {
+                "type": "number",
+                "description": "Estimated entry fee, stop fee, and stop slippage in quote currency for the sized quantity."
+              },
+              "estimatedRoundTripCostAtTargetQuote": {
+                "type": "number",
+                "description": "Estimated entry fee and take-profit fee in quote currency for the sized quantity."
               }
             }
           },
