@@ -269,10 +269,11 @@ describe('ops/run-firestore-backup execution with stub exporters', () => {
 	});
 
 	it('fails when encryption throws after a successful fallback export, without reporting success', async () => {
+		const githubOutput = path.join(tempDir, 'github-output-enc-fail.txt');
 		const encrypt = jest.fn(async () => { throw new Error('openssl exploded'); });
 
 		const result = await runFirestoreBackup({
-			env: fallbackEnv(),
+			env: { ...fallbackEnv(), GITHUB_OUTPUT: githubOutput },
 			hasGcloud: true,
 			outputDir,
 			runId: '4242',
@@ -285,6 +286,9 @@ describe('ops/run-firestore-backup execution with stub exporters', () => {
 		expect(result.exitCode).toBe(1);
 		expect(result.status).toBe('encryption_failed');
 		expect(result.encryptedArtifact).toBeNull();
+		const outputs = fs.readFileSync(githubOutput, 'utf8');
+		expect(outputs).toContain('mode=fallback');
+		expect(outputs).toContain('status=encryption_failed');
 	});
 
 	it('fails when the fallback exporter produces no files, before encryption', async () => {
@@ -478,6 +482,7 @@ describe('firestore-backup workflow wiring', () => {
 	it('keeps the passphrase out of the workflow shell and passes it only as a step env secret', () => {
 		expect(workflow).toContain('BACKUP_PASSPHRASE:');
 		expect(workflow).not.toContain('-pass env:BACKUP_PASSPHRASE');
+		expect(runner).toContain('set -euo pipefail;');
 		expect(runner).toContain('openssl enc -aes-256-cbc -pbkdf2 -salt');
 	});
 });

@@ -202,6 +202,7 @@ function encryptFallbackArchive({ outputDir, passphrase, runId, env = process.en
 	fs.mkdirSync(stagingDir, { recursive: true });
 	try {
 		execFileSync('bash', ['-c', [
+			'set -euo pipefail;',
 			'tar -czf - -C "$BACKUP_OUTPUT_DIR" .',
 			'| openssl enc -aes-256-cbc -pbkdf2 -salt -out "$BACKUP_ENC_PATH" -pass env:BACKUP_PASSPHRASE',
 		].join(' ')], {
@@ -371,6 +372,7 @@ async function runFirestoreBackup({
 			encryptedArtifact,
 		};
 	} catch (error) {
+		const failureStatus = phase === 'encryption' ? 'encryption_failed' : 'export_failed';
 		const reason = `Firestore backup ${phase} failed (${destination.mode}): ${error && error.message ? error.message : 'unknown error'}`;
 		logger.error(`::error::${reason}`);
 		appendStepSummary(env, [
@@ -378,10 +380,10 @@ async function runFirestoreBackup({
 			`- **Status**: failed (${destination.mode})`,
 			`- **Reason**: ${reason}`,
 		]);
-		writeGithubOutputs(env, { mode: destination.mode, status: 'export_failed' });
+		writeGithubOutputs(env, { mode: destination.mode, status: failureStatus });
 		return {
 			exitCode: 1,
-			status: phase === 'encryption' ? 'encryption_failed' : 'export_failed',
+			status: failureStatus,
 			mode: destination.mode,
 			missing: [],
 			reason,
