@@ -78,6 +78,8 @@ function getAutoTradeConfig() {
 		maxNotional: readFloatEnv('AUTO_TRADE_MAX_NOTIONAL', DEFAULT_MAX_NOTIONAL, { min: 1e-8, max: 1000000 }),
 		// By default SELL closes the full free balance; opt in to cap SELL to AUTO_TRADE_MAX_NOTIONAL.
 		sellCapToMaxNotional: readBoolEnv('AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL', false),
+		// By default SELL exits require direction-aligned bearish LLM sentiment; set false to allow risk-reducing exits when enrichment is missing or neutral.
+		sellRequireSentiment: readBoolEnv('AUTO_TRADE_SELL_REQUIRE_SENTIMENT', true),
 		minAbsSentiment: readFloatEnv('AUTO_TRADE_MIN_ABS_SENTIMENT', DEFAULT_MIN_ABS_SENTIMENT, { min: 0, max: 1 }),
 		cooldownBars: readIntEnv('AUTO_TRADE_COOLDOWN_BARS', DEFAULT_COOLDOWN_BARS, { min: 1, max: 10 }),
 		// Cross-side flip hysteresis and HTF alignment controls (#1642); environment-only, excluded from Remote Config.
@@ -315,25 +317,29 @@ function extractRiskPlan({
  */
 function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 	const enriched = alert && typeof alert.enriched === 'object' && alert.enriched !== null ? alert.enriched : null;
-	if (!enriched) return { skip: 'NO_ENRICHED_ALERT' };
-
 	const symbol = parsed && typeof parsed.symbol === 'string' ? parsed.symbol.trim().toUpperCase() : '';
+	const side = parsed && typeof parsed.side === 'string' ? parsed.side.trim().toUpperCase() : '';
+	const sellSentimentBypassed = side === 'SELL' && config.sellRequireSentiment === false;
+
+	if (!enriched && !sellSentimentBypassed) return { skip: 'NO_ENRICHED_ALERT' };
 	if (!symbol) return { skip: 'NO_SYMBOL' };
 
 	// Only a parsed TradingView signal carries an explicit side. Inferring one from
 	// sentiment would risk silently inverting a trader's intent.
-	const side = parsed && typeof parsed.side === 'string' ? parsed.side.trim().toUpperCase() : '';
 	if (side !== 'BUY' && side !== 'SELL') return { skip: 'NO_PARSED_SIDE' };
 
-	const rawScore = enriched.sentiment_score;
-	if (typeof rawScore !== 'number' || !Number.isFinite(rawScore)) return { skip: 'SENTIMENT_SCORE_REQUIRED' };
-	if (Math.abs(rawScore) < config.minAbsSentiment) return { skip: 'SENTIMENT_BELOW_THRESHOLD' };
-	if ((side === 'BUY' && rawScore <= 0) || (side === 'SELL' && rawScore >= 0)) {
-		return { skip: 'SENTIMENT_DIRECTION_MISMATCH' };
+	if (!sellSentimentBypassed) {
+		const rawScore = enriched.sentiment_score;
+		if (typeof rawScore !== 'number' || !Number.isFinite(rawScore)) return { skip: 'SENTIMENT_SCORE_REQUIRED' };
+		if (Math.abs(rawScore) < config.minAbsSentiment) return { skip: 'SENTIMENT_BELOW_THRESHOLD' };
+		if ((side === 'BUY' && rawScore <= 0) || (side === 'SELL' && rawScore >= 0)) {
+			return { skip: 'SENTIMENT_DIRECTION_MISMATCH' };
+		}
 	}
 
-	const currentPrice = toPositiveNumber(enriched.current_price)
-		|| toPositiveNumber(enriched.price_data && enriched.price_data.current_price);
+	const currentPrice = enriched
+		? (toPositiveNumber(enriched.current_price) || toPositiveNumber(enriched.price_data && enriched.price_data.current_price))
+		: null;
 
 	if (side === 'SELL') {
 		let maxNotional = null;
@@ -347,6 +353,7 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 			needsBalanceLookup: true,
 			currentPrice,
 			maxNotional,
+			...(sellSentimentBypassed ? { sentimentGateBypassed: true } : {}),
 			order: {
 				symbol,
 				side,
@@ -733,7 +740,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		return { executed: false, reason: intent.skip };
 	}
 
-	const { symbol, side, order, plan } = intent;
+	const { symbol, side, order, plan, sentimentGateBypassed } = intent;
 	if (!config.dryRun && parsed.exchange !== 'BINANCE') {
 		return { executed: false, reason: 'EXCHANGE_NOT_SUPPORTED' };
 	}
@@ -1409,6 +1416,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			dryRun: false,
 			...(plan ? { plan } : {}),
 			...(expectancySnapshot ? { expectancySnapshot } : {}),
+			...(sentimentGateBypassed ? { sentimentGateBypassed: true } : {}),
 		};
 	}
 
@@ -1455,6 +1463,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			dryRun: Boolean(result && result.dryRun),
 			environment: result && result.environment,
 			orderId: result?.order?.orderId ?? result?.orderList?.orderListId ?? null,
+			...(sentimentGateBypassed ? { sentimentGateBypassed: true } : {}),
 		});
 
 		return {
@@ -1468,6 +1477,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			...(result?.orderList?.orderListId !== undefined ? { orderListId: result.orderList.orderListId } : {}),
 			...(plan ? { plan } : {}),
 			...(expectancySnapshot ? { expectancySnapshot } : {}),
+			...(sentimentGateBypassed ? { sentimentGateBypassed: true } : {}),
 		};
 	} catch (error) {
 		console.warn('[AlertSignalRouter] auto-trade order failed (fail-open)', {

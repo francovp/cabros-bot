@@ -63,6 +63,7 @@ const TRADING_ENV_KEYS = [
 	'AUTO_TRADE_DRY_RUN',
 	'AUTO_TRADE_MAX_NOTIONAL',
 	'AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL',
+	'AUTO_TRADE_SELL_REQUIRE_SENTIMENT',
 	'AUTO_TRADE_MIN_ABS_SENTIMENT',
 	'AUTO_TRADE_COOLDOWN_BARS',
 	'AUTO_TRADE_FLIP_COOLDOWN_BARS',
@@ -1582,6 +1583,100 @@ describe('routeAlertToOrder', () => {
 			expect(intent.skip).toBeUndefined();
 			expect(intent.order.stopPrice).toBe('0.3');
 			expect(intent.order.stopLimitPrice).toBe('0.2');
+		});
+	});
+
+	describe('AUTO_TRADE_SELL_REQUIRE_SENTIMENT (#1648)', () => {
+		const sellParsed = { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'SELL' };
+		const buyParsed = { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' };
+
+		it('defaults to true and preserves existing SELL sentiment gating', () => {
+			delete process.env.AUTO_TRADE_SELL_REQUIRE_SENTIMENT;
+			const cfg = getAutoTradeConfig();
+			expect(cfg.sellRequireSentiment).toBe(true);
+
+			expect(deriveOrderIntent({
+				alert: { text: 'BINANCE:BTCUSDT(1h) VENTA', enriched: null },
+				parsed: sellParsed,
+				config: cfg,
+			}).skip).toBe('NO_ENRICHED_ALERT');
+			expect(deriveOrderIntent({
+				alert: { text: 'x', enriched: { sentiment_score: 0.5 } },
+				parsed: sellParsed,
+				config: cfg,
+			}).skip).toBe('SENTIMENT_DIRECTION_MISMATCH');
+		});
+
+		it('allows SELL exits without enrichment or matching bearish sentiment when false', () => {
+			process.env.AUTO_TRADE_SELL_REQUIRE_SENTIMENT = 'false';
+			const cfg = getAutoTradeConfig();
+			expect(cfg.sellRequireSentiment).toBe(false);
+
+			for (const alert of [
+				{ text: 'BINANCE:BTCUSDT(1h) VENTA', enriched: null },
+				{ text: 'x', enriched: {} },
+				{ text: 'x', enriched: { sentiment_score: 0 } },
+				{ text: 'x', enriched: { sentiment_score: 0.8 } },
+			]) {
+				const intent = deriveOrderIntent({ alert, parsed: sellParsed, config: cfg });
+				expect(intent.skip).toBeUndefined();
+				expect(intent.side).toBe('SELL');
+				expect(intent.needsBalanceLookup).toBe(true);
+				expect(intent.sentimentGateBypassed).toBe(true);
+			}
+		});
+
+		it('still strictly gates BUY entries on enrichment and bullish sentiment when false', () => {
+			process.env.AUTO_TRADE_SELL_REQUIRE_SENTIMENT = 'false';
+			const cfg = getAutoTradeConfig();
+
+			expect(deriveOrderIntent({
+				alert: { text: 'x', enriched: null },
+				parsed: buyParsed,
+				config: cfg,
+			}).skip).toBe('NO_ENRICHED_ALERT');
+			expect(deriveOrderIntent({
+				alert: { text: 'x', enriched: { current_price: 100, sentiment_score: 0.1 } },
+				parsed: buyParsed,
+				config: cfg,
+			}).skip).toBe('SENTIMENT_BELOW_THRESHOLD');
+			expect(deriveOrderIntent({
+				alert: { text: 'x', enriched: { current_price: 100, sentiment_score: -0.8 } },
+				parsed: buyParsed,
+				config: cfg,
+			}).skip).toBe('SENTIMENT_DIRECTION_MISMATCH');
+		});
+
+		it('surfaces sentimentGateBypassed in routeAlertToOrder result and logs when false', async () => {
+			process.env.ENABLE_AUTO_TRADE = 'true';
+			process.env.AUTO_TRADE_DRY_RUN = 'true';
+			process.env.AUTO_TRADE_SELL_REQUIRE_SENTIMENT = 'false';
+			const infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {});
+			mockGetSellableQuantity.mockResolvedValueOnce({
+				sellable: true,
+				quantity: '0.5',
+			});
+
+			try {
+				const res = await routeAlertToOrder({
+					alert: { text: 'BINANCE:BTCUSDT(1h) VENTA', enriched: null },
+					parsed: sellParsed,
+					requestId: 'r-sell-no-sentiment',
+				});
+				expect(res.executed).toBe(true);
+				expect(res.side).toBe('SELL');
+				expect(res.sentimentGateBypassed).toBe(true);
+				expect(infoSpy).toHaveBeenCalledWith(
+					'[AlertSignalRouter] auto-trade order submitted',
+					expect.objectContaining({
+						symbol: 'BTCUSDT',
+						side: 'SELL',
+						sentimentGateBypassed: true,
+					})
+				);
+			} finally {
+				infoSpy.mockRestore();
+			}
 		});
 	});
 
