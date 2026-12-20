@@ -342,10 +342,16 @@ function createBinanceMarginAdapter(options = {}) {
 	async function refreshControlState() {
 		try {
 			const snapshot = await controlService.getPauseState();
-			if (snapshot && typeof snapshot === 'object') {
-				controlSnapshot = { ...controlSnapshot, ...clone(snapshot) };
-				if (controlSnapshot.unavailable || controlSnapshot.paused) pauseOverride = null;
+			// A resolved-but-absent/malformed snapshot is not evidence of an
+			// unpaused account: only an object carrying boolean blocking
+			// fields may replace the cached snapshot. Anything else is
+			// classified exactly like a thrown read — fail closed.
+			if (!snapshot || typeof snapshot !== 'object'
+				|| typeof snapshot.paused !== 'boolean' || typeof snapshot.unavailable !== 'boolean') {
+				throw new Error('malformed pause snapshot');
 			}
+			controlSnapshot = { ...controlSnapshot, ...clone(snapshot) };
+			if (controlSnapshot.unavailable || controlSnapshot.paused) pauseOverride = null;
 		} catch {
 			pauseOverride = null;
 			setError('MARGIN_CONTROL_UNAVAILABLE');
@@ -378,7 +384,7 @@ function createBinanceMarginAdapter(options = {}) {
 		}
 	}
 
-	async function preflight({ symbol, scope, notional } = {}) {
+	async function preflight({ symbol, scope, notional, enforceNotionalCap = true } = {}) {
 		requireEnabled();
 		requireSimulatorMode();
 		assertScope(scope);
@@ -431,7 +437,11 @@ function createBinanceMarginAdapter(options = {}) {
 				countFailure();
 				throw new BinanceMarginRequestError('notional must be a positive decimal', 'MARGIN_INVALID_REQUEST', 400);
 			}
-			if (compareDecimals(notional, maxNotional) > 0) {
+			// The cap bounds new entry exposure only. Repayment passes
+			// enforceNotionalCap:false: accrued interest can legitimately push
+			// an opened-at-cap loan above maxNotional, and debt-reducing
+			// repayment must never be blocked by the entry cap.
+			if (enforceNotionalCap && compareDecimals(notional, maxNotional) > 0) {
 				setError('MARGIN_NOTIONAL_EXCEEDED');
 				countFailure();
 				throw new BinanceMarginRequestError(
@@ -477,6 +487,24 @@ function createBinanceMarginAdapter(options = {}) {
 		active.version += 1;
 	}
 
+	// Read-only twin of accrueInterest(): the same elapsed-hour math applied
+	// to a projection, so getStatus()/getPosition() report clock-current
+	// liability while idle without mutating stored state (no version bump,
+	// no lastAccrualMs advance). Mutation-time accrual therefore agrees
+	// exactly with what readers already saw. Malformed stored amounts fall
+	// back to the stored values rather than a silently-zeroed projection.
+	function projectedAccrual(active) {
+		if (!active || !decimalParts(active.principal) || !decimalParts(active.interest)
+			|| typeof active.lastAccrualMs !== 'number' || !Number.isFinite(active.lastAccrualMs)) {
+			return { interest: active ? active.interest : '0', residualDebt: active ? active.residualDebt : '0' };
+		}
+		const elapsed = Math.max(0, Math.floor((clock() - active.lastAccrualMs) / HOUR_MS));
+		if (elapsed === 0) return { interest: active.interest, residualDebt: active.residualDebt };
+		const accrued = multiplyDecimals(multiplyDecimals(active.principal, String(interestRatePerHour)), String(elapsed));
+		const interest = addDecimals(active.interest, accrued);
+		return { interest, residualDebt: addDecimals(active.principal, interest) };
+	}
+
 	// A loan is outstanding until it reaches a terminal repaid/failed state
 	// with reconciliation settled; a terminal-but-indeterminate record must
 	// still block a new borrow and stay the status projection.
@@ -511,6 +539,7 @@ function createBinanceMarginAdapter(options = {}) {
 
 	function sanitize(active) {
 		if (!active) return null;
+		const projected = projectedAccrual(active);
 		return {
 			loanRef: active.loanRef,
 			symbol: active.symbol,
@@ -522,9 +551,9 @@ function createBinanceMarginAdapter(options = {}) {
 			repaidQty: active.repaidQty,
 			availableInventory: active.availableInventory,
 			principal: active.principal,
-			interest: active.interest,
+			interest: projected.interest,
 			repaid: active.repaid,
-			residualDebt: active.residualDebt,
+			residualDebt: projected.residualDebt,
 			orderRefs: clone(active.orderRefs),
 			requiresReconciliation: active.requiresReconciliation,
 			version: active.version,
@@ -585,7 +614,7 @@ function createBinanceMarginAdapter(options = {}) {
 				loanRef: active ? active.loanRef : null,
 				flat: active ? Boolean(active.flat) : false,
 				complete: active ? Boolean(active.complete) : false,
-				residualDebt: active ? active.residualDebt : '0',
+				residualDebt: active ? projectedAccrual(active).residualDebt : '0',
 				paused: Boolean(pause.paused),
 				blocked,
 				lastErrorCategory,
@@ -903,7 +932,9 @@ function createBinanceMarginAdapter(options = {}) {
 			assertLoanVerifiable(active);
 			accrueInterest(active);
 			refreshDerived(active);
-			await preflight({ symbol: active.symbol, scope: MARGIN_SCOPE, notional: active.residualDebt });
+			await preflight({
+				symbol: active.symbol, scope: MARGIN_SCOPE, notional: active.residualDebt, enforceNotionalCap: false,
+			});
 			assertNotIndeterminate(active);
 			counters.repayAttempts += 1;
 			if (compareDecimals(active.soldQty, active.repurchasedQty) !== 0) {

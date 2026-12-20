@@ -677,6 +677,54 @@ describe('Binance Margin adapter — idempotency, reconciliation, repay failure 
 		});
 	});
 
+	test('review: repayment is not blocked by the entry notional cap once interest accrues', async () => {
+		const clock = makeClock();
+		const { adapter } = makeAdapter({ clock, maxNotional: '100', interestRatePerHour: '0.1' });
+		const loan = await adapter.borrow({
+			idempotencyKey: 'cap-key', symbol: SYMBOL, scope: 'isolated', quantity: '1', price: '100',
+		});
+		await adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		await adapter.buyback({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		clock.advance(3600000);
+		const repaid = await adapter.repay({ loanRef: loan.loanRef });
+		expect(repaid).toMatchObject({
+			state: 'repaid', principal: '0', interest: '0', residualDebt: '0', flat: true, complete: true,
+		});
+		// The entry cap still applies to opening new exposure.
+		const entry = makeAdapter({ maxNotional: '100' }).adapter;
+		await expect(openLoan(entry, { price: '101' })).rejects.toMatchObject({
+			code: 'MARGIN_NOTIONAL_EXCEEDED', statusCode: 400,
+		});
+	});
+
+	test('review: a missing or malformed pause snapshot is control-unavailable', async () => {
+		for (const snapshot of [null, {}, { paused: 'no', unavailable: false }]) {
+			const control = makeControl({ getPauseState: async () => snapshot });
+			const { adapter } = makeAdapter({ controlService: control });
+			await expect(openLoan(adapter)).rejects.toMatchObject({
+				code: 'MARGIN_CONTROL_UNAVAILABLE', statusCode: 503,
+			});
+			expect(adapter.getStatus()).toMatchObject({ state: 'idle', borrowSuccesses: 0 });
+		}
+	});
+
+	test('review: read projections report clock-current accrued interest without mutating stored state', async () => {
+		const clock = makeClock();
+		const { adapter } = makeAdapter({ clock, interestRatePerHour: '0.1' });
+		const loan = await openLoan(adapter);
+		const before = adapter.getPosition({ loanRef: loan.loanRef });
+		clock.advance(3600000);
+		const projected = adapter.getPosition({ loanRef: loan.loanRef });
+		expect(projected).toMatchObject({ interest: '10', residualDebt: '110', version: before.version });
+		expect(adapter.getStatus()).toMatchObject({ residualDebt: '110' });
+		// Stored state is untouched by the reads.
+		const stored = adapter.snapshot().loans.find(([, value]) => value.loanRef === loan.loanRef)[1];
+		expect(stored).toMatchObject({ interest: '0', residualDebt: '100' });
+		// Mutation-time accrual agrees with the projection exactly.
+		const sold = await adapter.sell({ loanRef: loan.loanRef, quantity: '1', price: '100' });
+		expect(sold).toMatchObject({ interest: '10', residualDebt: '110' });
+	});
+
 	test('review: a borrow reservation claimed before preflight survives restart', async () => {
 		let releaseGate;
 		const gate = new Promise((resolvePromise) => { releaseGate = resolvePromise; });
