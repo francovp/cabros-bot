@@ -31023,6 +31023,8 @@
               "UNKNOWN_TIMEFRAME_CANNOT_DEDUPLICATE",
               "LIVE_ORDER_REQUIRES_REPEAT_SUPPRESSION",
               "COOLDOWN_ACTIVE",
+              "FLIP_COOLDOWN_ACTIVE",
+              "HTF_TREND_MISALIGNED",
               "ORDER_FAILED",
               "AUTO_TRADE_BRIDGE_ERROR",
               "SENTIMENT_SCORE_REQUIRED",
