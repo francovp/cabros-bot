@@ -191,7 +191,9 @@ function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters,
 		if (Number.isFinite(stopLimitPrice) && stopLimitPrice >= stopPrice && tickSize) {
 			const tickNum = Number(tickSize);
 			if (Number.isFinite(tickNum) && tickNum > 0 && stopPrice > tickNum) {
-				stopLimitStr = roundStepFallback(stopPrice - tickNum, tickSize);
+				const tickDecimals = (String(tickSize).split('.')[1] || '').replace(/0+$/, '').length;
+				const steppedDown = (stopPrice - tickNum).toFixed(tickDecimals);
+				stopLimitStr = roundStepFallback(steppedDown, tickSize);
 				stopLimitPrice = Number(stopLimitStr);
 			}
 		}
@@ -517,6 +519,7 @@ function buildExecutionFingerprint({ parsed, order, binanceConfig, intent }) {
 		...(order && order.quantity !== undefined ? { quantity: order.quantity } : {}),
 		...(order && order.price !== undefined ? { price: order.price } : {}),
 		...(order && order.stopPrice !== undefined ? { stopPrice: order.stopPrice } : {}),
+		...(order && order.stopLimitPrice !== undefined && order.stopLimitPrice !== order.stopPrice ? { stopLimitPrice: order.stopLimitPrice } : {}),
 		...(order && order.takeProfitPrice !== undefined ? { takeProfitPrice: order.takeProfitPrice } : {}),
 		environment: binanceConfig && binanceConfig.environment,
 	});

@@ -1566,6 +1566,19 @@ describe('routeAlertToOrder', () => {
 			expect(intent.order.stopLimitPrice).toBe('9.99');
 			expect(Number(intent.order.stopLimitPrice)).toBeLessThan(Number(intent.order.stopPrice));
 		});
+
+		it('avoids float-subtraction drift during coarse tickSize step-down (#1639)', () => {
+			// In JS float math: 0.3 - 0.1 === 0.19999999999999998; must step down to 0.2, not 0.1
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 0.5, invalidation_level: 0.3, target_level: 0.9 }),
+				parsed: { exchange: 'BINANCE', symbol: 'ADAUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' },
+				config: { ...bracketConfig, stopLimitOffsetBps: 1 },
+				symbolFilters: { tickSize: '0.1', stepSize: '1', minQty: '1', minNotional: '5' },
+			});
+			expect(intent.skip).toBeUndefined();
+			expect(intent.order.stopPrice).toBe('0.3');
+			expect(intent.order.stopLimitPrice).toBe('0.2');
+		});
 	});
 });
 
