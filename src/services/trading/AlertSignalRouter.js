@@ -23,6 +23,8 @@ const DEFAULT_MIN_RISK_REWARD = 1.5;
 const DEFAULT_STOP_LIMIT_OFFSET_BPS = 0;
 const MIN_STOP_LIMIT_OFFSET_BPS = 0;
 const MAX_STOP_LIMIT_OFFSET_BPS = 500;
+const DEFAULT_FEE_BPS_PER_LEG = 0;
+const DEFAULT_STOP_SLIPPAGE_BPS = 0;
 const MAX_TRACKED_ENTRIES = 500;
 
 // Process-local cooldown for auto-trade. Deliberately separate from the
@@ -80,6 +82,16 @@ function getAutoTradeConfig() {
 			max: MAX_STOP_LIMIT_OFFSET_BPS,
 			clamp: true,
 		}),
+		feeBpsPerLeg: readFloatEnv('AUTO_TRADE_FEE_BPS_PER_LEG', DEFAULT_FEE_BPS_PER_LEG, {
+			min: 0,
+			max: 100,
+			clamp: true,
+		}) || 0,
+		stopSlippageBps: readFloatEnv('AUTO_TRADE_STOP_SLIPPAGE_BPS', DEFAULT_STOP_SLIPPAGE_BPS, {
+			min: 0,
+			max: 100,
+			clamp: true,
+		}) || 0,
 		requireProtectiveExit: readBoolEnv('AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT', true),
 		// Preserve the alert repeat-suppression defense in depth for live mode.
 		requireRepeatSuppression: readBoolEnv('ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION', false),
@@ -161,7 +173,15 @@ function normalizeStopLimitOffsetBps(value) {
 	return value;
 }
 
-function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters, stopLimitOffsetBps = 0 }) {
+function extractRiskPlan({
+	enriched,
+	currentPrice,
+	minRiskReward,
+	feeBpsPerLeg = DEFAULT_FEE_BPS_PER_LEG,
+	stopSlippageBps = DEFAULT_STOP_SLIPPAGE_BPS,
+	symbolFilters,
+	stopLimitOffsetBps = 0,
+}) {
 	const rawStop = toPositiveNumber(enriched.invalidation_level);
 	const rawTarget = toPositiveNumber(enriched.target_level);
 	if (rawStop === null || rawTarget === null) {
@@ -202,8 +222,29 @@ function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters,
 		}
 	}
 
-	const computedRR = Number(((takeProfitPrice - entryPrice) / (entryPrice - stopPrice)).toFixed(9));
-	if (!Number.isFinite(computedRR) || computedRR < minRiskReward) {
+	const feeRate = feeBpsPerLeg / 10000;
+	const slippageRate = stopSlippageBps / 10000;
+	const grossRewardPerUnit = takeProfitPrice - entryPrice;
+	const grossRiskPerUnit = entryPrice - stopPrice;
+	const entryFeePerUnit = entryPrice * feeRate;
+	const takeProfitFeePerUnit = takeProfitPrice * feeRate;
+	const stopFeePerUnit = stopPrice * feeRate;
+	const stopSlippagePerUnit = stopPrice * slippageRate;
+	const estimatedRoundTripCostAtStopPerUnit = entryFeePerUnit + stopFeePerUnit + stopSlippagePerUnit;
+	const estimatedRoundTripCostAtTargetPerUnit = entryFeePerUnit + takeProfitFeePerUnit;
+	const netRewardPerUnit = grossRewardPerUnit - estimatedRoundTripCostAtTargetPerUnit;
+	const netRiskPerUnit = grossRiskPerUnit + estimatedRoundTripCostAtStopPerUnit;
+	if (!Number.isFinite(netRiskPerUnit) || netRiskPerUnit <= 0) {
+		return { valid: false, reason: 'PROTECTIVE_EXIT_UNAVAILABLE' };
+	}
+
+	if (!Number.isFinite(netRewardPerUnit) || netRewardPerUnit < 0) {
+		return { valid: false, reason: 'RISK_REWARD_BELOW_THRESHOLD' };
+	}
+
+	const grossRiskRewardRatio = Number((grossRewardPerUnit / grossRiskPerUnit).toFixed(9)) || 0;
+	const netRiskRewardRatio = Number((netRewardPerUnit / netRiskPerUnit).toFixed(9)) || 0;
+	if (!Number.isFinite(netRiskRewardRatio) || netRiskRewardRatio < minRiskReward) {
 		return { valid: false, reason: 'RISK_REWARD_BELOW_THRESHOLD' };
 	}
 
@@ -218,7 +259,15 @@ function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters,
 		stopLimitPrice,
 		stopLimitOffsetBps: offsetBps,
 		takeProfitPrice,
-		riskRewardRatio: computedRR,
+		riskRewardRatio: netRiskRewardRatio,
+		grossRiskRewardRatio,
+		netRiskRewardRatio,
+		grossRiskPerUnit,
+		netRiskPerUnit,
+		feeBpsPerLeg,
+		stopSlippageBps,
+		estimatedRoundTripCostAtStopPerUnit,
+		estimatedRoundTripCostAtTargetPerUnit,
 	};
 }
 
@@ -281,6 +330,12 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 
 	const requireProtectiveExit = config.requireProtectiveExit !== false;
 	const minRiskReward = Number.isFinite(config.minRiskReward) ? config.minRiskReward : DEFAULT_MIN_RISK_REWARD;
+	const feeBpsPerLeg = Number.isFinite(config.feeBpsPerLeg)
+		? Math.min(100, Math.max(0, config.feeBpsPerLeg)) || 0
+		: DEFAULT_FEE_BPS_PER_LEG;
+	const stopSlippageBps = Number.isFinite(config.stopSlippageBps)
+		? Math.min(100, Math.max(0, config.stopSlippageBps)) || 0
+		: DEFAULT_STOP_SLIPPAGE_BPS;
 	const riskPerTradeQuote = Number.isFinite(config.riskPerTradeQuote) && config.riskPerTradeQuote > 0
 		? config.riskPerTradeQuote
 		: DEFAULT_RISK_PER_TRADE_QUOTE;
@@ -289,6 +344,8 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 		enriched,
 		currentPrice,
 		minRiskReward,
+		feeBpsPerLeg,
+		stopSlippageBps,
 		symbolFilters,
 		stopLimitOffsetBps: config.stopLimitOffsetBps,
 	});
@@ -310,7 +367,7 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 		};
 	}
 
-	const riskPerUnit = riskPlan.entryPrice - riskPlan.stopPrice;
+	const riskPerUnit = riskPlan.netRiskPerUnit;
 	const rawQty = riskPerTradeQuote / riskPerUnit;
 	// placeBracketOrder() enforces maxNotional on every leg (entry, stop, take-profit).
 	const maxLegPrice = Math.max(riskPlan.entryPrice, riskPlan.takeProfitPrice);
@@ -355,6 +412,12 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 			riskQuote: Number((quantity * riskPerUnit).toFixed(8)),
 			notionalQuote: Number((quantity * riskPlan.entryPrice).toFixed(8)),
 			riskRewardRatio: Number(riskPlan.riskRewardRatio.toFixed(4)),
+			grossRiskRewardRatio: Number(riskPlan.grossRiskRewardRatio.toFixed(4)),
+			netRiskRewardRatio: Number(riskPlan.netRiskRewardRatio.toFixed(4)),
+			feeBpsPerLeg: riskPlan.feeBpsPerLeg,
+			stopSlippageBps: riskPlan.stopSlippageBps,
+			estimatedRoundTripCostAtStopQuote: Number((quantity * riskPlan.estimatedRoundTripCostAtStopPerUnit).toFixed(8)),
+			estimatedRoundTripCostAtTargetQuote: Number((quantity * riskPlan.estimatedRoundTripCostAtTargetPerUnit).toFixed(8)),
 		},
 		order: {
 			symbol,
