@@ -12,6 +12,7 @@ const alertStorageService = require('../storage/AlertStorageService');
 const sentryService = require('../monitoring/SentryService');
 const { getRuntimeConfig } = require('../remoteConfig/RemoteConfigService');
 const { createManagedInterval } = require('../../lib/backgroundTimerRegistry');
+const { isPreviewEnvironment } = require('../../lib/deploymentEnvironment');
 
 const COLLECTION_NAME = 'newsMonitorSchedulerLocks';
 
@@ -54,6 +55,22 @@ function parseEnvBool(value, fallback = false) {
 	return fallback;
 }
 
+function hasIsolatedFirestoreStorage(env = process.env) {
+	const targetEnv = env && typeof env === 'object' ? env : {};
+	return Boolean(targetEnv.FIRESTORE_EMULATOR_HOST && String(targetEnv.FIRESTORE_EMULATOR_HOST).trim());
+}
+
+function resolveNewsMonitorSchedulerEnabled(env = process.env) {
+	const targetEnv = env && typeof env === 'object' ? env : {};
+	if (!parseEnvBool(targetEnv.ENABLE_NEWS_MONITOR_SCHEDULER, false)) {
+		return false;
+	}
+	if (isPreviewEnvironment(targetEnv) && !hasIsolatedFirestoreStorage(targetEnv)) {
+		return false;
+	}
+	return true;
+}
+
 function getSymbolsFromEnv(name) {
 	return (resolveRemoteOverride(name) ?? process.env[name] ?? '')
 		.split(',')
@@ -93,7 +110,7 @@ class NewsMonitorSchedulerService {
 	}
 
 	isEnabled() {
-		return parseEnvBool(process.env.ENABLE_NEWS_MONITOR_SCHEDULER, false);
+		return resolveNewsMonitorSchedulerEnabled(process.env);
 	}
 
 	isPaused() {
@@ -649,5 +666,6 @@ const newsMonitorSchedulerService = new NewsMonitorSchedulerService();
 module.exports = {
 	NewsMonitorSchedulerService,
 	newsMonitorSchedulerService,
+	resolveNewsMonitorSchedulerEnabled,
 	COLLECTION_NAME,
 };

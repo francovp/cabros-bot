@@ -2794,4 +2794,117 @@ describe('JobBacklogService', () => {
 			}
 		});
 	});
+
+	describe('OpenClaw PR preview isolation (#1632)', () => {
+		const previewCases = [
+			{
+				label: 'explicit OPENCLAW_PREVIEW=true with ENABLE_JOB_BACKLOG_MONITOR unset',
+				env: { OPENCLAW_PREVIEW: 'true' },
+				deleteKeys: ['ENABLE_JOB_BACKLOG_MONITOR', 'FIRESTORE_EMULATOR_HOST'],
+			},
+			{
+				label: 'explicit OPENCLAW_PREVIEW=true with ENABLE_JOB_BACKLOG_MONITOR=true inherited',
+				env: { OPENCLAW_PREVIEW: 'true', ENABLE_JOB_BACKLOG_MONITOR: 'true' },
+				deleteKeys: ['FIRESTORE_EMULATOR_HOST'],
+			},
+			{
+				label: 'PM2 PR identity with shared Firestore',
+				env: {
+					pm_id: '7',
+					name: 'cabros-bot-pr-1632',
+					pm_cwd: '/srv/cabros-bot/pr-1632',
+					IS_PULL_REQUEST: 'true',
+					ENABLE_JOB_BACKLOG_MONITOR: 'true',
+				},
+				deleteKeys: ['RENDER', 'OPENCLAW_PREVIEW', 'OPENCLAW_IS_PREVIEW', 'FIRESTORE_EMULATOR_HOST'],
+			},
+			{
+				label: 'whitespace-only FIRESTORE_EMULATOR_HOST in OpenClaw preview',
+				env: {
+					OPENCLAW_PREVIEW: 'true',
+					ENABLE_JOB_BACKLOG_MONITOR: 'true',
+					FIRESTORE_EMULATOR_HOST: '   ',
+				},
+				deleteKeys: [],
+			},
+		];
+
+		it.each(previewCases)('keeps monitor off before scheduling timers for $label', async ({ env, deleteKeys }) => {
+			for (const key of deleteKeys) {
+				delete process.env[key];
+			}
+			Object.assign(process.env, env);
+
+			const firestore = {
+				runTransaction: jest.fn(),
+				collection: jest.fn(),
+			};
+			const repo = {
+				isConfigured: () => true,
+				getBacklogDepth: jest.fn().mockResolvedValue({
+					durableQueuedCount: 0,
+					oldestQueuedAgeMs: null,
+					oldestCreatedAt: null,
+				}),
+			};
+			const service = new JobBacklogService({ repository: repo, firestore, replicaId: 'preview-replica' });
+			const probeSpy = jest.spyOn(service, 'probe');
+
+			jest.useFakeTimers();
+			try {
+				expect(service.isEnabled()).toBe(false);
+				service.startMonitor();
+
+				expect(service.running).toBe(false);
+				expect(service.timer).toBeNull();
+				expect(service.getStatus()).toEqual(expect.objectContaining({
+					enabled: false,
+					running: false,
+				}));
+
+				await jest.advanceTimersByTimeAsync(180000);
+				expect(probeSpy).not.toHaveBeenCalled();
+				expect(repo.getBacklogDepth).not.toHaveBeenCalled();
+				expect(firestore.runTransaction).not.toHaveBeenCalled();
+			} finally {
+				await service.stop();
+				jest.useRealTimers();
+			}
+		});
+
+		it('keeps monitor enabled in preview when FIRESTORE_EMULATOR_HOST is configured', () => {
+			process.env.OPENCLAW_PREVIEW = 'true';
+			process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080';
+			delete process.env.ENABLE_JOB_BACKLOG_MONITOR;
+
+			const service = new JobBacklogService({
+				repository: { isConfigured: () => false },
+				firestore: null,
+			});
+
+			expect(service.isEnabled()).toBe(true);
+		});
+
+		it('preserves default-on non-preview production behavior and explicit false disable', () => {
+			delete process.env.OPENCLAW_PREVIEW;
+			delete process.env.OPENCLAW_IS_PREVIEW;
+			delete process.env.OPENCLAW_PREVIEW_NAME;
+			delete process.env.OPENCLAW_BRANCH_NAME;
+			delete process.env.IS_PULL_REQUEST;
+			delete process.env.pm_id;
+			delete process.env.pm_cwd;
+			delete process.env.FIRESTORE_EMULATOR_HOST;
+			delete process.env.ENABLE_JOB_BACKLOG_MONITOR;
+			process.env.NODE_ENV = 'production';
+
+			const service = new JobBacklogService({
+				repository: { isConfigured: () => false },
+				firestore: null,
+			});
+
+			expect(service.isEnabled()).toBe(true);
+			process.env.ENABLE_JOB_BACKLOG_MONITOR = 'false';
+			expect(service.isEnabled()).toBe(false);
+		});
+	});
 });

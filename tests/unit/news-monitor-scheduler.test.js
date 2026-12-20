@@ -581,6 +581,111 @@ describe('NewsMonitorSchedulerService', () => {
 			expect(scheduler.running).toBe(false);
 		});
 	});
+
+	describe('OpenClaw PR preview isolation (#1632)', () => {
+		const previewCases = [
+			{
+				label: 'explicit OPENCLAW_PREVIEW=true with inherited web role',
+				env: {
+					OPENCLAW_PREVIEW: 'true',
+					ENABLE_NEWS_MONITOR_SCHEDULER: 'true',
+					NEWS_MONITOR_SCHEDULER_WORKER_ROLE: 'web',
+				},
+				deleteKeys: ['FIRESTORE_EMULATOR_HOST'],
+			},
+			{
+				label: 'PM2 PR identity with inherited web role and shared Firestore',
+				env: {
+					pm_id: '7',
+					name: 'cabros-bot-pr-1632',
+					pm_cwd: '/srv/cabros-bot/pr-1632',
+					IS_PULL_REQUEST: 'true',
+					ENABLE_NEWS_MONITOR_SCHEDULER: 'true',
+					NEWS_MONITOR_SCHEDULER_WORKER_ROLE: 'web',
+				},
+				deleteKeys: ['RENDER', 'OPENCLAW_PREVIEW', 'OPENCLAW_IS_PREVIEW', 'FIRESTORE_EMULATOR_HOST'],
+			},
+			{
+				label: 'whitespace-only FIRESTORE_EMULATOR_HOST in OpenClaw preview',
+				env: {
+					OPENCLAW_PREVIEW: 'true',
+					ENABLE_NEWS_MONITOR_SCHEDULER: 'true',
+					NEWS_MONITOR_SCHEDULER_WORKER_ROLE: 'web',
+					FIRESTORE_EMULATOR_HOST: '   ',
+				},
+				deleteKeys: [],
+			},
+		];
+
+		it.each(previewCases)('keeps scheduler off before scheduling timers for $label', async ({ env, deleteKeys }) => {
+			for (const key of deleteKeys) {
+				delete process.env[key];
+			}
+			Object.assign(process.env, env);
+
+			const syncPauseState = jest.fn().mockResolvedValue(false);
+			const analyzeSymbols = jest.fn().mockResolvedValue([]);
+			const previewScheduler = new NewsMonitorSchedulerService({
+				getAnalyzer: () => ({ analyzeSymbols }),
+				getNotificationManager: jest.fn(),
+				alertStorageService: { getFirestore: () => mockFirestore },
+				syncPauseState,
+				isPaused: () => false,
+				workerId: 'preview-worker-1',
+			});
+
+			jest.useFakeTimers();
+			try {
+				expect(previewScheduler.isEnabled()).toBe(false);
+				expect(previewScheduler.startWorker({ source: 'web' })).toBe(false);
+				expect(previewScheduler.running).toBe(false);
+				expect(previewScheduler.timer).toBeNull();
+				expect(previewScheduler.getStatus()).toEqual(expect.objectContaining({
+					enabled: false,
+					ready: false,
+					status: 'disabled',
+					running: false,
+				}));
+
+				await jest.advanceTimersByTimeAsync(180000);
+				expect(syncPauseState).not.toHaveBeenCalled();
+				expect(mockFirestore.runTransaction).not.toHaveBeenCalled();
+				expect(analyzeSymbols).not.toHaveBeenCalled();
+			} finally {
+				await previewScheduler.stopWorker({ drain: false });
+				jest.useRealTimers();
+			}
+		});
+
+		it('keeps scheduler enabled in preview when FIRESTORE_EMULATOR_HOST is configured', () => {
+			process.env.OPENCLAW_PREVIEW = 'true';
+			process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080';
+			process.env.ENABLE_NEWS_MONITOR_SCHEDULER = 'true';
+			process.env.NEWS_MONITOR_SCHEDULER_WORKER_ROLE = 'web';
+
+			expect(scheduler.isEnabled()).toBe(true);
+			expect(scheduler.startWorker({ source: 'web' })).toBe(true);
+			expect(scheduler.running).toBe(true);
+		});
+
+		it('preserves non-preview production behavior and explicit disable', () => {
+			delete process.env.OPENCLAW_PREVIEW;
+			delete process.env.OPENCLAW_IS_PREVIEW;
+			delete process.env.OPENCLAW_PREVIEW_NAME;
+			delete process.env.OPENCLAW_BRANCH_NAME;
+			delete process.env.IS_PULL_REQUEST;
+			delete process.env.pm_id;
+			delete process.env.pm_cwd;
+			delete process.env.FIRESTORE_EMULATOR_HOST;
+			process.env.NODE_ENV = 'production';
+			process.env.ENABLE_NEWS_MONITOR_SCHEDULER = 'true';
+			process.env.NEWS_MONITOR_SCHEDULER_WORKER_ROLE = 'web';
+
+			expect(scheduler.isEnabled()).toBe(true);
+			process.env.ENABLE_NEWS_MONITOR_SCHEDULER = 'false';
+			expect(scheduler.isEnabled()).toBe(false);
+		});
+	});
 });
 
 describe('newsMonitorSchedulerService singleton', () => {
