@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { jobRepository } = require('./JobRepository');
 const { getRuntimeConfig, addChangeListener } = require('../remoteConfig/RemoteConfigService');
+const { isPreviewEnvironment } = require('../../lib/deploymentEnvironment');
 
 const DEFAULT_ALERT_THRESHOLD_MS = 15 * 60 * 1000; // 15 minutes
 const DEFAULT_PAGE_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes
@@ -172,6 +173,22 @@ function isCycleProven(durable, cycleOldestQueuedCreatedAtMs, thresholdMs, now) 
 	return Math.max(0, now - cycleOldestQueuedCreatedAtMs) < thresholdMs;
 }
 
+function hasIsolatedFirestoreStorage(env = process.env) {
+	const targetEnv = env && typeof env === 'object' ? env : {};
+	return Boolean(targetEnv.FIRESTORE_EMULATOR_HOST && String(targetEnv.FIRESTORE_EMULATOR_HOST).trim());
+}
+
+function resolveJobBacklogMonitorEnabled(env = process.env) {
+	const targetEnv = env && typeof env === 'object' ? env : {};
+	if (targetEnv.ENABLE_JOB_BACKLOG_MONITOR === 'false') {
+		return false;
+	}
+	if (isPreviewEnvironment(targetEnv) && !hasIsolatedFirestoreStorage(targetEnv)) {
+		return false;
+	}
+	return true;
+}
+
 class JobBacklogService {
 	constructor({
 		jobQueue = null,
@@ -247,7 +264,7 @@ class JobBacklogService {
 	}
 
 	isEnabled() {
-		return process.env.ENABLE_JOB_BACKLOG_MONITOR !== 'false';
+		return resolveJobBacklogMonitorEnabled(process.env);
 	}
 
 	getConfig() {
@@ -1256,6 +1273,7 @@ const jobBacklogService = new JobBacklogService();
 module.exports = {
 	JobBacklogService,
 	jobBacklogService,
+	resolveJobBacklogMonitorEnabled,
 	DEFAULT_ALERT_THRESHOLD_MS,
 	DEFAULT_PAGE_COOLDOWN_MS,
 	DEFAULT_PROBE_INTERVAL_MS,

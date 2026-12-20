@@ -30108,7 +30108,7 @@
               "boolean",
               "null"
             ],
-            "description": "Whether ENABLE_JOB_BACKLOG_MONITOR permits backlog probing. Null before the monitor reports. False means depth is not being observed."
+            "description": "Effective job backlog monitor enablement: ENABLE_JOB_BACKLOG_MONITOR defaults to true, and resolves to false on PR preview environments (including OpenClaw previews) unless isolated storage is configured via FIRESTORE_EMULATOR_HOST. Null before the monitor reports. False means depth is not being observed and no background probe or shared-state sync runs. (ENABLE_NEWS_MONITOR_SCHEDULER applies the same preview override, reporting featureFlags.newsMonitorScheduler=false and dependencies.newsMonitorScheduler.status=\"disabled\".)"
           },
           "backlogMonitorRunning": {
             "type": "boolean",
