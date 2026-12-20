@@ -5026,6 +5026,49 @@
 				]
 			},
 			{
+				"name": "POST Binance order (Spot Demo BRACKET_LIMIT BUY dry-run)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BTCUSDT\",\n  \"side\": \"BUY\",\n  \"type\": \"BRACKET_LIMIT\",\n  \"quantity\": \"0.001\",\n  \"price\": \"65000\",\n  \"stopPrice\": \"62000\",\n  \"stopLimitPrice\": \"61900\",\n  \"takeProfitPrice\": \"70000\",\n  \"timeInForce\": \"GTC\",\n  \"dryRun\": true\n}"
+					},
+					"description": "With a Spot Demo service, a supported symbol uses an OPOCO list. The response contains the working quantity while Binance derives the pending quantity from net proceeds at activation.",
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/orders",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"orders"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success (bracket dry-run)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"environment\": \"demo\",\n  \"orderList\": {\n    \"symbol\": \"BTCUSDT\",\n    \"workingType\": \"LIMIT\",\n    \"workingSide\": \"BUY\",\n    \"workingPrice\": \"65000\",\n    \"workingQuantity\": \"0.001\",\n    \"workingTimeInForce\": \"GTC\",\n    \"pendingSide\": \"SELL\",\n    \"pendingAboveType\": \"LIMIT_MAKER\",\n    \"pendingAbovePrice\": \"70000\",\n    \"pendingBelowType\": \"STOP_LOSS_LIMIT\",\n    \"pendingBelowStopPrice\": \"62000\",\n    \"pendingBelowPrice\": \"61900\",\n    \"pendingBelowTimeInForce\": \"GTC\",\n    \"newOrderRespType\": \"FULL\"\n  }\n}"
+					}
+				]
+			},
+			{
 				"name": "POST Binance order (dry-run BRACKET_LIMIT OTOCO SELL entry)",
 				"request": {
 					"method": "POST",
@@ -5404,7 +5447,7 @@
 							"type": "text"
 						}
 					],
-					"description": "No-write diagnostic read (issue #1622): mode=observation returns sanitized Binance order-list evidence plus the environment with reconciled=false and persisted=false, and makes zero Firestore bracket-storage, audit, or fill-ledger writes. A 404 ORDER_LIST_NOT_FOUND is not permission to release a reservation or replay a signal; a timeout/unavailable status stays retryable 502 BINANCE_QUERY_FAILED.",
+					"description": "No-write diagnostic read (issue #1622): mode=observation returns sanitized Binance order-list evidence plus the environment with reconciled=false and persisted=false, and makes zero Firestore bracket-storage, audit, or fill-ledger writes. A 404 ORDER_LIST_NOT_FOUND is not permission to release a reservation or replay a signal; a timeout/unavailable status stays retryable 502 BINANCE_QUERY_FAILED. Spot Demo BUY bracket responses can include orderList.protectionStatus. A filled entry with rejected exits is unprotected and the position remains open.",
 					"url": {
 						"raw": "{{baseUrl}}/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation",
 						"host": [
@@ -5438,6 +5481,12 @@
 						"status": "OK",
 						"code": 200,
 						"body": "{\n  \"success\": true,\n  \"environment\": \"testnet\",\n  \"mode\": \"observation\",\n  \"reconciled\": false,\n  \"persisted\": false,\n  \"orderList\": {\n    \"orderListId\": 77,\n    \"contingencyType\": \"OTOCO\",\n    \"listStatusType\": \"EXEC_STARTED\",\n    \"listOrderStatus\": \"EXECUTING\",\n    \"listClientOrderId\": \"cb-list-77\",\n    \"symbol\": \"BTCUSDT\",\n    \"orders\": [\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 101,\n        \"clientOrderId\": \"cb-work-77\"\n      },\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 102,\n        \"clientOrderId\": \"cb-tp-77\"\n      },\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 103,\n        \"clientOrderId\": \"cb-stop-77\"\n      }\n    ],\n    \"orderReports\": [\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 101,\n        \"status\": \"FILLED\",\n        \"type\": \"LIMIT\",\n        \"side\": \"BUY\",\n        \"executedQty\": \"0.00100000\"\n      },\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 102,\n        \"status\": \"NEW\",\n        \"type\": \"LIMIT_MAKER\",\n        \"side\": \"SELL\",\n        \"price\": \"70000.00000000\"\n      },\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 103,\n        \"status\": \"NEW\",\n        \"type\": \"STOP_LOSS_LIMIT\",\n        \"side\": \"SELL\",\n        \"stopPrice\": \"62000.00000000\",\n        \"price\": \"61900.00000000\"\n      }\n    ]\n  }\n}"
+					},
+					{
+						"name": "Spot Demo BUY fill with both exits rejected",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"environment\": \"demo\",\n  \"mode\": \"observation\",\n  \"reconciled\": false,\n  \"persisted\": false,\n  \"orderList\": {\n    \"orderListId\": 77,\n    \"contingencyType\": \"OTOCO\",\n    \"listStatusType\": \"ALL_DONE\",\n    \"listOrderStatus\": \"ALL_DONE\",\n    \"listClientOrderId\": \"cb-list-77\",\n    \"symbol\": \"BTCUSDT\",\n    \"orders\": [\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 101,\n        \"clientOrderId\": \"cb-work-77\"\n      },\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 102,\n        \"clientOrderId\": \"cb-tp-77\"\n      },\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 103,\n        \"clientOrderId\": \"cb-stop-77\"\n      }\n    ],\n    \"orderReports\": [\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 101,\n        \"status\": \"FILLED\",\n        \"type\": \"LIMIT\",\n        \"side\": \"BUY\",\n        \"executedQty\": \"0.00100000\",\n        \"fills\": [\n          {\n            \"price\": \"65000\",\n            \"qty\": \"0.00100000\",\n            \"commission\": \"0.00000100\",\n            \"commissionAsset\": \"BTC\",\n            \"tradeId\": 1\n          }\n        ]\n      },\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 102,\n        \"status\": \"REJECTED\",\n        \"type\": \"LIMIT_MAKER\",\n        \"side\": \"SELL\",\n        \"price\": \"70000.00000000\",\n        \"origQty\": \"0.00100000\",\n        \"executedQty\": \"0.00000000\"\n      },\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 103,\n        \"status\": \"REJECTED\",\n        \"type\": \"STOP_LOSS_LIMIT\",\n        \"side\": \"SELL\",\n        \"stopPrice\": \"62000.00000000\",\n        \"price\": \"61900.00000000\",\n        \"origQty\": \"0.00100000\",\n        \"executedQty\": \"0.00000000\"\n      }\n    ],\n    \"protectionStatus\": \"unprotected\"\n  }\n}"
 					},
 					{
 						"name": "Observation order list not found",

@@ -1169,6 +1169,284 @@ describe('Binance orders API', () => {
 		});
 	});
 
+	describe('Spot Demo BUY bracket protection', () => {
+		const bracket = {
+			symbol: 'BTCUSDT', side: 'BUY', type: 'BRACKET_LIMIT', quantity: '1.000',
+			price: '100', takeProfitPrice: '110', stopPrice: '95', stopLimitPrice: '94',
+			timeInForce: 'GTC', dryRun: false,
+		};
+
+		function orderList(params, {
+			entryStatus = 'FILLED', entryQty = '1.000', executedQty = entryQty, exitStatus = 'NEW', exitQty = '0.999',
+			listOrderStatus = 'EXECUTING', contingencyType = 'OTOCO',
+		} = {}) {
+			const orders = [params.workingClientOrderId, params.pendingAboveClientOrderId, params.pendingBelowClientOrderId]
+				.map((clientOrderId, i) => ({ clientOrderId, orderId: 101 + i, symbol: params.symbol }));
+			return {
+				orderListId: 77, listClientOrderId: params.listClientOrderId, symbol: params.symbol,
+				contingencyType, listOrderStatus, orders,
+				orderReports: [
+					{ ...orders[0], type: 'LIMIT', side: 'BUY', status: entryStatus, origQty: entryQty, executedQty },
+					{ ...orders[1], type: 'LIMIT_MAKER', side: 'SELL', status: exitStatus, origQty: exitQty, executedQty: '0' },
+					{ ...orders[2], type: 'STOP_LOSS_LIMIT', side: 'SELL', status: exitStatus, origQty: exitQty, executedQty: '0' },
+				],
+			};
+		}
+
+		const trade = (commissionAsset, commission = '0.001', qty = '1.000', id = 1) => ({
+			id, qty, commission, commissionAsset, price: '100',
+		});
+
+		function postBracket(body = bracket) {
+			return request(app).post('/api/trading/binance/orders')
+				.set('x-api-key', 'test-key')
+				.set('Idempotency-Key', 'spot-demo-bracket-1634')
+				.send(body);
+		}
+
+		function observeOrderList({ orderReports, ...list }, fills, missingOrderId, unavailableOrderId) {
+			client.getOCO.mockResolvedValue(list);
+			client.getOrder.mockImplementation(({ origClientOrderId }) => {
+				const report = orderReports.find((item) => item.clientOrderId === origClientOrderId);
+				if (report && report.orderId === unavailableOrderId) return Promise.reject(new Error('order query unavailable'));
+				if (!report || report.orderId === missingOrderId) return Promise.reject({ code: -2013 });
+				return Promise.resolve(report);
+			});
+			client.getAccountTradeList.mockResolvedValue(fills);
+			return request(app).get('/api/trading/binance/orders')
+				.query({ symbol: list.symbol, listClientOrderId: list.listClientOrderId, mode: 'observation' })
+				.set('x-api-key', 'test-key');
+		}
+
+		beforeEach(() => {
+			process.env.BINANCE_TRADING_ENV = 'demo';
+			const info = exchangeInfo();
+			info.symbols[0].orderTypes.push('LIMIT_MAKER', 'STOP_LOSS_LIMIT');
+			Object.assign(info.symbols[0], { baseAsset: 'BTC', opoAllowed: true, otoAllowed: true, ocoAllowed: true });
+			Object.assign(info.symbols[0].filters[1], { minQty: '0.001', stepSize: '0.001' });
+			client.getExchangeInfo.mockResolvedValue(info);
+			client.getOCO = jest.fn();
+			client.getAccountTradeList = jest.fn();
+			client.postPrivate = jest.fn();
+			client.submitNewOrderListOTOCO = jest.fn();
+			jest.spyOn(bracketOrderStorageService, 'getReservation').mockResolvedValue(null);
+			jest.spyOn(bracketOrderStorageService, 'reserve').mockResolvedValue({ outcome: 'reserved', keyHash: 'a'.repeat(64) });
+			jest.spyOn(bracketOrderStorageService, 'updateReservation').mockResolvedValue({});
+			jest.spyOn(bracketOrderStorageService, 'recordOrderList').mockResolvedValue({});
+			jest.spyOn(binanceOrderAuditService, 'recordMutation').mockResolvedValue({});
+			jest.spyOn(tradeLedgerService, 'recordOrderFills').mockResolvedValue({});
+		});
+
+		afterEach(() => jest.restoreAllMocks());
+
+		it.each([
+			['base-asset fee', [trade('BTC')], '0.999'],
+			['quote-asset fee', [trade('USDT')], '1.000'],
+			['third-asset fee', [trade('BNB')], '1.000'],
+			['several fills with lot rounding', [trade('BTC', '0.0014', '0.400'), trade('BNB', '0.001', '0.600', 2)], '0.998'],
+		])('delegates sizing for %s and reports the working pair', async (_label, fills, exitQty) => {
+			let params;
+			client.postPrivate.mockImplementation(async (_path, orderParams) => {
+				params = orderParams;
+				return orderList(params, { entryStatus: 'NEW', executedQty: '0', exitStatus: 'PENDING_NEW', exitQty: '0' });
+			});
+			const submitted = await postBracket().expect(201);
+			expect(submitted.body.orderList.protectionStatus).toBe('no_fill');
+			expect(client.postPrivate).toHaveBeenCalledTimes(1);
+			expect(client.postPrivate).toHaveBeenCalledWith('api/v3/orderList/opoco', expect.objectContaining({
+				workingSide: 'BUY', workingQuantity: '1.000', pendingSide: 'SELL',
+				pendingAboveType: 'LIMIT_MAKER', pendingBelowType: 'STOP_LOSS_LIMIT',
+			}));
+			expect(params).not.toHaveProperty('pendingQuantity');
+			expect(MainClient).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: 'https://demo-api.binance.com' }), expect.any(Object));
+
+			bracketOrderStorageService.recordOrderList.mockClear();
+			binanceOrderAuditService.recordMutation.mockClear();
+			const activeList = orderList(params, { exitQty });
+			const observed = await observeOrderList(activeList, fills).expect(200);
+			expect(observed.body).toMatchObject({
+				mode: 'observation', persisted: false,
+				orderList: { protectionStatus: 'protected', orderReports: [
+					{ orderId: 101, fills: fills.map(({ id, ...fill }) => ({ ...fill, tradeId: id })) },
+					{ orderId: 102, status: 'NEW', origQty: exitQty },
+					{ orderId: 103, status: 'NEW', origQty: exitQty },
+				] },
+			});
+			expect(client.getAccountTradeList).toHaveBeenCalledWith({ symbol: 'BTCUSDT', orderId: 101 });
+			expect(bracketOrderStorageService.recordOrderList).not.toHaveBeenCalled();
+			expect(binanceOrderAuditService.recordMutation).not.toHaveBeenCalled();
+			expect(tradeLedgerService.recordOrderFills).not.toHaveBeenCalled();
+			expect(client.postPrivate).toHaveBeenCalledTimes(1);
+			expect(client.submitNewOrderListOTOCO).not.toHaveBeenCalled();
+			expect(client.submitNewOrder).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			{
+				label: 'legacy gross-sized rejected exits',
+				status: { listOrderStatus: 'ALL_DONE', exitStatus: 'REJECTED', exitQty: '1.000' },
+				fills: [trade('BTC')],
+			},
+			{
+				label: 'working legacy exits larger than the net entry',
+				status: { exitQty: '1.000' },
+				fills: [trade('BTC')],
+			},
+			{
+				label: 'working exits amended below the lot-rounded net entry',
+				status: { exitQty: '0.100' },
+				fills: [trade('BTC')],
+			},
+			{
+				label: 'partially filled entry',
+				status: { entryStatus: 'PARTIALLY_FILLED', executedQty: '0.400', exitStatus: 'PENDING_NEW', exitQty: '0' },
+				fills: [trade('BTC', '0.001', '0.400')],
+			},
+			{
+				label: 'partial fill after entry cancellation',
+				status: { entryStatus: 'CANCELED', executedQty: '0.400', listOrderStatus: 'ALL_DONE', exitStatus: 'CANCELED', exitQty: '0' },
+				fills: [trade('BTC', '0.001', '0.400')],
+			},
+			{
+				label: 'net notional below minimum at activation',
+				status: { entryQty: '0.107', listOrderStatus: 'ALL_DONE', exitStatus: 'EXPIRED', exitQty: '0.106' },
+				fills: [trade('BTC', '0.001', '0.107')],
+			},
+			{
+				label: 'missing stop report',
+				status: {},
+				fills: [trade('BTC')],
+				missingOrderId: 103,
+			},
+		])('reports $label as unprotected and retains fill evidence', async ({ status, fills, missingOrderId }) => {
+			const list = orderList({
+				symbol: 'BTCUSDT', listClientOrderId: 'fixture-list', workingClientOrderId: 'fixture-entry',
+				pendingAboveClientOrderId: 'fixture-profit', pendingBelowClientOrderId: 'fixture-stop',
+			}, status);
+			const observed = await observeOrderList(list, fills, missingOrderId).expect(200);
+			expect(observed.body.orderList).toMatchObject({
+				protectionStatus: 'unprotected',
+				listOrderStatus: list.listOrderStatus,
+				orderReports: [
+					{ orderId: 101, status: list.orderReports[0].status, fills: [expect.objectContaining({ commission: fills[0].commission, tradeId: 1 })] },
+					{ orderId: 102, status: list.orderReports[1].status, origQty: list.orderReports[1].origQty },
+					missingOrderId ? { orderId: 103 } : { orderId: 103, status: list.orderReports[2].status },
+				],
+			});
+			expect(client.postPrivate).not.toHaveBeenCalled();
+			expect(client.submitNewOrder).not.toHaveBeenCalled();
+			expect(client.submitNewOrderListOTOCO).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			{ label: 'complete fill evidence', fills: [trade('BTC', '0.001', '0.500')] },
+			{ label: 'the symbol lot filter', fills: [trade('BTC')], exchangeInfoUnavailable: true },
+			{ label: 'a definitive stop order lookup', fills: [trade('BTC')], unavailableOrderId: 103 },
+		])('requires $label before confirming protection', async ({ fills, exchangeInfoUnavailable, unavailableOrderId }) => {
+			if (exchangeInfoUnavailable) client.getExchangeInfo.mockRejectedValue(new Error('exchangeInfo unavailable'));
+			const list = orderList({
+				symbol: 'BTCUSDT', listClientOrderId: 'fixture-list', workingClientOrderId: 'fixture-entry',
+				pendingAboveClientOrderId: 'fixture-profit', pendingBelowClientOrderId: 'fixture-stop',
+			});
+			const observed = await observeOrderList(list, fills, undefined, unavailableOrderId).expect(200);
+			expect(observed.body.orderList.protectionStatus).toBe('unknown');
+			expect(client.postPrivate).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			{ label: 'missing', missingOrderId: 101 },
+			{ label: 'unavailable', unavailableOrderId: 101 },
+		])('reports $label entry evidence on a three-order list returned as OTO', async ({ missingOrderId, unavailableOrderId }) => {
+			const list = orderList({
+				symbol: 'BTCUSDT', listClientOrderId: 'fixture-list', workingClientOrderId: 'fixture-entry',
+				pendingAboveClientOrderId: 'fixture-profit', pendingBelowClientOrderId: 'fixture-stop',
+			}, { contingencyType: 'OTO' });
+			const observed = await observeOrderList(list, [], missingOrderId, unavailableOrderId).expect(200);
+			expect(observed.body.orderList.protectionStatus).toBe('unknown');
+		});
+
+		it.each([
+			{ exitQty: '0.100', expected: 'unprotected' },
+			{ exitQty: '0.999', expected: 'exit_filled' },
+		])('reports a filled exit of $exitQty as $expected', async ({ exitQty, expected }) => {
+			const list = orderList({
+				symbol: 'BTCUSDT', listClientOrderId: 'fixture-list', workingClientOrderId: 'fixture-entry',
+				pendingAboveClientOrderId: 'fixture-profit', pendingBelowClientOrderId: 'fixture-stop',
+			}, { listOrderStatus: 'ALL_DONE', exitQty });
+			Object.assign(list.orderReports[1], { status: 'FILLED', executedQty: exitQty });
+			list.orderReports[2].status = 'CANCELED';
+			const observed = await observeOrderList(list, [trade('BTC')]).expect(200);
+			expect(observed.body.orderList.protectionStatus).toBe(expected);
+		});
+
+		it.each([
+			{ label: 'working exits', expected: 'protected' },
+			{ label: 'an unavailable exit read', expected: 'unknown', unavailableOrderId: 103 },
+		])('persists the immediate fill observation with $label', async ({ expected, unavailableOrderId }) => {
+			client.postPrivate.mockImplementation(async (_path, params) => {
+				const list = orderList(params, { contingencyType: 'OTO', exitStatus: 'PENDING_NEW', exitQty: '0' });
+				list.orderReports[0].fills = [{ ...trade('BTC'), tradeId: 1 }];
+				client.getOrder.mockImplementation(({ origClientOrderId }) => {
+					const report = list.orderReports.find((item) => item.clientOrderId === origClientOrderId);
+					if (report.orderId === unavailableOrderId) throw new Error('order query unavailable');
+					return { ...report, status: 'NEW', origQty: '0.999' };
+				});
+				return list;
+			});
+			const response = await postBracket().expect(201);
+			expect(response.body.orderList.protectionStatus).toBe(expected);
+			expect(bracketOrderStorageService.recordOrderList).toHaveBeenCalledWith(expect.objectContaining({
+				orderList: response.body.orderList,
+			}));
+		});
+
+		it.each([
+			{ label: 'a confirmed submission', ambiguous: false },
+			{ label: 'a lost submission response', ambiguous: true },
+		])('reconciles $label with the same key without submitting another entry', async ({ ambiguous }) => {
+			client.postPrivate.mockImplementation(async (_path, params) => {
+				const list = orderList(params, { listOrderStatus: 'ALL_DONE', exitStatus: 'REJECTED' });
+				list.orderReports[0].fills = [{ ...trade('BTC'), tradeId: 1 }];
+				client.getOCO.mockResolvedValue(list);
+				if (ambiguous) throw new Error('submission response unavailable');
+				return list;
+			});
+
+			const original = await postBracket().expect(ambiguous ? 503 : 201);
+			if (ambiguous) {
+				expect(original.body.code).toBe('BINANCE_ORDER_STATUS_UNKNOWN');
+				expect(bracketOrderStorageService.updateReservation).toHaveBeenCalledWith({ keyHash: 'a'.repeat(64), state: 'AMBIGUOUS' });
+			} else {
+				expect(original.body.orderList.protectionStatus).toBe('unprotected');
+			}
+			const [reservation] = bracketOrderStorageService.reserve.mock.calls[0];
+			bracketOrderStorageService.getReservation.mockResolvedValue({
+				...reservation, state: ambiguous ? 'AMBIGUOUS' : 'COMPLETED', keyHash: 'a'.repeat(64),
+			});
+			idempotencyService.clear();
+			const replayed = await postBracket().expect(201);
+			expect(replayed.body.orderList.protectionStatus).toBe('unprotected');
+			expect(bracketOrderStorageService.recordOrderList).toHaveBeenLastCalledWith(expect.objectContaining({
+				orderList: expect.objectContaining({ protectionStatus: 'unprotected' }),
+			}));
+			expect(client.getOCO).toHaveBeenCalledWith({ origClientOrderId: reservation.listClientOrderId });
+			expect(client.postPrivate).toHaveBeenCalledTimes(1);
+			expect(client.submitNewOrderListOTOCO).not.toHaveBeenCalled();
+			expect(client.submitNewOrder).not.toHaveBeenCalled();
+		});
+
+		it('rejects an unsupported symbol before reservation or submission', async () => {
+			const info = exchangeInfo();
+			info.symbols[0].orderTypes.push('LIMIT_MAKER', 'STOP_LOSS_LIMIT');
+			client.getExchangeInfo.mockResolvedValue(info);
+			const response = await postBracket().expect(400);
+			expect(response.body.error).toContain('OPOCO');
+			expect(bracketOrderStorageService.reserve).not.toHaveBeenCalled();
+			expect(client.postPrivate).not.toHaveBeenCalled();
+			expect(client.submitNewOrderListOTOCO).not.toHaveBeenCalled();
+		});
+	});
+
 	describe('DELETE /api/trading/binance/orders', () => {
 		it('requires operator authentication before touching Binance', async () => {
 			const response = await request(app)
