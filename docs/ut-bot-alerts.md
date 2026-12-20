@@ -24,13 +24,15 @@ Pine Script v4 indicator:
 
 ## Data handling
 
-Each poll fetches up to `UT_BOT_WARMUP_CANDLES` 4h klines per symbol
+Each poll fetches `min(1000, UT_BOT_WARMUP_CANDLES + 1)` 4h klines per symbol
 (sequentially, two attempts max) and:
 
 1. drops the in-progress candle (`closeTime >= now`);
 2. skips the symbol for that tick when rows are malformed, out of order,
-   gapped (missing candle), fewer than 12 closed candles, or when the latest
-   closed candle is older than two intervals (stale);
+   gapped (missing candle), fewer than `UT_BOT_WARMUP_CANDLES` closed candles
+   (`insufficient_history`, reporting `requiredCandles` and `receivedCandles`
+   without advancing the close watermark), or when the latest closed candle is
+   older than two intervals (stale);
 3. evaluates only when a **new** closed candle exists (repeated ticks within the
    same 4h bar are counted as `alreadyEvaluated` and do no work);
 4. only the newest closed bar may emit — history is for initialization only, so
@@ -65,7 +67,7 @@ timestamp (ISO-8601 UTC), close, trailing stop, and indicator source.
 | `ENABLE_UT_BOT_ALERTS` | `false` | eligible | Master gate. |
 | `UT_BOT_SYMBOLS` | empty | eligible | Allowlist, max 20 `[A-Z0-9]` symbols. |
 | `UT_BOT_POLL_INTERVAL_MS` | `60000` | eligible | Poll cadence (15000-3600000). |
-| `UT_BOT_WARMUP_CANDLES` | `200` | eligible | Candles fetched for warm-up (12-1000). |
+| `UT_BOT_WARMUP_CANDLES` | `200` | eligible | Required closed candles for warm-up and fetch target (12-1000). The worker skips evaluation with `insufficient_history` (`requiredCandles`, `receivedCandles`) without advancing the close watermark whenever fewer than `UT_BOT_WARMUP_CANDLES` closed bars are returned. Open bars do not count toward warm-up. Because the provider request limit is capped at `1000`, setting `UT_BOT_WARMUP_CANDLES=1000` only passes when all 1000 returned bars are closed (999 closed + 1 open skips). |
 | `UT_BOT_MODE` | `shadow` | environment-only | Controls outbound delivery. |
 | `UT_BOT_TELEGRAM_CHAT_IDS` / `UT_BOT_WHATSAPP_CHAT_IDS` | empty | environment-only | Destinations. |
 | `UT_BOT_WORKER_ROLE` | `web` | environment-only | `web`, `worker`, `disabled`; process-startup gate. |

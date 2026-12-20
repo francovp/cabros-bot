@@ -946,6 +946,7 @@ describe('WatchlistFeedService (#1599)', () => {
 		process.env.UT_BOT_SYMBOLS = 'BTCUSDT';
 		process.env.UT_BOT_MODE = 'delivery';
 		process.env.UT_BOT_TELEGRAM_CHAT_IDS = '-1001';
+		process.env.UT_BOT_WARMUP_CANDLES = '12';
 		const FOUR_HOURS_MS = 4 * 3600 * 1000;
 		const now = FOUR_HOURS_MS * 1000 + 60000;
 		const lastClose = FOUR_HOURS_MS * 1000 - 1;
@@ -972,12 +973,16 @@ describe('WatchlistFeedService (#1599)', () => {
 			publishWatchlistSignal: () => publishGate,
 			sweepWatchlistExpirations: async () => ({ expiredCount: 0 }),
 		});
-		// runOnce must resolve (delivery included) while publication is stalled.
-		const results = await service.runOnce();
-		expect(results[0].status).toBe('signal');
-		expect(reserved.size).toBe(1);
-		releasePublish({ published: true });
-		await service.stopWorker({ drain: true, timeoutMs: 1000 });
+		try {
+			// runOnce must resolve (delivery included) while publication is stalled.
+			const results = await service.runOnce();
+			expect(results[0].status).toBe('signal');
+			expect(reserved.size).toBe(1);
+			releasePublish({ published: true });
+			await service.stopWorker({ drain: true, timeoutMs: 1000 });
+		} finally {
+			delete process.env.UT_BOT_WARMUP_CANDLES;
+		}
 	});
 
 	it('codex P2#1: transactional supersession events use the configured retention', async () => {
@@ -1028,6 +1033,7 @@ describe('WatchlistFeedService (#1599)', () => {
 		process.env.UT_BOT_SYMBOLS = 'BTCUSDT';
 		process.env.UT_BOT_MODE = 'delivery';
 		process.env.UT_BOT_TELEGRAM_CHAT_IDS = '-1001';
+		process.env.UT_BOT_WARMUP_CANDLES = '12';
 		const FOUR_HOURS_MS = 4 * 3600 * 1000;
 		const now = FOUR_HOURS_MS * 1000 + 60000;
 		const lastClose = FOUR_HOURS_MS * 1000 - 1;
@@ -1052,17 +1058,21 @@ describe('WatchlistFeedService (#1599)', () => {
 			publishWatchlistSignal: async () => { await publishGate; order.push('published'); },
 			sweepWatchlistExpirations: async () => ({ expiredCount: 0 }),
 		});
-		const runPromise = service.runOnce();
-		const stopPromise = service.stopWorker({ drain: true, timeoutMs: 10000 })
-			.then(() => { order.push('stopped'); });
-		releaseFetch();
-		await runPromise;
-		// Publication is queued but still gated: shutdown must not finish yet.
-		await new Promise((resolve) => setImmediate(resolve));
-		expect(order).toEqual([]);
-		releasePublish();
-		await stopPromise;
-		expect(order).toEqual(['published', 'stopped']);
+		try {
+			const runPromise = service.runOnce();
+			const stopPromise = service.stopWorker({ drain: true, timeoutMs: 10000 })
+				.then(() => { order.push('stopped'); });
+			releaseFetch();
+			await runPromise;
+			// Publication is queued but still gated: shutdown must not finish yet.
+			await new Promise((resolve) => setImmediate(resolve));
+			expect(order).toEqual([]);
+			releasePublish();
+			await stopPromise;
+			expect(order).toEqual(['published', 'stopped']);
+		} finally {
+			delete process.env.UT_BOT_WARMUP_CANDLES;
+		}
 	});
 
 	it('codex P2#4: signal documents retain through lifecycle expiry under short retention', async () => {
@@ -1128,6 +1138,7 @@ describe('WatchlistFeedService (#1599)', () => {
 		process.env.UT_BOT_SYMBOLS = 'BTCUSDT';
 		process.env.UT_BOT_MODE = 'delivery';
 		process.env.UT_BOT_TELEGRAM_CHAT_IDS = '-1001,-1002';
+		process.env.UT_BOT_WARMUP_CANDLES = '12';
 		const published = [];
 		const FOUR_HOURS_MS = 4 * 3600 * 1000;
 		const now = FOUR_HOURS_MS * 1000 + 60000;
@@ -1153,12 +1164,16 @@ describe('WatchlistFeedService (#1599)', () => {
 			publishWatchlistSignal: async (input) => { published.push(input); return { published: true }; },
 			sweepWatchlistExpirations: async () => ({ expiredCount: 0 }),
 		});
-		const results = await service.runOnce();
-		expect(results[0].status).toBe('signal');
-		expect(published).toHaveLength(1);
-		expect(published[0]).toMatchObject({ source: 'ut-bot', symbol: 'BTCUSDT', direction: 'short' });
-		// Two destination reservations were still made.
-		expect(reserved.size).toBe(2);
+		try {
+			const results = await service.runOnce();
+			expect(results[0].status).toBe('signal');
+			expect(published).toHaveLength(1);
+			expect(published[0]).toMatchObject({ source: 'ut-bot', symbol: 'BTCUSDT', direction: 'short' });
+			// Two destination reservations were still made.
+			expect(reserved.size).toBe(2);
+		} finally {
+			delete process.env.UT_BOT_WARMUP_CANDLES;
+		}
 	});
 });
 
