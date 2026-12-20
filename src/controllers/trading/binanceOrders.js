@@ -238,6 +238,27 @@ async function postBinanceOrder(req, res) {
 }
 
 async function getBinanceOrders(req, res) {
+	// Explicit opt-in observation mode (issue #1622), mirroring the
+	// reconciliation=ambiguous mode parameter on this same handler. In
+	// observation mode this GET is a no-write diagnostic read: no audit
+	// record and no fill-ledger recording on success or failure. Any other
+	// mode value is a 400 instead of a silent fall-back to reconciliation.
+	const rawMode = req.query?.mode;
+	if (rawMode !== undefined && rawMode !== null && rawMode !== 'observation') {
+		return sendErrorFrom(res, 400, {
+			success: false,
+			error: 'mode must be "observation" when provided; omit mode for default reconciliation',
+			code: 'INVALID_ORDER_REQUEST',
+		});
+	}
+	const observation = rawMode === 'observation';
+	if (observation && req.query?.reconciliation === 'ambiguous') {
+		return sendErrorFrom(res, 400, {
+			success: false,
+			error: 'mode=observation cannot be combined with reconciliation=ambiguous',
+			code: 'INVALID_ORDER_REQUEST',
+		});
+	}
 	if (req.query?.reconciliation === 'ambiguous') {
 		let limit = 50;
 		if (req.query.limit !== undefined && req.query.limit !== null && req.query.limit !== '') {
@@ -291,25 +312,27 @@ async function getBinanceOrders(req, res) {
 		const result = await binanceOrderService.getOrders(req.query);
 		const processingMs = Date.now() - startTime;
 		const resultOrderList = result.orderList || null;
-		binanceOrderAuditService.recordMutation({
-			req,
-			request: req.query,
-			action: 'RECONCILE',
-			symbol: req.query?.symbol,
-			status: result.order || resultOrderList ? 'confirmed' : 'queried',
-			environment: result.environment,
-			binanceOrderId: result.order?.orderId ?? resultOrderList?.orderListId ?? req.query?.orderId ?? req.query?.orderListId ?? null,
-			clientOrderId: result.order?.clientOrderId ?? resultOrderList?.listClientOrderId ?? req.query?.origClientOrderId ?? req.query?.listClientOrderId ?? null,
-			response: result,
-			processingMs,
-		}).catch((err) => {
-			console.warn('[BinanceOrdersController] audit logging failed:', err?.message || err);
-		});
+		if (!observation) {
+			binanceOrderAuditService.recordMutation({
+				req,
+				request: req.query,
+				action: 'RECONCILE',
+				symbol: req.query?.symbol,
+				status: result.order || resultOrderList ? 'confirmed' : 'queried',
+				environment: result.environment,
+				binanceOrderId: result.order?.orderId ?? resultOrderList?.orderListId ?? req.query?.orderId ?? req.query?.orderListId ?? null,
+				clientOrderId: result.order?.clientOrderId ?? resultOrderList?.listClientOrderId ?? req.query?.origClientOrderId ?? req.query?.listClientOrderId ?? null,
+				response: result,
+				processingMs,
+			}).catch((err) => {
+				console.warn('[BinanceOrdersController] audit logging failed:', err?.message || err);
+			});
+		}
 
 		const orderOrigin = result.origin ?? resultOrderList?.origin;
 		const orderAlertId = result.alertId ?? resultOrderList?.alertId;
 		const orderSetupType = result.setupType ?? resultOrderList?.setupType;
-		const reconciledOrders = [result.order, ...(Array.isArray(resultOrderList?.orderReports) ? resultOrderList.orderReports : [])];
+		const reconciledOrders = observation ? [] : [result.order, ...(Array.isArray(resultOrderList?.orderReports) ? resultOrderList.orderReports : [])];
 		for (const order of reconciledOrders) {
 			if (!Array.isArray(order?.fills) || order.fills.length === 0) continue;
 			trackBackgroundTask(
@@ -330,25 +353,28 @@ async function getBinanceOrders(req, res) {
 		const processingMs = Date.now() - startTime;
 		if (error instanceof BinanceOrderRequestError || error instanceof BinanceOrderServiceError) {
 			console.warn('[BinanceOrdersController] order query rejected', { code: error.code });
-			binanceOrderAuditService.recordMutation({
-				req,
-				request: req.query,
-				action: 'RECONCILE',
-				symbol: req.query?.symbol,
-				status: 'rejected',
-				errorCode: error.code,
-				environment: error.environment,
-				binanceOrderId: req.query?.orderId ?? req.query?.orderListId ?? null,
-				clientOrderId: req.query?.origClientOrderId ?? req.query?.listClientOrderId ?? null,
-				response: { error: error.message, code: error.code },
-				processingMs,
-			}).catch((err) => {
-				console.warn('[BinanceOrdersController] audit logging failed:', err?.message || err);
-			});
+			if (!observation) {
+				binanceOrderAuditService.recordMutation({
+					req,
+					request: req.query,
+					action: 'RECONCILE',
+					symbol: req.query?.symbol,
+					status: 'rejected',
+					errorCode: error.code,
+					environment: error.environment,
+					binanceOrderId: req.query?.orderId ?? req.query?.orderListId ?? null,
+					clientOrderId: req.query?.origClientOrderId ?? req.query?.listClientOrderId ?? null,
+					response: { error: error.message, code: error.code },
+					processingMs,
+				}).catch((err) => {
+					console.warn('[BinanceOrdersController] audit logging failed:', err?.message || err);
+				});
+			}
 			return sendErrorFrom(res, error.statusCode || 400, {
 				success: false,
 				error: error.message,
 				code: error.code,
+				...(observation ? { mode: 'observation', reconciled: false, persisted: false } : {}),
 			});
 		}
 
@@ -366,6 +392,7 @@ async function getBinanceOrders(req, res) {
 			success: false,
 			error: 'Binance order query failed',
 			code: 'BINANCE_ORDER_QUERY_FAILED',
+			...(observation ? { mode: 'observation', reconciled: false, persisted: false } : {}),
 		});
 	}
 }

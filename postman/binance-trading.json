@@ -5372,6 +5372,66 @@
 				]
 			},
 			{
+				"name": "GET Binance Orders (by listClientOrderId, observation mode)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "No-write diagnostic read (issue #1622): mode=observation returns sanitized Binance order-list evidence plus the environment with reconciled=false and persisted=false, and makes zero Firestore bracket-storage, audit, or fill-ledger writes. A 404 ORDER_LIST_NOT_FOUND is not permission to release a reservation or replay a signal; a timeout/unavailable status stays retryable 502 BINANCE_QUERY_FAILED.",
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"orders"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "listClientOrderId",
+								"value": "cb-list-77"
+							},
+							{
+								"key": "mode",
+								"value": "observation"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Observation order list",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"environment\": \"testnet\",\n  \"mode\": \"observation\",\n  \"reconciled\": false,\n  \"persisted\": false,\n  \"orderList\": {\n    \"orderListId\": 77,\n    \"contingencyType\": \"OTOCO\",\n    \"listStatusType\": \"EXEC_STARTED\",\n    \"listOrderStatus\": \"EXECUTING\",\n    \"listClientOrderId\": \"cb-list-77\",\n    \"symbol\": \"BTCUSDT\",\n    \"orders\": [\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 101,\n        \"clientOrderId\": \"cb-work-77\"\n      },\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 102,\n        \"clientOrderId\": \"cb-tp-77\"\n      },\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 103,\n        \"clientOrderId\": \"cb-stop-77\"\n      }\n    ],\n    \"orderReports\": [\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 101,\n        \"status\": \"FILLED\",\n        \"type\": \"LIMIT\",\n        \"side\": \"BUY\",\n        \"executedQty\": \"0.00100000\"\n      },\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 102,\n        \"status\": \"NEW\",\n        \"type\": \"LIMIT_MAKER\",\n        \"side\": \"SELL\",\n        \"price\": \"70000.00000000\"\n      },\n      {\n        \"symbol\": \"BTCUSDT\",\n        \"orderId\": 103,\n        \"status\": \"NEW\",\n        \"type\": \"STOP_LOSS_LIMIT\",\n        \"side\": \"SELL\",\n        \"stopPrice\": \"62000.00000000\",\n        \"price\": \"61900.00000000\"\n      }\n    ]\n  }\n}"
+					},
+					{
+						"name": "Observation order list not found",
+						"status": "Not Found",
+						"code": 404,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Binance order list not found\",\n  \"code\": \"ORDER_LIST_NOT_FOUND\",\n  \"mode\": \"observation\",\n  \"reconciled\": false,\n  \"persisted\": false,\n  \"retryable\": false\n}"
+					},
+					{
+						"name": "Observation status unavailable",
+						"status": "Bad Gateway",
+						"code": 502,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Binance order-list query failed\",\n  \"code\": \"BINANCE_QUERY_FAILED\",\n  \"mode\": \"observation\",\n  \"reconciled\": false,\n  \"persisted\": false,\n  \"retryable\": true\n}"
+					}
+				]
+			},
+			{
 				"name": "GET Binance Orders (invalid multiple identifiers)",
 				"request": {
 					"method": "GET",
