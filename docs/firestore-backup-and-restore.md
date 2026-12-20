@@ -156,9 +156,11 @@ CLI Options:
 
 The GitHub Actions workflow [`.github/workflows/firestore-backup.yml`](../.github/workflows/firestore-backup.yml) runs weekly on Sundays at 04:00 UTC and can also be triggered manually via `workflow_dispatch`.
 
-It uses the `FIREBASE_SERVICE_ACCOUNT_JSON` repository secret and `GCS_BACKUP_BUCKET` variable. When `GCS_BACKUP_BUCKET` is configured, snapshots export directly to access-controlled GCS buckets.
+It uses the `FIREBASE_SERVICE_ACCOUNT_JSON` repository secret and `GCS_BACKUP_BUCKET` variable. The workflow is a thin caller of `ops/run-firestore-backup.js`, which resolves and validates the backup destination **before** invoking either exporter (issue #1621):
 
-When `GCS_BACKUP_BUCKET` is unset, the workflow executes the JSONL fallback export and encrypts the archive with AES-256-CBC (PBKDF2) using the `FIRESTORE_BACKUP_PASSPHRASE` (or `BACKUP_ENCRYPTION_KEY`) secret before artifact upload. This prevents exposing sensitive alert text, webhook credentials (`discordWebhookUrl`), and recipient chat IDs in readable GitHub artifacts. If neither `GCS_BACKUP_BUCKET` nor `FIRESTORE_BACKUP_PASSPHRASE` is set, the workflow fails closed.
+- When `GCS_BACKUP_BUCKET` is configured, snapshots export directly to access-controlled GCS buckets. A configured-but-unusable managed export (missing `gcloud`, credentials, or project) fails closed with an explicit reason and does **not** silently switch to the local JSONL fallback.
+- When `GCS_BACKUP_BUCKET` is unset, the workflow executes the JSONL fallback export and encrypts the archive with AES-256-CBC (PBKDF2) using the `FIRESTORE_BACKUP_PASSPHRASE` (or `BACKUP_ENCRYPTION_KEY`) secret before artifact upload. This prevents exposing sensitive alert text, webhook credentials (`discordWebhookUrl`), and recipient chat IDs in readable GitHub artifacts. The encryption secret is required **before** any Firestore reads: if neither `GCS_BACKUP_BUCKET` nor `FIRESTORE_BACKUP_PASSPHRASE` is set, zero exporters run and the workflow fails closed with no documents read.
+- A fallback run reports success only when an encrypted artifact was produced and uploaded (`if-no-files-found: error` on the upload step); a managed export's success is independent of the GitHub artifact upload step, which only runs for the fallback mode.
 
 ### Restoring from an Encrypted Backup Artifact
 
