@@ -1061,6 +1061,90 @@
 				]
 			},
 			{
+				"name": "POST Binance order (BRACKET_LIMIT with entry TTL metadata)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BTCUSDT\",\n  \"side\": \"BUY\",\n  \"type\": \"BRACKET_LIMIT\",\n  \"timeInForce\": \"GTC\",\n  \"quantity\": 0.001,\n  \"price\": 50000,\n  \"stopPrice\": 49000,\n  \"stopLimitPrice\": 48950,\n  \"takeProfitPrice\": 52000,\n  \"origin\": \"auto_trade\",\n  \"signalTimeframe\": \"1h\",\n  \"entryExpiresAt\": \"2026-12-22T00:00:00.000Z\",\n  \"dryRun\": true\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/orders",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"orders"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "OK",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"dryRun\": true,\n  \"environment\": \"testnet\",\n  \"order\": {\n    \"symbol\": \"BTCUSDT\",\n    \"side\": \"BUY\",\n    \"type\": \"BRACKET_LIMIT\",\n    \"timeInForce\": \"GTC\",\n    \"quantity\": 0.001,\n    \"price\": 50000,\n    \"stopPrice\": 49000,\n    \"stopLimitPrice\": 48950,\n    \"takeProfitPrice\": 52000,\n    \"origin\": \"auto_trade\",\n    \"signalTimeframe\": \"1h\",\n    \"entryExpiresAt\": \"2026-12-22T00:00:00.000Z\"\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "POST Binance order (invalid entryExpiresAt 400)",
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"symbol\": \"BTCUSDT\",\n  \"side\": \"BUY\",\n  \"type\": \"BRACKET_LIMIT\",\n  \"timeInForce\": \"GTC\",\n  \"quantity\": 0.001,\n  \"price\": 50000,\n  \"stopPrice\": 49000,\n  \"stopLimitPrice\": 48950,\n  \"takeProfitPrice\": 52000,\n  \"entryExpiresAt\": \"not-a-timestamp\",\n  \"dryRun\": true\n}"
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/orders",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"orders"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Bad Request",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"code\": \"INVALID_ORDER_REQUEST\",\n  \"error\": \"entryExpiresAt must be a valid ISO timestamp string\"\n}"
+					}
+				]
+			},
+			{
 				"name": "POST Binance order (alert not found 404)",
 				"request": {
 					"method": "POST",

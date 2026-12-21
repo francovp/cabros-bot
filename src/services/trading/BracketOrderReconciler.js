@@ -23,8 +23,15 @@ const { isTerminalOrderList } = require('./BinanceBracketOrderStorageService');
 const { tradeLedgerService: defaultTradeLedgerService } = require('./TradeLedgerService');
 const { portfolioRiskGuardService: defaultPortfolioRiskGuardService } = require('./PortfolioRiskGuardService');
 const { toUnits } = require('./tradePnl');
+const { TIMEFRAME_BAR_MS } = require('../alerts/signalRepeatCooldown');
 const { resolveStartupJitterMs, applyStartupJitter } = require('../../lib/startupJitter');
 const { isPreviewEnvironment } = require('../../lib/deploymentEnvironment');
+
+const STALE_ENTRY_TTL_CANCEL_REASON = 'STALE_ENTRY_TTL_EXPIRED';
+const DEFAULT_ENTRY_TTL_BARS = 0;
+const MAX_ENTRY_TTL_BARS = 100;
+const DEFAULT_ENTRY_TTL_MS = 0;
+const MAX_ENTRY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const DEFAULT_INTERVAL_MS = 60 * 1000;
 const MIN_INTERVAL_MS = 10 * 1000;
@@ -134,12 +141,130 @@ function withAbortSignal(promise, signal, message = 'Bracket reconciliation abor
 	});
 }
 
+function parseBoundedIntFromEnv(env, name, defaultValue, min, max) {
+	const raw = env && typeof env === 'object' ? env[name] : undefined;
+	if (raw === undefined || raw === null || String(raw).trim() === '') return defaultValue;
+	const parsed = Number(String(raw).trim());
+	if (!Number.isSafeInteger(parsed)) return defaultValue;
+	return Math.max(min, Math.min(max, parsed));
+}
+
+function getEntryTtlConfig(env = process.env) {
+	const targetEnv = env && typeof env === 'object' ? env : {};
+	const ttlBars = parseBoundedIntFromEnv(targetEnv, 'AUTO_TRADE_ENTRY_TTL_BARS', DEFAULT_ENTRY_TTL_BARS, 0, MAX_ENTRY_TTL_BARS);
+	const ttlMs = parseBoundedIntFromEnv(targetEnv, 'AUTO_TRADE_ENTRY_TTL_MS', DEFAULT_ENTRY_TTL_MS, 0, MAX_ENTRY_TTL_MS);
+	return {
+		enabled: ttlMs > 0 || ttlBars > 0,
+		ttlBars,
+		ttlMs,
+	};
+}
+
+function resolveEntryTtlMs(timeframe, ttlConfig) {
+	if (!ttlConfig || !ttlConfig.enabled) return 0;
+	if (Number.isSafeInteger(ttlConfig.ttlMs) && ttlConfig.ttlMs > 0) return ttlConfig.ttlMs;
+	const barMs = TIMEFRAME_BAR_MS[timeframe];
+	if (Number.isSafeInteger(ttlConfig.ttlBars) && ttlConfig.ttlBars > 0 && Number.isFinite(barMs) && barMs > 0) {
+		return ttlConfig.ttlBars * barMs;
+	}
+	return 0;
+}
+
+function parseTimestampMs(value) {
+	if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+	if (value instanceof Date && Number.isFinite(value.getTime()) && value.getTime() > 0) return value.getTime();
+	if (typeof value?.toMillis === 'function') {
+		const ms = value.toMillis();
+		return Number.isFinite(ms) && ms > 0 ? ms : null;
+	}
+	if (typeof value === 'string' && value.trim()) {
+		const parsed = Date.parse(value.trim());
+		return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+	}
+	return null;
+}
+
+/**
+ * Pure, fail-closed decision helper for stale unfilled GTC BRACKET_LIMIT entries (#1647).
+ * Returns `{ cancel: true, expiresAtMs, reason: 'STALE_ENTRY_TTL_EXPIRED' }` only when:
+ * - TTL policy is explicitly enabled,
+ * - origin is 'auto_trade',
+ * - order list is non-terminal and hydrated (`reportReadUnavailable !== true`),
+ * - exactly one working LIMIT report matches the entry side and is `NEW` with zero fills,
+ * - no report in the order list has positive executedQty or fills, and
+ * - `nowMs >= expiresAtMs` from either stored `request.entryExpiresAt` or `createdAtMs + ttlMs`.
+ */
+function evaluateStaleEntryExpiry({ record, orderList, origin, nowMs, ttlConfig } = {}) {
+	if (!ttlConfig || !ttlConfig.enabled) return { cancel: false, expiresAtMs: null, reason: 'ttl_disabled' };
+	const resolvedOrigin = origin || record?.request?.origin || orderList?.origin || null;
+	if (resolvedOrigin !== 'auto_trade') return { cancel: false, expiresAtMs: null, reason: 'not_auto_trade' };
+	if (!orderList || typeof orderList !== 'object') return { cancel: false, expiresAtMs: null, reason: 'missing_order_list' };
+	if (orderList.reportReadUnavailable === true) return { cancel: false, expiresAtMs: null, reason: 'reports_unavailable' };
+	if (isTerminalOrderList(orderList)) return { cancel: false, expiresAtMs: null, reason: 'already_terminal' };
+
+	const reports = Array.isArray(orderList.orderReports) ? orderList.orderReports : [];
+	if (reports.length === 0) return { cancel: false, expiresAtMs: null, reason: 'reports_missing' };
+
+	for (const report of reports) {
+		if (hasReportFills(report)) {
+			return { cancel: false, expiresAtMs: null, reason: 'entry_or_leg_has_fills' };
+		}
+		const executedUnits = toUnits(report?.executedQty);
+		if (executedUnits === null || executedUnits > 0n) {
+			return { cancel: false, expiresAtMs: null, reason: 'executed_qty_unverified_or_nonzero' };
+		}
+	}
+
+	const entrySide = String(record?.request?.side || 'BUY').toUpperCase();
+	const workingCandidates = reports.filter((report) => (
+		String(report?.type || '').toUpperCase() === 'LIMIT'
+		&& String(report?.side || '').toUpperCase() === entrySide
+	));
+	if (workingCandidates.length !== 1) {
+		return { cancel: false, expiresAtMs: null, reason: 'working_order_ambiguous' };
+	}
+
+	const workingOrder = workingCandidates[0];
+	const workingStatus = String(workingOrder?.status || '').toUpperCase();
+	if (workingStatus !== 'NEW') {
+		return { cancel: false, expiresAtMs: null, reason: `working_status_${workingStatus.toLowerCase() || 'unknown'}` };
+	}
+
+	const explicitExpiresAtMs = parseTimestampMs(record?.request?.entryExpiresAt);
+	let expiresAtMs = explicitExpiresAtMs;
+	if (expiresAtMs === null) {
+		const ttlMs = resolveEntryTtlMs(record?.request?.signalTimeframe, ttlConfig);
+		const createdAtMs = parseTimestampMs(record?.createdAtMs)
+			?? parseTimestampMs(workingOrder?.time)
+			?? parseTimestampMs(orderList?.transactionTime);
+		if (ttlMs > 0 && createdAtMs !== null) {
+			expiresAtMs = createdAtMs + ttlMs;
+		}
+	}
+	if (expiresAtMs === null || !Number.isFinite(nowMs)) {
+		return { cancel: false, expiresAtMs: null, reason: 'expiry_unavailable' };
+	}
+	if (nowMs < expiresAtMs) {
+		return { cancel: false, expiresAtMs, reason: 'not_expired' };
+	}
+	return {
+		cancel: true,
+		expiresAtMs,
+		reason: STALE_ENTRY_TTL_CANCEL_REASON,
+		workingOrder: {
+			orderId: workingOrder.orderId ?? null,
+			clientOrderId: workingOrder.clientOrderId || null,
+		},
+	};
+}
+
 function createBracketOrderReconciler({
 	orderService = binanceOrderService,
 	bracketStorage = defaultBracketOrderStorageService,
 	tradeLedger = defaultTradeLedgerService,
 	portfolioRiskGuard = defaultPortfolioRiskGuardService,
 	getBinanceConfig = defaultGetBinanceConfig,
+	onStaleEntryCancelled = null,
 	now = Date.now,
 	log = console,
 } = {}) {
@@ -166,6 +291,7 @@ function createBracketOrderReconciler({
 		sweepsRun: 0,
 		ordersChecked: 0,
 		ordersTransitionedTerminal: 0,
+		ordersExpiredCancelled: 0,
 		fillsWritten: 0,
 		fillsDuplicate: 0,
 		fillsFailed: 0,
@@ -177,9 +303,11 @@ function createBracketOrderReconciler({
 
 	function getStatus() {
 		const settings = getReconcilerSettings();
+		const entryTtl = getEntryTtlConfig();
 		return {
 			enabled: settings.enabled,
 			running,
+			entryTtlEnabled: entryTtl.enabled,
 			intervalMs: settings.intervalMs,
 			batchSize: settings.batchSize,
 			sweepTimeoutMs: settings.sweepTimeoutMs,
@@ -196,6 +324,7 @@ function createBracketOrderReconciler({
 			environment: null,
 			checked: 0,
 			terminal: 0,
+			expiredCancelled: 0,
 			fillsWritten: 0,
 			fillsDuplicate: 0,
 			fillsFailed: 0,
@@ -271,6 +400,7 @@ function createBracketOrderReconciler({
 			const ledgerEnabled = Boolean(tradeLedger && typeof tradeLedger.isEnabled === 'function' && tradeLedger.isEnabled());
 			const ledgerConfigured = Boolean(tradeLedger && typeof tradeLedger.isConfigured === 'function' && tradeLedger.isConfigured());
 			const canPersistFillState = typeof bracketStorage?.setReconciliationFillState === 'function';
+			const entryTtlConfig = getEntryTtlConfig();
 
 			let attemptedCount = 0;
 			let lastAttemptedRecord = null;
@@ -333,10 +463,144 @@ function createBracketOrderReconciler({
 						sweepController.signal,
 						'Bracket reconciliation lookup aborted',
 					);
-					const orderList = result?.orderList;
+					let orderList = result?.orderList;
 					if (!orderList) continue;
 
-					const terminal = isTerminalOrderList(orderList);
+					let terminal = isTerminalOrderList(orderList);
+					// Require explicit auto_trade provenance for automatic TTL cancellation so
+					// manual orders submitted without an origin field are never cancelled.
+					const explicitOrigin = result.origin || record?.request?.origin || null;
+					const ledgerOrigin = explicitOrigin || 'auto_trade';
+
+					if (!terminal && entryTtlConfig.enabled && typeof orderService.cancelOrderIfNew === 'function') {
+						const expiryDecision = evaluateStaleEntryExpiry({
+							record,
+							orderList,
+							origin: explicitOrigin,
+							nowMs: currentTime,
+							ttlConfig: entryTtlConfig,
+						});
+						const workingOrderId = expiryDecision.workingOrder?.orderId ?? null;
+						const workingClientOrderId = expiryDecision.workingOrder?.clientOrderId || null;
+						if (expiryDecision.cancel && (workingOrderId !== null || workingClientOrderId !== null)) {
+							try {
+								await withAbortSignal(
+									trackOperation(orderService.cancelOrderIfNew({
+										symbol,
+										...(workingOrderId !== null
+											? { orderId: workingOrderId }
+											: { origClientOrderId: workingClientOrderId }),
+									})),
+									sweepController.signal,
+									'Bracket stale-entry conditional cancellation aborted',
+								);
+								// Re-fetch authoritative order-list state after atomic ONLY_NEW cancellation.
+								try {
+									const refreshed = await withAbortSignal(
+										trackOperation(orderService.getOrders(query)),
+										sweepController.signal,
+										'Bracket post-cancel reconciliation lookup aborted',
+									);
+									if (refreshed?.orderList) {
+										orderList = refreshed.orderList;
+									}
+								} catch (refreshError) {
+									if (refreshError?.name === 'AbortError' && sweepController.signal.aborted) throw refreshError;
+									log.warn?.('[BracketOrderReconciler] post-cancel reconciliation lookup failed (fail-open):', refreshError?.message || refreshError);
+								}
+								terminal = isTerminalOrderList(orderList);
+								summary.expiredCancelled += 1;
+								stats.ordersExpiredCancelled += 1;
+								shouldRefreshRiskGuard = true;
+								if (typeof bracketStorage?.recordOrderList === 'function') {
+									try {
+										await withAbortSignal(
+											trackOperation(bracketStorage.recordOrderList({
+												environment: config.environment,
+												symbol,
+												request: result.request || record?.request || undefined,
+												orderList,
+												cancelReason: STALE_ENTRY_TTL_CANCEL_REASON,
+												cancelledAt: new Date(currentTime),
+											})),
+											sweepController.signal,
+											'Bracket stale-entry cancellation record aborted',
+										);
+									} catch (persistError) {
+										if (persistError?.name === 'AbortError' && sweepController.signal.aborted) throw persistError;
+										log.warn?.('[BracketOrderReconciler] failed to persist stale-entry cancelReason (fail-open):', persistError?.message || persistError);
+									}
+								}
+								log.info?.('[BracketOrderReconciler] cancelled stale unfilled entry', {
+									symbol,
+									orderListId: orderListId ?? null,
+									orderId: workingOrderId,
+									reason: STALE_ENTRY_TTL_CANCEL_REASON,
+									expiresAt: new Date(expiryDecision.expiresAtMs).toISOString(),
+								});
+								if (typeof onStaleEntryCancelled === 'function') {
+									try {
+										await Promise.resolve(onStaleEntryCancelled({
+											environment: config.environment,
+											symbol,
+											orderListId: orderListId ?? null,
+											listClientOrderId: listClientOrderId || null,
+											orderId: workingOrderId,
+											expiresAtMs: expiryDecision.expiresAtMs,
+											reason: STALE_ENTRY_TTL_CANCEL_REASON,
+											orderList,
+										}));
+									} catch (notifyError) {
+										log.warn?.('[BracketOrderReconciler] stale-entry cancel notification failed (fail-open):', notifyError?.message || notifyError);
+									}
+								}
+							} catch (cancelError) {
+								if (cancelError?.name === 'AbortError' && sweepController.signal.aborted) {
+									stoppedEarly = true;
+									break;
+								}
+								const code = cancelError?.code || null;
+								if (code === 'CANCEL_RESTRICTIONS_NOT_MET' || code === 'ORDER_NOT_FOUND') {
+									// Entry transitioned out of NEW between lookup and cancel (e.g. filled
+									// concurrently). Reconcile fresh exchange truth so fills are recorded
+									// and protective TP/SL legs remain untouched.
+									log.info?.('[BracketOrderReconciler] conditional ONLY_NEW cancel skipped; reconciling current order state', {
+										symbol,
+										orderListId: orderListId ?? null,
+										orderId: workingOrderId,
+										code,
+									});
+									try {
+										const refreshed = await withAbortSignal(
+											trackOperation(orderService.getOrders(query)),
+											sweepController.signal,
+											'Bracket cancel-rejected reconciliation lookup aborted',
+										);
+										if (refreshed?.orderList) {
+											orderList = refreshed.orderList;
+										}
+										terminal = isTerminalOrderList(orderList);
+									} catch (refreshError) {
+										if (refreshError?.name === 'AbortError' && sweepController.signal.aborted) throw refreshError;
+										summary.errors += 1;
+										stats.errors += 1;
+										stats.lastError = String(refreshError?.code || refreshError?.message || 'reconcile_after_reject_failed').slice(0, 120);
+										log.warn?.('[BracketOrderReconciler] reconcile after ONLY_NEW reject failed (fail-open):', stats.lastError);
+									}
+								} else {
+									summary.errors += 1;
+									stats.errors += 1;
+									stats.lastError = String(code || cancelError?.message || 'cancel_failed').slice(0, 120);
+									log.warn?.('[BracketOrderReconciler] stale-entry conditional cancel failed (fail-open):', {
+										symbol,
+										code,
+										message: String(cancelError?.message || cancelError).slice(0, 120),
+									});
+								}
+							}
+						}
+					}
+
 					if (terminal) {
 						summary.terminal += 1;
 						stats.ordersTransitionedTerminal += 1;
@@ -346,7 +610,7 @@ function createBracketOrderReconciler({
 					let orderFillFailed = 0;
 					let ledgerError = false;
 					if (ledgerEnabled && ledgerConfigured && Array.isArray(orderList.orderReports)) {
-						const origin = result.origin || record?.request?.origin || 'auto_trade';
+						const origin = ledgerOrigin;
 						const alertId = result.alertId || record?.request?.alertId || null;
 						const setupType = result.setupType || record?.request?.setupType || null;
 
@@ -573,6 +837,7 @@ function createBracketOrderReconciler({
 		stats.sweepsRun = 0;
 		stats.ordersChecked = 0;
 		stats.ordersTransitionedTerminal = 0;
+		stats.ordersExpiredCancelled = 0;
 		stats.fillsWritten = 0;
 		stats.fillsDuplicate = 0;
 		stats.fillsFailed = 0;
@@ -598,7 +863,11 @@ module.exports = {
 	DEFAULT_INTERVAL_MS,
 	DEFAULT_BATCH_SIZE,
 	DEFAULT_SWEEP_TIMEOUT_MS,
+	STALE_ENTRY_TTL_CANCEL_REASON,
 	hasCompleteFillEvidence,
+	getEntryTtlConfig,
+	resolveEntryTtlMs,
+	evaluateStaleEntryExpiry,
 	isEnabled,
 	getReconcilerSettings,
 	createBracketOrderReconciler,

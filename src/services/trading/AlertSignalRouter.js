@@ -26,6 +26,10 @@ const MIN_STOP_LIMIT_OFFSET_BPS = 0;
 const MAX_STOP_LIMIT_OFFSET_BPS = 500;
 const DEFAULT_FEE_BPS_PER_LEG = 0;
 const DEFAULT_STOP_SLIPPAGE_BPS = 0;
+const DEFAULT_ENTRY_TTL_BARS = 0;
+const MAX_ENTRY_TTL_BARS = 100;
+const DEFAULT_ENTRY_TTL_MS = 0;
+const MAX_ENTRY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_TRACKED_ENTRIES = 500;
 
 // Process-local cooldown for auto-trade. Deliberately separate from the
@@ -104,9 +108,32 @@ function getAutoTradeConfig() {
 			clamp: true,
 		}) || 0,
 		requireProtectiveExit: readBoolEnv('AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT', true),
+		// Opt-in TTL for unfilled GTC BRACKET_LIMIT entries (#1647); environment-only, excluded from Remote Config.
+		entryTtlBars: readIntEnv('AUTO_TRADE_ENTRY_TTL_BARS', DEFAULT_ENTRY_TTL_BARS, { min: 0, max: MAX_ENTRY_TTL_BARS }),
+		entryTtlMs: readIntEnv('AUTO_TRADE_ENTRY_TTL_MS', DEFAULT_ENTRY_TTL_MS, { min: 0, max: MAX_ENTRY_TTL_MS }),
 		// Preserve the alert repeat-suppression defense in depth for live mode.
 		requireRepeatSuppression: readBoolEnv('ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION', false),
 	};
+}
+
+function resolveEntryTtlMs(config, timeframe) {
+	if (!config || typeof config !== 'object') return 0;
+	const explicitMs = Number(config.entryTtlMs);
+	if (Number.isSafeInteger(explicitMs) && explicitMs > 0) return explicitMs;
+	const bars = Number(config.entryTtlBars);
+	const barMs = TIMEFRAME_BAR_MS[timeframe];
+	if (Number.isSafeInteger(bars) && bars > 0 && Number.isFinite(barMs) && barMs > 0) {
+		return bars * barMs;
+	}
+	return 0;
+}
+
+function attachEntryTtlMetadata(order, config, timeframe) {
+	if (!order || order.type !== 'BRACKET_LIMIT') return;
+	const ttlMs = resolveEntryTtlMs(config, timeframe);
+	if (ttlMs <= 0) return;
+	if (timeframe) order.signalTimeframe = timeframe;
+	order.entryExpiresAt = new Date(Date.now() + ttlMs).toISOString();
 }
 
 function isEnabled() {
@@ -1363,6 +1390,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 					await failLivePreSubmit('STALE_EVIDENCE');
 					return;
 				}
+				attachEntryTtlMetadata(order, config, timeframe);
 				const result = await binanceOrderService.placeOrder(order, { idempotencyKey });
 				const orderListId = result?.orderList?.orderListId ?? null;
 				const orderId = result?.order?.orderId ?? orderListId;
@@ -1448,6 +1476,8 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		}
 		order.quantity = sellable.quantity;
 	}
+
+	attachEntryTtlMetadata(order, config, timeframe);
 
 	try {
 		const result = await binanceOrderService.placeOrder(order, { idempotencyKey });

@@ -225,6 +225,8 @@ function createBinanceBracketOrderStorageService({
 		environment,
 		request,
 		orderList,
+		cancelReason,
+		cancelledAt,
 	} = {}) {
 		if ((keyHash !== undefined && !/^[a-f0-9]{64}$/i.test(String(keyHash || ''))) || !orderList || typeof orderList !== 'object') {
 			throw new BinanceBracketStorageError('Bracket order-list record is invalid', 'INVALID_ORDER_REQUEST', 400);
@@ -240,7 +242,25 @@ function createBinanceBracketOrderStorageService({
 				const existingSnapshot = await transaction.get(detailRef);
 				const existing = existingSnapshot.exists ? existingSnapshot.data() || {} : {};
 				const resolvedKeyHash = keyHash || existing.keyHash;
-				persistedRequest = request || existing.request || null;
+				const incomingRequest = request || null;
+				const existingRequest = existing.request || null;
+				if (existingRequest && incomingRequest) {
+					// Keep entry TTL metadata immutable once persisted so idempotent replays
+					// cannot extend, shorten, or inject expiry on an already-working entry.
+					persistedRequest = { ...incomingRequest };
+					if (existingRequest.signalTimeframe !== undefined) {
+						persistedRequest.signalTimeframe = existingRequest.signalTimeframe;
+					} else {
+						delete persistedRequest.signalTimeframe;
+					}
+					if (existingRequest.entryExpiresAt !== undefined) {
+						persistedRequest.entryExpiresAt = existingRequest.entryExpiresAt;
+					} else {
+						delete persistedRequest.entryExpiresAt;
+					}
+				} else {
+					persistedRequest = incomingRequest || existingRequest || null;
+				}
 				const reservationRef = resolvedKeyHash
 					? firestore.collection(RESERVATION_COLLECTION).doc(resolvedKeyHash)
 					: null;
@@ -274,6 +294,8 @@ function createBinanceBracketOrderStorageService({
 					updatedAt: timestamp,
 					terminalAt,
 					expiresAt,
+					cancelReason: cancelReason !== undefined ? cancelReason : existing.cancelReason,
+					cancelledAt: cancelledAt !== undefined ? cancelledAt : existing.cancelledAt,
 				});
 				transaction.set(detailRef, detail, { merge: true });
 				if (reservationRef) {
@@ -385,6 +407,10 @@ function createBinanceBracketOrderStorageService({
 					const updatedAtMs = typeof updatedAtRaw?.toMillis === 'function'
 						? updatedAtRaw.toMillis()
 						: updatedAtRaw instanceof Date ? updatedAtRaw.getTime() : (Date.parse(updatedAtRaw) || 0);
+					const createdAtRaw = data.createdAt;
+					const createdAtMs = typeof createdAtRaw?.toMillis === 'function'
+						? createdAtRaw.toMillis()
+						: createdAtRaw instanceof Date ? createdAtRaw.getTime() : (Date.parse(createdAtRaw) || 0);
 					eligible.push({
 						id: doc.id || makeDocumentId(targetEnv, orderList),
 						environment: targetEnv,
@@ -393,8 +419,10 @@ function createBinanceBracketOrderStorageService({
 						orderListId: orderList.orderListId ?? null,
 						status: status || 'UNKNOWN',
 						pendingFillReconcile: pendingFill,
+						cancelReason: data.cancelReason || null,
 						request: data.request || null,
 						orderList,
+						createdAtMs,
 						updatedAtMs,
 						docSnapshot: doc,
 					});

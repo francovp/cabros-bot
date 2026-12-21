@@ -26119,6 +26119,15 @@
             "type": "string",
             "description": "Optional trading setup category for trade ledger grouping (e.g. breakout, pullback)."
           },
+          "signalTimeframe": {
+            "type": "string",
+            "description": "Optional signal timeframe metadata (e.g. 1h, 4h, 1D) used by the opt-in BRACKET_LIMIT entry TTL policy."
+          },
+          "entryExpiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Optional ISO-8601 expiry timestamp metadata for an unfilled auto-trade BRACKET_LIMIT entry when TTL expiry is enabled."
+          },
           "stopPrice": {
             "type": [
               "number",
