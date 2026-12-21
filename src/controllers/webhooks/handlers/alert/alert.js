@@ -1,6 +1,6 @@
 require('dotenv').config();
 const crypto = require('crypto');
-const { enrichAlert, ENRICHMENT_PROVIDER_OUTCOMES } = require('./grounding');
+const { enrichAlert, ENRICHMENT_PROVIDER_OUTCOMES, ENRICHMENT_FAILURE_REASON } = require('./grounding');
 const { validateAlert } = require('../../../../lib/validation');
 const { v4: uuidv4 } = require('uuid');
 const signalOutcomeService = require('../../../../services/storage/SignalOutcomeService');
@@ -69,6 +69,12 @@ function normalizeProviderOutcomes(outcomes) {
 		if (ENRICHMENT_PROVIDER_STATUSES.has(status)) normalized[provider] = { status };
 	}
 	return Object.keys(normalized).length > 0 ? normalized : null;
+}
+
+function sanitizeEnrichmentFailureReason(reason) {
+	if (typeof reason !== 'string') return null;
+	const trimmed = reason.trim();
+	return trimmed ? trimmed.slice(0, 64) : null;
 }
 
 function applyProviderOutcomes(enrichmentAudit, outcomes) {
@@ -281,6 +287,11 @@ async function processEnrichment(alert, options) {
 					: (isGeminiEnabled ? 'success' : (alert.tradingViewEnrichmentStatus || 'success'));
 				enrichmentAudit.fallbackUsed = enrichmentAudit.status === 'failed';
 				applyProviderOutcomes(enrichmentAudit, enrichedAlert[ENRICHMENT_PROVIDER_OUTCOMES]);
+				const failureReason = sanitizeEnrichmentFailureReason(enrichedAlert[ENRICHMENT_FAILURE_REASON]);
+				if (isTradingViewMcpAttemptEligible && alert.tradingViewEnrichmentStatus === 'failed' && failureReason) {
+					alert.tradingViewEnrichmentFailureReason = failureReason;
+					enrichmentAudit.failureReason = failureReason;
+				}
 				console.debug('[Alert] Enrichment completed, sources:', (enrichedAlert.sources && enrichedAlert.sources.length) || 0);
 			} else {
 				if (isTradingViewMcpAttemptEligible) {
@@ -297,6 +308,11 @@ async function processEnrichment(alert, options) {
 			enrichmentAudit.status = enrichmentAudit.attempted ? 'failed' : (alert.tradingViewEnrichmentStatus || 'not_attempted');
 			enrichmentAudit.fallbackUsed = enrichmentAudit.attempted;
 			applyProviderOutcomes(enrichmentAudit, error && error[ENRICHMENT_PROVIDER_OUTCOMES]);
+			const failureReason = sanitizeEnrichmentFailureReason(error && error[ENRICHMENT_FAILURE_REASON]);
+			if (isTradingViewMcpAttemptEligible && alert.tradingViewEnrichmentStatus === 'failed' && failureReason) {
+				alert.tradingViewEnrichmentFailureReason = failureReason;
+				enrichmentAudit.failureReason = failureReason;
+			}
 			console.warn('[Alert] Enrichment failed, using original text:', error.message);
 		} finally {
 			sentryService.endSpan(enrichmentSpan);
@@ -418,6 +434,7 @@ function buildDecisionAudit({ requestId, parsedSignal, enrichment, gates, reques
 			provider: typeof enrichment.provider === 'string' ? enrichment.provider : null,
 			status: typeof enrichment.status === 'string' ? enrichment.status : null,
 			fallbackUsed: Boolean(enrichment.fallbackUsed),
+			...(typeof enrichment.failureReason === 'string' && enrichment.failureReason ? { failureReason: enrichment.failureReason } : {}),
 			...(providers ? { providers } : {}),
 		};
 	}
@@ -920,6 +937,7 @@ function postAlert(botOrGetter) {
 						processingTimeMs: Math.max(0, Date.now() - startTime),
 						tradingViewEnrichmentApplied: Boolean(alert.enriched && alert.enriched.tradingViewEnrichmentApplied === true),
 						tradingViewEnrichmentStatus: alert.tradingViewEnrichmentStatus,
+						...(alert.tradingViewEnrichmentFailureReason ? { tradingViewEnrichmentFailureReason: alert.tradingViewEnrichmentFailureReason } : {}),
 						source: alert.source,
 						flipContext: alert.flipContext || undefined,
 						decision: dryRunDecision,
@@ -1372,6 +1390,7 @@ function postAlert(botOrGetter) {
 				processingTimeMs,
 				tradingViewEnrichmentApplied: Boolean(alert.enriched && alert.enriched.tradingViewEnrichmentApplied === true),
 				tradingViewEnrichmentStatus: alert.tradingViewEnrichmentStatus,
+				...(alert.tradingViewEnrichmentFailureReason ? { tradingViewEnrichmentFailureReason: alert.tradingViewEnrichmentFailureReason } : {}),
 				outcomeAnnotation: serializeOutcomeAnnotation(outcomeAnnotation),
 				suppressedRepeat,
 				flipContext: alert.flipContext || undefined,

@@ -443,6 +443,9 @@ function formatAlertDocument(doc, options = {}) {
 	if (VALID_TRADINGVIEW_ENRICHMENT_STATUSES.has(data.tradingViewEnrichmentStatus)) {
 		docObj.tradingViewEnrichmentStatus = data.tradingViewEnrichmentStatus;
 	}
+	if (data.tradingViewEnrichmentStatus === 'failed' && typeof data.tradingViewEnrichmentFailureReason === 'string' && data.tradingViewEnrichmentFailureReason.trim()) {
+		docObj.tradingViewEnrichmentFailureReason = data.tradingViewEnrichmentFailureReason.trim().slice(0, 64);
+	}
 	if (data.outcomeAnnotation && typeof data.outcomeAnnotation === 'object') {
 		docObj.outcomeAnnotation = data.outcomeAnnotation;
 	}
@@ -1761,6 +1764,9 @@ function formatExportRecord(doc, { includeText, includeEnrichment, includeDecisi
 	if (VALID_TRADINGVIEW_ENRICHMENT_STATUSES.has(data.tradingViewEnrichmentStatus)) {
 		record.tradingViewEnrichmentStatus = data.tradingViewEnrichmentStatus;
 	}
+	if (data.tradingViewEnrichmentStatus === 'failed' && typeof data.tradingViewEnrichmentFailureReason === 'string' && data.tradingViewEnrichmentFailureReason.trim()) {
+		record.tradingViewEnrichmentFailureReason = data.tradingViewEnrichmentFailureReason.trim().slice(0, 64);
+	}
 	if (typeof data.eventCategory === 'string') {
 		record.eventCategory = data.eventCategory;
 	}
@@ -2352,6 +2358,7 @@ async function saveAlertInternal(params = {}) {
 		useTradingViewData,
 		tradingViewEnrichmentApplied,
 		tradingViewEnrichmentStatus,
+		tradingViewEnrichmentFailureReason,
 		outcomeAnnotation,
 		suppressedRepeat,
 		suppressedOutcome,
@@ -2499,6 +2506,9 @@ async function saveAlertInternal(params = {}) {
 		if (sanitizedDecision) document.decision = sanitizedDecision;
 		if (VALID_TRADINGVIEW_ENRICHMENT_STATUSES.has(tradingViewEnrichmentStatus)) {
 			document.tradingViewEnrichmentStatus = tradingViewEnrichmentStatus;
+		}
+		if (tradingViewEnrichmentStatus === 'failed' && typeof tradingViewEnrichmentFailureReason === 'string' && tradingViewEnrichmentFailureReason.trim()) {
+			document.tradingViewEnrichmentFailureReason = tradingViewEnrichmentFailureReason.trim().slice(0, 64);
 		}
 		if (outcomeAnnotation && typeof outcomeAnnotation === 'object') {
 			const sanitizedAnnotation = stripUndefinedFieldsDeep({
