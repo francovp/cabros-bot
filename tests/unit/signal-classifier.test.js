@@ -35,6 +35,13 @@ describe('signalClassifier', () => {
 			// Reversal: a directional flip is the subject.
 			['BINANCE:ETHUSDT reversal', 'reversal'],
 			['BTCUSDT bearish reversal after double top', 'reversal'],
+			// Real Spanish TradingView flip alerts from production telemetry (#1637).
+			['BINANCE:ETHUSDT(D) cambió a señal de COMPRA', 'reversal'],
+			['BATS:NFLX(D) cambió a señal de COMPRA', 'reversal'],
+			['BATS:AAPL(D) cambió a señal de COMPRA', 'reversal'],
+			['BINANCE:BTCUSDT(4h) cambió a señal de VENTA', 'reversal'],
+			['BINANCE:SOLUSDT(15m) cambio a senal de compra', 'reversal'],
+			['BINANCE:SOLUSDT(15m) cambio a senal de venta', 'reversal'],
 			// Trend continuation: trend/continuation vocabulary.
 			['BTCUSDT uptrend continuation on 4h', 'trend_continuation'],
 			['ETHUSDT trend continuation entry', 'trend_continuation'],
@@ -63,6 +70,9 @@ describe('signalClassifier', () => {
 			expect(classifySignal('BTCUSDT broke resistance after SEC approves spot ETF')).toBe('news_event');
 			// An oversold extreme outranks a bare "reversal" word nearby.
 			expect(classifySignal('ETHUSDT overbought rejection at resistance')).toBe('mean_reversion');
+			// Structural breakout and news catalysts outrank a Spanish directional flip (#1637).
+			expect(classifySignal('BTCUSDT breakout cambió a señal de COMPRA')).toBe('breakout');
+			expect(classifySignal('BTCUSDT news: cambió a señal de VENTA')).toBe('news_event');
 		});
 
 		it('prefers a caller-supplied explicit class over the derived one', () => {
@@ -92,6 +102,8 @@ describe('signalClassifier', () => {
 			// stays honest" rule.
 			'BINANCE:ETHUSDT (4h) COMPRA',
 			'BTCUSDT(240) pasó a señal de VENTA',
+			// Incomplete Spanish flip fragment without direction stays unknown (#1637).
+			'BINANCE:SOLUSDT(D) cambió a señal',
 		])('returns unknown for unclassifiable payload %j', (text) => {
 			expect(classifySignal(text)).toBe('unknown');
 		});
