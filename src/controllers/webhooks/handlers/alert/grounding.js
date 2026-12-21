@@ -802,10 +802,23 @@ async function enrichAlert(alert, options = {}) {
 		const providerMode = resolveProviderMode();
 		const canFallbackToNative = providerMode === 'auto'
 			&& typeof tradingViewMcpService.enrichFromAlertTextWithNative === 'function';
+		const rawBudgetMs = Number(tradingViewMcpService.getConfig?.()?.enrichmentBudgetMs);
+		const enrichmentBudgetMs = Number.isFinite(rawBudgetMs) && rawBudgetMs > 0 ? rawBudgetMs : 0;
+		const enrichmentStartedAt = Date.now();
 		const tryNativeFallback = async (reasonForLog) => {
 			if (!canFallbackToNative) return null;
+			const remainingBudgetMs = enrichmentBudgetMs > 0
+				? enrichmentBudgetMs - (Date.now() - enrichmentStartedAt)
+				: null;
+			if (remainingBudgetMs !== null && remainingBudgetMs <= 0) {
+				console.warn(`[Alert] TradingView MCP unavailable (${reasonForLog}); enrichment budget exhausted (${enrichmentBudgetMs}ms), skipping native fallback`);
+				return null;
+			}
 			try {
-				const nativeResult = await tradingViewMcpService.enrichFromAlertTextWithNative(text, { tokenUsage });
+				const nativeOptions = remainingBudgetMs !== null
+					? { tokenUsage, budgetMs: remainingBudgetMs }
+					: { tokenUsage };
+				const nativeResult = await tradingViewMcpService.enrichFromAlertTextWithNative(text, nativeOptions);
 				if (nativeResult) {
 					console.warn(`[Alert] TradingView MCP unavailable (${reasonForLog}); applied native market analysis fallback`);
 					return nativeResult;

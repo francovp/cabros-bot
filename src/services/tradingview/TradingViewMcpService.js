@@ -673,7 +673,7 @@ class TradingViewMcpService {
 		const mode = resolveProviderMode();
 		if (mode === 'native') return true;
 		if (mode === 'mcp') return false;
-		const explicitlyDisabled = String(process.env.ENABLE_TRADINGVIEW_MCP_ENRICHMENT || '').trim().toLowerCase() === 'false';
+		const explicitlyDisabled = !this.isEnabled();
 		return explicitlyDisabled || this.isBreakerOpen();
 	}
 

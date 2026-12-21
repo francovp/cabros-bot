@@ -233,4 +233,60 @@ describe('TradingView MCP enrichment failure reason (issue #1636)', () => {
 		err.retryable = false;
 		expect(service._formatFailureReason(err)).toBe('http_421');
 	});
+
+	it('shouldFallbackToNative honors effective isEnabled() over raw ENABLE_TRADINGVIEW_MCP_ENRICHMENT env', () => {
+		const originalFlag = process.env.ENABLE_TRADINGVIEW_MCP_ENRICHMENT;
+		process.env.ENABLE_TRADINGVIEW_MCP_ENRICHMENT = 'false';
+		try {
+			const service = new TradingViewMcpService();
+			jest.spyOn(service, 'isEnabled').mockReturnValue(true);
+			jest.spyOn(service, 'isBreakerOpen').mockReturnValue(false);
+			expect(service.shouldFallbackToNative()).toBe(false);
+
+			service.isEnabled.mockReturnValue(false);
+			expect(service.shouldFallbackToNative()).toBe(true);
+		} finally {
+			if (originalFlag === undefined) delete process.env.ENABLE_TRADINGVIEW_MCP_ENRICHMENT;
+			else process.env.ENABLE_TRADINGVIEW_MCP_ENRICHMENT = originalFlag;
+		}
+	});
+
+	it('shares remaining enrichmentBudgetMs with native fallback and skips it when budget is exhausted', async () => {
+		const nowSpy = jest.spyOn(Date, 'now');
+		let currentTime = 1_000_000;
+		nowSpy.mockImplementation(() => currentTime);
+		jest.spyOn(tradingViewMcpService, 'getConfig').mockReturnValue({
+			...tradingViewMcpService.getConfig(),
+			enrichmentBudgetMs: 10000,
+		});
+
+		const httpError = new Error('TradingView MCP HTTP 421: Invalid Host header');
+		httpError.httpStatusCode = 421;
+		jest.spyOn(tradingViewMcpService, 'enrichFromAlertText').mockImplementationOnce(async () => {
+			currentTime += 6500;
+			throw httpError;
+		});
+		const nativeSpy = jest.spyOn(tradingViewMcpService, 'enrichFromAlertTextWithNative').mockResolvedValueOnce({
+			tradingViewEnrichmentApplied: true,
+			tradingViewEnrichmentStatus: 'full',
+			sentiment: 'BULLISH',
+			sentiment_score: 0.7,
+			insights: ['Native indicator summary'],
+		});
+
+		await enrichAlert({ text: 'BINANCE:BTCUSDT (1h) BUY' }, { useTradingViewData: true });
+		expect(nativeSpy).toHaveBeenCalledWith(
+			'BINANCE:BTCUSDT (1h) BUY',
+			expect.objectContaining({ budgetMs: 3500 }),
+		);
+
+		nativeSpy.mockClear();
+		jest.spyOn(tradingViewMcpService, 'enrichFromAlertText').mockImplementationOnce(async () => {
+			currentTime += 10500;
+			throw httpError;
+		});
+		const exhaustedResult = await enrichAlert({ text: 'BINANCE:BTCUSDT (1h) BUY' }, { useTradingViewData: true });
+		expect(nativeSpy).not.toHaveBeenCalled();
+		expect(exhaustedResult[ENRICHMENT_FAILURE_REASON]).toBe('http_421');
+	});
 });
