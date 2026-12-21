@@ -151,6 +151,9 @@ function createMcpError(message, options = {}) {
 	if (Number.isInteger(options.httpStatusCode)) {
 		error.httpStatusCode = options.httpStatusCode;
 	}
+	if (options.retryable === false) {
+		error.retryable = false;
+	}
 	if (TERMINAL_PROVIDER_ERROR_PATTERN.test(text)) {
 		error.category = 'provider_unavailable';
 		error.retryable = false;
@@ -986,6 +989,131 @@ class TradingViewMcpService {
 		return this.enrichFromSignal(parsed, options);
 	}
 
+	async enrichFromAlertTextWithNative(alertText, options = {}) {
+		const { defaultTimeframe } = this.getConfig();
+		const parsed = parseTradingViewSignal(alertText, { defaultTimeframe });
+		if (!parsed) {
+			return null;
+		}
+
+		return this.enrichFromSignalWithNative(parsed, options);
+	}
+
+	async enrichFromSignalWithNative(parsedSignal, options = {}) {
+		const cfg = this.getConfig();
+		const budgetMs = options.budgetMs || cfg.enrichmentBudgetMs;
+		const budgetController = new AbortController();
+		let budgetTimer = null;
+		if (budgetMs > 0) {
+			budgetTimer = setTimeout(() => {
+				budgetController.abort(createBudgetExhaustedError(`TradingView native enrichment budget exceeded (${budgetMs}ms)`));
+			}, budgetMs);
+		}
+		const cleanBudget = () => {
+			if (budgetTimer) {
+				clearTimeout(budgetTimer);
+				budgetTimer = null;
+			}
+		};
+		return this._enrichFromSignalWithNative(parsedSignal, cfg, budgetController, cleanBudget, options);
+	}
+
+	async _enrichFromSignalWithNative(parsedSignal, cfg, budgetController, cleanBudget, options = {}) {
+		const nativeSignal = options.signal
+			? AbortSignal.any([options.signal, budgetController.signal])
+			: budgetController.signal;
+		try {
+			const symbol = parsedSignal.symbol.toUpperCase();
+			const requestedExchange = (parsedSignal.exchange || cfg.defaultExchange).toUpperCase();
+			const timeframe = normalizeTradingViewTimeframe(parsedSignal.timeframe || parsedSignal.rawTimeframe, cfg.defaultTimeframe);
+			const nativeAnalysis = await nativeMarketAnalysisService.analyzeSymbol({
+				symbol,
+				exchange: requestedExchange,
+				timeframe,
+				signal: nativeSignal,
+			});
+			if (nativeAnalysis && nativeAnalysis.supported !== false && nativeAnalysis.status === 'ok') {
+				const volumeConfirmationEnabled = Boolean(getRuntimeConfig().ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION);
+				const confluenceEnabled = process.env.ENABLE_TRADINGVIEW_CONFLUENCE_ENRICHMENT === 'true';
+				const multiTimeframeEnabled = process.env.ENABLE_TRADINGVIEW_CONFLUENCE_MULTI_TIMEFRAME === 'true';
+
+				let volumeAnalysis = null;
+				if (volumeConfirmationEnabled) {
+					try {
+						const volRes = await nativeMarketAnalysisService.analyzeVolumeConfirmation({
+							symbol,
+							exchange: requestedExchange,
+							timeframe,
+							signal: nativeSignal,
+						});
+						if (volRes && volRes.supported !== false && volRes.status === 'ok') {
+							volumeAnalysis = volRes;
+						}
+					} catch (err) {
+						this.logger?.warn?.(`[TradingViewMcpService] Native volume confirmation fallback failed: ${err.message}`);
+					}
+				}
+
+				let multiTimeframeAnalysis = null;
+				if (multiTimeframeEnabled || confluenceEnabled) {
+					try {
+						const mtfRes = await nativeMarketAnalysisService.analyzeMultiTimeframe({
+							symbol,
+							exchange: requestedExchange,
+							signal: nativeSignal,
+						});
+						if (mtfRes && mtfRes.supported !== false && mtfRes.status === 'ok') {
+							multiTimeframeAnalysis = mtfRes;
+						}
+					} catch (err) {
+						this.logger?.warn?.(`[TradingViewMcpService] Native multi-timeframe fallback failed: ${err.message}`);
+					}
+				}
+
+				const confluenceAnalysis = confluenceEnabled && multiTimeframeAnalysis
+					? {
+						recommendation: multiTimeframeAnalysis.recommendation?.action || 'HOLD',
+						action: multiTimeframeAnalysis.recommendation?.action || 'HOLD',
+						confidence: multiTimeframeAnalysis.alignment?.confidence || 'medium',
+						htf_alignment: multiTimeframeAnalysis.htf_alignment,
+					}
+					: null;
+
+				const anyOptionalMissing = (volumeConfirmationEnabled && !volumeAnalysis)
+					|| (multiTimeframeEnabled && !multiTimeframeAnalysis)
+					|| (confluenceEnabled && !confluenceAnalysis);
+				const enrichmentStatus = anyOptionalMissing ? 'partial' : 'full';
+
+				this._recordEnrichmentStatus(enrichmentStatus);
+				return this._toEnrichedAlert(
+					parsedSignal.rawText || '',
+					{
+						symbol,
+						exchange: requestedExchange,
+						timeframe,
+						side: parsedSignal.side,
+					},
+					nativeAnalysis,
+					volumeAnalysis,
+					confluenceAnalysis,
+					multiTimeframeAnalysis,
+					enrichmentStatus,
+					{
+						requestedExchange,
+						mappedExchange: requestedExchange,
+						mapped: false,
+					},
+				);
+			}
+		} catch (err) {
+			this.logger?.warn?.(`[TradingViewMcpService] Native enrichment fallback failed: ${err.message}`);
+		} finally {
+			cleanBudget();
+		}
+		this._recordEnrichmentStatus('failed', 'native_unavailable');
+		return null;
+	}
+
 	async enrichFromSignal(parsedSignal, options = {}) {
 		const cfg = this.getConfig();
 		const budgetMs = options.budgetMs || cfg.enrichmentBudgetMs;
@@ -1004,99 +1132,7 @@ class TradingViewMcpService {
 		};
 
 		if (resolveProviderMode() === 'native') {
-			const nativeSignal = options.signal
-				? AbortSignal.any([options.signal, budgetController.signal])
-				: budgetController.signal;
-			try {
-				const symbol = parsedSignal.symbol.toUpperCase();
-				const requestedExchange = (parsedSignal.exchange || cfg.defaultExchange).toUpperCase();
-				const timeframe = normalizeTradingViewTimeframe(parsedSignal.timeframe || parsedSignal.rawTimeframe, cfg.defaultTimeframe);
-				const nativeAnalysis = await nativeMarketAnalysisService.analyzeSymbol({
-					symbol,
-					exchange: requestedExchange,
-					timeframe,
-					signal: nativeSignal,
-				});
-				if (nativeAnalysis && nativeAnalysis.supported !== false && nativeAnalysis.status === 'ok') {
-					const volumeConfirmationEnabled = Boolean(getRuntimeConfig().ENABLE_TRADINGVIEW_VOLUME_CONFIRMATION);
-					const confluenceEnabled = process.env.ENABLE_TRADINGVIEW_CONFLUENCE_ENRICHMENT === 'true';
-					const multiTimeframeEnabled = process.env.ENABLE_TRADINGVIEW_CONFLUENCE_MULTI_TIMEFRAME === 'true';
-
-					let volumeAnalysis = null;
-					if (volumeConfirmationEnabled) {
-						try {
-							const volRes = await nativeMarketAnalysisService.analyzeVolumeConfirmation({
-								symbol,
-								exchange: requestedExchange,
-								timeframe,
-								signal: nativeSignal,
-							});
-							if (volRes && volRes.supported !== false && volRes.status === 'ok') {
-								volumeAnalysis = volRes;
-							}
-						} catch (err) {
-							this.logger?.warn?.(`[TradingViewMcpService] Native volume confirmation fallback failed: ${err.message}`);
-						}
-					}
-
-					let multiTimeframeAnalysis = null;
-					if (multiTimeframeEnabled || confluenceEnabled) {
-						try {
-							const mtfRes = await nativeMarketAnalysisService.analyzeMultiTimeframe({
-								symbol,
-								exchange: requestedExchange,
-								signal: nativeSignal,
-							});
-							if (mtfRes && mtfRes.supported !== false && mtfRes.status === 'ok') {
-								multiTimeframeAnalysis = mtfRes;
-							}
-						} catch (err) {
-							this.logger?.warn?.(`[TradingViewMcpService] Native multi-timeframe fallback failed: ${err.message}`);
-						}
-					}
-
-					const confluenceAnalysis = confluenceEnabled && multiTimeframeAnalysis
-						? {
-							recommendation: multiTimeframeAnalysis.recommendation?.action || 'HOLD',
-							action: multiTimeframeAnalysis.recommendation?.action || 'HOLD',
-							confidence: multiTimeframeAnalysis.alignment?.confidence || 'medium',
-							htf_alignment: multiTimeframeAnalysis.htf_alignment,
-						}
-						: null;
-
-					const anyOptionalMissing = (volumeConfirmationEnabled && !volumeAnalysis)
-						|| (multiTimeframeEnabled && !multiTimeframeAnalysis)
-						|| (confluenceEnabled && !confluenceAnalysis);
-					const enrichmentStatus = anyOptionalMissing ? 'partial' : 'full';
-
-					this._recordEnrichmentStatus(enrichmentStatus);
-					return this._toEnrichedAlert(
-						parsedSignal.rawText || '',
-						{
-							symbol,
-							exchange: requestedExchange,
-							timeframe,
-							side: parsedSignal.side,
-						},
-						nativeAnalysis,
-						volumeAnalysis,
-						confluenceAnalysis,
-						multiTimeframeAnalysis,
-						enrichmentStatus,
-						{
-							requestedExchange,
-							mappedExchange: requestedExchange,
-							mapped: false,
-						},
-					);
-				}
-			} catch (err) {
-				this.logger?.warn?.(`[TradingViewMcpService] Native enrichment fallback failed: ${err.message}`);
-			} finally {
-				cleanBudget();
-			}
-			this._recordEnrichmentStatus('failed', 'native_unavailable');
-			return null;
+			return this._enrichFromSignalWithNative(parsedSignal, cfg, budgetController, cleanBudget, options);
 		}
 		if (this.isBreakerOpen()) {
 			cleanBudget();
@@ -2065,7 +2101,10 @@ class TradingViewMcpService {
 		const nextSessionId = response.headers.get('mcp-session-id') || sessionId;
 
 		if (!response.ok && !(response.status === 202 && !expectResponse)) {
-			const error = createMcpError(`TradingView MCP HTTP ${response.status}: ${bodyText || 'empty response'}`);
+			const error = createMcpError(`TradingView MCP HTTP ${response.status}: ${bodyText || 'empty response'}`, {
+				httpStatusCode: response.status,
+				...(response.status === 421 ? { retryable: false } : {}),
+			});
 			error.httpStatusCode = response.status;
 			throw error;
 		}
