@@ -1,9 +1,12 @@
 'use strict';
 
 const crypto = require('crypto');
+const firestoreWriteMetricsService = require('../storage/FirestoreWriteMetricsService');
+const { classifyFirestoreError } = require('../storage/firestoreErrorCategories');
 
 const RESERVATION_COLLECTION = 'binanceBracketReservations';
 const ORDER_COLLECTION = 'binanceBracketOrders';
+const READ_METRICS_DOMAIN = 'binanceBracketOrders';
 const TERMINAL_RETENTION_MS = 60 * 60 * 1000;
 const TERMINAL_ORDER_STATUSES = new Set([
 	'FILLED',
@@ -66,7 +69,24 @@ function makeDocumentId(environment, orderList) {
 function createBinanceBracketOrderStorageService({
 	getFirestore,
 	now = Date.now,
+	metrics = firestoreWriteMetricsService,
 } = {}) {
+	function recordReadSuccess() {
+		try {
+			metrics?.recordReadSuccess?.(READ_METRICS_DOMAIN);
+		} catch {
+			// Monitoring must remain fail-open.
+		}
+	}
+
+	function recordReadFailure(error) {
+		try {
+			metrics?.recordReadFailure?.(READ_METRICS_DOMAIN, classifyFirestoreError(error));
+		} catch {
+			// Monitoring must remain fail-open.
+		}
+	}
+
 	function requireFirestore() {
 		let firestore;
 		try {
@@ -389,8 +409,10 @@ function createBinanceBracketOrderStorageService({
 
 			const nextCursor = reachedEnd || !lastScannedDoc ? null : lastScannedDoc;
 			const nextCursorId = nextCursor ? (nextCursor.id || null) : null;
+			recordReadSuccess();
 			return { orders: eligible, nextCursor, nextCursorId };
 		} catch (error) {
+			recordReadFailure(error);
 			if (error instanceof BinanceBracketStorageError) throw error;
 			throw new BinanceBracketStorageError('Non-terminal bracket orders could not be listed');
 		}

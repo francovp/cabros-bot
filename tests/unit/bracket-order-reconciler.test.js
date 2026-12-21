@@ -887,4 +887,94 @@ describe('BracketOrderReconciler (#1646)', () => {
 		await reconciler.runSweep();
 		expect(attempted).toEqual(['first', 'second']);
 	});
+
+	test('records candidate-query success and classified failure in Firestore read health metrics', async () => {
+		const metrics = {
+			recordReadSuccess: jest.fn(),
+			recordReadFailure: jest.fn(),
+		};
+
+		const okFirestore = createInMemoryFirestore();
+		const okStorage = createBinanceBracketOrderStorageService({
+			getFirestore: () => okFirestore,
+			metrics,
+		});
+		await okStorage.listNonTerminalOrderLists({ environment: 'demo', limit: 5 });
+		expect(metrics.recordReadSuccess).toHaveBeenCalledWith(ORDER_COLLECTION);
+		expect(metrics.recordReadFailure).not.toHaveBeenCalled();
+
+		const failingFirestore = {
+			collection() {
+				return {
+					where() {
+						return {
+							limit() {
+								return {
+									async get() {
+										const err = new Error('DEADLINE_EXCEEDED: upstream timeout');
+										err.code = 4;
+										throw err;
+									},
+								};
+							},
+						};
+					},
+				};
+			},
+			async runTransaction(fn) {
+				return fn({});
+			},
+		};
+		const failingStorage = createBinanceBracketOrderStorageService({
+			getFirestore: () => failingFirestore,
+			metrics,
+		});
+		await expect(failingStorage.listNonTerminalOrderLists({ environment: 'demo', limit: 5 }))
+			.rejects.toThrow('Non-terminal bracket orders could not be listed');
+		expect(metrics.recordReadFailure).toHaveBeenCalledWith(ORDER_COLLECTION, expect.any(String));
+		expect(metrics.recordReadFailure.mock.calls[0][1]).not.toBe('unknown');
+	});
+
+	test('enforces sweep timeout on stalled persistence operations and skips subsequent getOrders', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.ENABLE_TRADE_LEDGER = 'true';
+		process.env.BRACKET_AUTO_RECONCILE_TIMEOUT_MS = '1000';
+
+		let releaseWrite;
+		const stalledStorage = {
+			listNonTerminalOrderLists: jest.fn(async () => ({
+				orders: [makeBracketDoc({ listClientOrderId: 'bkt-stall', orderListId: 8001 })],
+				nextCursor: null,
+				nextCursorId: null,
+			})),
+			setReconciliationFillState: jest.fn(() => new Promise((resolve) => {
+				releaseWrite = resolve;
+			})),
+		};
+		const orderService = { getOrders: jest.fn() };
+		const tradeLedger = {
+			isEnabled: () => true,
+			isConfigured: () => true,
+			recordOrderFills: jest.fn(),
+		};
+
+		const reconciler = createBracketOrderReconciler({
+			orderService,
+			bracketStorage: stalledStorage,
+			tradeLedger,
+			portfolioRiskGuard: { refreshStatus: jest.fn() },
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			log: { info: jest.fn(), warn: jest.fn() },
+		});
+
+		const started = Date.now();
+		await reconciler.runSweep();
+		const elapsed = Date.now() - started;
+
+		expect(elapsed).toBeLessThan(1500);
+		if (releaseWrite) releaseWrite();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(orderService.getOrders).not.toHaveBeenCalled();
+	});
 });

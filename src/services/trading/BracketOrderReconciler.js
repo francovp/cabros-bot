@@ -279,14 +279,24 @@ function createBracketOrderReconciler({
 						// Mark pending BEFORE getOrders() writes ALL_DONE so even a mid-sweep crash
 						// or transient ledger failure keeps terminal orders eligible until fills persist.
 						try {
-							await bracketStorage.setReconciliationFillState({
-								environment: config.environment,
-								listClientOrderId,
-								pendingFillReconcile: true,
-							});
+							await withAbortSignal(
+								bracketStorage.setReconciliationFillState({
+									environment: config.environment,
+									listClientOrderId,
+									pendingFillReconcile: true,
+								}),
+								sweepController.signal,
+								'Bracket reconciliation pending-fill mark aborted',
+							);
 						} catch (stateError) {
+							if (stateError?.name === 'AbortError' && sweepController.signal.aborted) throw stateError;
 							log.warn?.('[BracketOrderReconciler] pendingFillReconcile mark failed (fail-open):', stateError?.message || stateError);
 						}
+					}
+
+					if (sweepController.signal.aborted) {
+						stoppedEarly = true;
+						break;
 					}
 
 					const query = {
@@ -318,15 +328,23 @@ function createBracketOrderReconciler({
 						const setupType = result.setupType || record?.request?.setupType || null;
 
 						for (const report of orderList.orderReports) {
+							if (sweepController.signal.aborted) {
+								stoppedEarly = true;
+								break;
+							}
 							if (!hasReportFills(report)) continue;
 							try {
-								const fillResult = await tradeLedger.recordOrderFills({
-									environment: config.environment,
-									order: report,
-									origin,
-									alertId,
-									setupType,
-								});
+								const fillResult = await withAbortSignal(
+									tradeLedger.recordOrderFills({
+										environment: config.environment,
+										order: report,
+										origin,
+										alertId,
+										setupType,
+									}),
+									sweepController.signal,
+									'Bracket reconciliation fill recording aborted',
+								);
 								const written = Number(fillResult?.written) || 0;
 								const duplicates = Number(fillResult?.duplicates) || 0;
 								const failed = Number(fillResult?.failed) || 0;
@@ -341,6 +359,10 @@ function createBracketOrderReconciler({
 									shouldRefreshRiskGuard = true;
 								}
 							} catch (fillError) {
+								if (fillError?.name === 'AbortError' && sweepController.signal.aborted) {
+									stoppedEarly = true;
+									break;
+								}
 								ledgerError = true;
 								orderFillFailed += 1;
 								summary.fillsFailed += 1;
@@ -350,15 +372,25 @@ function createBracketOrderReconciler({
 						}
 					}
 
+					if (stoppedEarly || sweepController.signal.aborted) {
+						stoppedEarly = true;
+						break;
+					}
+
 					if (terminal && ledgerEnabled && ledgerConfigured && canPersistFillState && listClientOrderId) {
 						const fillsConfirmed = hasCompleteFillEvidence(orderList) && orderFillFailed === 0 && !ledgerError;
 						try {
-							await bracketStorage.setReconciliationFillState({
-								environment: config.environment,
-								listClientOrderId,
-								pendingFillReconcile: !fillsConfirmed,
-							});
+							await withAbortSignal(
+								bracketStorage.setReconciliationFillState({
+									environment: config.environment,
+									listClientOrderId,
+									pendingFillReconcile: !fillsConfirmed,
+								}),
+								sweepController.signal,
+								'Bracket reconciliation pending-fill update aborted',
+							);
 						} catch (stateError) {
+							if (stateError?.name === 'AbortError' && sweepController.signal.aborted) throw stateError;
 							log.warn?.('[BracketOrderReconciler] pendingFillReconcile update failed (fail-open):', stateError?.message || stateError);
 						}
 					}
@@ -388,14 +420,20 @@ function createBracketOrderReconciler({
 				rotationCursor = lastAttemptedRecord.id || null;
 			}
 
-			if (shouldRefreshRiskGuard && portfolioRiskGuard && typeof portfolioRiskGuard.refreshStatus === 'function') {
+			if (shouldRefreshRiskGuard && !sweepController.signal.aborted && portfolioRiskGuard && typeof portfolioRiskGuard.refreshStatus === 'function') {
 				try {
-					await portfolioRiskGuard.refreshStatus({
-						environment: config.environment,
-						now: currentTime,
-					});
+					await withAbortSignal(
+						portfolioRiskGuard.refreshStatus({
+							environment: config.environment,
+							now: currentTime,
+						}),
+						sweepController.signal,
+						'Bracket reconciliation risk guard refresh aborted',
+					);
 				} catch (error) {
-					log.warn?.('[BracketOrderReconciler] risk guard refresh failed (fail-open):', error?.message || error);
+					if (!(error?.name === 'AbortError' && sweepController.signal.aborted)) {
+						log.warn?.('[BracketOrderReconciler] risk guard refresh failed (fail-open):', error?.message || error);
+					}
 				}
 			}
 		} catch (error) {
