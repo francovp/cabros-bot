@@ -1453,7 +1453,9 @@ class TradingViewMcpService {
 
 		cleanBudget();
 		const enrichmentStatus = optionalEnrichmentPartial ? 'partial' : 'full';
-		this._recordEnrichmentStatus(enrichmentStatus);
+		if (shouldRecordStatus) {
+			this._recordEnrichmentStatus(enrichmentStatus);
+		}
 
 		if (options.tokenUsage) {
 			if (typeof options.tokenUsage.addSource === 'function') {

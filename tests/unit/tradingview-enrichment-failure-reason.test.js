@@ -332,4 +332,22 @@ describe('TradingView MCP enrichment failure reason (issue #1636)', () => {
 		expect(result).toBeNull();
 		expect(recordSpy).not.toHaveBeenCalled();
 	});
+
+	it('skips recording status when recordStatus is false and MCP enrichment succeeds', async () => {
+		const service = new TradingViewMcpService({ url: 'https://example.invalid/mcp' });
+		jest.spyOn(service, 'callCoinAnalysis').mockResolvedValue({
+			symbol: 'BTCUSDT',
+			exchange: 'BINANCE',
+			timeframe: '4h',
+			current_price: 90000,
+			recommendation: { action: 'BUY' },
+			indicators: { rsi: 55 },
+		});
+		const recordSpy = jest.spyOn(service, '_recordEnrichmentStatus');
+
+		const result = await service.enrichFromAlertText('BTCUSDT(240) pasó a señal de COMPRA', { recordStatus: false });
+		expect(result).toBeTruthy();
+		expect(result.tradingViewEnrichmentApplied).toBe(true);
+		expect(recordSpy).not.toHaveBeenCalled();
+	});
 });
