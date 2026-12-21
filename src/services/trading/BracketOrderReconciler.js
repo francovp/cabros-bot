@@ -291,8 +291,9 @@ function createBracketOrderReconciler({
 
 					const query = {
 						symbol,
-						...(orderListId !== undefined && orderListId !== null ? { orderListId } : {}),
-						...(listClientOrderId !== undefined && listClientOrderId !== null ? { listClientOrderId } : {}),
+						...(orderListId !== undefined && orderListId !== null
+							? { orderListId }
+							: { listClientOrderId }),
 					};
 					const result = await withAbortSignal(
 						orderService.getOrders(query),

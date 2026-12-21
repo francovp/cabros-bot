@@ -234,9 +234,13 @@ function createBinanceBracketOrderStorageService({
 				const terminalAtMs = typeof terminalAt?.toMillis === 'function'
 					? terminalAt.toMillis()
 					: terminalAt instanceof Date ? terminalAt.getTime() : Date.parse(terminalAt);
-				const expiresAt = existing.expiresAt || reservation.expiresAt || (Number.isFinite(terminalAtMs)
-					? new Date(terminalAtMs + TERMINAL_RETENTION_MS)
-					: undefined);
+				// Keep Firestore TTL suspended while background fill reconciliation is pending.
+				const pendingFillReconcile = existing.pendingFillReconcile === true;
+				const expiresAt = pendingFillReconcile
+					? null
+					: (existing.expiresAt || reservation.expiresAt || (Number.isFinite(terminalAtMs)
+						? new Date(terminalAtMs + TERMINAL_RETENTION_MS)
+						: undefined));
 				const detail = sanitizeFirestoreValue({
 					keyHash: resolvedKeyHash,
 					requestFingerprint: requestFingerprint || existing.requestFingerprint,
@@ -276,11 +280,24 @@ function createBinanceBracketOrderStorageService({
 		}
 		const firestore = requireFirestore();
 		const detailRef = firestore.collection(ORDER_COLLECTION).doc(makeDocumentId(environment, { listClientOrderId: listClientOrderId.trim() }));
+		const timestamp = new Date(now());
+		const isPending = Boolean(pendingFillReconcile);
 		const update = {
-			pendingFillReconcile: Boolean(pendingFillReconcile),
-			updatedAt: new Date(now()),
+			pendingFillReconcile: isPending,
+			updatedAt: timestamp,
 		};
 		try {
+			if (isPending) {
+				// Setting expiresAt to null suspends Firestore TTL while fills remain unconfirmed.
+				update.expiresAt = null;
+			} else {
+				const existingSnap = await detailRef.get();
+				const existing = existingSnap?.exists ? (existingSnap.data() || {}) : {};
+				const terminal = existing.terminalAt !== undefined || isTerminalOrderList(existing.orderList || {});
+				if (terminal) {
+					update.expiresAt = new Date(timestamp.getTime() + TERMINAL_RETENTION_MS);
+				}
+			}
 			await detailRef.set(update, { merge: true });
 			return update;
 		} catch {

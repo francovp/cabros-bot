@@ -341,7 +341,6 @@ describe('BracketOrderReconciler (#1646)', () => {
 		expect(orderService.getOrders).toHaveBeenCalledWith({
 			symbol: 'BTCUSDT',
 			orderListId: 1001,
-			listClientOrderId: 'bkt-1',
 		});
 	});
 
@@ -550,15 +549,17 @@ describe('BracketOrderReconciler (#1646)', () => {
 
 		const checkedIds = [];
 		const orderService = {
-			getOrders: jest.fn(async ({ listClientOrderId }) => {
-				checkedIds.push(listClientOrderId);
-				if (listClientOrderId === 'a') {
+			getOrders: jest.fn(async ({ orderListId }) => {
+				const idMap = { 1: 'a', 2: 'b', 3: 'c' };
+				const label = idMap[orderListId] || String(orderListId);
+				checkedIds.push(label);
+				if (label === 'a') {
 					throw new Error('Binance timeout');
 				}
 				return {
 					success: true,
 					environment: 'demo',
-					orderList: makeBracketDoc({ listClientOrderId }).orderList,
+					orderList: makeBracketDoc({ listClientOrderId: label, orderListId }).orderList,
 				};
 			}),
 		};
@@ -729,12 +730,13 @@ describe('BracketOrderReconciler (#1646)', () => {
 
 		const visited = new Set();
 		const orderService = {
-			getOrders: jest.fn(async ({ listClientOrderId }) => {
-				visited.add(listClientOrderId);
+			getOrders: jest.fn(async ({ orderListId }) => {
+				const label = `bkt-${String(orderListId).padStart(2, '0')}`;
+				visited.add(label);
 				return {
 					success: true,
 					environment: 'demo',
-					orderList: makeBracketDoc({ listClientOrderId }).orderList,
+					orderList: makeBracketDoc({ listClientOrderId: label, orderListId }).orderList,
 				};
 			}),
 		};
@@ -822,16 +824,19 @@ describe('BracketOrderReconciler (#1646)', () => {
 		await reconciler.runSweep();
 		let stored = await bracketStorage.getBracketOrder({ environment: 'demo', listClientOrderId: 'bkt-missing-fills' });
 		expect(stored.pendingFillReconcile).toBe(true);
+		expect(stored.expiresAt).toBeNull();
 
-		// Second sweep: reportReadUnavailable still prevents clearing.
+		// Second sweep: reportReadUnavailable still prevents clearing and keeps TTL suspended.
 		await reconciler.runSweep();
 		stored = await bracketStorage.getBracketOrder({ environment: 'demo', listClientOrderId: 'bkt-missing-fills' });
 		expect(stored.pendingFillReconcile).toBe(true);
+		expect(stored.expiresAt).toBeNull();
 
-		// Third sweep: complete fills + hydration OK clears the marker.
+		// Third sweep: complete fills + hydration OK clears the marker and restores TTL.
 		await reconciler.runSweep();
 		stored = await bracketStorage.getBracketOrder({ environment: 'demo', listClientOrderId: 'bkt-missing-fills' });
 		expect(stored.pendingFillReconcile).toBe(false);
+		expect(stored.expiresAt).toBeTruthy();
 	});
 
 	test('advances cursor only past attempted orders when a sweep times out mid-batch', async () => {
@@ -849,9 +854,10 @@ describe('BracketOrderReconciler (#1646)', () => {
 		const attempted = [];
 		const abortController = new AbortController();
 		const orderService = {
-			getOrders: jest.fn(async ({ listClientOrderId }) => {
-				attempted.push(listClientOrderId);
-				if (listClientOrderId === 'first' && !abortController.signal.aborted) {
+			getOrders: jest.fn(async ({ orderListId }) => {
+				const label = orderListId === 1 ? 'first' : 'second';
+				attempted.push(label);
+				if (label === 'first' && !abortController.signal.aborted) {
 					abortController.abort();
 					const err = new Error('aborted');
 					err.name = 'AbortError';
@@ -860,7 +866,7 @@ describe('BracketOrderReconciler (#1646)', () => {
 				return {
 					success: true,
 					environment: 'demo',
-					orderList: makeBracketDoc({ listClientOrderId }).orderList,
+					orderList: makeBracketDoc({ listClientOrderId: label, orderListId }).orderList,
 				};
 			}),
 		};
