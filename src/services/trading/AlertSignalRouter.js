@@ -18,14 +18,25 @@ const { executionSignalFingerprint } = require('./executionSignalEvidence');
 const DEFAULT_MAX_NOTIONAL = 100;
 const DEFAULT_MIN_ABS_SENTIMENT = 0.3;
 const DEFAULT_COOLDOWN_BARS = 1;
+const DEFAULT_FLIP_COOLDOWN_BARS = 0;
 const DEFAULT_RISK_PER_TRADE_QUOTE = 10;
 const DEFAULT_MIN_RISK_REWARD = 1.5;
+const DEFAULT_STOP_LIMIT_OFFSET_BPS = 0;
+const MIN_STOP_LIMIT_OFFSET_BPS = 0;
+const MAX_STOP_LIMIT_OFFSET_BPS = 500;
+const DEFAULT_FEE_BPS_PER_LEG = 0;
+const DEFAULT_STOP_SLIPPAGE_BPS = 0;
 const MAX_TRACKED_ENTRIES = 500;
 
 // Process-local cooldown for auto-trade. Deliberately separate from the
 // notification signalRepeatCooldown store so order suppression can never
 // interfere with alert delivery suppression (or the reverse).
 const autoTradeCooldown = new Map();
+
+// Process-local latest Daily (1D) signal side per exchange|symbol for the
+// opt-in HTF alignment filter (#1642). Follow-up: persist durably in Firestore
+// if cross-restart / multi-replica HTF trend memory is required.
+const htfSignalSide = new Map();
 
 // Mirrors resolveCooldownBars() in signalRepeatCooldown.js: out-of-range integers
 // are clamped to the documented bounds rather than discarded, so an operator typo
@@ -40,13 +51,13 @@ function readIntEnv(name, fallback, { min, max }) {
 	return parsed;
 }
 
-function readFloatEnv(name, fallback, { min, max }) {
+function readFloatEnv(name, fallback, { min, max, clamp = false }) {
 	const raw = process.env[name];
 	if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
 	const parsed = Number(String(raw).trim());
 	if (!Number.isFinite(parsed)) return fallback;
-	if (min !== undefined && parsed < min) return fallback;
-	if (max !== undefined && parsed > max) return fallback;
+	if (min !== undefined && parsed < min) return clamp ? min : fallback;
+	if (max !== undefined && parsed > max) return clamp ? max : fallback;
 	return parsed;
 }
 
@@ -67,11 +78,31 @@ function getAutoTradeConfig() {
 		maxNotional: readFloatEnv('AUTO_TRADE_MAX_NOTIONAL', DEFAULT_MAX_NOTIONAL, { min: 1e-8, max: 1000000 }),
 		// By default SELL closes the full free balance; opt in to cap SELL to AUTO_TRADE_MAX_NOTIONAL.
 		sellCapToMaxNotional: readBoolEnv('AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL', false),
+		// By default SELL exits require direction-aligned bearish LLM sentiment; set false to allow risk-reducing exits when enrichment is missing or neutral.
+		sellRequireSentiment: readBoolEnv('AUTO_TRADE_SELL_REQUIRE_SENTIMENT', true),
 		minAbsSentiment: readFloatEnv('AUTO_TRADE_MIN_ABS_SENTIMENT', DEFAULT_MIN_ABS_SENTIMENT, { min: 0, max: 1 }),
 		cooldownBars: readIntEnv('AUTO_TRADE_COOLDOWN_BARS', DEFAULT_COOLDOWN_BARS, { min: 1, max: 10 }),
+		// Cross-side flip hysteresis and HTF alignment controls (#1642); environment-only, excluded from Remote Config.
+		flipCooldownBars: readIntEnv('AUTO_TRADE_FLIP_COOLDOWN_BARS', DEFAULT_FLIP_COOLDOWN_BARS, { min: 0, max: 10 }),
+		requireHtfAlignment: readBoolEnv('AUTO_TRADE_REQUIRE_HTF_ALIGNMENT', false),
 		// Monetary-risk & protective-exit controls (environment-only, excluded from Remote Config).
 		riskPerTradeQuote: readFloatEnv('AUTO_TRADE_RISK_PER_TRADE_QUOTE', DEFAULT_RISK_PER_TRADE_QUOTE, { min: 1e-8, max: 1000000 }),
 		minRiskReward: readFloatEnv('AUTO_TRADE_MIN_RISK_REWARD', DEFAULT_MIN_RISK_REWARD, { min: 0, max: 100 }),
+		stopLimitOffsetBps: readFloatEnv('AUTO_TRADE_STOP_LIMIT_OFFSET_BPS', DEFAULT_STOP_LIMIT_OFFSET_BPS, {
+			min: MIN_STOP_LIMIT_OFFSET_BPS,
+			max: MAX_STOP_LIMIT_OFFSET_BPS,
+			clamp: true,
+		}),
+		feeBpsPerLeg: readFloatEnv('AUTO_TRADE_FEE_BPS_PER_LEG', DEFAULT_FEE_BPS_PER_LEG, {
+			min: 0,
+			max: 100,
+			clamp: true,
+		}) || 0,
+		stopSlippageBps: readFloatEnv('AUTO_TRADE_STOP_SLIPPAGE_BPS', DEFAULT_STOP_SLIPPAGE_BPS, {
+			min: 0,
+			max: 100,
+			clamp: true,
+		}) || 0,
 		requireProtectiveExit: readBoolEnv('AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT', true),
 		// Preserve the alert repeat-suppression defense in depth for live mode.
 		requireRepeatSuppression: readBoolEnv('ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION', false),
@@ -111,6 +142,33 @@ function recordAutoTradeFire(key, timeframe, { reservationId, signalId } = {}) {
 	autoTradeCooldown.set(key, { firedAt: Date.now(), timeframe, reservationId, signalId });
 }
 
+function buildHtfKey({ exchange, symbol }) {
+	if (!symbol) return null;
+	return [
+		String(exchange || 'BINANCE').toUpperCase(),
+		String(symbol).toUpperCase(),
+	].join('|');
+}
+
+function recordHtfSignal({ exchange, symbol, side }) {
+	const key = buildHtfKey({ exchange, symbol });
+	const normalizedSide = typeof side === 'string' ? side.trim().toUpperCase() : '';
+	if (!key || (normalizedSide !== 'BUY' && normalizedSide !== 'SELL')) return;
+	if (htfSignalSide.has(key)) {
+		htfSignalSide.delete(key);
+	} else if (htfSignalSide.size >= MAX_TRACKED_ENTRIES) {
+		const oldest = htfSignalSide.keys().next();
+		if (!oldest.done) htfSignalSide.delete(oldest.value);
+	}
+	htfSignalSide.set(key, normalizedSide);
+}
+
+function isHtfMisaligned({ exchange, symbol }) {
+	const key = buildHtfKey({ exchange, symbol });
+	if (!key) return false;
+	return htfSignalSide.get(key) === 'SELL';
+}
+
 function toPositiveNumber(value) {
 	if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
 	if (typeof value === 'string' && String(value).trim() !== '') {
@@ -147,7 +205,21 @@ function roundStepFallback(value, stepSize) {
 	return String(Number(stepped.toFixed(decimals)));
 }
 
-function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters }) {
+function normalizeStopLimitOffsetBps(value) {
+	if (!Number.isFinite(value) || value <= MIN_STOP_LIMIT_OFFSET_BPS) return MIN_STOP_LIMIT_OFFSET_BPS;
+	if (value > MAX_STOP_LIMIT_OFFSET_BPS) return MAX_STOP_LIMIT_OFFSET_BPS;
+	return value;
+}
+
+function extractRiskPlan({
+	enriched,
+	currentPrice,
+	minRiskReward,
+	feeBpsPerLeg = DEFAULT_FEE_BPS_PER_LEG,
+	stopSlippageBps = DEFAULT_STOP_SLIPPAGE_BPS,
+	symbolFilters,
+	stopLimitOffsetBps = 0,
+}) {
 	const rawStop = toPositiveNumber(enriched.invalidation_level);
 	const rawTarget = toPositiveNumber(enriched.target_level);
 	if (rawStop === null || rawTarget === null) {
@@ -167,8 +239,50 @@ function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters 
 		return { valid: false, reason: 'PROTECTIVE_EXIT_UNAVAILABLE' };
 	}
 
-	const computedRR = Number(((takeProfitPrice - entryPrice) / (entryPrice - stopPrice)).toFixed(9));
-	if (!Number.isFinite(computedRR) || computedRR < minRiskReward) {
+	const offsetBps = normalizeStopLimitOffsetBps(stopLimitOffsetBps);
+	let stopLimitStr = stopStr;
+	let stopLimitPrice = stopPrice;
+	if (offsetBps > 0) {
+		const rawStopLimit = stopPrice * (1 - offsetBps / 10000);
+		stopLimitStr = roundStepFallback(rawStopLimit, tickSize);
+		stopLimitPrice = Number(stopLimitStr);
+		if (Number.isFinite(stopLimitPrice) && stopLimitPrice >= stopPrice && tickSize) {
+			const tickNum = Number(tickSize);
+			if (Number.isFinite(tickNum) && tickNum > 0 && stopPrice > tickNum) {
+				const tickDecimals = (String(tickSize).split('.')[1] || '').replace(/0+$/, '').length;
+				const steppedDown = (stopPrice - tickNum).toFixed(tickDecimals);
+				stopLimitStr = roundStepFallback(steppedDown, tickSize);
+				stopLimitPrice = Number(stopLimitStr);
+			}
+		}
+		if (!Number.isFinite(stopLimitPrice) || stopLimitPrice <= 0 || stopLimitPrice > stopPrice) {
+			return { valid: false, reason: 'PROTECTIVE_EXIT_UNAVAILABLE' };
+		}
+	}
+
+	const feeRate = feeBpsPerLeg / 10000;
+	const slippageRate = stopSlippageBps / 10000;
+	const grossRewardPerUnit = takeProfitPrice - entryPrice;
+	const grossRiskPerUnit = entryPrice - stopPrice;
+	const entryFeePerUnit = entryPrice * feeRate;
+	const takeProfitFeePerUnit = takeProfitPrice * feeRate;
+	const stopFeePerUnit = stopPrice * feeRate;
+	const stopSlippagePerUnit = stopPrice * slippageRate;
+	const estimatedRoundTripCostAtStopPerUnit = entryFeePerUnit + stopFeePerUnit + stopSlippagePerUnit;
+	const estimatedRoundTripCostAtTargetPerUnit = entryFeePerUnit + takeProfitFeePerUnit;
+	const netRewardPerUnit = grossRewardPerUnit - estimatedRoundTripCostAtTargetPerUnit;
+	const netRiskPerUnit = grossRiskPerUnit + estimatedRoundTripCostAtStopPerUnit;
+	if (!Number.isFinite(netRiskPerUnit) || netRiskPerUnit <= 0) {
+		return { valid: false, reason: 'PROTECTIVE_EXIT_UNAVAILABLE' };
+	}
+
+	if (!Number.isFinite(netRewardPerUnit) || netRewardPerUnit < 0) {
+		return { valid: false, reason: 'RISK_REWARD_BELOW_THRESHOLD' };
+	}
+
+	const grossRiskRewardRatio = Number((grossRewardPerUnit / grossRiskPerUnit).toFixed(9)) || 0;
+	const netRiskRewardRatio = Number((netRewardPerUnit / netRiskPerUnit).toFixed(9)) || 0;
+	if (!Number.isFinite(netRiskRewardRatio) || netRiskRewardRatio < minRiskReward) {
 		return { valid: false, reason: 'RISK_REWARD_BELOW_THRESHOLD' };
 	}
 
@@ -176,11 +290,22 @@ function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters 
 		valid: true,
 		entryStr,
 		stopStr,
+		stopLimitStr,
 		targetStr,
 		entryPrice,
 		stopPrice,
+		stopLimitPrice,
+		stopLimitOffsetBps: offsetBps,
 		takeProfitPrice,
-		riskRewardRatio: computedRR,
+		riskRewardRatio: netRiskRewardRatio,
+		grossRiskRewardRatio,
+		netRiskRewardRatio,
+		grossRiskPerUnit,
+		netRiskPerUnit,
+		feeBpsPerLeg,
+		stopSlippageBps,
+		estimatedRoundTripCostAtStopPerUnit,
+		estimatedRoundTripCostAtTargetPerUnit,
 	};
 }
 
@@ -192,25 +317,29 @@ function extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters 
  */
 function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 	const enriched = alert && typeof alert.enriched === 'object' && alert.enriched !== null ? alert.enriched : null;
-	if (!enriched) return { skip: 'NO_ENRICHED_ALERT' };
-
 	const symbol = parsed && typeof parsed.symbol === 'string' ? parsed.symbol.trim().toUpperCase() : '';
+	const side = parsed && typeof parsed.side === 'string' ? parsed.side.trim().toUpperCase() : '';
+	const sellSentimentBypassed = side === 'SELL' && config.sellRequireSentiment === false;
+
+	if (!enriched && !sellSentimentBypassed) return { skip: 'NO_ENRICHED_ALERT' };
 	if (!symbol) return { skip: 'NO_SYMBOL' };
 
 	// Only a parsed TradingView signal carries an explicit side. Inferring one from
 	// sentiment would risk silently inverting a trader's intent.
-	const side = parsed && typeof parsed.side === 'string' ? parsed.side.trim().toUpperCase() : '';
 	if (side !== 'BUY' && side !== 'SELL') return { skip: 'NO_PARSED_SIDE' };
 
-	const rawScore = enriched.sentiment_score;
-	if (typeof rawScore !== 'number' || !Number.isFinite(rawScore)) return { skip: 'SENTIMENT_SCORE_REQUIRED' };
-	if (Math.abs(rawScore) < config.minAbsSentiment) return { skip: 'SENTIMENT_BELOW_THRESHOLD' };
-	if ((side === 'BUY' && rawScore <= 0) || (side === 'SELL' && rawScore >= 0)) {
-		return { skip: 'SENTIMENT_DIRECTION_MISMATCH' };
+	if (!sellSentimentBypassed) {
+		const rawScore = enriched.sentiment_score;
+		if (typeof rawScore !== 'number' || !Number.isFinite(rawScore)) return { skip: 'SENTIMENT_SCORE_REQUIRED' };
+		if (Math.abs(rawScore) < config.minAbsSentiment) return { skip: 'SENTIMENT_BELOW_THRESHOLD' };
+		if ((side === 'BUY' && rawScore <= 0) || (side === 'SELL' && rawScore >= 0)) {
+			return { skip: 'SENTIMENT_DIRECTION_MISMATCH' };
+		}
 	}
 
-	const currentPrice = toPositiveNumber(enriched.current_price)
-		|| toPositiveNumber(enriched.price_data && enriched.price_data.current_price);
+	const currentPrice = enriched
+		? (toPositiveNumber(enriched.current_price) || toPositiveNumber(enriched.price_data && enriched.price_data.current_price))
+		: null;
 
 	if (side === 'SELL') {
 		let maxNotional = null;
@@ -224,6 +353,7 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 			needsBalanceLookup: true,
 			currentPrice,
 			maxNotional,
+			...(sellSentimentBypassed ? { sentimentGateBypassed: true } : {}),
 			order: {
 				symbol,
 				side,
@@ -243,11 +373,25 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 
 	const requireProtectiveExit = config.requireProtectiveExit !== false;
 	const minRiskReward = Number.isFinite(config.minRiskReward) ? config.minRiskReward : DEFAULT_MIN_RISK_REWARD;
+	const feeBpsPerLeg = Number.isFinite(config.feeBpsPerLeg)
+		? Math.min(100, Math.max(0, config.feeBpsPerLeg)) || 0
+		: DEFAULT_FEE_BPS_PER_LEG;
+	const stopSlippageBps = Number.isFinite(config.stopSlippageBps)
+		? Math.min(100, Math.max(0, config.stopSlippageBps)) || 0
+		: DEFAULT_STOP_SLIPPAGE_BPS;
 	const riskPerTradeQuote = Number.isFinite(config.riskPerTradeQuote) && config.riskPerTradeQuote > 0
 		? config.riskPerTradeQuote
 		: DEFAULT_RISK_PER_TRADE_QUOTE;
 
-	const riskPlan = extractRiskPlan({ enriched, currentPrice, minRiskReward, symbolFilters });
+	const riskPlan = extractRiskPlan({
+		enriched,
+		currentPrice,
+		minRiskReward,
+		feeBpsPerLeg,
+		stopSlippageBps,
+		symbolFilters,
+		stopLimitOffsetBps: config.stopLimitOffsetBps,
+	});
 	if (!riskPlan.valid) {
 		if (requireProtectiveExit) {
 			return { skip: riskPlan.reason };
@@ -266,7 +410,7 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 		};
 	}
 
-	const riskPerUnit = riskPlan.entryPrice - riskPlan.stopPrice;
+	const riskPerUnit = riskPlan.netRiskPerUnit;
 	const rawQty = riskPerTradeQuote / riskPerUnit;
 	// placeBracketOrder() enforces maxNotional on every leg (entry, stop, take-profit).
 	const maxLegPrice = Math.max(riskPlan.entryPrice, riskPlan.takeProfitPrice);
@@ -277,7 +421,7 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 	const minQty = symbolFilters && symbolFilters.minQty ? Number(symbolFilters.minQty) : 0;
 	const minNotional = symbolFilters && symbolFilters.minNotional ? Number(symbolFilters.minNotional) : 0;
 
-	const minLegNotional = quantity * Math.min(riskPlan.entryPrice, riskPlan.stopPrice);
+	const minLegNotional = quantity * Math.min(riskPlan.entryPrice, riskPlan.stopLimitPrice);
 	if (!Number.isFinite(quantity) || quantity <= 0
 		|| (minQty > 0 && quantity < minQty)
 		|| (minNotional > 0 && minLegNotional < minNotional)) {
@@ -304,11 +448,19 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 		plan: {
 			entryPrice: riskPlan.entryStr,
 			stopPrice: riskPlan.stopStr,
+			stopLimitPrice: riskPlan.stopLimitStr,
+			stopLimitOffsetBps: riskPlan.stopLimitOffsetBps,
 			takeProfitPrice: riskPlan.targetStr,
 			quantity: qtyStr,
 			riskQuote: Number((quantity * riskPerUnit).toFixed(8)),
 			notionalQuote: Number((quantity * riskPlan.entryPrice).toFixed(8)),
 			riskRewardRatio: Number(riskPlan.riskRewardRatio.toFixed(4)),
+			grossRiskRewardRatio: Number(riskPlan.grossRiskRewardRatio.toFixed(4)),
+			netRiskRewardRatio: Number(riskPlan.netRiskRewardRatio.toFixed(4)),
+			feeBpsPerLeg: riskPlan.feeBpsPerLeg,
+			stopSlippageBps: riskPlan.stopSlippageBps,
+			estimatedRoundTripCostAtStopQuote: Number((quantity * riskPlan.estimatedRoundTripCostAtStopPerUnit).toFixed(8)),
+			estimatedRoundTripCostAtTargetQuote: Number((quantity * riskPlan.estimatedRoundTripCostAtTargetPerUnit).toFixed(8)),
 		},
 		order: {
 			symbol,
@@ -319,7 +471,7 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 			quantity: qtyStr,
 			price: riskPlan.entryStr,
 			stopPrice: riskPlan.stopStr,
-			stopLimitPrice: riskPlan.stopStr,
+			stopLimitPrice: riskPlan.stopLimitStr,
 			takeProfitPrice: riskPlan.targetStr,
 			dryRun: config.dryRun,
 		},
@@ -473,6 +625,7 @@ function buildExecutionFingerprint({ parsed, order, binanceConfig, intent }) {
 		...(order && order.quantity !== undefined ? { quantity: order.quantity } : {}),
 		...(order && order.price !== undefined ? { price: order.price } : {}),
 		...(order && order.stopPrice !== undefined ? { stopPrice: order.stopPrice } : {}),
+		...(order && order.stopLimitPrice !== undefined && order.stopLimitPrice !== order.stopPrice ? { stopLimitPrice: order.stopLimitPrice } : {}),
 		...(order && order.takeProfitPrice !== undefined ? { takeProfitPrice: order.takeProfitPrice } : {}),
 		environment: binanceConfig && binanceConfig.environment,
 	});
@@ -587,7 +740,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		return { executed: false, reason: intent.skip };
 	}
 
-	const { symbol, side, order, plan } = intent;
+	const { symbol, side, order, plan, sentimentGateBypassed } = intent;
 	if (!config.dryRun && parsed.exchange !== 'BINANCE') {
 		return { executed: false, reason: 'EXCHANGE_NOT_SUPPORTED' };
 	}
@@ -844,6 +997,43 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		return { executed: false, reason: 'COOLDOWN_ACTIVE' };
 	}
 
+	const oppositeCooldownKey = side === 'BUY' && config.flipCooldownBars > 0
+		? buildAutoTradeKey({ exchange: parsed.exchange, symbol, timeframe, side: 'SELL' })
+		: null;
+	if (config.dryRun && oppositeCooldownKey && isInCooldown(oppositeCooldownKey, config.flipCooldownBars)) {
+		console.info('[AlertSignalRouter] auto-trade skipped: flip cooldown active', {
+			symbol,
+			side,
+			timeframe: timeframe || null,
+			flipCooldownBars: config.flipCooldownBars,
+			requestId: requestId || null,
+		});
+		return {
+			executed: false,
+			reason: 'FLIP_COOLDOWN_ACTIVE',
+			symbol,
+			side,
+			...(expectancySnapshot ? { expectancySnapshot } : {}),
+		};
+	}
+
+	if (side === 'BUY' && config.requireHtfAlignment && timeframe !== '1D'
+		&& isHtfMisaligned({ exchange: parsed.exchange, symbol })) {
+		console.info('[AlertSignalRouter] auto-trade skipped: HTF trend misaligned', {
+			symbol,
+			side,
+			timeframe: timeframe || null,
+			requestId: requestId || null,
+		});
+		return {
+			executed: false,
+			reason: 'HTF_TREND_MISALIGNED',
+			symbol,
+			side,
+			...(expectancySnapshot ? { expectancySnapshot } : {}),
+		};
+	}
+
 	const orderNotional = Number.isFinite(order.quoteOrderQty)
 		? order.quoteOrderQty
 		: (Number.isFinite(intent.plan?.notionalQuote) ? intent.plan.notionalQuote : 0);
@@ -865,6 +1055,10 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		}
 	}
 
+	if (config.dryRun && timeframe === '1D') {
+		recordHtfSignal({ exchange: parsed.exchange, symbol, side });
+	}
+
 	// The idempotency key MUST be derived from the signal itself, never from the
 	// per-request id. resolveRequestId() returns a fresh randomUUID() whenever the
 	// caller omits x-request-id (TradingView does not send one), so a key built
@@ -881,6 +1075,10 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			cooldownKey,
 			cooldownMs: config.cooldownBars * TIMEFRAME_BAR_MS[timeframe],
 		};
+		if (oppositeCooldownKey) {
+			reserveOptions.flipCooldownKey = oppositeCooldownKey;
+			reserveOptions.flipCooldownMs = config.flipCooldownBars * TIMEFRAME_BAR_MS[timeframe];
+		}
 		if (
 			side === 'BUY'
 			&& guardResult
@@ -903,6 +1101,22 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		if (reservation.state === 'conflict') return { executed: false, reason: 'SIGNAL_ID_CONFLICT' };
 		if (reservation.state === 'duplicate') return { executed: false, reason: 'SIGNAL_ALREADY_RESERVED' };
 		if (reservation.state === 'cooldown') return { executed: false, reason: 'COOLDOWN_ACTIVE' };
+		if (reservation.state === 'flip_cooldown') {
+			console.info('[AlertSignalRouter] auto-trade skipped: flip cooldown active', {
+				symbol,
+				side,
+				timeframe: timeframe || null,
+				flipCooldownBars: config.flipCooldownBars,
+				requestId: requestId || null,
+			});
+			return {
+				executed: false,
+				reason: 'FLIP_COOLDOWN_ACTIVE',
+				symbol,
+				side,
+				...(expectancySnapshot ? { expectancySnapshot } : {}),
+			};
+		}
 		if (reservation.state === 'risk_limit') {
 			return {
 				executed: false,
@@ -913,6 +1127,10 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			};
 		}
 		if (reservation.state !== 'reserved') return { executed: false, reason: 'DURABLE_RESERVATION_UNAVAILABLE' };
+
+		if (timeframe === '1D') {
+			recordHtfSignal({ exchange: parsed.exchange, symbol, side });
+		}
 
 		if (executionGate.isGateEnabled()) {
 			executionGate.recordLifecycle(signalId, 'reserved', { reservationId: reservation.id });
@@ -1198,6 +1416,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			dryRun: false,
 			...(plan ? { plan } : {}),
 			...(expectancySnapshot ? { expectancySnapshot } : {}),
+			...(sentimentGateBypassed ? { sentimentGateBypassed: true } : {}),
 		};
 	}
 
@@ -1244,6 +1463,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			dryRun: Boolean(result && result.dryRun),
 			environment: result && result.environment,
 			orderId: result?.order?.orderId ?? result?.orderList?.orderListId ?? null,
+			...(sentimentGateBypassed ? { sentimentGateBypassed: true } : {}),
 		});
 
 		return {
@@ -1257,6 +1477,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			...(result?.orderList?.orderListId !== undefined ? { orderListId: result.orderList.orderListId } : {}),
 			...(plan ? { plan } : {}),
 			...(expectancySnapshot ? { expectancySnapshot } : {}),
+			...(sentimentGateBypassed ? { sentimentGateBypassed: true } : {}),
 		};
 	} catch (error) {
 		console.warn('[AlertSignalRouter] auto-trade order failed (fail-open)', {
@@ -1299,5 +1520,6 @@ module.exports = {
 	clearAutoTradeCooldown,
 	__resetForTesting: () => {
 		autoTradeCooldown.clear();
+		htfSignalSide.clear();
 	},
 };
