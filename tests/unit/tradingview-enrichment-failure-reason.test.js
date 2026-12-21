@@ -245,6 +245,9 @@ describe('TradingView MCP enrichment failure reason (issue #1636)', () => {
 
 			service.isEnabled.mockReturnValue(false);
 			expect(service.shouldFallbackToNative()).toBe(true);
+
+			delete process.env.ENABLE_TRADINGVIEW_MCP_ENRICHMENT;
+			expect(service.shouldFallbackToNative()).toBe(false);
 		} finally {
 			if (originalFlag === undefined) delete process.env.ENABLE_TRADINGVIEW_MCP_ENRICHMENT;
 			else process.env.ENABLE_TRADINGVIEW_MCP_ENRICHMENT = originalFlag;
