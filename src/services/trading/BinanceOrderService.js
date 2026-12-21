@@ -2192,7 +2192,7 @@ function createBinanceOrderService({
 			}
 		},
 
-		async cancelOrderList(body = {}) {
+		async cancelOrderIfNew(body = {}) {
 			const config = getConfig();
 			if (!config.enabled) {
 				throw new BinanceOrderRequestError('Binance trading is disabled', 'FEATURE_DISABLED', 403);
@@ -2205,34 +2205,10 @@ function createBinanceOrderService({
 				);
 			}
 
-			const symbol = typeof body.symbol === 'string' ? body.symbol.trim().toUpperCase() : '';
-			if (!/^[A-Z0-9]{5,20}$/.test(symbol)) {
-				throw new BinanceOrderRequestError('symbol must be a Binance Spot symbol such as BTCUSDT');
-			}
+			const { symbol, orderId, origClientOrderId } = normalizeCancelRequest(body);
+
 			if (!config.allowedSymbols.includes(symbol)) {
 				throw new BinanceOrderRequestError('symbol is not allowed for Binance trading');
-			}
-
-			let orderListId;
-			if (hasQueryParam(body.orderListId)) {
-				const orderListIdStr = String(body.orderListId).trim();
-				if (!/^\d+$/.test(orderListIdStr) || !Number.isSafeInteger(Number(orderListIdStr)) || Number(orderListIdStr) < 0) {
-					throw new BinanceOrderRequestError('orderListId must be a non-negative integer');
-				}
-				orderListId = Number.parseInt(orderListIdStr, 10);
-			}
-
-			let listClientOrderId;
-			if (hasQueryParam(body.listClientOrderId)) {
-				const clientOrderIdStr = String(body.listClientOrderId).trim();
-				if (!/^[A-Za-z0-9._:-]{1,36}$/.test(clientOrderIdStr)) {
-					throw new BinanceOrderRequestError('listClientOrderId must be 1-36 chars using letters, digits, ., _, :, or -');
-				}
-				listClientOrderId = clientOrderIdStr;
-			}
-
-			if (orderListId === undefined && listClientOrderId === undefined) {
-				throw new BinanceOrderRequestError('orderListId or listClientOrderId is required');
 			}
 
 			let client;
@@ -2245,9 +2221,9 @@ function createBinanceOrderService({
 					503,
 				);
 			}
-			if (typeof client.cancelOCO !== 'function') {
+			if (typeof client.cancelOrder !== 'function') {
 				throw new BinanceOrderServiceError(
-					'Binance client does not support order list cancellation',
+					'Binance client does not support order cancellation',
 					'BINANCE_CLIENT_UNAVAILABLE',
 					503,
 				);
@@ -2255,40 +2231,55 @@ function createBinanceOrderService({
 
 			const params = {
 				symbol,
-				...(orderListId !== undefined ? { orderListId } : {}),
-				...(listClientOrderId !== undefined ? { listClientOrderId } : {}),
+				...(orderId !== undefined ? { orderId } : {}),
+				...(origClientOrderId !== undefined ? { origClientOrderId } : {}),
+				cancelRestrictions: 'ONLY_NEW',
 			};
 
 			try {
-				const response = await withTimeout(client.cancelOCO(params), config.timeoutMs);
-				const orderList = await buildOrderListResponse(response || {}, { client, config });
+				const response = await withTimeout(client.cancelOrder(params), config.timeoutMs);
 				return {
 					success: true,
 					environment: config.environment,
 					cancelled: true,
-					orderList,
+					order: sanitizeOrderResponse(response || {}),
 				};
 			} catch (error) {
+				const rawCode = Number(error?.code ?? error?.body?.code);
+				const rawMessage = String(error?.message || error?.body?.msg || '');
+				const isCancelRestrictionViolation = (
+					rawCode === -2011
+					&& /cancel\s*restrictions?|only_new|not\s+in\s+new\s+status/i.test(rawMessage)
+				) || /cancel\s*restrictions?|only_new/i.test(rawMessage);
+				if (isCancelRestrictionViolation) {
+					const reqError = new BinanceOrderRequestError(
+						'Binance order is no longer NEW and was not cancelled',
+						'CANCEL_RESTRICTIONS_NOT_MET',
+						409,
+					);
+					reqError.clientOrderId = origClientOrderId || null;
+					throw reqError;
+				}
 				if (isOrderNotFoundError(error) || isAlreadyTerminalOrderError(error)) {
-					const reqError = new BinanceOrderRequestError('Binance order list not found', 'ORDER_LIST_NOT_FOUND', 404);
-					reqError.listClientOrderId = listClientOrderId || null;
+					const reqError = new BinanceOrderRequestError('Binance order not found', 'ORDER_NOT_FOUND', 404);
+					reqError.clientOrderId = origClientOrderId || null;
 					throw reqError;
 				}
 				if (isDefinitiveBinanceRejection(error)) {
 					const reqError = new BinanceOrderRequestError(
-						'Binance rejected the order list cancel request',
+						'Binance rejected the conditional cancel request',
 						'BINANCE_REQUEST_REJECTED',
 						400,
 					);
-					reqError.listClientOrderId = listClientOrderId || null;
+					reqError.clientOrderId = origClientOrderId || null;
 					throw reqError;
 				}
 				const svcError = new BinanceOrderServiceError(
-					'Binance order list cancel request failed; the order list may still be open, retry the status check before resubmitting',
+					'Binance conditional cancel request failed; the order may still be open, retry the status check before resubmitting',
 					'BINANCE_QUERY_FAILED',
 					502,
 				);
-				svcError.listClientOrderId = listClientOrderId || null;
+				svcError.clientOrderId = origClientOrderId || null;
 				throw svcError;
 			}
 		},

@@ -204,7 +204,7 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 			ttlConfig,
 		})).toMatchObject({ cancel: false, reason: 'not_expired' });
 
-		// Stale NEW zero-fill order (computed from createdAtMs + 1H)
+		// Stale NEW zero-fill order (computed from createdAtMs + 1h)
 		expect(evaluateStaleEntryExpiry({
 			record: baseRecord,
 			orderList: makeOpenBracketOrderList(),
@@ -214,6 +214,7 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 			cancel: true,
 			expiresAtMs: 1_700_000_000_000 + 3_600_000,
 			reason: STALE_ENTRY_TTL_CANCEL_REASON,
+			workingOrder: { orderId: 101, clientOrderId: null },
 		});
 
 		// Explicit entryExpiresAt overrides bar computation
@@ -230,6 +231,7 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 			cancel: true,
 			expiresAtMs: Date.parse(explicitExpiresAt),
 			reason: STALE_ENTRY_TTL_CANCEL_REASON,
+			workingOrder: { orderId: 101, clientOrderId: null },
 		});
 
 		// PARTIALLY_FILLED must NEVER be cancelled
@@ -259,14 +261,14 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
 		process.env.ENABLE_BINANCE_TRADING = 'true';
 
-		const cancelOrderList = jest.fn();
+		const cancelOrderIfNew = jest.fn();
 		const reconciler = createBracketOrderReconciler({
 			orderService: {
 				getOrders: jest.fn().mockResolvedValue({
 					origin: 'auto_trade',
 					orderList: makeOpenBracketOrderList(),
 				}),
-				cancelOrderList,
+				cancelOrderIfNew,
 			},
 			bracketStorage: {
 				listNonTerminalOrderLists: jest.fn().mockResolvedValue({
@@ -276,7 +278,7 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 						orderListId: 42,
 						listClientOrderId: 'list-ttl-1',
 						createdAtMs: 1_700_000_000_000,
-						request: { origin: 'auto_trade', side: 'BUY', signalTimeframe: '1H' },
+						request: { origin: 'auto_trade', side: 'BUY', signalTimeframe: '1h' },
 					}],
 					nextCursor: null,
 					nextCursorId: null,
@@ -291,32 +293,79 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 
 		const summary = await reconciler.runSweep({ currentTime: 1_700_010_000_000 });
 		expect(summary.expiredCancelled).toBe(0);
-		expect(cancelOrderList).not.toHaveBeenCalled();
+		expect(cancelOrderIfNew).not.toHaveBeenCalled();
 	});
 
-	test('runSweep cancels stale NEW zero-fill entry, records reason, refreshes risk guard, and notifies fail-open', async () => {
+	test('runSweep never cancels stale orders with omitted/unknown origin', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.AUTO_TRADE_ENTRY_TTL_MS = '60000';
+
+		const cancelOrderIfNew = jest.fn();
+		const reconciler = createBracketOrderReconciler({
+			orderService: {
+				getOrders: jest.fn().mockResolvedValue({
+					origin: null,
+					orderList: makeOpenBracketOrderList(),
+				}),
+				cancelOrderIfNew,
+			},
+			bracketStorage: {
+				listNonTerminalOrderLists: jest.fn().mockResolvedValue({
+					orders: [{
+						id: 'demo_manual',
+						symbol: 'BTCUSDT',
+						orderListId: 99,
+						listClientOrderId: 'list-manual-no-origin',
+						createdAtMs: 1_700_000_000_000,
+						request: { side: 'BUY', entryExpiresAt: new Date(1_700_005_000_000).toISOString() },
+					}],
+					nextCursor: null,
+					nextCursorId: null,
+				}),
+			},
+			tradeLedger: { isEnabled: () => false, isConfigured: () => false },
+			portfolioRiskGuard: { refreshStatus: jest.fn() },
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			now: () => 1_700_010_000_000,
+			log: { info: jest.fn(), warn: jest.fn() },
+		});
+
+		const summary = await reconciler.runSweep({ currentTime: 1_700_010_000_000 });
+		expect(summary.expiredCancelled).toBe(0);
+		expect(cancelOrderIfNew).not.toHaveBeenCalled();
+	});
+
+	test('runSweep cancels stale NEW zero-fill entry via ONLY_NEW, re-fetches, records reason, refreshes risk guard, and notifies fail-open', async () => {
 		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
 		process.env.ENABLE_BINANCE_TRADING = 'true';
 		process.env.AUTO_TRADE_ENTRY_TTL_MS = '60000';
 
 		const cancelledList = makeCancelledBracketOrderList();
-		const cancelOrderList = jest.fn().mockResolvedValue({
+		const cancelOrderIfNew = jest.fn().mockResolvedValue({
 			success: true,
 			cancelled: true,
-			orderList: cancelledList,
+			order: { orderId: 101, status: 'CANCELED' },
 		});
+		const getOrders = jest.fn()
+			.mockResolvedValueOnce({
+				origin: 'auto_trade',
+				request: { origin: 'auto_trade', side: 'BUY', entryExpiresAt: new Date(1_700_005_000_000).toISOString() },
+				orderList: makeOpenBracketOrderList(),
+			})
+			.mockResolvedValueOnce({
+				origin: 'auto_trade',
+				request: { origin: 'auto_trade', side: 'BUY', entryExpiresAt: new Date(1_700_005_000_000).toISOString() },
+				orderList: cancelledList,
+			});
 		const recordOrderList = jest.fn().mockResolvedValue({ orderListId: 42, terminal: true });
 		const refreshStatus = jest.fn().mockResolvedValue({});
 		const onStaleEntryCancelled = jest.fn().mockRejectedValue(new Error('notify down'));
 
 		const reconciler = createBracketOrderReconciler({
 			orderService: {
-				getOrders: jest.fn().mockResolvedValue({
-					origin: 'auto_trade',
-					request: { origin: 'auto_trade', side: 'BUY', entryExpiresAt: new Date(1_700_005_000_000).toISOString() },
-					orderList: makeOpenBracketOrderList(),
-				}),
-				cancelOrderList,
+				getOrders,
+				cancelOrderIfNew,
 			},
 			bracketStorage: {
 				listNonTerminalOrderLists: jest.fn().mockResolvedValue({
@@ -342,7 +391,8 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 		});
 
 		const summary = await reconciler.runSweep({ currentTime: 1_700_010_000_000 });
-		expect(cancelOrderList).toHaveBeenCalledWith({ symbol: 'BTCUSDT', orderListId: 42 });
+		expect(cancelOrderIfNew).toHaveBeenCalledWith({ symbol: 'BTCUSDT', orderId: 101 });
+		expect(getOrders).toHaveBeenCalledTimes(2);
 		expect(recordOrderList).toHaveBeenCalledWith(expect.objectContaining({
 			environment: 'demo',
 			symbol: 'BTCUSDT',
@@ -356,30 +406,33 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 		expect(summary.errors).toBe(0);
 	});
 
-	test('runSweep records concurrent fills returned by cancelOrderList', async () => {
+	test('runSweep reconciles concurrent fills and preserves protection when ONLY_NEW rejects cancellation', async () => {
 		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
 		process.env.ENABLE_BINANCE_TRADING = 'true';
 		process.env.AUTO_TRADE_ENTRY_TTL_MS = '60000';
 
-		const filledOnCancel = makeCancelledBracketOrderList({
+		const filledAfterRace = makeOpenBracketOrderList({
 			workingStatus: 'FILLED',
 			workingExecutedQty: '0.01000000',
 			workingFills: [{ tradeId: 9001, qty: '0.01000000', price: '50000.00' }],
 		});
 		const recordOrderFills = jest.fn().mockResolvedValue({ written: 1, duplicates: 0, failed: 0 });
-		const setReconciliationFillState = jest.fn().mockResolvedValue({});
+		const recordOrderList = jest.fn();
 
 		const reconciler = createBracketOrderReconciler({
 			orderService: {
-				getOrders: jest.fn().mockResolvedValue({
-					origin: 'auto_trade',
-					orderList: makeOpenBracketOrderList(),
-				}),
-				cancelOrderList: jest.fn().mockResolvedValue({
-					success: true,
-					cancelled: true,
-					orderList: filledOnCancel,
-				}),
+				getOrders: jest.fn()
+					.mockResolvedValueOnce({
+						origin: 'auto_trade',
+						orderList: makeOpenBracketOrderList(),
+					})
+					.mockResolvedValueOnce({
+						origin: 'auto_trade',
+						orderList: filledAfterRace,
+					}),
+				cancelOrderIfNew: jest.fn().mockRejectedValue(
+					Object.assign(new Error('not in NEW status'), { code: 'CANCEL_RESTRICTIONS_NOT_MET', statusCode: 409 }),
+				),
 			},
 			bracketStorage: {
 				listNonTerminalOrderLists: jest.fn().mockResolvedValue({
@@ -394,8 +447,8 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 					nextCursor: null,
 					nextCursorId: null,
 				}),
-				recordOrderList: jest.fn().mockResolvedValue({ orderListId: 42, terminal: true }),
-				setReconciliationFillState,
+				recordOrderList,
+				setReconciliationFillState: jest.fn().mockResolvedValue({}),
 			},
 			tradeLedger: {
 				isEnabled: () => true,
@@ -410,13 +463,10 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 
 		const summary = await reconciler.runSweep({ currentTime: 1_700_010_000_000 });
 		expect(recordOrderFills).toHaveBeenCalledTimes(1);
+		expect(recordOrderList).not.toHaveBeenCalled();
 		expect(summary.fillsWritten).toBe(1);
-		expect(summary.expiredCancelled).toBe(1);
-		expect(setReconciliationFillState).toHaveBeenLastCalledWith({
-			environment: 'demo',
-			listClientOrderId: 'list-ttl-1',
-			pendingFillReconcile: false,
-		});
+		expect(summary.expiredCancelled).toBe(0);
+		expect(summary.errors).toBe(0);
 	});
 
 	test('runSweep keeps PARTIALLY_FILLED orders open and stays fail-open on cancel error', async () => {
@@ -424,7 +474,7 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 		process.env.ENABLE_BINANCE_TRADING = 'true';
 		process.env.AUTO_TRADE_ENTRY_TTL_MS = '60000';
 
-		const cancelOrderList = jest.fn()
+		const cancelOrderIfNew = jest.fn()
 			.mockRejectedValueOnce(Object.assign(new Error('timeout'), { code: 'BINANCE_QUERY_FAILED' }));
 
 		const reconciler = createBracketOrderReconciler({
@@ -446,7 +496,7 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 							listClientOrderId: 'list-stale',
 						}),
 					}),
-				cancelOrderList,
+				cancelOrderIfNew,
 			},
 			bracketStorage: {
 				listNonTerminalOrderLists: jest.fn().mockResolvedValue({
@@ -480,13 +530,13 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 		});
 
 		const summary = await reconciler.runSweep({ currentTime: 1_700_010_000_000 });
-		expect(cancelOrderList).toHaveBeenCalledTimes(1);
-		expect(cancelOrderList).toHaveBeenCalledWith({ symbol: 'BTCUSDT', orderListId: 2 });
+		expect(cancelOrderIfNew).toHaveBeenCalledTimes(1);
+		expect(cancelOrderIfNew).toHaveBeenCalledWith({ symbol: 'BTCUSDT', orderId: 101 });
 		expect(summary.errors).toBe(1);
 		expect(summary.expiredCancelled).toBe(0);
 	});
 
-	test('BinanceOrderService.cancelOrderList validates input and maps not-found errors', async () => {
+	test('BinanceOrderService.cancelOrderIfNew uses ONLY_NEW and maps restriction and not-found errors', async () => {
 		process.env.ENABLE_BINANCE_TRADING = 'true';
 		process.env.BINANCE_TRADING_ENV = 'demo';
 		process.env.BINANCE_API_KEY = 'test-key';
@@ -494,29 +544,40 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 		process.env.BINANCE_TRADING_ALLOWED_SYMBOLS = 'BTCUSDT';
 		process.env.BINANCE_TRADING_MAX_NOTIONAL = '100';
 
-		const cancelOCO = jest.fn()
-			.mockResolvedValueOnce(makeCancelledBracketOrderList({ orderListId: 55 }))
+		const cancelOrder = jest.fn()
+			.mockResolvedValueOnce({ symbol: 'BTCUSDT', orderId: 101, status: 'CANCELED' })
+			.mockRejectedValueOnce({ code: -2011, message: 'Order was not canceled due to cancel restrictions.' })
 			.mockRejectedValueOnce({ code: -2013, message: 'Order does not exist.' });
 
 		const service = createBinanceOrderService({
-			createClient: () => ({ cancelOCO }),
+			createClient: () => ({ cancelOrder }),
 		});
 
-		await expect(service.cancelOrderList({ symbol: 'BTCUSDT' })).rejects.toMatchObject({
+		await expect(service.cancelOrderIfNew({ symbol: 'BTCUSDT' })).rejects.toMatchObject({
 			code: 'INVALID_ORDER_REQUEST',
 		});
-		await expect(service.cancelOrderList({ symbol: 'ETHUSDT', orderListId: 55 })).rejects.toMatchObject({
+		await expect(service.cancelOrderIfNew({ symbol: 'ETHUSDT', orderId: 101 })).rejects.toMatchObject({
 			code: 'INVALID_ORDER_REQUEST',
 		});
 
-		const res = await service.cancelOrderList({ symbol: 'BTCUSDT', orderListId: 55 });
+		const res = await service.cancelOrderIfNew({ symbol: 'BTCUSDT', orderId: 101 });
 		expect(res.cancelled).toBe(true);
-		expect(res.orderList.orderListId).toBe(55);
-		expect(cancelOCO).toHaveBeenCalledWith({ symbol: 'BTCUSDT', orderListId: 55 });
+		expect(res.order.orderId).toBe(101);
+		expect(cancelOrder).toHaveBeenCalledWith({
+			symbol: 'BTCUSDT',
+			orderId: 101,
+			cancelRestrictions: 'ONLY_NEW',
+		});
 
-		await expect(service.cancelOrderList({ symbol: 'BTCUSDT', listClientOrderId: 'list-missing' }))
+		await expect(service.cancelOrderIfNew({ symbol: 'BTCUSDT', orderId: 101 }))
 			.rejects.toMatchObject({
-				code: 'ORDER_LIST_NOT_FOUND',
+				code: 'CANCEL_RESTRICTIONS_NOT_MET',
+				statusCode: 409,
+			});
+
+		await expect(service.cancelOrderIfNew({ symbol: 'BTCUSDT', origClientOrderId: 'order-missing' }))
+			.rejects.toMatchObject({
+				code: 'ORDER_NOT_FOUND',
 				statusCode: 404,
 			});
 	});
