@@ -42,6 +42,13 @@ describe('signalClassifier', () => {
 			['BINANCE:BTCUSDT(4h) cambió a señal de VENTA', 'reversal'],
 			['BINANCE:SOLUSDT(15m) cambio a senal de compra', 'reversal'],
 			['BINANCE:SOLUSDT(15m) cambio a senal de venta', 'reversal'],
+			// Post-fix production alerts using "pasó a señal de ..." (#1637).
+			['BINANCE:ETHUSDT(240) pasó a señal de VENTA', 'reversal'],
+			['BINANCE:BTCUSDT(240) pasó a señal de VENTA', 'reversal'],
+			['BINANCE:BTCUSDT(1h) pasó a señal de COMPRA', 'reversal'],
+			['BTCUSDT(240) pasó a señal de VENTA', 'reversal'],
+			['BINANCE:SOLUSDT(15m) paso a senal de compra', 'reversal'],
+			['BINANCE:SOLUSDT(15m) paso a senal de venta', 'reversal'],
 			// Trend continuation: trend/continuation vocabulary.
 			['BTCUSDT uptrend continuation on 4h', 'trend_continuation'],
 			['ETHUSDT trend continuation entry', 'trend_continuation'],
@@ -73,6 +80,8 @@ describe('signalClassifier', () => {
 			// Structural breakout and news catalysts outrank a Spanish directional flip (#1637).
 			expect(classifySignal('BTCUSDT breakout cambió a señal de COMPRA')).toBe('breakout');
 			expect(classifySignal('BTCUSDT news: cambió a señal de VENTA')).toBe('news_event');
+			expect(classifySignal('BTCUSDT breakout pasó a señal de COMPRA')).toBe('breakout');
+			expect(classifySignal('BTCUSDT news: pasó a señal de VENTA')).toBe('news_event');
 		});
 
 		it('prefers a caller-supplied explicit class over the derived one', () => {
@@ -101,9 +110,11 @@ describe('signalClassifier', () => {
 			// unclassifiable: forcing a class here would break the "unknown
 			// stays honest" rule.
 			'BINANCE:ETHUSDT (4h) COMPRA',
-			'BTCUSDT(240) pasó a señal de VENTA',
-			// Incomplete Spanish flip fragment without direction stays unknown (#1637).
+			// Incomplete Spanish flip fragments without direction stay unknown (#1637).
 			'BINANCE:SOLUSDT(D) cambió a señal',
+			'BINANCE:SOLUSDT(240) pasó a señal',
+			// Operational messages stay unknown (#1637).
+			'[SHIPPED] Issue #1637 merged via PR #1654',
 		])('returns unknown for unclassifiable payload %j', (text) => {
 			expect(classifySignal(text)).toBe('unknown');
 		});

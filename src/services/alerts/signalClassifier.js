@@ -152,6 +152,8 @@ const RULES = [
 			'change of trend',
 			'cambio a senal de compra',
 			'cambio a senal de venta',
+			'paso a senal de compra',
+			'paso a senal de venta',
 			'double top',
 			'double bottom',
 			'head and shoulders',
