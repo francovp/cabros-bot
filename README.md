@@ -392,11 +392,18 @@ All five settings are non-secret and Firebase Remote Config eligible. `/api/stat
 
 The Remote Config bootstrap fetch uses environment values because the published template must load before its values can be read. After bootstrap, the `REMOTE_CONFIG_REFRESH_JITTER_MS` override resolves through per-worker environment, per-worker Remote Config, global Remote Config, global environment, then its schema default; it offsets only the first scheduled refresh.
 
-### Background BRACKET_LIMIT Order Reconciler (#1646)
+### Background BRACKET_LIMIT Order Reconciler (#1646, #1647)
 
-An opt-in, default-off background worker (`BracketOrderReconciler`) periodically queries non-terminal `binanceBracketOrders` in Firestore, calls the read-only Binance order-list lookup (`getOrders` / `getOCO` + `hydrateOrderListReports`), persists updated sanitized state, and idempotently records executed entry/exit fills in `tradeFills` so `PortfolioRiskGuardService` and P&L stay accurate. It never submits, cancels, or modifies orders.
+An opt-in, default-off background worker (`BracketOrderReconciler`) periodically queries non-terminal `binanceBracketOrders` in Firestore, calls the Binance order-list lookup (`getOrders` / `getOCO` + `hydrateOrderListReports`), persists updated sanitized state, and idempotently records executed entry/exit fills in `tradeFills` so `PortfolioRiskGuardService` and P&L stay accurate. When both TTL settings remain at `0` (default), it never submits, cancels, or modifies orders.
 
-Prerequisites: `ENABLE_BRACKET_AUTO_RECONCILE=true` and `ENABLE_BINANCE_TRADING=true` (plus `ENABLE_TRADE_LEDGER=true` to persist fills into `tradeFills`). Enable this background worker in **production only**: PR preview environments (including OpenClaw, Render, Vercel, and Railway previews) automatically keep it disabled even when both flags are inherited as `true`, including when `FIRESTORE_EMULATOR_HOST` is set, so previews never spend Firestore quota, call Binance, or write reconciliation state/fills. Manual order lookups are unaffected. All five settings are environment-only trading/exchange-weight controls and are excluded from Firebase Remote Config:
+When either `AUTO_TRADE_ENTRY_TTL_BARS` or `AUTO_TRADE_ENTRY_TTL_MS` is set above `0`, the reconciler additionally enforces opt-in stale-entry expiry (#1647) and may cancel an expired working `GTC` `BRACKET_LIMIT` entry using atomic `cancelRestrictions: 'ONLY_NEW'` (recording `cancelReason: 'STALE_ENTRY_TTL_EXPIRED'`). Cancellation is strictly fail-closed and requires **all** of the following:
+- `ENABLE_BRACKET_AUTO_RECONCILE=true` and `ENABLE_BINANCE_TRADING=true` (reconciler enabled in production; stays off in PR previews).
+- Explicit stored provenance `origin === 'auto_trade'` (omitted/unknown/manual origins are never cancelled).
+- Non-terminal order list with fresh hydrated reports (`reportReadUnavailable !== true`) and strictly zero fills / zero `executedQty` across every report (`PARTIALLY_FILLED` and `FILLED` entries and their protective TP/SL legs are never cancelled).
+- Exactly one matching working `LIMIT` entry order with status `NEW`.
+- Expiry reached (`now >= expiresAtMs`) from stored `request.entryExpiresAt` or `createdAtMs + ttlMs`. `AUTO_TRADE_ENTRY_TTL_MS` takes precedence over `AUTO_TRADE_ENTRY_TTL_BARS` when `> 0`. On concurrent fill rejection (`CANCEL_RESTRICTIONS_NOT_MET` / `ORDER_NOT_FOUND`), the reconciler skips cancellation and re-fetches exchange state so fills are recorded while protective legs remain intact.
+
+Prerequisites: `ENABLE_BRACKET_AUTO_RECONCILE=true` and `ENABLE_BINANCE_TRADING=true` (plus `ENABLE_TRADE_LEDGER=true` to persist fills into `tradeFills`). Enable this background worker in **production only**: PR preview environments (including OpenClaw, Render, Vercel, and Railway previews) automatically keep it disabled even when both flags are inherited as `true`, including when `FIRESTORE_EMULATOR_HOST` is set, so previews never spend Firestore quota, call Binance, or write reconciliation state/fills. Manual order lookups are unaffected. All seven settings are environment-only trading/exchange-weight/monetary-risk controls and are excluded from Firebase Remote Config:
 
 | Variable | Default | Range | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -405,6 +412,8 @@ Prerequisites: `ENABLE_BRACKET_AUTO_RECONCILE=true` and `ENABLE_BINANCE_TRADING=
 | `BRACKET_AUTO_RECONCILE_BATCH_SIZE` | `5` | `1`–`25` | Maximum non-terminal bracket order lists inspected per sweep. |
 | `BRACKET_AUTO_RECONCILE_TIMEOUT_MS` | `15000` | `1000`–`60000` | Per-sweep `AbortController` timeout budget (ms). |
 | `BRACKET_AUTO_RECONCILE_STARTUP_JITTER_MS` | `5000` | `0`–`30000` | Maximum startup delay before the first sweep (`0` disables jitter). |
+| `AUTO_TRADE_ENTRY_TTL_BARS` | `0` | `0`–`100` | Opt-in TTL in signal timeframe bars for unfilled `GTC` `BRACKET_LIMIT` auto-trade entries (`0` disables; requires `ENABLE_BRACKET_AUTO_RECONCILE=true`). |
+| `AUTO_TRADE_ENTRY_TTL_MS` | `0` | `0`–`2592000000` | Opt-in TTL in milliseconds for unfilled `GTC` `BRACKET_LIMIT` auto-trade entries (`0` disables; overrides `AUTO_TRADE_ENTRY_TTL_BARS` when `> 0`; requires `ENABLE_BRACKET_AUTO_RECONCILE=true`). |
 
 ### Multi-Channel Notification Dispatch
 - **Preview Redrive Isolation**: PR preview environments (including OpenClaw PR previews) automatically resolve `ENABLE_NOTIFICATION_REDRIVE` to `false` when sharing production Firestore — even if the base environment sets `true` — unless isolated test storage is configured via `FIRESTORE_EMULATOR_HOST`. On disabled previews, `/api/status` and `/api/capabilities` report `featureFlags.notificationRedrive: false` and `dependencies.notificationRedrive.status: "disabled"`, and no redrive sweeps or telemetry-sync timers run. Production workers are unchanged.
