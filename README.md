@@ -396,7 +396,7 @@ The Remote Config bootstrap fetch uses environment values because the published 
 
 An opt-in, default-off background worker (`BracketOrderReconciler`) periodically queries non-terminal `binanceBracketOrders` in Firestore, calls the read-only Binance order-list lookup (`getOrders` / `getOCO` + `hydrateOrderListReports`), persists updated sanitized state, and idempotently records executed entry/exit fills in `tradeFills` so `PortfolioRiskGuardService` and P&L stay accurate. It never submits, cancels, or modifies orders.
 
-Prerequisites: `ENABLE_BRACKET_AUTO_RECONCILE=true` and `ENABLE_BINANCE_TRADING=true` (plus `ENABLE_TRADE_LEDGER=true` to persist fills into `tradeFills`). All five settings are environment-only trading/exchange-weight controls and are excluded from Firebase Remote Config:
+Prerequisites: `ENABLE_BRACKET_AUTO_RECONCILE=true` and `ENABLE_BINANCE_TRADING=true` (plus `ENABLE_TRADE_LEDGER=true` to persist fills into `tradeFills`). Enable this background worker in **production only**: PR preview environments (including OpenClaw, Render, Vercel, and Railway previews) automatically keep it disabled even when both flags are inherited as `true`, including when `FIRESTORE_EMULATOR_HOST` is set, so previews never spend Firestore quota, call Binance, or write reconciliation state/fills. Manual order lookups are unaffected. All five settings are environment-only trading/exchange-weight controls and are excluded from Firebase Remote Config:
 
 | Variable | Default | Range | Purpose |
 | :--- | :--- | :--- | :--- |
