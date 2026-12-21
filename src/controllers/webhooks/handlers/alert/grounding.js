@@ -19,6 +19,48 @@ const {
 const { TokenUsageTracker, tokenCostBudgetService } = require('../../../../lib/tokenUsage');
 
 const ENRICHMENT_PROVIDER_OUTCOMES = Symbol.for('cabros-bot.alert.enrichment-provider-outcomes');
+const ENRICHMENT_FAILURE_REASON = Symbol.for('cabros-bot.alert.enrichment-failure-reason');
+
+function resolveMcpFailureReason(error) {
+	if (!error || typeof error !== 'object') return null;
+	if (typeof tradingViewMcpService._formatFailureReason === 'function') {
+		const formatted = tradingViewMcpService._formatFailureReason(error);
+		if (typeof formatted === 'string' && formatted.trim()) {
+			return formatted.trim().slice(0, 64);
+		}
+	}
+	if (typeof error.category === 'string' && error.category.trim()) {
+		if ((error.category === 'http_4xx' || error.category === 'http_5xx') && Number.isInteger(error.httpStatusCode)) {
+			return `http_${error.httpStatusCode}`;
+		}
+		return error.category.trim().slice(0, 64);
+	}
+	if (Number.isInteger(error.httpStatusCode)) {
+		return `http_${error.httpStatusCode}`;
+	}
+	if (error.mcpBudgetExhausted === true) {
+		return 'timeout';
+	}
+	const message = typeof error.message === 'string' ? error.message : '';
+	const name = typeof error.name === 'string' ? error.name : '';
+	if (/circuit breaker/i.test(message)) return 'circuit_breaker_open';
+	const httpMatch = message.match(/\bHTTP\s+([45]\d\d)\b/i);
+	if (httpMatch) return `http_${httpMatch[1]}`;
+	if (/timeout|timed[ -]?out|aborted|ETIMEDOUT/i.test(message) || /AbortError|TimeoutError/i.test(name)) return 'timeout';
+	if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|socket hang up/i.test(message)) return 'network_error';
+	return message ? 'request_failed' : null;
+}
+
+function attachFailureReason(result, reason) {
+	if (!result || typeof result !== 'object' || typeof reason !== 'string' || !reason.trim()) return result;
+	Object.defineProperty(result, ENRICHMENT_FAILURE_REASON, {
+		configurable: false,
+		enumerable: false,
+		value: reason.trim().slice(0, 64),
+		writable: false,
+	});
+	return result;
+}
 
 function getTradingViewProviderStatus(enrichedAlert, failed) {
 	if (failed) return 'failed';
@@ -728,14 +770,30 @@ async function enrichAlert(alert, options = {}) {
 	const isMcpEnabled = shouldUseTradingViewData && tradingViewMcpService.isEnabled();
 	let geminiStatus = isGeminiEnabled ? 'pending' : 'not_attempted';
 	let tradingViewMcpStatus = isMcpEnabled ? 'pending' : 'not_attempted';
-	const withProviderOutcomes = (result) => attachProviderOutcomes(sanitizeSetupPairing(result), {
-		...(isGeminiEnabled ? { gemini: { status: geminiStatus } } : {}),
-		...(isMcpEnabled ? { tradingViewMcp: { status: tradingViewMcpStatus } } : {}),
-	});
+	let tradingViewMcpFailureReason = null;
+	const withProviderOutcomes = (result) => {
+		const withOutcomes = attachProviderOutcomes(sanitizeSetupPairing(result), {
+			...(isGeminiEnabled ? { gemini: { status: geminiStatus } } : {}),
+			...(isMcpEnabled ? { tradingViewMcp: { status: tradingViewMcpStatus } } : {}),
+		});
+		if (tradingViewMcpStatus === 'failed' && tradingViewMcpFailureReason) {
+			return attachFailureReason(withOutcomes, tradingViewMcpFailureReason);
+		}
+		return withOutcomes;
+	};
 
 	if (!isGeminiEnabled && !isMcpEnabled) {
 		return null;
 	}
+
+	const onTradingViewFailureReason = typeof options.onTradingViewFailureReason === 'function'
+		? options.onTradingViewFailureReason
+		: null;
+	const notifyFailureReason = (reason) => {
+		if (onTradingViewFailureReason && typeof reason === 'string' && reason.trim()) {
+			onTradingViewFailureReason(reason.trim().slice(0, 64));
+		}
+	};
 
 	let mcpEnrichedAlert = null;
 	let mcpEnrichmentFailed = false;
@@ -743,9 +801,19 @@ async function enrichAlert(alert, options = {}) {
 		try {
 			mcpEnrichedAlert = await tradingViewMcpService.enrichFromAlertText(text, { tokenUsage });
 			tradingViewMcpStatus = getTradingViewProviderStatus(mcpEnrichedAlert, false);
+			if (!mcpEnrichedAlert) {
+				if (typeof tradingViewMcpService.isBreakerOpen === 'function' && tradingViewMcpService.isBreakerOpen()) {
+					tradingViewMcpFailureReason = 'circuit_breaker_open';
+				} else if (typeof tradingViewMcpService.getLastEnrichmentFailureReason === 'function') {
+					tradingViewMcpFailureReason = tradingViewMcpService.getLastEnrichmentFailureReason();
+				}
+				notifyFailureReason(tradingViewMcpFailureReason);
+			}
 		} catch (error) {
 			mcpEnrichmentFailed = true;
 			tradingViewMcpStatus = 'failed';
+			tradingViewMcpFailureReason = resolveMcpFailureReason(error);
+			notifyFailureReason(tradingViewMcpFailureReason);
 			console.warn('[Alert] TradingView MCP enrichment failed, continuing with grounding flow:', error.message);
 		}
 	}
@@ -932,6 +1000,7 @@ module.exports = {
 	deriveSearchQuery,
 	enrichAlert,
 	ENRICHMENT_PROVIDER_OUTCOMES,
+	ENRICHMENT_FAILURE_REASON,
 	_selectRiskMetadataForTesting: selectRiskMetadata,
 	_mergeEnrichmentDataForTesting: mergeEnrichmentData,
 	_sanitizeSetupPairingForTesting: sanitizeSetupPairing,

@@ -387,6 +387,7 @@ class TradingViewMcpService {
 		this.warmupSchedulerTimer = null;
 		this.isWarmupSchedulerRunning = false;
 		this._warmupInFlightPromise = null;
+		this._lastEnrichmentFailureReason = null;
 		this.mcpToolInventory = new McpToolInventory({
 			url: config.url || process.env.TRADINGVIEW_MCP_URL || DEFAULT_TRADINGVIEW_MCP_URL,
 			logger: this.logger,
@@ -408,6 +409,7 @@ class TradingViewMcpService {
 		this.lastAdminPageSentAt = null;
 		this.hasActiveOutagePage = false;
 		this.enrichmentEvents = [];
+		this._lastEnrichmentFailureReason = null;
 		this.baseAttemptStats = createEmptyBaseAttemptStats();
 		this.baseAttemptDurations = [];
 		this.toolMetrics = {};
@@ -1093,13 +1095,13 @@ class TradingViewMcpService {
 			} finally {
 				cleanBudget();
 			}
-			this._recordEnrichmentStatus('failed');
+			this._recordEnrichmentStatus('failed', 'native_unavailable');
 			return null;
 		}
 		if (this.isBreakerOpen()) {
 			cleanBudget();
 			this.logger?.info?.(`[TradingViewMcpService] Circuit breaker is OPEN (${this.consecutiveFailures} consecutive failures); skipping enrichment to fail open immediately.`);
-			this._recordEnrichmentStatus('failed');
+			this._recordEnrichmentStatus('failed', 'circuit_breaker_open');
 			return null;
 		}
 
@@ -1256,7 +1258,6 @@ class TradingViewMcpService {
 		// Budget still applies for volume confirmation, but the budget timer
 		// is stopped after the entire enrichment (coin + volume) completes.
 		if (!result.success) {
-			this._recordEnrichmentStatus('failed');
 			cleanBudget();
 			// Preserve the budget-exhaustion marker across the wrapper message, so the
 			// classifier still recognises our own deadline after the error is re-wrapped.
@@ -1273,6 +1274,7 @@ class TradingViewMcpService {
 			if (result.retryable === false) {
 				failure.retryable = false;
 			}
+			this._recordEnrichmentStatus('failed', this._formatFailureReason(failure));
 			throw failure;
 		}
 
@@ -2504,7 +2506,19 @@ class TradingViewMcpService {
 		}
 	}
 
-	_recordEnrichmentStatus(status) {
+	getLastEnrichmentFailureReason() {
+		return this._lastEnrichmentFailureReason || null;
+	}
+
+	_formatFailureReason(error) {
+		const category = this._getErrorCategory(error);
+		if ((category === 'http_4xx' || category === 'http_5xx') && Number.isInteger(error?.httpStatusCode)) {
+			return `http_${error.httpStatusCode}`;
+		}
+		return category;
+	}
+
+	_recordEnrichmentStatus(status, failureReason = null) {
 		if (!['full', 'partial', 'failed'].includes(status)) {
 			return;
 		}
@@ -2513,6 +2527,11 @@ class TradingViewMcpService {
 		this.enrichmentEvents = this.enrichmentEvents
 			.filter(event => event.timestamp > now - ENRICHMENT_WINDOW_MS);
 		this.enrichmentEvents.push({ status, timestamp: now });
+
+		const normalizedFailureReason = status === 'failed' && typeof failureReason === 'string' && failureReason.trim()
+			? failureReason.trim().slice(0, 64)
+			: null;
+		this._lastEnrichmentFailureReason = status === 'failed' ? normalizedFailureReason : null;
 
 		const countKey = `${status}Count`;
 		const enrichment = this.runtimeStatus.enrichment || {
@@ -2526,6 +2545,7 @@ class TradingViewMcpService {
 			enrichment: {
 				...enrichment,
 				lastStatus: status,
+				lastFailureReason: status === 'failed' ? normalizedFailureReason : null,
 				[countKey]: enrichment[countKey] + 1,
 			},
 		};
