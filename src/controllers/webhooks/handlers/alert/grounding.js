@@ -3,6 +3,7 @@ const { groundAlert } = require('../../../../services/grounding/grounding');
 const { getGroundingModelName } = require('../../../../services/grounding/runtimeModels');
 const { getRuntimeConfig } = require('../../../../services/remoteConfig/RemoteConfigService');
 const { tradingViewMcpService } = require('../../../../services/tradingview/TradingViewMcpService');
+const { resolveProviderMode } = require('../../../../services/marketData/capabilityMatrix');
 const { parseTradingViewSignal } = require('../../../../services/tradingview/parseTradingViewSignal');
 const { isEnrichmentRenderable } = require('../../../../services/grounding/renderableEnrichment');
 const { hasConfluenceEvidence } = require('../../../../services/tradingview/confluenceEvidence');
@@ -798,23 +799,105 @@ async function enrichAlert(alert, options = {}) {
 	let mcpEnrichedAlert = null;
 	let mcpEnrichmentFailed = false;
 	if (isMcpEnabled) {
-		try {
-			mcpEnrichedAlert = await tradingViewMcpService.enrichFromAlertText(text, { tokenUsage });
-			tradingViewMcpStatus = getTradingViewProviderStatus(mcpEnrichedAlert, false);
-			if (!mcpEnrichedAlert) {
-				if (typeof tradingViewMcpService.isBreakerOpen === 'function' && tradingViewMcpService.isBreakerOpen()) {
-					tradingViewMcpFailureReason = 'circuit_breaker_open';
-				} else if (typeof tradingViewMcpService.getLastEnrichmentFailureReason === 'function') {
-					tradingViewMcpFailureReason = tradingViewMcpService.getLastEnrichmentFailureReason();
+		const providerMode = resolveProviderMode();
+		const canFallbackToNative = providerMode === 'auto'
+			&& typeof tradingViewMcpService.enrichFromAlertTextWithNative === 'function';
+		const rawBudgetMs = Number(tradingViewMcpService.getConfig?.()?.enrichmentBudgetMs);
+		const enrichmentBudgetMs = Number.isFinite(rawBudgetMs) && rawBudgetMs > 0 ? rawBudgetMs : 0;
+		const enrichmentStartedAt = Date.now();
+		const recordFinalEnrichmentOutcome = (status, failureReason = null) => {
+			if (typeof tradingViewMcpService._recordEnrichmentStatus === 'function' && (status === 'full' || status === 'partial' || status === 'failed')) {
+				tradingViewMcpService._recordEnrichmentStatus(status, status === 'failed' ? failureReason : null);
+			}
+		};
+		const tryNativeFallback = async (reasonForLog) => {
+			if (!canFallbackToNative) return null;
+			const remainingBudgetMs = enrichmentBudgetMs > 0
+				? enrichmentBudgetMs - (Date.now() - enrichmentStartedAt)
+				: null;
+			if (remainingBudgetMs !== null && remainingBudgetMs <= 0) {
+				console.warn(`[Alert] TradingView MCP unavailable (${reasonForLog}); enrichment budget exhausted (${enrichmentBudgetMs}ms), skipping native fallback`);
+				return null;
+			}
+			try {
+				const nativeOptions = remainingBudgetMs !== null
+					? { tokenUsage, budgetMs: remainingBudgetMs, recordStatus: false }
+					: { tokenUsage, recordStatus: false };
+				const nativeResult = await tradingViewMcpService.enrichFromAlertTextWithNative(text, nativeOptions);
+				if (nativeResult) {
+					console.warn(`[Alert] TradingView MCP unavailable (${reasonForLog}); applied native market analysis fallback`);
+					return nativeResult;
 				}
+			} catch (nativeError) {
+				console.warn(`[Alert] Native enrichment fallback failed after MCP failure (${reasonForLog}): ${nativeError.message}`);
+			}
+			return null;
+		};
+
+		if (providerMode === 'auto' && canFallbackToNative && typeof tradingViewMcpService.shouldFallbackToNative === 'function' && tradingViewMcpService.shouldFallbackToNative()) {
+			tradingViewMcpFailureReason = 'circuit_breaker_open';
+			mcpEnrichedAlert = await tryNativeFallback('circuit_breaker_open');
+			if (mcpEnrichedAlert) {
+				tradingViewMcpStatus = getTradingViewProviderStatus(mcpEnrichedAlert, false);
+				tradingViewMcpFailureReason = null;
+				recordFinalEnrichmentOutcome(tradingViewMcpStatus);
+			} else {
+				tradingViewMcpStatus = 'failed';
+				recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason);
 				notifyFailureReason(tradingViewMcpFailureReason);
 			}
-		} catch (error) {
-			mcpEnrichmentFailed = true;
-			tradingViewMcpStatus = 'failed';
-			tradingViewMcpFailureReason = resolveMcpFailureReason(error);
-			notifyFailureReason(tradingViewMcpFailureReason);
-			console.warn('[Alert] TradingView MCP enrichment failed, continuing with grounding flow:', error.message);
+		} else {
+			try {
+				const mcpCallOptions = canFallbackToNative ? { tokenUsage, recordStatus: false } : { tokenUsage };
+				mcpEnrichedAlert = await tradingViewMcpService.enrichFromAlertText(text, mcpCallOptions);
+				tradingViewMcpStatus = getTradingViewProviderStatus(mcpEnrichedAlert, false);
+				if (!mcpEnrichedAlert) {
+					if (typeof tradingViewMcpService.isBreakerOpen === 'function' && tradingViewMcpService.isBreakerOpen()) {
+						tradingViewMcpFailureReason = 'circuit_breaker_open';
+					} else if (typeof tradingViewMcpService.getLastEnrichmentFailureReason === 'function') {
+						tradingViewMcpFailureReason = tradingViewMcpService.getLastEnrichmentFailureReason();
+					}
+					const nativeResult = tradingViewMcpFailureReason === 'circuit_breaker_open'
+						? await tryNativeFallback(tradingViewMcpFailureReason)
+						: null;
+					if (nativeResult) {
+						mcpEnrichedAlert = nativeResult;
+						tradingViewMcpStatus = getTradingViewProviderStatus(mcpEnrichedAlert, false);
+						tradingViewMcpFailureReason = null;
+						if (canFallbackToNative) {
+							recordFinalEnrichmentOutcome(tradingViewMcpStatus);
+						}
+					} else {
+						if (canFallbackToNative && tradingViewMcpStatus === 'failed') {
+							recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason);
+						}
+						notifyFailureReason(tradingViewMcpFailureReason);
+					}
+				} else if (canFallbackToNative) {
+					recordFinalEnrichmentOutcome(tradingViewMcpStatus);
+				}
+			} catch (error) {
+				const reason = resolveMcpFailureReason(error);
+				const nativeResult = await tryNativeFallback(reason || 'mcp_error');
+				if (nativeResult) {
+					mcpEnrichedAlert = nativeResult;
+					mcpEnrichmentFailed = false;
+					tradingViewMcpStatus = getTradingViewProviderStatus(mcpEnrichedAlert, false);
+					tradingViewMcpFailureReason = null;
+					if (canFallbackToNative) {
+						recordFinalEnrichmentOutcome(tradingViewMcpStatus);
+					}
+				} else {
+					mcpEnrichmentFailed = true;
+					tradingViewMcpStatus = 'failed';
+					tradingViewMcpFailureReason = reason;
+					if (canFallbackToNative) {
+						recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason);
+					}
+					notifyFailureReason(tradingViewMcpFailureReason);
+					console.warn('[Alert] TradingView MCP enrichment failed, continuing with grounding flow:', error.message);
+				}
+			}
 		}
 	}
 

@@ -235,7 +235,7 @@ describe('Render signal outcome worker blueprint', () => {
 		const webBlueprint = blueprint.slice(0, blueprint.indexOf('- type: worker'));
 
 		expect(webBlueprint).toContain(
-			"- key: ENABLE_EQUITY_MARKET_DATA\n    value: 'true'\n    previewValue: 'false'",
+			'- key: ENABLE_EQUITY_MARKET_DATA\n    value: \'true\'\n    previewValue: \'false\'',
 		);
 		expect(webBlueprint).toContain('- key: EQUITY_MARKET_DATA_PROVIDER\n    value: twelve-data');
 		expect(webBlueprint).toContain('- key: TWELVE_DATA_BASE_URL\n    value: https://api.twelvedata.com');
