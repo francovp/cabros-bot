@@ -1058,4 +1058,72 @@ describe('BracketOrderReconciler (#1646)', () => {
 		expect(metrics.recordReadFailure).toHaveBeenCalledWith(ORDER_COLLECTION, expect.any(String));
 		expect(metrics.recordReadFailure.mock.calls[0][1]).not.toBe('unknown');
 	});
+
+	test('prevents overlapping sweeps and drains timed-out in-flight lookups on stopWorker', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.ENABLE_TRADE_LEDGER = 'false';
+		process.env.BRACKET_AUTO_RECONCILE_TIMEOUT_MS = '1000';
+
+		let releaseLookup;
+		let lookupSettled = false;
+		const storage = {
+			listNonTerminalOrderLists: jest.fn(async () => ({
+				orders: [makeBracketDoc({ listClientOrderId: 'bkt-slow', orderListId: 9901 })],
+				nextCursor: null,
+				nextCursorId: null,
+			})),
+		};
+		const orderService = {
+			getOrders: jest.fn(() => new Promise((resolve) => {
+				releaseLookup = () => {
+					lookupSettled = true;
+					resolve({
+						success: true,
+						environment: 'demo',
+						orderList: makeBracketDoc({ listClientOrderId: 'bkt-slow', orderListId: 9901 }).orderList,
+					});
+				};
+			})),
+		};
+		const reconciler = createBracketOrderReconciler({
+			orderService,
+			bracketStorage: storage,
+			tradeLedger: { isEnabled: () => false, isConfigured: () => false },
+			portfolioRiskGuard: { refreshStatus: jest.fn() },
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			log: { info: jest.fn(), warn: jest.fn() },
+		});
+
+		// First sweep times out while getOrders() is still running.
+		await reconciler.runSweep();
+		expect(lookupSettled).toBe(false);
+
+		// A follow-up sweep must skip while the detached lookup is still in flight.
+		const overlapSummary = await reconciler.runSweep();
+		expect(overlapSummary).toMatchObject({ skipped: true, reason: 'previous_operation_pending' });
+		expect(orderService.getOrders).toHaveBeenCalledTimes(1);
+
+		// stopWorker({ drain: true }) must wait until the detached lookup settles.
+		let drainFinished = false;
+		const stopPromise = reconciler.stopWorker({ drain: true }).then(() => {
+			drainFinished = true;
+		});
+		await new Promise((resolve) => setTimeout(resolve, 25));
+		expect(drainFinished).toBe(false);
+
+		releaseLookup();
+		await stopPromise;
+		expect(lookupSettled).toBe(true);
+		expect(drainFinished).toBe(true);
+
+		// Once settled, a subsequent sweep runs normally.
+		orderService.getOrders.mockResolvedValueOnce({
+			success: true,
+			environment: 'demo',
+			orderList: makeBracketDoc({ listClientOrderId: 'bkt-slow', orderListId: 9901 }).orderList,
+		});
+		const nextSummary = await reconciler.runSweep();
+		expect(nextSummary.skipped).toBe(false);
+	});
 });

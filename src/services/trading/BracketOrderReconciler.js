@@ -145,8 +145,19 @@ function createBracketOrderReconciler({
 	let shuttingDown = false;
 	let activeAbortController = null;
 	let inFlightSweep = null;
+	const inFlightOps = new Set();
 	let rotationCursor = null;
 	let rotationCursorDoc = null;
+
+	function trackOperation(promise) {
+		const wrapped = Promise.resolve(promise)
+			.catch(() => {})
+			.finally(() => {
+				inFlightOps.delete(wrapped);
+			});
+		inFlightOps.add(wrapped);
+		return promise;
+	}
 
 	const stats = {
 		sweepsRun: 0,
@@ -198,6 +209,11 @@ function createBracketOrderReconciler({
 			summary.reason = 'aborted';
 			return summary;
 		}
+		if (inFlightOps.size > 0) {
+			summary.skipped = true;
+			summary.reason = 'previous_operation_pending';
+			return summary;
+		}
 
 		let config;
 		try {
@@ -239,12 +255,12 @@ function createBracketOrderReconciler({
 			}
 
 			const { orders = [], nextCursor = null, nextCursorId = null } = await withAbortSignal(
-				bracketStorage.listNonTerminalOrderLists({
+				trackOperation(bracketStorage.listNonTerminalOrderLists({
 					environment: config.environment,
 					limit: settings.batchSize,
 					afterDoc: rotationCursorDoc,
 					afterId: rotationCursor,
-				}),
+				})),
 				sweepController.signal,
 				'Bracket reconciliation list aborted',
 			);
@@ -280,11 +296,11 @@ function createBracketOrderReconciler({
 						// or transient ledger failure keeps terminal orders eligible until fills persist.
 						try {
 							await withAbortSignal(
-								bracketStorage.setReconciliationFillState({
+								trackOperation(bracketStorage.setReconciliationFillState({
 									environment: config.environment,
 									listClientOrderId,
 									pendingFillReconcile: true,
-								}),
+								})),
 								sweepController.signal,
 								'Bracket reconciliation pending-fill mark aborted',
 							);
@@ -310,7 +326,7 @@ function createBracketOrderReconciler({
 							: { listClientOrderId }),
 					};
 					const result = await withAbortSignal(
-						orderService.getOrders(query),
+						trackOperation(orderService.getOrders(query)),
 						sweepController.signal,
 						'Bracket reconciliation lookup aborted',
 					);
@@ -339,13 +355,13 @@ function createBracketOrderReconciler({
 							if (!hasReportFills(report)) continue;
 							try {
 								const fillResult = await withAbortSignal(
-									tradeLedger.recordOrderFills({
+									trackOperation(tradeLedger.recordOrderFills({
 										environment: config.environment,
 										order: report,
 										origin,
 										alertId,
 										setupType,
-									}),
+									})),
 									sweepController.signal,
 									'Bracket reconciliation fill recording aborted',
 								);
@@ -385,11 +401,11 @@ function createBracketOrderReconciler({
 						const fillsConfirmed = hasCompleteFillEvidence(orderList) && orderFillFailed === 0 && !ledgerError;
 						try {
 							await withAbortSignal(
-								bracketStorage.setReconciliationFillState({
+								trackOperation(bracketStorage.setReconciliationFillState({
 									environment: config.environment,
 									listClientOrderId,
 									pendingFillReconcile: !fillsConfirmed,
-								}),
+								})),
 								sweepController.signal,
 								'Bracket reconciliation pending-fill update aborted',
 							);
@@ -427,10 +443,10 @@ function createBracketOrderReconciler({
 			if (shouldRefreshRiskGuard && !sweepController.signal.aborted && portfolioRiskGuard && typeof portfolioRiskGuard.refreshStatus === 'function') {
 				try {
 					await withAbortSignal(
-						portfolioRiskGuard.refreshStatus({
+						trackOperation(portfolioRiskGuard.refreshStatus({
 							environment: config.environment,
 							now: currentTime,
-						}),
+						})),
 						sweepController.signal,
 						'Bracket reconciliation risk guard refresh aborted',
 					);
@@ -530,6 +546,9 @@ function createBracketOrderReconciler({
 				// Fail-open on shutdown drain
 			}
 		}
+		if (drain && inFlightOps.size > 0) {
+			await Promise.allSettled([...inFlightOps]);
+		}
 		activeAbortController = null;
 	}
 
@@ -545,6 +564,7 @@ function createBracketOrderReconciler({
 		running = false;
 		shuttingDown = false;
 		inFlightSweep = null;
+		inFlightOps.clear();
 		rotationCursor = null;
 		rotationCursorDoc = null;
 		stats.sweepsRun = 0;
