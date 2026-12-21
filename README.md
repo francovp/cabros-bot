@@ -392,6 +392,20 @@ All five settings are non-secret and Firebase Remote Config eligible. `/api/stat
 
 The Remote Config bootstrap fetch uses environment values because the published template must load before its values can be read. After bootstrap, the `REMOTE_CONFIG_REFRESH_JITTER_MS` override resolves through per-worker environment, per-worker Remote Config, global Remote Config, global environment, then its schema default; it offsets only the first scheduled refresh.
 
+### Background BRACKET_LIMIT Order Reconciler (#1646)
+
+An opt-in, default-off background worker (`BracketOrderReconciler`) periodically queries non-terminal `binanceBracketOrders` in Firestore, calls the read-only Binance order-list lookup (`getOrders` / `getOCO` + `hydrateOrderListReports`), persists updated sanitized state, and idempotently records executed entry/exit fills in `tradeFills` so `PortfolioRiskGuardService` and P&L stay accurate. It never submits, cancels, or modifies orders.
+
+Prerequisites: `ENABLE_BRACKET_AUTO_RECONCILE=true` and `ENABLE_BINANCE_TRADING=true` (plus `ENABLE_TRADE_LEDGER=true` to persist fills into `tradeFills`). All five settings are environment-only trading/exchange-weight controls and are excluded from Firebase Remote Config:
+
+| Variable | Default | Range | Purpose |
+| :--- | :--- | :--- | :--- |
+| `ENABLE_BRACKET_AUTO_RECONCILE` | `false` | `true` / `false` | Enables background reconciliation sweeps (requires `ENABLE_BINANCE_TRADING=true`). |
+| `BRACKET_AUTO_RECONCILE_INTERVAL_MS` | `60000` | `10000`–`3600000` | Delay between reconciliation sweeps (ms). |
+| `BRACKET_AUTO_RECONCILE_BATCH_SIZE` | `5` | `1`–`25` | Maximum non-terminal bracket order lists inspected per sweep. |
+| `BRACKET_AUTO_RECONCILE_TIMEOUT_MS` | `15000` | `1000`–`60000` | Per-sweep `AbortController` timeout budget (ms). |
+| `BRACKET_AUTO_RECONCILE_STARTUP_JITTER_MS` | `5000` | `0`–`30000` | Maximum startup delay before the first sweep (`0` disables jitter). |
+
 ### Multi-Channel Notification Dispatch
 - **Preview Redrive Isolation**: PR preview environments (including OpenClaw PR previews) automatically resolve `ENABLE_NOTIFICATION_REDRIVE` to `false` when sharing production Firestore — even if the base environment sets `true` — unless isolated test storage is configured via `FIRESTORE_EMULATOR_HOST`. On disabled previews, `/api/status` and `/api/capabilities` report `featureFlags.notificationRedrive: false` and `dependencies.notificationRedrive.status: "disabled"`, and no redrive sweeps or telemetry-sync timers run. Production workers are unchanged.
 - **Redrive Idempotency Contract**: Every redrive dispatch threads a deterministic `idempotencyKey` of the form `redrive:<deadLetterId>:<channel>:<attemptNumber>` through `NotificationManager.sendToChannels`. The key is preserved on the redrive Firestore document (`lastIdempotencyKey`) and exposed on every `SendResult.idempotencyKey` so downstream subscribers can dedupe accidental replays even though Telegram has no `sendMessage` idempotency (CB-178). Alert-producing webhooks may also forward an explicit `idempotencyKey` field, which `parseNotificationRouting` validates (≤256 chars) and preserves on the dispatched alert payload.

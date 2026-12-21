@@ -1,9 +1,12 @@
 'use strict';
 
 const crypto = require('crypto');
+const { firestoreWriteMetricsService } = require('../storage/FirestoreWriteMetricsService');
+const { classifyFirestoreError } = require('../storage/firestoreErrorCategories');
 
 const RESERVATION_COLLECTION = 'binanceBracketReservations';
 const ORDER_COLLECTION = 'binanceBracketOrders';
+const READ_METRICS_DOMAIN = 'binanceBracketOrders';
 const TERMINAL_RETENTION_MS = 60 * 60 * 1000;
 const TERMINAL_ORDER_STATUSES = new Set([
 	'FILLED',
@@ -66,7 +69,24 @@ function makeDocumentId(environment, orderList) {
 function createBinanceBracketOrderStorageService({
 	getFirestore,
 	now = Date.now,
+	metrics = firestoreWriteMetricsService,
 } = {}) {
+	function recordReadSuccess() {
+		try {
+			metrics?.recordReadSuccess?.(READ_METRICS_DOMAIN);
+		} catch {
+			// Monitoring must remain fail-open.
+		}
+	}
+
+	function recordReadFailure(error) {
+		try {
+			metrics?.recordReadFailure?.(READ_METRICS_DOMAIN, classifyFirestoreError(error));
+		} catch {
+			// Monitoring must remain fail-open.
+		}
+	}
+
 	function requireFirestore() {
 		let firestore;
 		try {
@@ -234,9 +254,13 @@ function createBinanceBracketOrderStorageService({
 				const terminalAtMs = typeof terminalAt?.toMillis === 'function'
 					? terminalAt.toMillis()
 					: terminalAt instanceof Date ? terminalAt.getTime() : Date.parse(terminalAt);
-				const expiresAt = existing.expiresAt || reservation.expiresAt || (Number.isFinite(terminalAtMs)
-					? new Date(terminalAtMs + TERMINAL_RETENTION_MS)
-					: undefined);
+				// Keep Firestore TTL suspended while background fill reconciliation is pending.
+				const pendingFillReconcile = existing.pendingFillReconcile === true;
+				const expiresAt = pendingFillReconcile
+					? null
+					: (existing.expiresAt || reservation.expiresAt || (Number.isFinite(terminalAtMs)
+						? new Date(terminalAtMs + TERMINAL_RETENTION_MS)
+						: undefined));
 				const detail = sanitizeFirestoreValue({
 					keyHash: resolvedKeyHash,
 					requestFingerprint: requestFingerprint || existing.requestFingerprint,
@@ -270,12 +294,145 @@ function createBinanceBracketOrderStorageService({
 		}
 	}
 
+	async function setReconciliationFillState({ environment, listClientOrderId, pendingFillReconcile } = {}) {
+		if (typeof listClientOrderId !== 'string' || !listClientOrderId.trim()) {
+			return null;
+		}
+		const firestore = requireFirestore();
+		const detailRef = firestore.collection(ORDER_COLLECTION).doc(makeDocumentId(environment, { listClientOrderId: listClientOrderId.trim() }));
+		const timestamp = new Date(now());
+		const isPending = Boolean(pendingFillReconcile);
+		const update = {
+			pendingFillReconcile: isPending,
+			updatedAt: timestamp,
+		};
+		try {
+			if (isPending) {
+				// Setting expiresAt to null suspends Firestore TTL while fills remain unconfirmed.
+				update.expiresAt = null;
+			} else {
+				let existingSnap;
+				try {
+					existingSnap = await detailRef.get();
+				} catch (readError) {
+					recordReadFailure(readError);
+					throw readError;
+				}
+				recordReadSuccess();
+				const existing = existingSnap?.exists ? (existingSnap.data() || {}) : {};
+				const terminal = existing.terminalAt !== undefined || isTerminalOrderList(existing.orderList || {});
+				if (terminal) {
+					update.expiresAt = new Date(timestamp.getTime() + TERMINAL_RETENTION_MS);
+				}
+			}
+			await detailRef.set(update, { merge: true });
+			return update;
+		} catch {
+			throw new BinanceBracketStorageError('Bracket fill reconciliation state could not be updated');
+		}
+	}
+
+	async function listNonTerminalOrderLists({ environment, limit = 10, afterDoc = null, afterId = null } = {}) {
+		if (typeof environment !== 'string' || !environment.trim()) {
+			return { orders: [], nextCursor: null, nextCursorId: null };
+		}
+		const safeLimit = Math.max(1, Math.min(50, Number.isSafeInteger(limit) ? limit : 10));
+		const firestore = requireFirestore();
+		const targetEnv = environment.trim();
+		const pageSize = Math.min(50, Math.max(safeLimit * 2, 10));
+		const maxPages = 10;
+		const eligible = [];
+		let cursorDoc = afterDoc || null;
+		let lastScannedDoc = null;
+		let reachedEnd = false;
+
+		try {
+			// If only a string document ID cursor was supplied, resolve its snapshot so
+			// Firestore `startAfter()` advances the underlying query instead of re-reading page 1.
+			if (!cursorDoc && afterId && typeof firestore.collection(ORDER_COLLECTION).doc === 'function') {
+				const cursorSnap = await firestore.collection(ORDER_COLLECTION).doc(afterId).get();
+				if (cursorSnap?.exists) {
+					cursorDoc = cursorSnap;
+				}
+			}
+
+			for (let page = 0; page < maxPages && eligible.length < safeLimit; page += 1) {
+				let query = firestore.collection(ORDER_COLLECTION)
+					.where('environment', '==', targetEnv);
+				if (cursorDoc && typeof query.startAfter === 'function') {
+					query = query.startAfter(cursorDoc);
+				}
+				query = query.limit(pageSize);
+
+				const snapshot = await query.get();
+				const docs = Array.isArray(snapshot?.docs) ? snapshot.docs : [];
+				if (docs.length === 0) {
+					reachedEnd = true;
+					break;
+				}
+
+				for (const doc of docs) {
+					lastScannedDoc = doc;
+					const data = doc.data ? (doc.data() || {}) : {};
+					if (data.environment && data.environment !== targetEnv) continue;
+					const orderList = data.orderList || {};
+					const status = String(data.status || orderList.listOrderStatus || orderList.listStatusType || '').toUpperCase();
+					const pendingFill = data.pendingFillReconcile === true;
+					const terminal = status === 'ALL_DONE' || isTerminalOrderList(orderList);
+					if (terminal && !pendingFill) continue;
+					if (!orderList.listClientOrderId && orderList.orderListId === undefined) continue;
+					const updatedAtRaw = data.updatedAt;
+					const updatedAtMs = typeof updatedAtRaw?.toMillis === 'function'
+						? updatedAtRaw.toMillis()
+						: updatedAtRaw instanceof Date ? updatedAtRaw.getTime() : (Date.parse(updatedAtRaw) || 0);
+					eligible.push({
+						id: doc.id || makeDocumentId(targetEnv, orderList),
+						environment: targetEnv,
+						symbol: data.symbol || orderList.symbol || null,
+						listClientOrderId: orderList.listClientOrderId || null,
+						orderListId: orderList.orderListId ?? null,
+						status: status || 'UNKNOWN',
+						pendingFillReconcile: pendingFill,
+						request: data.request || null,
+						orderList,
+						updatedAtMs,
+						docSnapshot: doc,
+					});
+					if (eligible.length >= safeLimit) break;
+				}
+
+				if (docs.length < pageSize || typeof query.startAfter !== 'function') {
+					// If we broke early mid-page because eligible reached safeLimit, keep
+					// scanning from lastScannedDoc on the next sweep.
+					if (eligible.length >= safeLimit && lastScannedDoc && lastScannedDoc !== docs[docs.length - 1]) {
+						reachedEnd = false;
+					} else {
+						reachedEnd = true;
+					}
+					break;
+				}
+				cursorDoc = lastScannedDoc;
+			}
+
+			const nextCursor = reachedEnd || !lastScannedDoc ? null : lastScannedDoc;
+			const nextCursorId = nextCursor ? (nextCursor.id || null) : null;
+			recordReadSuccess();
+			return { orders: eligible, nextCursor, nextCursorId };
+		} catch (error) {
+			recordReadFailure(error);
+			if (error instanceof BinanceBracketStorageError) throw error;
+			throw new BinanceBracketStorageError('Non-terminal bracket orders could not be listed');
+		}
+	}
+
 	return {
 		reserve,
 		getReservation,
 		updateReservation,
 		getBracketOrder,
 		recordOrderList,
+		setReconciliationFillState,
+		listNonTerminalOrderLists,
 	};
 }
 
