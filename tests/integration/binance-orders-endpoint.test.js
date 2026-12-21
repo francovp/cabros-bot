@@ -1240,15 +1240,20 @@ describe('Binance orders API', () => {
 		afterEach(() => jest.restoreAllMocks());
 
 		it.each([
-			['base-asset fee', [trade('BTC')], '0.999'],
-			['quote-asset fee', [trade('USDT')], '1.000'],
-			['third-asset fee', [trade('BNB')], '1.000'],
-			['several fills with lot rounding', [trade('BTC', '0.0014', '0.400'), trade('BNB', '0.001', '0.600', 2)], '0.998'],
-		])('delegates sizing for %s and reports the working pair', async (_label, fills, exitQty) => {
+			{ label: 'base-asset fee deducted from proceeds', fills: [trade('BTC')], exitQty: '0.999', expected: 'unknown' },
+			{ label: 'base-asset fee paid from free balance', fills: [trade('BTC')], exitQty: '1.000', expected: 'unknown' },
+			{ label: 'quote-asset fee', fills: [trade('USDT')], exitQty: '1.000', expected: 'protected' },
+			{ label: 'third-asset fee', fills: [trade('BNB')], exitQty: '1.000', expected: 'protected' },
+			{
+				label: 'several fills with lot rounding',
+				fills: [trade('BTC', '0.0014', '0.400'), trade('BNB', '0.001', '0.600', 2)],
+				exitQty: '0.998', expected: 'unknown',
+			},
+		])('delegates sizing for $label and reports $expected', async ({ fills, exitQty, expected }) => {
 			let params;
 			client.postPrivate.mockImplementation(async (_path, orderParams) => {
 				params = orderParams;
-				return orderList(params, { entryStatus: 'NEW', executedQty: '0', exitStatus: 'PENDING_NEW', exitQty: '0' });
+				return orderList(params, { contingencyType: 'OTO', entryStatus: 'NEW', executedQty: '0', exitStatus: 'PENDING_NEW', exitQty: '0' });
 			});
 			const submitted = await postBracket().expect(201);
 			expect(submitted.body.orderList.protectionStatus).toBe('no_fill');
@@ -1262,11 +1267,11 @@ describe('Binance orders API', () => {
 
 			bracketOrderStorageService.recordOrderList.mockClear();
 			binanceOrderAuditService.recordMutation.mockClear();
-			const activeList = orderList(params, { exitQty });
+			const activeList = orderList(params, { contingencyType: 'OTO', exitQty });
 			const observed = await observeOrderList(activeList, fills).expect(200);
 			expect(observed.body).toMatchObject({
 				mode: 'observation', persisted: false,
-				orderList: { protectionStatus: 'protected', orderReports: [
+				orderList: { protectionStatus: expected, orderReports: [
 					{ orderId: 101, fills: fills.map(({ id, ...fill }) => ({ ...fill, tradeId: id })) },
 					{ orderId: 102, status: 'NEW', origQty: exitQty },
 					{ orderId: 103, status: 'NEW', origQty: exitQty },
@@ -1281,6 +1286,18 @@ describe('Binance orders API', () => {
 			expect(client.submitNewOrder).not.toHaveBeenCalled();
 		});
 
+		it('confirms net-sized protection when the acquired and commission asset is BNB', async () => {
+			process.env.BINANCE_TRADING_ALLOWED_SYMBOLS = 'BNBUSDT';
+			const info = await client.getExchangeInfo();
+			Object.assign(info.symbols[0], { symbol: 'BNBUSDT', baseAsset: 'BNB' });
+			const list = orderList({
+				symbol: 'BNBUSDT', listClientOrderId: 'fixture-list', workingClientOrderId: 'fixture-entry',
+				pendingAboveClientOrderId: 'fixture-profit', pendingBelowClientOrderId: 'fixture-stop',
+			}, { contingencyType: 'OTO' });
+			const observed = await observeOrderList(list, [trade('BNB')]).expect(200);
+			expect(observed.body.orderList.protectionStatus).toBe('protected');
+		});
+
 		it.each([
 			{
 				label: 'legacy gross-sized rejected exits',
@@ -1293,8 +1310,8 @@ describe('Binance orders API', () => {
 				fills: [trade('BTC')],
 			},
 			{
-				label: 'working exits amended below the lot-rounded net entry',
-				status: { exitQty: '0.100' },
+				label: 'working OPOCO exits amended below both lot-rounded bounds',
+				status: { contingencyType: 'OTO', exitQty: '0.100' },
 				fills: [trade('BTC')],
 			},
 			{
@@ -1366,30 +1383,35 @@ describe('Binance orders API', () => {
 		});
 
 		it.each([
-			{ exitQty: '0.100', expected: 'unprotected' },
-			{ exitQty: '0.999', expected: 'exit_filled' },
-		])('reports a filled exit of $exitQty as $expected', async ({ exitQty, expected }) => {
+			{ label: 'legacy net-sized', exitQty: '0.999', contingencyType: 'OTOCO', fills: [trade('BTC')], expected: 'exit_filled' },
+			{ label: 'OPOCO undersized', exitQty: '0.100', contingencyType: 'OTO', fills: [trade('BTC')], expected: 'unprotected' },
+			{ label: 'OPOCO net-sized with uncertain funding', exitQty: '0.999', contingencyType: 'OTO', fills: [trade('BTC')], expected: 'unknown' },
+			{ label: 'OPOCO gross-sized with uncertain funding', exitQty: '1.000', contingencyType: 'OTO', fills: [trade('BTC')], expected: 'unknown' },
+			{ label: 'OPOCO above both bounds', exitQty: '1.001', contingencyType: 'OTO', fills: [trade('BTC')], expected: 'unprotected' },
+			{ label: 'OPOCO with a quote fee', exitQty: '1.000', contingencyType: 'OTO', fills: [trade('USDT')], expected: 'exit_filled' },
+		])('reports a filled $label exit as $expected', async ({ exitQty, contingencyType, fills, expected }) => {
 			const list = orderList({
 				symbol: 'BTCUSDT', listClientOrderId: 'fixture-list', workingClientOrderId: 'fixture-entry',
 				pendingAboveClientOrderId: 'fixture-profit', pendingBelowClientOrderId: 'fixture-stop',
-			}, { listOrderStatus: 'ALL_DONE', exitQty });
+			}, { listOrderStatus: 'ALL_DONE', contingencyType, exitQty });
 			Object.assign(list.orderReports[1], { status: 'FILLED', executedQty: exitQty });
 			list.orderReports[2].status = 'CANCELED';
-			const observed = await observeOrderList(list, [trade('BTC')]).expect(200);
+			const observed = await observeOrderList(list, fills).expect(200);
 			expect(observed.body.orderList.protectionStatus).toBe(expected);
 		});
 
 		it.each([
-			{ label: 'working exits', expected: 'protected' },
-			{ label: 'an unavailable exit read', expected: 'unknown', unavailableOrderId: 103 },
-		])('persists the immediate fill observation with $label', async ({ expected, unavailableOrderId }) => {
+			{ label: 'working exits funded by an entry with a quote fee', feeAsset: 'USDT', expected: 'protected' },
+			{ label: 'gross-sized working exits with uncertain fee funding', feeAsset: 'BTC', expected: 'unknown' },
+			{ label: 'an unavailable exit read', feeAsset: 'USDT', expected: 'unknown', unavailableOrderId: 103 },
+		])('persists the immediate fill observation with $label', async ({ feeAsset, expected, unavailableOrderId }) => {
 			client.postPrivate.mockImplementation(async (_path, params) => {
 				const list = orderList(params, { contingencyType: 'OTO', exitStatus: 'PENDING_NEW', exitQty: '0' });
-				list.orderReports[0].fills = [{ ...trade('BTC'), tradeId: 1 }];
+				list.orderReports[0].fills = [{ ...trade(feeAsset), tradeId: 1 }];
 				client.getOrder.mockImplementation(({ origClientOrderId }) => {
 					const report = list.orderReports.find((item) => item.clientOrderId === origClientOrderId);
 					if (report.orderId === unavailableOrderId) throw new Error('order query unavailable');
-					return { ...report, status: 'NEW', origQty: '0.999' };
+					return { ...report, status: 'NEW', origQty: '1.000' };
 				});
 				return list;
 			});

@@ -26483,7 +26483,7 @@
               "unprotected",
               "exit_filled"
             ],
-            "description": "Spot Demo BUY bracket observation. Protected requires a working SELL pair sized to verified net fills rounded down to the symbol lot step. Unprotected indicates entry execution with a missing, inactive or incorrectly sized pair and leaves the position open. Exit_filled means confirmed exit fills cover the lot-rounded net entry. Lot dust may remain."
+            "description": "Spot Demo BUY bracket observation. Protected requires a working SELL pair sized to verified net fills rounded down to the symbol lot step. Unprotected indicates entry execution with a missing, inactive or incorrectly sized pair and leaves the position open. Exit_filled means confirmed exit fills cover the lot-rounded net entry. Lot dust may remain. Unknown includes cases where the observed exits fall within a range of plausible quantities because the commission funding balance is unavailable."
           }
         }
       },

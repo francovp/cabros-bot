@@ -1267,7 +1267,7 @@ function sanitizeOrderResponse(response) {
 	return order;
 }
 
-function getNetEntryUnits(entry, baseAsset) {
+function getEntryFillUnits(entry, baseAsset) {
 	if (!entry.fills?.length) return null;
 	let gross = 0n;
 	let baseFees = 0n;
@@ -1280,7 +1280,7 @@ function getNetEntryUnits(entry, baseAsset) {
 		if (fill.commissionAsset === baseAsset) baseFees += commission;
 	}
 	// The account-trades response can be incomplete, for example after a timeout or page limit.
-	return gross === toUnits(entry.executedQty) ? gross - baseFees : null;
+	return gross === toUnits(entry.executedQty) ? { gross, net: gross - baseFees } : null;
 }
 
 async function getBuyBracketProtectionStatus(list, reportReadUnavailable, resolveSymbolInfo) {
@@ -1310,18 +1310,24 @@ async function getBuyBracketProtectionStatus(list, reportReadUnavailable, resolv
 	const symbolInfo = await resolveSymbolInfo();
 	const lot = symbolInfo?.filters?.find((filter) => filter.filterType === 'LOT_SIZE');
 	if (!hasValue(symbolInfo?.baseAsset) || compareDecimals(lot?.stepSize, '0') !== 1) return 'unknown';
-	const netUnits = getNetEntryUnits(entry, symbolInfo.baseAsset);
-	if (netUnits === null) return 'unknown';
-	if (netUnits <= 0n) return 'unprotected';
-	const sellable = roundDownToStep(fromUnits(netUnits), lot.stepSize);
-	if (filledExit) {
-		const soldUnits = (toUnits(takeProfit?.executedQty) ?? 0n) + (toUnits(stop?.executedQty) ?? 0n);
-		if (soldUnits === toUnits(sellable)) return 'exit_filled';
-		return reportReadUnavailable ? 'unknown' : 'unprotected';
-	}
+	const fill = getEntryFillUnits(entry, symbolInfo.baseAsset);
+	if (fill === null) return 'unknown';
+	const roundToLot = (units) => toUnits(roundDownToStep(fromUnits(units > 0n ? units : 0n), lot.stepSize));
+	const minimum = roundToLot(fill.net);
+	// Binance can report both OPOCO and legacy OTOCO as OTO. The trade record says
+	// which asset paid commission, but not whether OPOCO debited locked or free funds.
+	const mayUseFreeBalance = symbolInfo.baseAsset !== 'BNB' && list.contingencyType !== 'OTOCO';
+	const maximum = mayUseFreeBalance ? roundToLot(fill.gross) : minimum;
+	const observed = filledExit
+		? (toUnits(takeProfit?.executedQty) ?? 0n) + (toUnits(stop?.executedQty) ?? 0n)
+		: toUnits(takeProfit.origQty);
+	if (minimum === null || maximum === null || observed === null) return 'unknown';
 
-	// Binance can amend both active legs down while leaving them NEW.
-	return compareDecimals(takeProfit.origQty, sellable) === 0 ? 'protected' : 'unprotected';
+	if (minimum === maximum && minimum > 0n && observed === minimum) {
+		return filledExit ? 'exit_filled' : 'protected';
+	}
+	if (minimum !== maximum && observed >= minimum && observed <= maximum) return 'unknown';
+	return filledExit && reportReadUnavailable ? 'unknown' : 'unprotected';
 }
 
 async function buildOrderListResponse(response = {}, { client, config, bracketSide, symbolInfo }) {

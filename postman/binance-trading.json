@@ -5447,7 +5447,7 @@
 							"type": "text"
 						}
 					],
-					"description": "No-write diagnostic read (issue #1622): mode=observation returns sanitized Binance order-list evidence plus the environment with reconciled=false and persisted=false, and makes zero Firestore bracket-storage, audit, or fill-ledger writes. A 404 ORDER_LIST_NOT_FOUND is not permission to release a reservation or replay a signal; a timeout/unavailable status stays retryable 502 BINANCE_QUERY_FAILED. Spot Demo BUY bracket responses can include orderList.protectionStatus. A filled entry with rejected exits is unprotected and the position remains open.",
+					"description": "No-write diagnostic read (issue #1622): mode=observation returns sanitized Binance order-list evidence plus the environment with reconciled=false and persisted=false, and makes zero Firestore bracket-storage, audit, or fill-ledger writes. A 404 ORDER_LIST_NOT_FOUND is not permission to release a reservation or replay a signal; a timeout/unavailable status stays retryable 502 BINANCE_QUERY_FAILED. Spot Demo BUY bracket responses can include orderList.protectionStatus. A filled entry with rejected exits is unprotected and the position remains open. An active or filled exit can be unknown if the commission funding balance is unavailable.",
 					"url": {
 						"raw": "{{baseUrl}}/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation",
 						"host": [
