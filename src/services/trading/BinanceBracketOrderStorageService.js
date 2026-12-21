@@ -311,7 +311,14 @@ function createBinanceBracketOrderStorageService({
 				// Setting expiresAt to null suspends Firestore TTL while fills remain unconfirmed.
 				update.expiresAt = null;
 			} else {
-				const existingSnap = await detailRef.get();
+				let existingSnap;
+				try {
+					existingSnap = await detailRef.get();
+				} catch (readError) {
+					recordReadFailure(readError);
+					throw readError;
+				}
+				recordReadSuccess();
 				const existing = existingSnap?.exists ? (existingSnap.data() || {}) : {};
 				const terminal = existing.terminalAt !== undefined || isTerminalOrderList(existing.orderList || {});
 				if (terminal) {

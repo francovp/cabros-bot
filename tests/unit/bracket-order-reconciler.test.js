@@ -977,4 +977,85 @@ describe('BracketOrderReconciler (#1646)', () => {
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(orderService.getOrders).not.toHaveBeenCalled();
 	});
+
+	test('skips getOrders when durable pendingFillReconcile mark fails', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.ENABLE_TRADE_LEDGER = 'true';
+
+		const storage = {
+			listNonTerminalOrderLists: jest.fn(async () => ({
+				orders: [makeBracketDoc({ listClientOrderId: 'bkt-mark-fail', orderListId: 9001 })],
+				nextCursor: null,
+				nextCursorId: null,
+			})),
+			setReconciliationFillState: jest.fn(async () => {
+				throw new Error('UNAVAILABLE: Firestore write rejected');
+			}),
+		};
+		const orderService = { getOrders: jest.fn() };
+		const reconciler = createBracketOrderReconciler({
+			orderService,
+			bracketStorage: storage,
+			tradeLedger: { isEnabled: () => true, isConfigured: () => true, recordOrderFills: jest.fn() },
+			portfolioRiskGuard: { refreshStatus: jest.fn() },
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			log: { info: jest.fn(), warn: jest.fn() },
+		});
+
+		const summary = await reconciler.runSweep();
+		expect(summary.errors).toBe(1);
+		expect(orderService.getOrders).not.toHaveBeenCalled();
+	});
+
+	test('records read-health success and classified failure for terminal-retention lookup in setReconciliationFillState', async () => {
+		const metrics = {
+			recordReadSuccess: jest.fn(),
+			recordReadFailure: jest.fn(),
+		};
+
+		const okFirestore = createInMemoryFirestore();
+		const okStorage = createBinanceBracketOrderStorageService({
+			getFirestore: () => okFirestore,
+			metrics,
+		});
+		await okStorage.setReconciliationFillState({
+			environment: 'demo',
+			listClientOrderId: 'bkt-ok-clear',
+			pendingFillReconcile: false,
+		});
+		expect(metrics.recordReadSuccess).toHaveBeenCalledWith(ORDER_COLLECTION);
+		expect(metrics.recordReadFailure).not.toHaveBeenCalled();
+
+		const failingFirestore = {
+			collection() {
+				return {
+					doc() {
+						return {
+							async get() {
+								const err = new Error('UNAVAILABLE: Firestore read failed');
+								err.code = 14;
+								throw err;
+							},
+							async set() {},
+						};
+					},
+				};
+			},
+			async runTransaction(fn) {
+				return fn({});
+			},
+		};
+		const failingStorage = createBinanceBracketOrderStorageService({
+			getFirestore: () => failingFirestore,
+			metrics,
+		});
+		await expect(failingStorage.setReconciliationFillState({
+			environment: 'demo',
+			listClientOrderId: 'bkt-fail-clear',
+			pendingFillReconcile: false,
+		})).rejects.toThrow('Bracket fill reconciliation state could not be updated');
+		expect(metrics.recordReadFailure).toHaveBeenCalledWith(ORDER_COLLECTION, expect.any(String));
+		expect(metrics.recordReadFailure.mock.calls[0][1]).not.toBe('unknown');
+	});
 });

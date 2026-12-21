@@ -290,7 +290,11 @@ function createBracketOrderReconciler({
 							);
 						} catch (stateError) {
 							if (stateError?.name === 'AbortError' && sweepController.signal.aborted) throw stateError;
-							log.warn?.('[BracketOrderReconciler] pendingFillReconcile mark failed (fail-open):', stateError?.message || stateError);
+							summary.errors += 1;
+							stats.errors += 1;
+							stats.lastError = String(stateError?.code || stateError?.message || 'pending_mark_failed').slice(0, 120);
+							log.warn?.('[BracketOrderReconciler] pendingFillReconcile mark failed; skipping order to preserve eligibility:', stats.lastError);
+							continue;
 						}
 					}
 
