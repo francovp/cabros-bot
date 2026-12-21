@@ -24,6 +24,7 @@ const { tradeLedgerService: defaultTradeLedgerService } = require('./TradeLedger
 const { portfolioRiskGuardService: defaultPortfolioRiskGuardService } = require('./PortfolioRiskGuardService');
 const { toUnits } = require('./tradePnl');
 const { resolveStartupJitterMs, applyStartupJitter } = require('../../lib/startupJitter');
+const { isPreviewEnvironment } = require('../../lib/deploymentEnvironment');
 
 const DEFAULT_INTERVAL_MS = 60 * 1000;
 const MIN_INTERVAL_MS = 10 * 1000;
@@ -47,14 +48,16 @@ function parseBoundedIntEnv(name, defaultValue, min, max) {
 	return Math.max(min, Math.min(max, parsed));
 }
 
-function isEnabled() {
-	return process.env.ENABLE_BRACKET_AUTO_RECONCILE === 'true'
-		&& process.env.ENABLE_BINANCE_TRADING === 'true';
+function isEnabled(env = process.env) {
+	const targetEnv = env && typeof env === 'object' ? env : {};
+	if (isPreviewEnvironment(targetEnv)) return false;
+	return targetEnv.ENABLE_BRACKET_AUTO_RECONCILE === 'true'
+		&& targetEnv.ENABLE_BINANCE_TRADING === 'true';
 }
 
-function getReconcilerSettings() {
+function getReconcilerSettings(env = process.env) {
 	return {
-		enabled: isEnabled(),
+		enabled: isEnabled(env),
 		intervalMs: parseBoundedIntEnv('BRACKET_AUTO_RECONCILE_INTERVAL_MS', DEFAULT_INTERVAL_MS, MIN_INTERVAL_MS, MAX_INTERVAL_MS),
 		batchSize: parseBoundedIntEnv('BRACKET_AUTO_RECONCILE_BATCH_SIZE', DEFAULT_BATCH_SIZE, MIN_BATCH_SIZE, MAX_BATCH_SIZE),
 		sweepTimeoutMs: parseBoundedIntEnv('BRACKET_AUTO_RECONCILE_TIMEOUT_MS', DEFAULT_SWEEP_TIMEOUT_MS, MIN_SWEEP_TIMEOUT_MS, MAX_SWEEP_TIMEOUT_MS),

@@ -1126,4 +1126,106 @@ describe('BracketOrderReconciler (#1646)', () => {
 		const nextSummary = await reconciler.runSweep();
 		expect(nextSummary.skipped).toBe(false);
 	});
+
+	describe('preview environment isolation (#1659)', () => {
+		const previewEnvKeys = [
+			'OPENCLAW_PREVIEW',
+			'OPENCLAW_IS_PREVIEW',
+			'OPENCLAW_PREVIEW_NAME',
+			'OPENCLAW_BRANCH_NAME',
+			'OPENCLAW_HOST',
+			'IS_PULL_REQUEST',
+			'RENDER',
+			'VERCEL_ENV',
+			'RAILWAY_GIT_PULL_REQUEST_NUMBER',
+			'RAILWAY_ENVIRONMENT_NAME',
+			'FIRESTORE_EMULATOR_HOST',
+			'pm_id',
+			'pm_cwd',
+			'name',
+			'NODE_ENV',
+		];
+		const savedPreviewEnv = {};
+
+		beforeEach(() => {
+			for (const key of previewEnvKeys) {
+				savedPreviewEnv[key] = process.env[key];
+				delete process.env[key];
+			}
+			process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+			process.env.ENABLE_BINANCE_TRADING = 'true';
+			process.env.BRACKET_AUTO_RECONCILE_STARTUP_JITTER_MS = '0';
+		});
+
+		afterEach(() => {
+			for (const key of previewEnvKeys) {
+				if (savedPreviewEnv[key] === undefined) delete process.env[key];
+				else process.env[key] = savedPreviewEnv[key];
+			}
+		});
+
+		test.each([
+			['explicit OPENCLAW_PREVIEW=true', { OPENCLAW_PREVIEW: 'true' }],
+			['explicit OPENCLAW_IS_PREVIEW=true', { OPENCLAW_IS_PREVIEW: 'true' }],
+			['OpenClaw preview branch name', { OPENCLAW_BRANCH_NAME: 'feature-pr-1659' }],
+			['OpenClaw host with IS_PULL_REQUEST=true', { OPENCLAW_HOST: 'openclaw.tail5e4271.ts.net', IS_PULL_REQUEST: 'true' }],
+			['PM2 PR preview identity by name and cwd', { pm_id: '7', name: 'cabros-bot-pr-1659', pm_cwd: '/srv/cabros-bot/pr-1659', IS_PULL_REQUEST: 'true' }],
+			['PM2 PR preview identity by name with pm_id only', { pm_id: '12', name: 'cabros-bot-pr-42' }],
+			['Render PR preview', { RENDER: 'true', IS_PULL_REQUEST: 'true' }],
+			['Vercel preview', { VERCEL_ENV: 'preview' }],
+			['Railway PR preview', { RAILWAY_GIT_PULL_REQUEST_NUMBER: '1659' }],
+			['OpenClaw preview even with FIRESTORE_EMULATOR_HOST set', { OPENCLAW_PREVIEW: 'true', FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' }],
+		])('stays disabled in %s with zero sweeps and zero storage/venue calls', async (_label, previewEnv) => {
+			Object.assign(process.env, previewEnv);
+
+			const orderService = { getOrders: jest.fn() };
+			const bracketStorage = { listNonTerminalOrderLists: jest.fn(), recordOrderList: jest.fn() };
+			const tradeLedger = { isEnabled: jest.fn(() => true), isConfigured: jest.fn(() => true), recordOrderFills: jest.fn() };
+			const portfolioRiskGuard = { refreshStatus: jest.fn() };
+			const getBinanceConfig = jest.fn(() => ({ enabled: true, environment: 'demo' }));
+			const reconciler = createBracketOrderReconciler({
+				orderService,
+				bracketStorage,
+				tradeLedger,
+				portfolioRiskGuard,
+				getBinanceConfig,
+				log: { info: jest.fn(), warn: jest.fn() },
+			});
+
+			try {
+				expect(reconciler.isEnabled()).toBe(false);
+				expect(getReconcilerSettings().enabled).toBe(false);
+				expect(reconciler.getStatus()).toMatchObject({ enabled: false, running: false, sweepsRun: 0 });
+				expect(reconciler.startWorker({ source: 'web' })).toBe(false);
+				expect(await reconciler.runSweep()).toMatchObject({ skipped: true, reason: 'disabled' });
+				await new Promise((resolve) => setTimeout(resolve, 25));
+
+				expect(reconciler.getStatus()).toMatchObject({ enabled: false, running: false, sweepsRun: 0 });
+				expect(bracketStorage.listNonTerminalOrderLists).not.toHaveBeenCalled();
+				expect(bracketStorage.recordOrderList).not.toHaveBeenCalled();
+				expect(orderService.getOrders).not.toHaveBeenCalled();
+				expect(tradeLedger.recordOrderFills).not.toHaveBeenCalled();
+				expect(portfolioRiskGuard.refreshStatus).not.toHaveBeenCalled();
+				expect(getBinanceConfig).not.toHaveBeenCalled();
+			} finally {
+				await reconciler.stopWorker({ drain: true });
+			}
+		});
+
+		test('keeps production opt-in enabled when both flags are true outside preview', () => {
+			process.env.NODE_ENV = 'production';
+			process.env.pm_id = '0';
+			process.env.name = 'cabros-bot';
+			process.env.pm_cwd = '/srv/cabros-bot/prod';
+			process.env.IS_PULL_REQUEST = 'false';
+
+			const reconciler = createBracketOrderReconciler({
+				orderService: { getOrders: jest.fn() },
+				log: { info: jest.fn(), warn: jest.fn() },
+			});
+
+			expect(reconciler.isEnabled()).toBe(true);
+			expect(getReconcilerSettings().enabled).toBe(true);
+		});
+	});
 });
