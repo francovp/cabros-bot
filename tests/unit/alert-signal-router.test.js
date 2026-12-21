@@ -1672,7 +1672,7 @@ describe('routeAlertToOrder', () => {
 						symbol: 'BTCUSDT',
 						side: 'SELL',
 						sentimentGateBypassed: true,
-					})
+					}),
 				);
 			} finally {
 				infoSpy.mockRestore();

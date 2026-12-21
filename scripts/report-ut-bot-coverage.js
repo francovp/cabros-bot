@@ -72,7 +72,7 @@ function parseInputPayload(rawText) {
 		try {
 			events.push(JSON.parse(lines[i]));
 		} catch (error) {
-			throw new Error(`Invalid JSON on line ${i + 1}: ${error.message}`);
+			throw new Error(`Invalid JSON on line ${i + 1}: ${error.message}`, { cause: error });
 		}
 	}
 	return { events };
