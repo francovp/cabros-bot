@@ -23,6 +23,16 @@ describe('TelegramService', () => {
 		});
 	});
 
+	it.each([
+		['Bad Request: chat not found', 'chat_not_found'],
+		['Bad Request: can\'t parse entities', 'parse_error'],
+		['Bad Request: private secret', 'telegram_bad_request'],
+	])('assigns a bounded Telegram 400 error code: %s', async (description, errorCode) => {
+		mockBot.telegram.sendMessage = jest.fn().mockRejectedValue({ response: { error_code: 400, description } });
+		const result = await service.send({ text: 'test' });
+		expect(result).toEqual(expect.objectContaining({ success: false, statusCode: 400, errorCode }));
+	});
+
 	it('splits long formatted text into sequential Telegram messages', async () => {
 		const result = await service.send({ text: '1234567890abcdefghijZ' });
 

@@ -44,6 +44,14 @@ function getErrorMessage(error) {
 	return String(error || 'Unknown Telegram error');
 }
 
+function getTelegramErrorCode(error, statusCode) {
+	if (statusCode !== 400) return undefined;
+	const description = getErrorMessage(error);
+	if (/chat not found/i.test(description)) return 'chat_not_found';
+	if (/can't parse entities/i.test(description)) return 'parse_error';
+	return 'telegram_bad_request';
+}
+
 function getCategory(error, statusCode) {
 	if (error?.name === 'AbortError' || error?.message?.includes('timeout') || error?.message?.includes('aborted')) {
 		return 'TIMEOUT';
@@ -366,6 +374,7 @@ class TelegramService extends NotificationChannel {
 						channel: 'telegram',
 						error: `Telegram error: ${getErrorMessage(result.error)}`,
 						statusCode,
+						errorCode: getTelegramErrorCode(result.error, statusCode),
 						category: getCategory(result.error, statusCode),
 						attemptCount,
 						messageIds,
@@ -395,6 +404,7 @@ class TelegramService extends NotificationChannel {
 				channel: 'telegram',
 				error: `Telegram error: ${getErrorMessage(error)}`,
 				statusCode: getStatusCode(error),
+				errorCode: getTelegramErrorCode(error, getStatusCode(error)),
 				category: getCategory(error, getStatusCode(error)),
 			});
 		}
