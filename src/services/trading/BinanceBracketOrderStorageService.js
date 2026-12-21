@@ -242,7 +242,25 @@ function createBinanceBracketOrderStorageService({
 				const existingSnapshot = await transaction.get(detailRef);
 				const existing = existingSnapshot.exists ? existingSnapshot.data() || {} : {};
 				const resolvedKeyHash = keyHash || existing.keyHash;
-				persistedRequest = request || existing.request || null;
+				const incomingRequest = request || null;
+				const existingRequest = existing.request || null;
+				if (existingRequest && incomingRequest) {
+					// Keep entry TTL metadata immutable once persisted so idempotent replays
+					// cannot extend, shorten, or inject expiry on an already-working entry.
+					persistedRequest = { ...incomingRequest };
+					if (existingRequest.signalTimeframe !== undefined) {
+						persistedRequest.signalTimeframe = existingRequest.signalTimeframe;
+					} else {
+						delete persistedRequest.signalTimeframe;
+					}
+					if (existingRequest.entryExpiresAt !== undefined) {
+						persistedRequest.entryExpiresAt = existingRequest.entryExpiresAt;
+					} else {
+						delete persistedRequest.entryExpiresAt;
+					}
+				} else {
+					persistedRequest = incomingRequest || existingRequest || null;
+				}
 				const reservationRef = resolvedKeyHash
 					? firestore.collection(RESERVATION_COLLECTION).doc(resolvedKeyHash)
 					: null;

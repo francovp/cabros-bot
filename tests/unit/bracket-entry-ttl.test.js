@@ -581,4 +581,55 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 				statusCode: 404,
 			});
 	});
+
+	test('BinanceBracketOrderStorageService.recordOrderList keeps TTL metadata immutable on replay', async () => {
+		const { createBinanceBracketOrderStorageService } = require('../../src/services/trading/BinanceBracketOrderStorageService');
+		const store = new Map();
+		const makeRef = (col, id) => {
+			const key = `${col}/${id}`;
+			return {
+				key,
+				async get() {
+					return store.has(key)
+						? { exists: true, data: () => store.get(key) }
+						: { exists: false, data: () => undefined };
+				},
+			};
+		};
+		const firestore = {
+			collection: (col) => ({ doc: (id) => makeRef(col, id) }),
+			async runTransaction(fn) {
+				const tx = {
+					get: (ref) => ref.get(),
+					set: (ref, data, opts) => {
+						const prev = opts?.merge && store.has(ref.key) ? store.get(ref.key) : {};
+						store.set(ref.key, { ...prev, ...data });
+					},
+				};
+				return fn(tx);
+			},
+		};
+		const storage = createBinanceBracketOrderStorageService({ getFirestore: () => firestore });
+		const originalExpiresAt = '2026-12-22T00:00:00.000Z';
+		const replayExpiresAt = '2026-12-29T00:00:00.000Z';
+		const orderList = makeOpenBracketOrderList();
+
+		const first = await storage.recordOrderList({
+			environment: 'demo',
+			symbol: 'BTCUSDT',
+			request: { origin: 'auto_trade', signalTimeframe: '1h', entryExpiresAt: originalExpiresAt },
+			orderList,
+		});
+		expect(first.request.entryExpiresAt).toBe(originalExpiresAt);
+		expect(first.request.signalTimeframe).toBe('1h');
+
+		const replay = await storage.recordOrderList({
+			environment: 'demo',
+			symbol: 'BTCUSDT',
+			request: { origin: 'auto_trade', signalTimeframe: '4h', entryExpiresAt: replayExpiresAt },
+			orderList,
+		});
+		expect(replay.request.entryExpiresAt).toBe(originalExpiresAt);
+		expect(replay.request.signalTimeframe).toBe('1h');
+	});
 });
