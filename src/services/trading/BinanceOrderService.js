@@ -10,6 +10,7 @@ const {
 const AlertStorageService = require('../storage/AlertStorageService');
 const { tradingControlService } = require('./TradingControlService');
 const { createBinanceBracketOrderStorageService } = require('./BinanceBracketOrderStorageService');
+const { fromUnits, toUnits } = require('./tradePnl');
 
 const defaultBracketOrderStorageService = createBinanceBracketOrderStorageService({
 	getFirestore: () => AlertStorageService.isEnabled() ? AlertStorageService.getFirestore() : null,
@@ -155,7 +156,7 @@ function createLegacyBracketIdentity(idempotencyKey, order) {
 	return buildBracketIdentity(idempotencyKey, payloadFingerprint);
 }
 
-function buildBracketOrderListParams(order, identity = {}) {
+function buildBracketOrderListParams(order, identity, useOpoco) {
 	const pendingSide = order.side === 'BUY' ? 'SELL' : 'BUY';
 	const takeProfitIsAbove = order.side === 'BUY';
 	const params = {
@@ -166,7 +167,7 @@ function buildBracketOrderListParams(order, identity = {}) {
 		workingQuantity: order.quantity,
 		workingTimeInForce: order.timeInForce,
 		pendingSide,
-		pendingQuantity: order.quantity,
+		...(useOpoco ? {} : { pendingQuantity: order.quantity }),
 		pendingAboveType: takeProfitIsAbove ? 'LIMIT_MAKER' : 'STOP_LOSS_LIMIT',
 		pendingBelowType: takeProfitIsAbove ? 'STOP_LOSS_LIMIT' : 'TAKE_PROFIT_LIMIT',
 		newOrderRespType: 'FULL',
@@ -260,6 +261,7 @@ async function hydrateOrderListReports(client, orderList, timeoutMs) {
 	}
 	const existingReports = Array.isArray(orderList.orderReports) ? orderList.orderReports : [];
 	const reportsByOrderId = new Map(existingReports.map((r) => [r.orderId, r]));
+	let reportReadUnavailable = false;
 
 	const hydratedReports = await Promise.all(
 		orderList.orders.map(async (item) => {
@@ -273,6 +275,7 @@ async function hydrateOrderListReports(client, orderList, timeoutMs) {
 					: await reconcileOrder(client, item.symbol || orderList.symbol, item.clientOrderId);
 				return reconciled || existing || item;
 			} catch {
+				if (!existing?.status || existing.status === 'PENDING_NEW') reportReadUnavailable = true;
 				return existing || item;
 			}
 		}),
@@ -281,6 +284,7 @@ async function hydrateOrderListReports(client, orderList, timeoutMs) {
 	return {
 		...orderList,
 		orderReports: hydratedReports,
+		reportReadUnavailable,
 	};
 }
 
@@ -1263,8 +1267,71 @@ function sanitizeOrderResponse(response) {
 	return order;
 }
 
-function sanitizeOrderListResponse(response = {}) {
-	return Object.fromEntries(Object.entries({
+function getEntryFillUnits(entry, baseAsset) {
+	if (!entry.fills?.length) return null;
+	let gross = 0n;
+	let baseFees = 0n;
+	for (const fill of entry.fills) {
+		const quantity = toUnits(fill.qty);
+		const commission = toUnits(fill.commission);
+		if (quantity === null || quantity <= 0n || commission === null || commission < 0n
+			|| !hasValue(fill.commissionAsset)) return null;
+		gross += quantity;
+		if (fill.commissionAsset === baseAsset) baseFees += commission;
+	}
+	// The account-trades response can be incomplete, for example after a timeout or page limit.
+	return gross === toUnits(entry.executedQty) ? { gross, net: gross - baseFees } : null;
+}
+
+async function getBuyBracketProtectionStatus(list, reportReadUnavailable, resolveSymbolInfo) {
+	const reports = list.orderReports || [];
+	const entries = reports.filter((report) => report.side === 'BUY' && report.type === 'LIMIT');
+	if (entries.length !== 1) return 'unknown';
+	const [entry] = entries;
+	const hasFill = compareDecimals(entry.executedQty, '0') === 1
+		|| entry.status === 'FILLED' || entry.status === 'PARTIALLY_FILLED'
+		|| entry.fills?.some((fill) => compareDecimals(fill.qty, '0') === 1);
+	if (!hasFill) return compareDecimals(entry.executedQty, '0') === 0 ? 'no_fill' : 'unknown';
+
+	// The pending pair does not activate on a partial entry fill.
+	if (entry.status !== 'FILLED') return 'unprotected';
+	const sells = reports.filter((report) => report.side === 'SELL');
+	const takeProfit = sells.find((report) => report.type === 'LIMIT_MAKER');
+	const stop = sells.find((report) => report.type === 'STOP_LOSS_LIMIT');
+	const filledExit = [takeProfit, stop].some((report) => report?.status === 'FILLED'
+		&& compareDecimals(report.executedQty, '0') === 1);
+	const activePair = list.listOrderStatus === 'EXECUTING' && sells.length === 2
+		&& takeProfit?.status === 'NEW' && stop?.status === 'NEW'
+		&& takeProfit.orderId != null && stop.orderId != null && takeProfit.orderId !== stop.orderId
+		&& compareDecimals(takeProfit.origQty, '0') === 1
+		&& compareDecimals(takeProfit.origQty, stop.origQty) === 0;
+	if (!filledExit && !activePair) return reportReadUnavailable ? 'unknown' : 'unprotected';
+
+	const symbolInfo = await resolveSymbolInfo();
+	const lot = symbolInfo?.filters?.find((filter) => filter.filterType === 'LOT_SIZE');
+	if (!hasValue(symbolInfo?.baseAsset) || compareDecimals(lot?.stepSize, '0') !== 1) return 'unknown';
+	const fill = getEntryFillUnits(entry, symbolInfo.baseAsset);
+	if (fill === null) return 'unknown';
+	const roundToLot = (units) => toUnits(roundDownToStep(fromUnits(units > 0n ? units : 0n), lot.stepSize));
+	const minimum = roundToLot(fill.net);
+	// Binance can report both OPOCO and legacy OTOCO as OTO. The trade record says
+	// which asset paid commission, but not whether OPOCO debited locked or free funds.
+	const mayUseFreeBalance = symbolInfo.baseAsset !== 'BNB' && list.contingencyType !== 'OTOCO';
+	const maximum = mayUseFreeBalance ? roundToLot(fill.gross) : minimum;
+	const observed = filledExit
+		? (toUnits(takeProfit?.executedQty) ?? 0n) + (toUnits(stop?.executedQty) ?? 0n)
+		: toUnits(takeProfit.origQty);
+	if (minimum === null || maximum === null || observed === null) return 'unknown';
+
+	if (minimum === maximum && minimum > 0n && observed === minimum) {
+		return filledExit ? 'exit_filled' : 'protected';
+	}
+	if (minimum !== maximum && observed >= minimum && observed <= maximum) return 'unknown';
+	return filledExit && reportReadUnavailable ? 'unknown' : 'unprotected';
+}
+
+async function buildOrderListResponse(response = {}, { client, config, bracketSide, symbolInfo }) {
+	const list = Object.fromEntries(Object.entries({
 		orderListId: response.orderListId,
 		contingencyType: response.contingencyType,
 		listStatusType: response.listStatusType,
@@ -1279,6 +1346,24 @@ function sanitizeOrderListResponse(response = {}) {
 		}).filter(([, value]) => value !== undefined))) : undefined,
 		orderReports: Array.isArray(response.orderReports) ? response.orderReports.map(sanitizeOrderResponse) : undefined,
 	}).filter(([, value]) => value !== undefined));
+	const isBracket = ['OTOCO', 'OPOCO'].includes(list.contingencyType)
+		|| list.orders?.length === 3 || list.orderReports?.length === 3;
+	const workingSide = bracketSide || list.orderReports?.find((report) => report.type === 'LIMIT')?.side;
+	const isBuyBracket = bracketSide === 'BUY' || list.contingencyType === 'OPOCO'
+		|| (isBracket && workingSide !== 'SELL');
+	if (config.environment === 'demo' && isBuyBracket) {
+		list.protectionStatus = await getBuyBracketProtectionStatus(list, response.reportReadUnavailable, async () => {
+			if (symbolInfo) return symbolInfo;
+			try {
+				const exchangeInfo = await withTimeout(client.getExchangeInfo({ symbol: list.symbol }), config.timeoutMs);
+				return getSymbolInfo(exchangeInfo, list.symbol);
+			} catch {
+				// Retain the order and fill evidence if the lot-size check is unavailable.
+				return null;
+			}
+		});
+	}
+	return list;
 }
 
 function hasQueryParam(value) {
@@ -1440,7 +1525,7 @@ function makeBracketSuccessResult({ config, order, orderList, dryRun }) {
 		success: true,
 		dryRun,
 		environment: config.environment,
-		orderList: sanitizeOrderListResponse(orderList),
+		orderList,
 	};
 	if (order.origin !== undefined) result.origin = order.origin;
 	if (order.alertId !== undefined) result.alertId = order.alertId;
@@ -1489,7 +1574,7 @@ async function placeBracketOrder({
 				symbol: order.symbol,
 				environment: config.environment,
 				request: storedRequest,
-				orderList: sanitizeOrderListResponse(orderList),
+				orderList,
 			});
 		} catch {
 			try {
@@ -1534,9 +1619,11 @@ async function placeBracketOrder({
 		if (!reconciled || reconciled.listClientOrderId !== replayIdentity.listClientOrderId || reconciled.symbol !== order.symbol) {
 			throw new BinanceOrderRequestError('Reconciled Binance order list does not match the request', 'BINANCE_ORDER_CONFLICT', 409);
 		}
-		reconciled = await hydrateOrderListReports(resolveClient(), reconciled, config.timeoutMs);
-		await persistOrderList(reconciled, reservation, { identity: replayIdentity, request: storedRequest });
-		return makeBracketSuccessResult({ config, order: resultOrder, orderList: reconciled, dryRun: false });
+		const client = resolveClient();
+		const reports = await hydrateOrderListReports(client, reconciled, config.timeoutMs);
+		const orderList = await buildOrderListResponse(reports, { client, config, bracketSide: order.side });
+		await persistOrderList(orderList, reservation, { identity: replayIdentity, request: storedRequest });
+		return makeBracketSuccessResult({ config, order: resultOrder, orderList, dryRun: false });
 	};
 
 	if (!order.dryRun) {
@@ -1641,7 +1728,11 @@ async function placeBracketOrder({
 		validateNotional(multiplyDecimals(order.quantity, value), filters, config.maxNotional, false);
 	}
 
-	const orderListParams = buildBracketOrderListParams(order, identity);
+	const useOpoco = config.environment === 'demo' && order.side === 'BUY';
+	if (useOpoco && (!symbolInfo.opoAllowed || !symbolInfo.otoAllowed || !symbolInfo.ocoAllowed)) {
+		throw new BinanceOrderRequestError('net-funded OPOCO brackets are not supported for this Spot Demo symbol');
+	}
+	const orderListParams = buildBracketOrderListParams(order, identity, useOpoco);
 	const testOrders = [
 		{
 			type: 'LIMIT',
@@ -1672,7 +1763,9 @@ async function placeBracketOrder({
 			timeInForce: order.timeInForce,
 		},
 	];
-	for (const testOrder of testOrders) {
+	// OPOCO exits use the actual, locked entry proceeds. Binance evaluates their
+	// quantity and filters at activation, when those proceeds are known.
+	for (const testOrder of useOpoco ? testOrders.slice(0, 1) : testOrders) {
 		await validateOrderTestFilters(resolveClient(), testOrder, buildOrderParams(testOrder), filters, ensureTradingControlOpen);
 	}
 	if (order.dryRun) {
@@ -1717,7 +1810,12 @@ async function placeBracketOrder({
 		throw error;
 	}
 	try {
-		const response = await resolveClient().submitNewOrderListOTOCO(orderListParams);
+		const client = resolveClient();
+		// The pinned SDK has no OPOCO helper. Use its signed transport on the
+		// same Demo client, with the existing reservation and reconciliation.
+		const response = useOpoco
+			? await client.postPrivate('api/v3/orderList/opoco', orderListParams)
+			: await client.submitNewOrderListOTOCO(orderListParams);
 		if (!response || response.symbol !== order.symbol || response.listClientOrderId !== identity.listClientOrderId) {
 			try {
 				await storage.updateReservation({ keyHash: reservation.keyHash, state: 'AMBIGUOUS' });
@@ -1730,13 +1828,12 @@ async function placeBracketOrder({
 				503,
 			);
 		}
-		await persistOrderList(response, reservation);
-		return makeBracketSuccessResult({
-			config,
-			order,
-			orderList: await hydrateOrderListReports(resolveClient(), response, config.timeoutMs),
-			dryRun: false,
-		});
+		const responseOptions = { client, config, bracketSide: order.side, symbolInfo };
+		if (!useOpoco) await persistOrderList(await buildOrderListResponse(response, responseOptions), reservation);
+		const reports = await hydrateOrderListReports(client, response, config.timeoutMs);
+		const orderList = await buildOrderListResponse(reports, responseOptions);
+		if (useOpoco) await persistOrderList(orderList, reservation);
+		return makeBracketSuccessResult({ config, order, orderList, dryRun: false });
 	} catch (error) {
 		if (error instanceof BinanceOrderServiceError && error.code === 'BINANCE_ORDER_STATUS_UNKNOWN') throw error;
 		if (isDefinitiveBinanceRejection(error)) {
@@ -1915,7 +2012,7 @@ function createBinanceOrderService({
 					throw new BinanceOrderRequestError('Binance order list not found', 'ORDER_LIST_NOT_FOUND', 404);
 				}
 				orderList = await hydrateOrderListReports(client, orderList, config.timeoutMs);
-				const sanitizedOrderList = sanitizeOrderListResponse(orderList || {});
+				const sanitizedOrderList = await buildOrderListResponse(orderList || {}, { client, config });
 				if (observation) {
 					// No-write diagnostic read (issue #1622): return the exchange
 					// evidence only. Bracket storage is neither written nor read,
