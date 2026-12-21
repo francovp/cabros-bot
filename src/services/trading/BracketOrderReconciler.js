@@ -22,6 +22,7 @@ const {
 const { isTerminalOrderList } = require('./BinanceBracketOrderStorageService');
 const { tradeLedgerService: defaultTradeLedgerService } = require('./TradeLedgerService');
 const { portfolioRiskGuardService: defaultPortfolioRiskGuardService } = require('./PortfolioRiskGuardService');
+const { toUnits } = require('./tradePnl');
 const { resolveStartupJitterMs, applyStartupJitter } = require('../../lib/startupJitter');
 
 const DEFAULT_INTERVAL_MS = 60 * 1000;
@@ -71,9 +72,41 @@ function hasReportFills(report) {
 	return Number.isFinite(executedQty) && executedQty > 0;
 }
 
+/**
+ * Returns true only when hydration succeeded and every report with positive
+ * executedQty carries valid fill records covering the executed quantity.
+ */
+function hasCompleteFillEvidence(orderList) {
+	if (!orderList || typeof orderList !== 'object') return false;
+	if (orderList.reportReadUnavailable === true) return false;
+	const reports = Array.isArray(orderList.orderReports) ? orderList.orderReports : [];
+	if (reports.length === 0) return false;
+
+	for (const report of reports) {
+		if (!report || typeof report !== 'object') return false;
+		const executedUnits = toUnits(report.executedQty) ?? 0n;
+		if (executedUnits <= 0n) continue;
+		if (!Array.isArray(report.fills) || report.fills.length === 0) return false;
+		let fillUnits = 0n;
+		for (const fill of report.fills) {
+			if (!fill || typeof fill !== 'object') continue;
+			const hasTradeId = (fill.tradeId !== undefined && fill.tradeId !== null)
+				|| (fill.id !== undefined && fill.id !== null);
+			const qtyUnits = toUnits(fill.qty);
+			const priceUnits = toUnits(fill.price);
+			if (!hasTradeId || qtyUnits === null || priceUnits === null) continue;
+			fillUnits += qtyUnits;
+		}
+		if (fillUnits < executedUnits) return false;
+	}
+	return true;
+}
+
 function withAbortSignal(promise, signal, message = 'Bracket reconciliation aborted') {
 	if (!signal) return promise;
 	if (signal.aborted) {
+		// Prevent unhandledRejection if caller passed an already-started promise.
+		Promise.resolve(promise).catch(() => {});
 		const error = new Error(message);
 		error.name = 'AbortError';
 		return Promise.reject(error);
@@ -215,18 +248,25 @@ function createBracketOrderReconciler({
 				sweepController.signal,
 				'Bracket reconciliation list aborted',
 			);
-			rotationCursorDoc = nextCursor;
-			rotationCursor = nextCursorId !== null ? nextCursorId : (typeof nextCursor === 'string' ? nextCursor : null);
 
 			const ledgerEnabled = Boolean(tradeLedger && typeof tradeLedger.isEnabled === 'function' && tradeLedger.isEnabled());
 			const ledgerConfigured = Boolean(tradeLedger && typeof tradeLedger.isConfigured === 'function' && tradeLedger.isConfigured());
 			const canPersistFillState = typeof bracketStorage?.setReconciliationFillState === 'function';
 
+			let attemptedCount = 0;
+			let lastAttemptedRecord = null;
+			let stoppedEarly = false;
+
 			for (const record of orders) {
-				if (sweepController.signal.aborted) break;
+				if (sweepController.signal.aborted) {
+					stoppedEarly = true;
+					break;
+				}
 				const symbol = String(record?.symbol || record?.orderList?.symbol || '').toUpperCase();
 				const listClientOrderId = record?.listClientOrderId || record?.orderList?.listClientOrderId || undefined;
 				const orderListId = record?.orderListId ?? record?.orderList?.orderListId ?? undefined;
+				attemptedCount += 1;
+				lastAttemptedRecord = record;
 				if (!symbol || (listClientOrderId === undefined && orderListId === undefined)) {
 					continue;
 				}
@@ -310,7 +350,7 @@ function createBracketOrderReconciler({
 					}
 
 					if (terminal && ledgerEnabled && ledgerConfigured && canPersistFillState && listClientOrderId) {
-						const fillsConfirmed = !orderList.reportReadUnavailable && orderFillFailed === 0 && !ledgerError;
+						const fillsConfirmed = hasCompleteFillEvidence(orderList) && orderFillFailed === 0 && !ledgerError;
 						try {
 							await bracketStorage.setReconciliationFillState({
 								environment: config.environment,
@@ -323,6 +363,7 @@ function createBracketOrderReconciler({
 					}
 				} catch (error) {
 					if (error?.name === 'AbortError' && sweepController.signal.aborted) {
+						stoppedEarly = true;
 						break;
 					}
 					summary.errors += 1;
@@ -334,6 +375,16 @@ function createBracketOrderReconciler({
 						message: String(error?.message || error).slice(0, 120),
 					});
 				}
+			}
+
+			// Advance the cursor only past orders that were actually attempted so a
+			// partial/timed-out sweep never skips or starves the unattempted remainder.
+			if (!stoppedEarly && attemptedCount === orders.length) {
+				rotationCursorDoc = nextCursor;
+				rotationCursor = nextCursorId !== null ? nextCursorId : (typeof nextCursor === 'string' ? nextCursor : null);
+			} else if (lastAttemptedRecord) {
+				rotationCursorDoc = lastAttemptedRecord.docSnapshot || null;
+				rotationCursor = lastAttemptedRecord.id || null;
 			}
 
 			if (shouldRefreshRiskGuard && portfolioRiskGuard && typeof portfolioRiskGuard.refreshStatus === 'function') {
@@ -481,6 +532,7 @@ module.exports = {
 	DEFAULT_INTERVAL_MS,
 	DEFAULT_BATCH_SIZE,
 	DEFAULT_SWEEP_TIMEOUT_MS,
+	hasCompleteFillEvidence,
 	isEnabled,
 	getReconcilerSettings,
 	createBracketOrderReconciler,

@@ -352,6 +352,7 @@ function createBinanceBracketOrderStorageService({
 						request: data.request || null,
 						orderList,
 						updatedAtMs,
+						docSnapshot: doc,
 					});
 					if (eligible.length >= safeLimit) break;
 				}

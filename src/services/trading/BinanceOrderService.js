@@ -1345,6 +1345,7 @@ async function buildOrderListResponse(response = {}, { client, config, bracketSi
 			clientOrderId: order?.clientOrderId,
 		}).filter(([, value]) => value !== undefined))) : undefined,
 		orderReports: Array.isArray(response.orderReports) ? response.orderReports.map(sanitizeOrderResponse) : undefined,
+		reportReadUnavailable: response.reportReadUnavailable === true ? true : undefined,
 	}).filter(([, value]) => value !== undefined));
 	const isBracket = ['OTOCO', 'OPOCO'].includes(list.contingencyType)
 		|| list.orders?.length === 3 || list.orderReports?.length === 3;

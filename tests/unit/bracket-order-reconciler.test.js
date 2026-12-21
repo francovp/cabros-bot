@@ -756,4 +756,129 @@ describe('BracketOrderReconciler (#1646)', () => {
 		expect(visited.has('bkt-51')).toBe(true);
 		expect(visited.has('bkt-55')).toBe(true);
 	});
+
+	test('keeps terminal order pending when executedQty lacks complete fill evidence or reportReadUnavailable is set', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.ENABLE_TRADE_LEDGER = 'true';
+
+		const firestore = createInMemoryFirestore();
+		const bracketStorage = createBinanceBracketOrderStorageService({ getFirestore: () => firestore });
+		const tradeLedger = new TradeLedgerService({
+			firestore,
+			metrics: { recordWriteSuccess: jest.fn(), recordWriteFailure: jest.fn(), recordReadSuccess: jest.fn(), recordReadFailure: jest.fn() },
+		});
+
+		await bracketStorage.recordOrderList({
+			environment: 'demo',
+			symbol: 'BTCUSDT',
+			orderList: makeBracketDoc({ listClientOrderId: 'bkt-missing-fills', orderListId: 7001 }).orderList,
+			request: { origin: 'auto_trade', alertId: 'alert-missing' },
+		});
+
+		// First sweep: ALL_DONE with executedQty > 0 but empty fills (e.g. getAccountTradeList failed).
+		const incompleteOrderList = makeFilledOrderList({
+			listClientOrderId: 'bkt-missing-fills',
+			orderListId: 7001,
+			exitType: 'STOP_LOSS_LIMIT',
+			tradeBaseId: 1500,
+		});
+		incompleteOrderList.orderReports[2].fills = [];
+
+		let callCount = 0;
+		const orderService = {
+			getOrders: jest.fn(async () => {
+				callCount += 1;
+				if (callCount === 1) {
+					await bracketStorage.recordOrderList({
+						environment: 'demo',
+						symbol: 'BTCUSDT',
+						orderList: incompleteOrderList,
+					});
+					return { success: true, environment: 'demo', origin: 'auto_trade', orderList: incompleteOrderList };
+				}
+				const completeOrderList = makeFilledOrderList({
+					listClientOrderId: 'bkt-missing-fills',
+					orderListId: 7001,
+					exitType: 'STOP_LOSS_LIMIT',
+					tradeBaseId: 1500,
+				});
+				if (callCount === 2) {
+					return { success: true, environment: 'demo', origin: 'auto_trade', orderList: { ...completeOrderList, reportReadUnavailable: true } };
+				}
+				return { success: true, environment: 'demo', origin: 'auto_trade', orderList: completeOrderList };
+			}),
+		};
+
+		const reconciler = createBracketOrderReconciler({
+			orderService,
+			bracketStorage,
+			tradeLedger,
+			portfolioRiskGuard: { refreshStatus: jest.fn() },
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			log: { info: jest.fn(), warn: jest.fn() },
+		});
+
+		await reconciler.runSweep();
+		let stored = await bracketStorage.getBracketOrder({ environment: 'demo', listClientOrderId: 'bkt-missing-fills' });
+		expect(stored.pendingFillReconcile).toBe(true);
+
+		// Second sweep: reportReadUnavailable still prevents clearing.
+		await reconciler.runSweep();
+		stored = await bracketStorage.getBracketOrder({ environment: 'demo', listClientOrderId: 'bkt-missing-fills' });
+		expect(stored.pendingFillReconcile).toBe(true);
+
+		// Third sweep: complete fills + hydration OK clears the marker.
+		await reconciler.runSweep();
+		stored = await bracketStorage.getBracketOrder({ environment: 'demo', listClientOrderId: 'bkt-missing-fills' });
+		expect(stored.pendingFillReconcile).toBe(false);
+	});
+
+	test('advances cursor only past attempted orders when a sweep times out mid-batch', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.ENABLE_TRADE_LEDGER = 'false';
+		process.env.BRACKET_AUTO_RECONCILE_BATCH_SIZE = '5';
+		process.env.BRACKET_AUTO_RECONCILE_TIMEOUT_MS = '1000';
+
+		const firestore = createInMemoryFirestore();
+		const bracketStorage = createBinanceBracketOrderStorageService({ getFirestore: () => firestore });
+		await firestore.collection(ORDER_COLLECTION).doc('demo_1').set(makeBracketDoc({ listClientOrderId: 'first', orderListId: 1 }));
+		await firestore.collection(ORDER_COLLECTION).doc('demo_2').set(makeBracketDoc({ listClientOrderId: 'second', orderListId: 2 }));
+
+		const attempted = [];
+		const abortController = new AbortController();
+		const orderService = {
+			getOrders: jest.fn(async ({ listClientOrderId }) => {
+				attempted.push(listClientOrderId);
+				if (listClientOrderId === 'first' && !abortController.signal.aborted) {
+					abortController.abort();
+					const err = new Error('aborted');
+					err.name = 'AbortError';
+					throw err;
+				}
+				return {
+					success: true,
+					environment: 'demo',
+					orderList: makeBracketDoc({ listClientOrderId }).orderList,
+				};
+			}),
+		};
+
+		const reconciler = createBracketOrderReconciler({
+			orderService,
+			bracketStorage,
+			tradeLedger: { isEnabled: () => false, isConfigured: () => false },
+			portfolioRiskGuard: { refreshStatus: jest.fn() },
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			log: { info: jest.fn(), warn: jest.fn() },
+		});
+
+		await reconciler.runSweep({ signal: abortController.signal });
+		expect(attempted).toEqual(['first']);
+
+		// Next sweep must advance to 'second', NOT restart at 'first'.
+		await reconciler.runSweep();
+		expect(attempted).toEqual(['first', 'second']);
+	});
 });
