@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const firestoreWriteMetricsService = require('../storage/FirestoreWriteMetricsService');
+const { firestoreWriteMetricsService } = require('../storage/FirestoreWriteMetricsService');
 const { classifyFirestoreError } = require('../storage/firestoreErrorCategories');
 
 const RESERVATION_COLLECTION = 'binanceBracketReservations';

@@ -367,4 +367,71 @@ describe('BinanceBracketOrderStorageService', () => {
 			environment: 'testnet',
 		})).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE', statusCode: 503 });
 	});
+
+	it('wires default firestoreWriteMetricsService singleton for read-health recording', async () => {
+		const { firestoreWriteMetricsService } = require('../../src/services/storage/FirestoreWriteMetricsService');
+		const successSpy = jest.spyOn(firestoreWriteMetricsService, 'recordReadSuccess').mockImplementation(() => {});
+		const failureSpy = jest.spyOn(firestoreWriteMetricsService, 'recordReadFailure').mockImplementation(() => {});
+
+		try {
+			const defaultStorage = createBinanceBracketOrderStorageService({
+				getFirestore: () => ({
+					collection() {
+						return {
+							doc() {
+								return {
+									async get() { return { exists: false, data: () => undefined }; },
+									async set() {},
+								};
+							},
+							where() {
+								return {
+									limit() {
+										return {
+											async get() { return { docs: [] }; },
+										};
+									},
+								};
+							},
+						};
+					},
+					async runTransaction(fn) { return fn({}); },
+				}),
+			});
+
+			await defaultStorage.listNonTerminalOrderLists({ environment: 'demo', limit: 5 });
+			expect(successSpy).toHaveBeenCalledWith('binanceBracketOrders');
+			expect(failureSpy).not.toHaveBeenCalled();
+
+			const failingStorage = createBinanceBracketOrderStorageService({
+				getFirestore: () => ({
+					collection() {
+						return {
+							where() {
+								return {
+									limit() {
+										return {
+											async get() {
+												const err = new Error('UNAVAILABLE');
+												err.code = 14;
+												throw err;
+											},
+										};
+									},
+								};
+							},
+						};
+					},
+					async runTransaction(fn) { return fn({}); },
+				}),
+			});
+
+			await expect(failingStorage.listNonTerminalOrderLists({ environment: 'demo', limit: 5 }))
+				.rejects.toThrow('Non-terminal bracket orders could not be listed');
+			expect(failureSpy).toHaveBeenCalledWith('binanceBracketOrders', expect.any(String));
+		} finally {
+			successSpy.mockRestore();
+			failureSpy.mockRestore();
+		}
+	});
 });
