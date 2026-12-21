@@ -59,7 +59,7 @@ async function notifyBackupFailure({ env = process.env, fetchImpl = fetch, logge
 		logger.error(`::error::${msg}`);
 		appendStepSummary(summaryPath, [
 			'### Backup Failure Notification',
-			`- **Status**: unconfigured (not sent)`,
+			'- **Status**: unconfigured (not sent)',
 			`- **Missing configuration**: ${missing.map((k) => `\`${k}\``).join(', ')}`,
 			...(runUrl ? [`- **Failed workflow run**: ${runUrl}`] : []),
 		]);

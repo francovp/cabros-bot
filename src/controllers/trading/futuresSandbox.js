@@ -95,7 +95,7 @@ async function postResolveFuturesSandboxReconciliation(req, res) {
 	if (!['placed', 'not_placed', 'terminal_closed'].includes(resolvedAs)) {
 		return sendErrorFrom(res, 400, {
 			success: false,
-			error: "resolvedAs must be 'placed', 'not_placed' or 'terminal_closed'",
+			error: 'resolvedAs must be \'placed\', \'not_placed\' or \'terminal_closed\'',
 			code: 'INVALID_REQUEST',
 		}, { req });
 	}
