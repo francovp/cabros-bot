@@ -51,16 +51,19 @@ function createInMemoryFirestore() {
 		};
 	}
 
-	function makeQuery(colName, filters = [], maxDocs = null) {
+	function makeQuery(colName, filters = [], maxDocs = null, afterDoc = null) {
 		const query = {
 			where(field, op, value) {
-				return makeQuery(colName, [...filters, { field, op, value }], maxDocs);
+				return makeQuery(colName, [...filters, { field, op, value }], maxDocs, afterDoc);
 			},
 			orderBy() {
 				return query;
 			},
+			startAfter(doc) {
+				return makeQuery(colName, filters, maxDocs, doc);
+			},
 			limit(n) {
-				return makeQuery(colName, filters, n);
+				return makeQuery(colName, filters, n, afterDoc);
 			},
 			async get() {
 				const col = getCol(colName);
@@ -69,6 +72,10 @@ function createInMemoryFirestore() {
 					if (op === '==') {
 						entries = entries.filter(([, data]) => data && data[field] === value);
 					}
+				}
+				if (afterDoc && afterDoc.id) {
+					const idx = entries.findIndex(([id]) => id === afterDoc.id);
+					entries = idx >= 0 ? entries.slice(idx + 1) : [];
 				}
 				if (maxDocs !== null) entries = entries.slice(0, maxDocs);
 				return {
@@ -573,8 +580,12 @@ describe('BracketOrderReconciler (#1646)', () => {
 		expect(warn).toHaveBeenCalled();
 
 		const second = await reconciler.runSweep();
-		expect(second.checked).toBe(2);
-		expect(checkedIds).toEqual(['a', 'b', 'c', 'a']);
+		expect(second.checked).toBe(1);
+		expect(checkedIds).toEqual(['a', 'b', 'c']);
+
+		const third = await reconciler.runSweep();
+		expect(third.checked).toBe(2);
+		expect(checkedIds).toEqual(['a', 'b', 'c', 'a', 'b']);
 	});
 
 	test('stopWorker drains an in-flight sweep cleanly', async () => {
@@ -614,5 +625,135 @@ describe('BracketOrderReconciler (#1646)', () => {
 		await reconciler.stopWorker({ drain: true });
 		expect(reconciler.getStatus().running).toBe(false);
 		expect(finished || reconciler.getStatus().sweepsRun >= 1).toBe(true);
+	});
+
+	test('keeps terminal orders eligible until fills persist after a transient ledger failure', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.ENABLE_TRADE_LEDGER = 'true';
+
+		const firestore = createInMemoryFirestore();
+		const bracketStorage = createBinanceBracketOrderStorageService({ getFirestore: () => firestore });
+		const filledOrderList = makeFilledOrderList({
+			listClientOrderId: 'bkt-retry',
+			orderListId: 6001,
+			entryPrice: '100',
+			exitPrice: '92',
+			qty: '1',
+			exitType: 'STOP_LOSS_LIMIT',
+			tradeBaseId: 1200,
+		});
+
+		await bracketStorage.recordOrderList({
+			environment: 'demo',
+			symbol: 'BTCUSDT',
+			orderList: makeBracketDoc({ listClientOrderId: 'bkt-retry', orderListId: 6001 }).orderList,
+			request: { origin: 'auto_trade', alertId: 'alert-retry' },
+		});
+
+		let failWrites = true;
+		const tradeLedger = new TradeLedgerService({
+			firestore,
+			metrics: { recordWriteSuccess: jest.fn(), recordWriteFailure: jest.fn(), recordReadSuccess: jest.fn(), recordReadFailure: jest.fn() },
+		});
+		const origRecordOrderFills = tradeLedger.recordOrderFills.bind(tradeLedger);
+		tradeLedger.recordOrderFills = jest.fn(async (params) => {
+			if (failWrites) return { written: 0, duplicates: 0, failed: 1 };
+			return origRecordOrderFills(params);
+		});
+
+		const orderService = {
+			getOrders: jest.fn(async () => {
+				// Mirror real BinanceOrderService behavior: persist ALL_DONE before returning.
+				await bracketStorage.recordOrderList({
+					environment: 'demo',
+					symbol: 'BTCUSDT',
+					orderList: filledOrderList,
+				});
+				return {
+					success: true,
+					environment: 'demo',
+					origin: 'auto_trade',
+					orderList: filledOrderList,
+				};
+			}),
+		};
+
+		const reconciler = createBracketOrderReconciler({
+			orderService,
+			bracketStorage,
+			tradeLedger,
+			portfolioRiskGuard: { refreshStatus: jest.fn() },
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			log: { info: jest.fn(), warn: jest.fn() },
+		});
+
+		const first = await reconciler.runSweep();
+		expect(first.terminal).toBe(1);
+		expect(first.fillsFailed).toBeGreaterThan(0);
+
+		const docAfterFail = await bracketStorage.getBracketOrder({ environment: 'demo', listClientOrderId: 'bkt-retry' });
+		expect(docAfterFail.status).toBe('ALL_DONE');
+		expect(docAfterFail.pendingFillReconcile).toBe(true);
+
+		// Retry after ledger recovers: the terminal doc must STILL be picked up!
+		failWrites = false;
+		const second = await reconciler.runSweep();
+		expect(second.checked).toBe(1);
+		expect(second.fillsWritten).toBe(2);
+		expect(second.fillsFailed).toBe(0);
+
+		const docAfterRetry = await bracketStorage.getBracketOrder({ environment: 'demo', listClientOrderId: 'bkt-retry' });
+		expect(docAfterRetry.pendingFillReconcile).toBe(false);
+
+		// Third sweep skips it now that it is terminal and fills are confirmed.
+		const third = await reconciler.runSweep();
+		expect(third.checked).toBe(0);
+	});
+
+	test('paginates Firestore candidate scans past 50 documents without starving orders', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.ENABLE_TRADE_LEDGER = 'false';
+		process.env.BRACKET_AUTO_RECONCILE_BATCH_SIZE = '10';
+
+		const firestore = createInMemoryFirestore();
+		const bracketStorage = createBinanceBracketOrderStorageService({ getFirestore: () => firestore });
+
+		for (let i = 1; i <= 55; i += 1) {
+			const id = `bkt-${String(i).padStart(2, '0')}`;
+			await firestore.collection(ORDER_COLLECTION).doc(`demo_${String(i).padStart(2, '0')}`).set(
+				makeBracketDoc({ listClientOrderId: id, orderListId: i }),
+			);
+		}
+
+		const visited = new Set();
+		const orderService = {
+			getOrders: jest.fn(async ({ listClientOrderId }) => {
+				visited.add(listClientOrderId);
+				return {
+					success: true,
+					environment: 'demo',
+					orderList: makeBracketDoc({ listClientOrderId }).orderList,
+				};
+			}),
+		};
+
+		const reconciler = createBracketOrderReconciler({
+			orderService,
+			bracketStorage,
+			tradeLedger: { isEnabled: () => false, isConfigured: () => false },
+			portfolioRiskGuard: { refreshStatus: jest.fn() },
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			log: { info: jest.fn(), warn: jest.fn() },
+		});
+
+		for (let sweep = 0; sweep < 6; sweep += 1) {
+			await reconciler.runSweep();
+		}
+
+		expect(visited.size).toBe(55);
+		expect(visited.has('bkt-51')).toBe(true);
+		expect(visited.has('bkt-55')).toBe(true);
 	});
 });

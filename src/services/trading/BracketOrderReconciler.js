@@ -113,6 +113,7 @@ function createBracketOrderReconciler({
 	let activeAbortController = null;
 	let inFlightSweep = null;
 	let rotationCursor = null;
+	let rotationCursorDoc = null;
 
 	const stats = {
 		sweepsRun: 0,
@@ -204,16 +205,22 @@ function createBracketOrderReconciler({
 				return summary;
 			}
 
-			const { orders = [], nextCursor = null } = await withAbortSignal(
+			const { orders = [], nextCursor = null, nextCursorId = null } = await withAbortSignal(
 				bracketStorage.listNonTerminalOrderLists({
 					environment: config.environment,
 					limit: settings.batchSize,
+					afterDoc: rotationCursorDoc,
 					afterId: rotationCursor,
 				}),
 				sweepController.signal,
 				'Bracket reconciliation list aborted',
 			);
-			rotationCursor = nextCursor;
+			rotationCursorDoc = nextCursor;
+			rotationCursor = nextCursorId !== null ? nextCursorId : (typeof nextCursor === 'string' ? nextCursor : null);
+
+			const ledgerEnabled = Boolean(tradeLedger && typeof tradeLedger.isEnabled === 'function' && tradeLedger.isEnabled());
+			const ledgerConfigured = Boolean(tradeLedger && typeof tradeLedger.isConfigured === 'function' && tradeLedger.isConfigured());
+			const canPersistFillState = typeof bracketStorage?.setReconciliationFillState === 'function';
 
 			for (const record of orders) {
 				if (sweepController.signal.aborted) break;
@@ -228,6 +235,20 @@ function createBracketOrderReconciler({
 				stats.ordersChecked += 1;
 
 				try {
+					if (ledgerEnabled && ledgerConfigured && canPersistFillState && listClientOrderId) {
+						// Mark pending BEFORE getOrders() writes ALL_DONE so even a mid-sweep crash
+						// or transient ledger failure keeps terminal orders eligible until fills persist.
+						try {
+							await bracketStorage.setReconciliationFillState({
+								environment: config.environment,
+								listClientOrderId,
+								pendingFillReconcile: true,
+							});
+						} catch (stateError) {
+							log.warn?.('[BracketOrderReconciler] pendingFillReconcile mark failed (fail-open):', stateError?.message || stateError);
+						}
+					}
+
 					const query = {
 						symbol,
 						...(orderListId !== undefined && orderListId !== null ? { orderListId } : {}),
@@ -248,8 +269,8 @@ function createBracketOrderReconciler({
 						shouldRefreshRiskGuard = true;
 					}
 
-					const ledgerEnabled = Boolean(tradeLedger && typeof tradeLedger.isEnabled === 'function' && tradeLedger.isEnabled());
-					const ledgerConfigured = Boolean(tradeLedger && typeof tradeLedger.isConfigured === 'function' && tradeLedger.isConfigured());
+					let orderFillFailed = 0;
+					let ledgerError = false;
 					if (ledgerEnabled && ledgerConfigured && Array.isArray(orderList.orderReports)) {
 						const origin = result.origin || record?.request?.origin || 'auto_trade';
 						const alertId = result.alertId || record?.request?.alertId || null;
@@ -257,25 +278,47 @@ function createBracketOrderReconciler({
 
 						for (const report of orderList.orderReports) {
 							if (!hasReportFills(report)) continue;
-							const fillResult = await tradeLedger.recordOrderFills({
-								environment: config.environment,
-								order: report,
-								origin,
-								alertId,
-								setupType,
-							});
-							const written = Number(fillResult?.written) || 0;
-							const duplicates = Number(fillResult?.duplicates) || 0;
-							const failed = Number(fillResult?.failed) || 0;
-							summary.fillsWritten += written;
-							summary.fillsDuplicate += duplicates;
-							summary.fillsFailed += failed;
-							stats.fillsWritten += written;
-							stats.fillsDuplicate += duplicates;
-							stats.fillsFailed += failed;
-							if (written > 0) {
-								shouldRefreshRiskGuard = true;
+							try {
+								const fillResult = await tradeLedger.recordOrderFills({
+									environment: config.environment,
+									order: report,
+									origin,
+									alertId,
+									setupType,
+								});
+								const written = Number(fillResult?.written) || 0;
+								const duplicates = Number(fillResult?.duplicates) || 0;
+								const failed = Number(fillResult?.failed) || 0;
+								summary.fillsWritten += written;
+								summary.fillsDuplicate += duplicates;
+								summary.fillsFailed += failed;
+								stats.fillsWritten += written;
+								stats.fillsDuplicate += duplicates;
+								stats.fillsFailed += failed;
+								orderFillFailed += failed;
+								if (written > 0) {
+									shouldRefreshRiskGuard = true;
+								}
+							} catch (fillError) {
+								ledgerError = true;
+								orderFillFailed += 1;
+								summary.fillsFailed += 1;
+								stats.fillsFailed += 1;
+								log.warn?.('[BracketOrderReconciler] fill recording threw (will retry):', fillError?.message || fillError);
 							}
+						}
+					}
+
+					if (terminal && ledgerEnabled && ledgerConfigured && canPersistFillState && listClientOrderId) {
+						const fillsConfirmed = !orderList.reportReadUnavailable && orderFillFailed === 0 && !ledgerError;
+						try {
+							await bracketStorage.setReconciliationFillState({
+								environment: config.environment,
+								listClientOrderId,
+								pendingFillReconcile: !fillsConfirmed,
+							});
+						} catch (stateError) {
+							log.warn?.('[BracketOrderReconciler] pendingFillReconcile update failed (fail-open):', stateError?.message || stateError);
 						}
 					}
 				} catch (error) {
@@ -409,6 +452,7 @@ function createBracketOrderReconciler({
 		shuttingDown = false;
 		inFlightSweep = null;
 		rotationCursor = null;
+		rotationCursorDoc = null;
 		stats.sweepsRun = 0;
 		stats.ordersChecked = 0;
 		stats.ordersTransitionedTerminal = 0;
