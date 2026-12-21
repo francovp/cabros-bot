@@ -128,6 +128,14 @@ function resolveEntryTtlMs(config, timeframe) {
 	return 0;
 }
 
+function attachEntryTtlMetadata(order, config, timeframe) {
+	if (!order || order.type !== 'BRACKET_LIMIT') return;
+	const ttlMs = resolveEntryTtlMs(config, timeframe);
+	if (ttlMs <= 0) return;
+	if (timeframe) order.signalTimeframe = timeframe;
+	order.entryExpiresAt = new Date(Date.now() + ttlMs).toISOString();
+}
+
 function isEnabled() {
 	return getAutoTradeConfig().enabled;
 }
@@ -1382,6 +1390,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 					await failLivePreSubmit('STALE_EVIDENCE');
 					return;
 				}
+				attachEntryTtlMetadata(order, config, timeframe);
 				const result = await binanceOrderService.placeOrder(order, { idempotencyKey });
 				const orderListId = result?.orderList?.orderListId ?? null;
 				const orderId = result?.order?.orderId ?? orderListId;
@@ -1468,13 +1477,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		order.quantity = sellable.quantity;
 	}
 
-	if (order.type === 'BRACKET_LIMIT') {
-		const ttlMs = resolveEntryTtlMs(config, timeframe);
-		if (ttlMs > 0) {
-			if (timeframe) order.signalTimeframe = timeframe;
-			order.entryExpiresAt = new Date(Date.now() + ttlMs).toISOString();
-		}
-	}
+	attachEntryTtlMetadata(order, config, timeframe);
 
 	try {
 		const result = await binanceOrderService.placeOrder(order, { idempotencyKey });
