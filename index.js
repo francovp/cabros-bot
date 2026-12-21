@@ -73,6 +73,7 @@ const { adminSseService } = require('./src/services/sse/AdminSseService');
 const sentryService = require('./src/services/monitoring/SentryService');
 const remoteConfigService = require('./src/services/remoteConfig/RemoteConfigService');
 const { tradingViewMcpService } = require('./src/services/tradingview/TradingViewMcpService');
+const { bracketOrderReconciler } = require('./src/services/trading/BracketOrderReconciler');
 const { probeManagedPromptReadiness } = require('./src/services/prompts');
 const { configureServerTimeouts } = require('./src/lib/serverTimeouts');
 const expressErrorHandler = require('./src/lib/expressErrorHandler');
@@ -122,6 +123,7 @@ const lifecycle = createProcessLifecycle({
 	stopAlertScheduler: (options) => alertSchedulerService.stopWorker(options),
 	stopDailyDigestScheduler: (options) => dailyDigestService.stopWorker(options),
 	stopTradingViewMcpWarmup: () => tradingViewMcpService.stopWarmupScheduler(),
+	stopBracketOrderReconciler: (options) => bracketOrderReconciler.stopWorker(options),
 	stopRemoteConfig: () => remoteConfigService.stop(),
 	closeAllSseConnections: () => adminSseService.closeAll(),
 	stopTelegramHealthProbe: () => stopTelegramHealthProbe(),
@@ -202,6 +204,8 @@ async function bootstrapApplication() {
 			dailyDigestService.startWorker();
 			// Start proactive TradingView MCP keepalive warm-up probe if enabled
 			tradingViewMcpService.startWarmupScheduler();
+			// Start background Spot BRACKET_LIMIT reconciler if explicitly enabled (#1646)
+			bracketOrderReconciler.startWorker({ source: 'web' });
 		})
 		.catch((error) => {
 			bootstrapReadiness.fail(error);

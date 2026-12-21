@@ -270,12 +270,77 @@ function createBinanceBracketOrderStorageService({
 		}
 	}
 
+	async function listNonTerminalOrderLists({ environment, limit = 10, afterId = null } = {}) {
+		if (typeof environment !== 'string' || !environment.trim()) {
+			return { orders: [], nextCursor: null };
+		}
+		const safeLimit = Math.max(1, Math.min(50, Number.isSafeInteger(limit) ? limit : 10));
+		const firestore = requireFirestore();
+		const targetEnv = environment.trim();
+		const maxScan = Math.min(200, Math.max(safeLimit * 5, 50));
+		try {
+			let query = firestore.collection(ORDER_COLLECTION)
+				.where('environment', '==', targetEnv)
+				.limit(maxScan);
+			const snapshot = await query.get();
+			const docs = Array.isArray(snapshot?.docs) ? snapshot.docs : [];
+			const nonTerminal = [];
+			for (const doc of docs) {
+				const data = doc.data ? (doc.data() || {}) : {};
+				if (data.environment && data.environment !== targetEnv) continue;
+				const orderList = data.orderList || {};
+				const status = String(data.status || orderList.listOrderStatus || orderList.listStatusType || '').toUpperCase();
+				if (status === 'ALL_DONE' || isTerminalOrderList(orderList)) continue;
+				if (!orderList.listClientOrderId && orderList.orderListId === undefined) continue;
+				const updatedAtRaw = data.updatedAt;
+				const updatedAtMs = typeof updatedAtRaw?.toMillis === 'function'
+					? updatedAtRaw.toMillis()
+					: updatedAtRaw instanceof Date ? updatedAtRaw.getTime() : (Date.parse(updatedAtRaw) || 0);
+				nonTerminal.push({
+					id: doc.id || makeDocumentId(targetEnv, orderList),
+					environment: targetEnv,
+					symbol: data.symbol || orderList.symbol || null,
+					listClientOrderId: orderList.listClientOrderId || null,
+					orderListId: orderList.orderListId ?? null,
+					status: status || 'UNKNOWN',
+					request: data.request || null,
+					orderList,
+					updatedAtMs,
+				});
+			}
+			// Sort oldest updatedAt first (tie-break by document ID) for deterministic rotation.
+			nonTerminal.sort((a, b) => (a.updatedAtMs - b.updatedAtMs) || String(a.id).localeCompare(String(b.id)));
+			if (nonTerminal.length === 0) {
+				return { orders: [], nextCursor: null };
+			}
+			let startIndex = 0;
+			if (afterId) {
+				const prevIndex = nonTerminal.findIndex((item) => item.id === afterId);
+				if (prevIndex >= 0) {
+					startIndex = (prevIndex + 1) % nonTerminal.length;
+				}
+			}
+			const rotated = [];
+			for (let i = 0; i < Math.min(safeLimit, nonTerminal.length); i += 1) {
+				rotated.push(nonTerminal[(startIndex + i) % nonTerminal.length]);
+			}
+			const nextCursor = nonTerminal.length > safeLimit
+				? rotated[rotated.length - 1].id
+				: null;
+			return { orders: rotated, nextCursor };
+		} catch (error) {
+			if (error instanceof BinanceBracketStorageError) throw error;
+			throw new BinanceBracketStorageError('Non-terminal bracket orders could not be listed');
+		}
+	}
+
 	return {
 		reserve,
 		getReservation,
 		updateReservation,
 		getBracketOrder,
 		recordOrderList,
+		listNonTerminalOrderLists,
 	};
 }
 

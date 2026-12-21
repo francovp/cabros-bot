@@ -1,0 +1,618 @@
+'use strict';
+
+const {
+	createBracketOrderReconciler,
+	getReconcilerSettings,
+} = require('../../src/services/trading/BracketOrderReconciler');
+const {
+	createBinanceBracketOrderStorageService,
+	ORDER_COLLECTION,
+} = require('../../src/services/trading/BinanceBracketOrderStorageService');
+const { TradeLedgerService } = require('../../src/services/trading/TradeLedgerService');
+const { createPortfolioRiskGuardService } = require('../../src/services/trading/PortfolioRiskGuardService');
+
+function createInMemoryFirestore() {
+	const collections = new Map();
+
+	function getCol(name) {
+		if (!collections.has(name)) collections.set(name, new Map());
+		return collections.get(name);
+	}
+
+	function makeDocSnapshot(id, data) {
+		return {
+			id,
+			exists: data !== undefined,
+			data: () => (data === undefined ? undefined : JSON.parse(JSON.stringify(data))),
+		};
+	}
+
+	function makeDocRef(colName, id) {
+		return {
+			id,
+			async get() {
+				const col = getCol(colName);
+				return makeDocSnapshot(id, col.get(id));
+			},
+			async create(data) {
+				const col = getCol(colName);
+				if (col.has(id)) {
+					const err = new Error('ALREADY_EXISTS');
+					err.code = 6;
+					throw err;
+				}
+				col.set(id, JSON.parse(JSON.stringify(data)));
+			},
+			async set(data, options = {}) {
+				const col = getCol(colName);
+				const prev = options.merge && col.has(id) ? col.get(id) : {};
+				col.set(id, JSON.parse(JSON.stringify({ ...prev, ...data })));
+			},
+		};
+	}
+
+	function makeQuery(colName, filters = [], maxDocs = null) {
+		const query = {
+			where(field, op, value) {
+				return makeQuery(colName, [...filters, { field, op, value }], maxDocs);
+			},
+			orderBy() {
+				return query;
+			},
+			limit(n) {
+				return makeQuery(colName, filters, n);
+			},
+			async get() {
+				const col = getCol(colName);
+				let entries = [...col.entries()];
+				for (const { field, op, value } of filters) {
+					if (op === '==') {
+						entries = entries.filter(([, data]) => data && data[field] === value);
+					}
+				}
+				if (maxDocs !== null) entries = entries.slice(0, maxDocs);
+				return {
+					docs: entries.map(([id, data]) => makeDocSnapshot(id, data)),
+				};
+			},
+		};
+		return query;
+	}
+
+	return {
+		_collections: collections,
+		collection(name) {
+			return {
+				doc(id) {
+					return makeDocRef(name, id);
+				},
+				where(field, op, value) {
+					return makeQuery(name, [{ field, op, value }], null);
+				},
+				limit(n) {
+					return makeQuery(name, [], n);
+				},
+			};
+		},
+		async runTransaction(fn) {
+			const tx = {
+				async get(ref) {
+					return ref.get();
+				},
+				create(ref, data) {
+					return ref.create(data);
+				},
+				set(ref, data, options) {
+					return ref.set(data, options);
+				},
+			};
+			return fn(tx);
+		},
+	};
+}
+
+function makeBracketDoc({
+	environment = 'demo',
+	symbol = 'BTCUSDT',
+	listClientOrderId = 'bkt-1',
+	orderListId = 1001,
+	status = 'EXECUTING',
+	updatedAt = '2026-12-21T01:00:00.000Z',
+	origin = 'auto_trade',
+	alertId = 'alert-1',
+	setupType = 'breakout',
+} = {}) {
+	return {
+		environment,
+		symbol,
+		type: 'BRACKET_LIMIT',
+		status,
+		updatedAt,
+		request: { origin, alertId, setupType },
+		orderList: {
+			orderListId,
+			listClientOrderId,
+			symbol,
+			listOrderStatus: status,
+			listStatusType: 'EXEC_STARTED',
+			orderReports: [
+				{
+					orderId: 1,
+					clientOrderId: `${listClientOrderId}-entry`,
+					symbol,
+					side: 'BUY',
+					type: 'LIMIT',
+					status: 'NEW',
+					executedQty: '0',
+					fills: [],
+				},
+			],
+		},
+	};
+}
+
+function makeFilledOrderList({
+	symbol = 'BTCUSDT',
+	listClientOrderId = 'bkt-1',
+	orderListId = 1001,
+	entryPrice = '100',
+	exitPrice = '90',
+	qty = '1',
+	exitType = 'STOP_LOSS_LIMIT',
+	tradeBaseId = 100,
+	entryTime = Date.parse('2026-12-21T01:05:00.000Z'),
+	exitTime = Date.parse('2026-12-21T02:00:00.000Z'),
+} = {}) {
+	return {
+		orderListId,
+		listClientOrderId,
+		symbol,
+		listOrderStatus: 'ALL_DONE',
+		listStatusType: 'ALL_DONE',
+		orderReports: [
+			{
+				orderId: 1,
+				clientOrderId: `${listClientOrderId}-entry`,
+				symbol,
+				side: 'BUY',
+				type: 'LIMIT',
+				status: 'FILLED',
+				executedQty: qty,
+				transactTime: entryTime,
+				fills: [
+					{
+						tradeId: tradeBaseId,
+						price: entryPrice,
+						qty,
+						commission: '0',
+						commissionAsset: 'USDT',
+						time: entryTime,
+					},
+				],
+			},
+			{
+				orderId: 2,
+				clientOrderId: `${listClientOrderId}-tp`,
+				symbol,
+				side: 'SELL',
+				type: 'LIMIT_MAKER',
+				status: exitType === 'LIMIT_MAKER' ? 'FILLED' : 'EXPIRED',
+				executedQty: exitType === 'LIMIT_MAKER' ? qty : '0',
+				transactTime: exitTime,
+				fills: exitType === 'LIMIT_MAKER'
+					? [{
+						tradeId: tradeBaseId + 1,
+						price: exitPrice,
+						qty,
+						commission: '0',
+						commissionAsset: 'USDT',
+						time: exitTime,
+					}]
+					: [],
+			},
+			{
+				orderId: 3,
+				clientOrderId: `${listClientOrderId}-sl`,
+				symbol,
+				side: 'SELL',
+				type: 'STOP_LOSS_LIMIT',
+				status: exitType === 'STOP_LOSS_LIMIT' ? 'FILLED' : 'EXPIRED',
+				executedQty: exitType === 'STOP_LOSS_LIMIT' ? qty : '0',
+				transactTime: exitTime,
+				fills: exitType === 'STOP_LOSS_LIMIT'
+					? [{
+						tradeId: tradeBaseId + 2,
+						price: exitPrice,
+						qty,
+						commission: '0',
+						commissionAsset: 'USDT',
+						time: exitTime,
+					}]
+					: [],
+			},
+		],
+	};
+}
+
+describe('BracketOrderReconciler (#1646)', () => {
+	const savedEnv = {};
+	const envKeys = [
+		'ENABLE_BRACKET_AUTO_RECONCILE',
+		'ENABLE_BINANCE_TRADING',
+		'ENABLE_TRADE_LEDGER',
+		'BRACKET_AUTO_RECONCILE_INTERVAL_MS',
+		'BRACKET_AUTO_RECONCILE_BATCH_SIZE',
+		'BRACKET_AUTO_RECONCILE_TIMEOUT_MS',
+		'BRACKET_AUTO_RECONCILE_STARTUP_JITTER_MS',
+		'AUTO_TRADE_MAX_OPEN_POSITIONS',
+		'AUTO_TRADE_MAX_DAILY_LOSS',
+		'AUTO_TRADE_MAX_CONSECUTIVE_LOSSES',
+	];
+
+	beforeEach(() => {
+		for (const key of envKeys) {
+			savedEnv[key] = process.env[key];
+			delete process.env[key];
+		}
+	});
+
+	afterEach(() => {
+		for (const key of envKeys) {
+			if (savedEnv[key] === undefined) delete process.env[key];
+			else process.env[key] = savedEnv[key];
+		}
+	});
+
+	test('is disabled by default and requires both ENABLE_BRACKET_AUTO_RECONCILE and ENABLE_BINANCE_TRADING', async () => {
+		const orderService = { getOrders: jest.fn() };
+		const reconciler = createBracketOrderReconciler({ orderService });
+
+		expect(reconciler.isEnabled()).toBe(false);
+		expect(reconciler.startWorker()).toBe(false);
+		expect(await reconciler.runSweep()).toMatchObject({ skipped: true, reason: 'disabled' });
+
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		expect(reconciler.isEnabled()).toBe(false);
+		expect(await reconciler.runSweep()).toMatchObject({ skipped: true, reason: 'disabled' });
+		expect(orderService.getOrders).not.toHaveBeenCalled();
+	});
+
+	test('clamps optional interval, batch size, and timeout env settings', () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.BRACKET_AUTO_RECONCILE_INTERVAL_MS = '100';
+		process.env.BRACKET_AUTO_RECONCILE_BATCH_SIZE = '999';
+		process.env.BRACKET_AUTO_RECONCILE_TIMEOUT_MS = '999999';
+
+		const settings = getReconcilerSettings();
+		expect(settings.intervalMs).toBe(10000);
+		expect(settings.batchSize).toBe(25);
+		expect(settings.sweepTimeoutMs).toBe(60000);
+	});
+
+	test('reconciles a resting order that stays open without writing fills', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.ENABLE_TRADE_LEDGER = 'true';
+
+		const firestore = createInMemoryFirestore();
+		const bracketStorage = createBinanceBracketOrderStorageService({ getFirestore: () => firestore });
+		const tradeLedger = new TradeLedgerService({ firestore, metrics: { recordWriteSuccess: jest.fn(), recordWriteFailure: jest.fn(), recordReadSuccess: jest.fn(), recordReadFailure: jest.fn() } });
+		const riskGuard = createPortfolioRiskGuardService({ tradeLedger, tradingControl: { getPauseState: async () => ({ paused: false }), pause: jest.fn() }, notifyOperator: jest.fn(), sseService: { publish: jest.fn() }, log: { warn: jest.fn() } });
+
+		await firestore.collection(ORDER_COLLECTION).doc('demo_1').set(makeBracketDoc());
+
+		const orderService = {
+			getOrders: jest.fn(async () => ({
+				success: true,
+				environment: 'demo',
+				origin: 'auto_trade',
+				alertId: 'alert-1',
+				setupType: 'breakout',
+				orderList: makeBracketDoc().orderList,
+			})),
+		};
+
+		const reconciler = createBracketOrderReconciler({
+			orderService,
+			bracketStorage,
+			tradeLedger,
+			portfolioRiskGuard: riskGuard,
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			log: { info: jest.fn(), warn: jest.fn() },
+		});
+
+		const summary = await reconciler.runSweep();
+		expect(summary).toMatchObject({
+			skipped: false,
+			environment: 'demo',
+			checked: 1,
+			terminal: 0,
+			fillsWritten: 0,
+			errors: 0,
+		});
+		expect(orderService.getOrders).toHaveBeenCalledWith({
+			symbol: 'BTCUSDT',
+			orderListId: 1001,
+			listClientOrderId: 'bkt-1',
+		});
+	});
+
+	test('reconciles TP filled order idempotently and updates tradeFills once', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.ENABLE_TRADE_LEDGER = 'true';
+
+		const firestore = createInMemoryFirestore();
+		const bracketStorage = createBinanceBracketOrderStorageService({ getFirestore: () => firestore });
+		const tradeLedger = new TradeLedgerService({ firestore, metrics: { recordWriteSuccess: jest.fn(), recordWriteFailure: jest.fn(), recordReadSuccess: jest.fn(), recordReadFailure: jest.fn() } });
+		const riskGuard = createPortfolioRiskGuardService({ tradeLedger, tradingControl: { getPauseState: async () => ({ paused: false }), pause: jest.fn() }, notifyOperator: jest.fn(), sseService: { publish: jest.fn() }, log: { warn: jest.fn() } });
+
+		await firestore.collection(ORDER_COLLECTION).doc('demo_tp').set(makeBracketDoc({ listClientOrderId: 'bkt-tp', orderListId: 2001 }));
+		const filledOrderList = makeFilledOrderList({
+			listClientOrderId: 'bkt-tp',
+			orderListId: 2001,
+			entryPrice: '100',
+			exitPrice: '115',
+			qty: '2',
+			exitType: 'LIMIT_MAKER',
+			tradeBaseId: 500,
+		});
+
+		const orderService = {
+			getOrders: jest.fn(async () => ({
+				success: true,
+				environment: 'demo',
+				origin: 'auto_trade',
+				alertId: 'alert-tp',
+				setupType: 'breakout',
+				orderList: filledOrderList,
+			})),
+		};
+
+		const reconciler = createBracketOrderReconciler({
+			orderService,
+			bracketStorage,
+			tradeLedger,
+			portfolioRiskGuard: riskGuard,
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			log: { info: jest.fn(), warn: jest.fn() },
+		});
+
+		const first = await reconciler.runSweep();
+		expect(first).toMatchObject({
+			checked: 1,
+			terminal: 1,
+			fillsWritten: 2,
+			fillsDuplicate: 0,
+			errors: 0,
+		});
+
+		const second = await reconciler.runSweep();
+		expect(second).toMatchObject({
+			checked: 1,
+			terminal: 1,
+			fillsWritten: 0,
+			fillsDuplicate: 2,
+			errors: 0,
+		});
+
+		const listed = await tradeLedger.listFills({ environment: 'demo' });
+		expect(listed.fills).toHaveLength(2);
+		expect(listed.fills.map((f) => f.side).sort()).toEqual(['BUY', 'SELL']);
+	});
+
+	test('SL fill triggers PortfolioRiskGuardService loss limit, streak, and frees open-position slot', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.ENABLE_TRADE_LEDGER = 'true';
+		process.env.AUTO_TRADE_MAX_OPEN_POSITIONS = '1';
+		process.env.AUTO_TRADE_MAX_DAILY_LOSS = '10';
+		process.env.AUTO_TRADE_MAX_CONSECUTIVE_LOSSES = '1';
+
+		const nowIso = '2026-12-21T03:00:00.000Z';
+		const firestore = createInMemoryFirestore();
+		const bracketStorage = createBinanceBracketOrderStorageService({ getFirestore: () => firestore });
+		const tradeLedger = new TradeLedgerService({ firestore, metrics: { recordWriteSuccess: jest.fn(), recordWriteFailure: jest.fn(), recordReadSuccess: jest.fn(), recordReadFailure: jest.fn() } });
+		const pause = jest.fn(async () => ({ paused: true }));
+		const notifyOperator = jest.fn(async () => true);
+		const riskGuard = createPortfolioRiskGuardService({
+			tradeLedger,
+			tradingControl: { getPauseState: async () => ({ paused: false }), pause },
+			notifyOperator,
+			sseService: { publish: jest.fn() },
+			log: { warn: jest.fn() },
+		});
+
+		await firestore.collection(ORDER_COLLECTION).doc('demo_sl').set(makeBracketDoc({ listClientOrderId: 'bkt-sl', orderListId: 3001 }));
+		const slOrderList = makeFilledOrderList({
+			listClientOrderId: 'bkt-sl',
+			orderListId: 3001,
+			entryPrice: '100',
+			exitPrice: '85',
+			qty: '1',
+			exitType: 'STOP_LOSS_LIMIT',
+			tradeBaseId: 900,
+			entryTime: Date.parse('2026-12-21T01:00:00.000Z'),
+			exitTime: Date.parse('2026-12-21T02:00:00.000Z'),
+		});
+
+		const reconciler = createBracketOrderReconciler({
+			orderService: {
+				getOrders: jest.fn(async () => ({
+					success: true,
+					environment: 'demo',
+					origin: 'auto_trade',
+					orderList: slOrderList,
+				})),
+			},
+			bracketStorage,
+			tradeLedger,
+			portfolioRiskGuard: riskGuard,
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			now: () => Date.parse(nowIso),
+			log: { info: jest.fn(), warn: jest.fn() },
+		});
+
+		await reconciler.runSweep({ currentTime: nowIso });
+
+		const evaluation = await riskGuard.evaluateBuyGuardrails({
+			environment: 'demo',
+			orderNotional: 50,
+			dryRun: false,
+			now: nowIso,
+		});
+		expect(evaluation.allowed).toBe(false);
+		expect(evaluation.reason).toBe('DAILY_LOSS_LIMIT_REACHED');
+		expect(evaluation.metrics.openPositions).toBe(0);
+		expect(evaluation.metrics.dailyRealizedLossQuote).toBe(15);
+		expect(evaluation.metrics.consecutiveLosses).toBe(1);
+		expect(pause).toHaveBeenCalledTimes(1);
+		expect(notifyOperator).toHaveBeenCalledTimes(1);
+	});
+
+	test('records partial fills idempotently while keeping order non-terminal', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.ENABLE_TRADE_LEDGER = 'true';
+
+		const firestore = createInMemoryFirestore();
+		const bracketStorage = createBinanceBracketOrderStorageService({ getFirestore: () => firestore });
+		const tradeLedger = new TradeLedgerService({ firestore, metrics: { recordWriteSuccess: jest.fn(), recordWriteFailure: jest.fn(), recordReadSuccess: jest.fn(), recordReadFailure: jest.fn() } });
+		const riskGuard = createPortfolioRiskGuardService({ tradeLedger, tradingControl: { getPauseState: async () => ({ paused: false }), pause: jest.fn() }, notifyOperator: jest.fn(), sseService: { publish: jest.fn() }, log: { warn: jest.fn() } });
+
+		await firestore.collection(ORDER_COLLECTION).doc('demo_partial').set(makeBracketDoc({ listClientOrderId: 'bkt-p', orderListId: 4001 }));
+		const partialOrderList = {
+			orderListId: 4001,
+			listClientOrderId: 'bkt-p',
+			symbol: 'BTCUSDT',
+			listOrderStatus: 'EXECUTING',
+			listStatusType: 'EXEC_STARTED',
+			orderReports: [
+				{
+					orderId: 11,
+					clientOrderId: 'bkt-p-entry',
+					symbol: 'BTCUSDT',
+					side: 'BUY',
+					type: 'LIMIT',
+					status: 'PARTIALLY_FILLED',
+					executedQty: '0.5',
+					transactTime: Date.parse('2026-12-21T01:10:00.000Z'),
+					fills: [{ tradeId: 701, price: '100', qty: '0.5', commission: '0', commissionAsset: 'USDT', time: Date.parse('2026-12-21T01:10:00.000Z') }],
+				},
+			],
+		};
+
+		const reconciler = createBracketOrderReconciler({
+			orderService: {
+				getOrders: jest.fn(async () => ({
+					success: true,
+					environment: 'demo',
+					origin: 'auto_trade',
+					orderList: partialOrderList,
+				})),
+			},
+			bracketStorage,
+			tradeLedger,
+			portfolioRiskGuard: riskGuard,
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			log: { info: jest.fn(), warn: jest.fn() },
+		});
+
+		const summary = await reconciler.runSweep();
+		expect(summary).toMatchObject({ checked: 1, terminal: 0, fillsWritten: 1, errors: 0 });
+		const status = riskGuard.getStatus();
+		expect(status.utilization.openPositions).toBe(1);
+	});
+
+	test('handles transient Binance errors fail-open and rotates batch without starvation', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.ENABLE_TRADE_LEDGER = 'true';
+		process.env.BRACKET_AUTO_RECONCILE_BATCH_SIZE = '2';
+
+		const firestore = createInMemoryFirestore();
+		const bracketStorage = createBinanceBracketOrderStorageService({ getFirestore: () => firestore });
+		const tradeLedger = new TradeLedgerService({ firestore, metrics: { recordWriteSuccess: jest.fn(), recordWriteFailure: jest.fn(), recordReadSuccess: jest.fn(), recordReadFailure: jest.fn() } });
+
+		await firestore.collection(ORDER_COLLECTION).doc('demo_a').set(makeBracketDoc({ listClientOrderId: 'a', orderListId: 1, updatedAt: '2026-12-21T01:00:00.000Z' }));
+		await firestore.collection(ORDER_COLLECTION).doc('demo_b').set(makeBracketDoc({ listClientOrderId: 'b', orderListId: 2, updatedAt: '2026-12-21T01:01:00.000Z' }));
+		await firestore.collection(ORDER_COLLECTION).doc('demo_c').set(makeBracketDoc({ listClientOrderId: 'c', orderListId: 3, updatedAt: '2026-12-21T01:02:00.000Z' }));
+		// Different environment must be ignored
+		await firestore.collection(ORDER_COLLECTION).doc('live_x').set(makeBracketDoc({ environment: 'live', listClientOrderId: 'x', orderListId: 99, updatedAt: '2026-12-20T01:00:00.000Z' }));
+
+		const checkedIds = [];
+		const orderService = {
+			getOrders: jest.fn(async ({ listClientOrderId }) => {
+				checkedIds.push(listClientOrderId);
+				if (listClientOrderId === 'a') {
+					throw new Error('Binance timeout');
+				}
+				return {
+					success: true,
+					environment: 'demo',
+					orderList: makeBracketDoc({ listClientOrderId }).orderList,
+				};
+			}),
+		};
+
+		const warn = jest.fn();
+		const reconciler = createBracketOrderReconciler({
+			orderService,
+			bracketStorage,
+			tradeLedger,
+			portfolioRiskGuard: { refreshStatus: jest.fn() },
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			log: { info: jest.fn(), warn },
+		});
+
+		const first = await reconciler.runSweep();
+		expect(first.checked).toBe(2);
+		expect(first.errors).toBe(1);
+		expect(checkedIds).toEqual(['a', 'b']);
+		expect(warn).toHaveBeenCalled();
+
+		const second = await reconciler.runSweep();
+		expect(second.checked).toBe(2);
+		expect(checkedIds).toEqual(['a', 'b', 'c', 'a']);
+	});
+
+	test('stopWorker drains an in-flight sweep cleanly', async () => {
+		process.env.ENABLE_BRACKET_AUTO_RECONCILE = 'true';
+		process.env.ENABLE_BINANCE_TRADING = 'true';
+		process.env.BRACKET_AUTO_RECONCILE_STARTUP_JITTER_MS = '0';
+
+		let resolveLookup;
+		const lookupStarted = new Promise((resolve) => {
+			resolveLookup = resolve;
+		});
+		let finished = false;
+
+		const reconciler = createBracketOrderReconciler({
+			orderService: {
+				getOrders: jest.fn(async () => {
+					resolveLookup();
+					await new Promise((r) => setTimeout(r, 25));
+					finished = true;
+					return { success: true, environment: 'demo', orderList: makeBracketDoc().orderList };
+				}),
+			},
+			bracketStorage: {
+				listNonTerminalOrderLists: jest.fn(async () => ({
+					orders: [{ symbol: 'BTCUSDT', listClientOrderId: 'bkt-1', orderListId: 1001, orderList: makeBracketDoc().orderList }],
+					nextCursor: null,
+				})),
+			},
+			tradeLedger: { isEnabled: () => false, isConfigured: () => false },
+			portfolioRiskGuard: { refreshStatus: jest.fn() },
+			getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+			log: { info: jest.fn(), warn: jest.fn() },
+		});
+
+		expect(reconciler.startWorker({ source: 'test' })).toBe(true);
+		await lookupStarted;
+		await reconciler.stopWorker({ drain: true });
+		expect(reconciler.getStatus().running).toBe(false);
+		expect(finished || reconciler.getStatus().sweepsRun >= 1).toBe(true);
+	});
+});
