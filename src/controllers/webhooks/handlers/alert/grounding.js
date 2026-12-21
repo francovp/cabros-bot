@@ -786,6 +786,15 @@ async function enrichAlert(alert, options = {}) {
 		return null;
 	}
 
+	const onTradingViewFailureReason = typeof options.onTradingViewFailureReason === 'function'
+		? options.onTradingViewFailureReason
+		: null;
+	const notifyFailureReason = (reason) => {
+		if (onTradingViewFailureReason && typeof reason === 'string' && reason.trim()) {
+			onTradingViewFailureReason(reason.trim().slice(0, 64));
+		}
+	};
+
 	let mcpEnrichedAlert = null;
 	let mcpEnrichmentFailed = false;
 	if (isMcpEnabled) {
@@ -798,11 +807,13 @@ async function enrichAlert(alert, options = {}) {
 				} else if (typeof tradingViewMcpService.getLastEnrichmentFailureReason === 'function') {
 					tradingViewMcpFailureReason = tradingViewMcpService.getLastEnrichmentFailureReason();
 				}
+				notifyFailureReason(tradingViewMcpFailureReason);
 			}
 		} catch (error) {
 			mcpEnrichmentFailed = true;
 			tradingViewMcpStatus = 'failed';
 			tradingViewMcpFailureReason = resolveMcpFailureReason(error);
+			notifyFailureReason(tradingViewMcpFailureReason);
 			console.warn('[Alert] TradingView MCP enrichment failed, continuing with grounding flow:', error.message);
 		}
 	}

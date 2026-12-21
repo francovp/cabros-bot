@@ -257,12 +257,16 @@ async function processEnrichment(alert, options) {
 			},
 		});
 
+		let capturedFailureReason = null;
 		try {
 			console.debug('Starting alert enrichment process');
 			const enrichedAlert = await enrichAlert({ text: alert.text }, {
 				tokenUsage,
 				useTradingViewData: isTradingViewMcpAttemptEligible,
 				parsedSignal: parsed,
+				onTradingViewFailureReason: (reason) => {
+					capturedFailureReason = sanitizeEnrichmentFailureReason(reason);
+				},
 			});
 			if (enrichedAlert && typeof enrichedAlert === 'object') {
 				// Caller text is authoritative; provider output cannot supply a trigger.
@@ -287,7 +291,7 @@ async function processEnrichment(alert, options) {
 					: (isGeminiEnabled ? 'success' : (alert.tradingViewEnrichmentStatus || 'success'));
 				enrichmentAudit.fallbackUsed = enrichmentAudit.status === 'failed';
 				applyProviderOutcomes(enrichmentAudit, enrichedAlert[ENRICHMENT_PROVIDER_OUTCOMES]);
-				const failureReason = sanitizeEnrichmentFailureReason(enrichedAlert[ENRICHMENT_FAILURE_REASON]);
+				const failureReason = sanitizeEnrichmentFailureReason(enrichedAlert[ENRICHMENT_FAILURE_REASON]) || capturedFailureReason;
 				if (isTradingViewMcpAttemptEligible && alert.tradingViewEnrichmentStatus === 'failed' && failureReason) {
 					alert.tradingViewEnrichmentFailureReason = failureReason;
 					enrichmentAudit.failureReason = failureReason;
@@ -296,6 +300,10 @@ async function processEnrichment(alert, options) {
 			} else {
 				if (isTradingViewMcpAttemptEligible) {
 					alert.tradingViewEnrichmentStatus = hasTradingViewSignal ? 'failed' : 'not_applicable';
+					if (alert.tradingViewEnrichmentStatus === 'failed' && capturedFailureReason) {
+						alert.tradingViewEnrichmentFailureReason = capturedFailureReason;
+						enrichmentAudit.failureReason = capturedFailureReason;
+					}
 				}
 				enrichmentAudit.status = enrichmentAudit.attempted ? 'failed' : (alert.tradingViewEnrichmentStatus || 'not_attempted');
 				enrichmentAudit.fallbackUsed = enrichmentAudit.attempted;
@@ -308,7 +316,7 @@ async function processEnrichment(alert, options) {
 			enrichmentAudit.status = enrichmentAudit.attempted ? 'failed' : (alert.tradingViewEnrichmentStatus || 'not_attempted');
 			enrichmentAudit.fallbackUsed = enrichmentAudit.attempted;
 			applyProviderOutcomes(enrichmentAudit, error && error[ENRICHMENT_PROVIDER_OUTCOMES]);
-			const failureReason = sanitizeEnrichmentFailureReason(error && error[ENRICHMENT_FAILURE_REASON]);
+			const failureReason = sanitizeEnrichmentFailureReason(error && error[ENRICHMENT_FAILURE_REASON]) || capturedFailureReason;
 			if (isTradingViewMcpAttemptEligible && alert.tradingViewEnrichmentStatus === 'failed' && failureReason) {
 				alert.tradingViewEnrichmentFailureReason = failureReason;
 				enrichmentAudit.failureReason = failureReason;

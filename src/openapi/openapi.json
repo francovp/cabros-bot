@@ -15783,6 +15783,7 @@
                   "failureCount": 0,
                   "enrichment": {
                     "lastStatus": "partial",
+                    "lastFailureReason": null,
                     "fullCount": 1,
                     "partialCount": 2,
                     "failedCount": 0,
@@ -21470,6 +21471,21 @@
           "tradingViewEnrichmentApplied": {
             "type": "boolean"
           },
+          "tradingViewEnrichmentStatus": {
+            "type": "string",
+            "enum": [
+              "full",
+              "partial",
+              "failed",
+              "not_applicable"
+            ],
+            "description": "Sanitized TradingView MCP outcome for this alert."
+          },
+          "tradingViewEnrichmentFailureReason": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "Sanitized diagnostic failure reason persisted when tradingViewEnrichmentStatus is failed (e.g. http_421, timeout, circuit_breaker_open, native_unavailable)."
+          },
           "symbol": {
             "type": [
               "string",
@@ -25630,6 +25646,11 @@
                       "not_applicable"
                     ],
                     "description": "Sanitized TradingView MCP outcome for this alert."
+                  },
+                  "tradingViewEnrichmentFailureReason": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "description": "Sanitized diagnostic failure reason persisted when tradingViewEnrichmentStatus is failed (e.g. http_421, timeout, circuit_breaker_open, native_unavailable)."
                   },
                   "outcomeAnnotation": {
                     "$ref": "#/components/schemas/OutcomeAnnotation"
@@ -30581,6 +30602,11 @@
               },
               "fallbackUsed": {
                 "type": "boolean"
+              },
+              "failureReason": {
+                "type": "string",
+                "maxLength": 64,
+                "description": "Sanitized TradingView MCP failure reason captured when enrichment failed (e.g. http_421, timeout, circuit_breaker_open)."
               },
               "providers": {
                 "type": "object",

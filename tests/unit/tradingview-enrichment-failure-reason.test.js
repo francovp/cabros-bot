@@ -124,4 +124,25 @@ describe('TradingView MCP enrichment failure reason (issue #1636)', () => {
 		expect(result).toBeTruthy();
 		expect(result[ENRICHMENT_FAILURE_REASON]).toBeUndefined();
 	});
+
+	it('reports failure reason via onTradingViewFailureReason when renderability gate returns null', async () => {
+		const httpError = new Error('TradingView MCP HTTP 421: Invalid Host header');
+		httpError.httpStatusCode = 421;
+		jest.spyOn(tradingViewMcpService, 'enrichFromAlertText').mockRejectedValueOnce(httpError);
+		groundAlert.mockResolvedValueOnce({
+			sentiment: 'BULLISH',
+			sentiment_score: 0.5,
+			insights: [],
+			sources: [],
+		});
+
+		const onTradingViewFailureReason = jest.fn();
+		const result = await enrichAlert(
+			{ text: 'BINANCE:BTCUSDT (1h) BUY' },
+			{ useTradingViewData: true, onTradingViewFailureReason },
+		);
+
+		expect(result).toBeNull();
+		expect(onTradingViewFailureReason).toHaveBeenCalledWith('http_421');
+	});
 });
