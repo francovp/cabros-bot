@@ -289,4 +289,47 @@ describe('TradingView MCP enrichment failure reason (issue #1636)', () => {
 		expect(nativeSpy).not.toHaveBeenCalled();
 		expect(exhaustedResult[ENRICHMENT_FAILURE_REASON]).toBe('http_421');
 	});
+
+	it('records exactly one alert-path enrichment outcome across MCP failure and native fallback', async () => {
+		const recordSpy = jest.spyOn(tradingViewMcpService, '_recordEnrichmentStatus');
+		const httpError = new Error('TradingView MCP HTTP 421: Invalid Host header');
+		httpError.httpStatusCode = 421;
+
+		const mcpSpy = jest.spyOn(tradingViewMcpService, 'enrichFromAlertText').mockRejectedValueOnce(httpError);
+		const nativeSpy = jest.spyOn(tradingViewMcpService, 'enrichFromAlertTextWithNative').mockResolvedValueOnce({
+			tradingViewEnrichmentApplied: true,
+			tradingViewEnrichmentStatus: 'full',
+			sentiment: 'BULLISH',
+			sentiment_score: 0.72,
+			insights: ['Native indicator summary'],
+		});
+
+		await enrichAlert({ text: 'BINANCE:BTCUSDT (1h) BUY' }, { useTradingViewData: true });
+		expect(mcpSpy).toHaveBeenCalledWith('BINANCE:BTCUSDT (1h) BUY', expect.objectContaining({ recordStatus: false }));
+		expect(nativeSpy).toHaveBeenCalledWith('BINANCE:BTCUSDT (1h) BUY', expect.objectContaining({ recordStatus: false }));
+		expect(recordSpy).toHaveBeenCalledTimes(1);
+		expect(recordSpy).toHaveBeenCalledWith('full', null);
+
+		recordSpy.mockClear();
+		mcpSpy.mockRejectedValueOnce(httpError);
+		nativeSpy.mockResolvedValueOnce(null);
+
+		await enrichAlert({ text: 'BINANCE:BTCUSDT (1h) BUY' }, { useTradingViewData: true });
+		expect(recordSpy).toHaveBeenCalledTimes(1);
+		expect(recordSpy).toHaveBeenCalledWith('failed', 'http_421');
+	});
+
+	it('skips recording status when recordStatus is false and breaker is open', async () => {
+		const service = new TradingViewMcpService({
+			breakerThreshold: 2,
+			breakerCooldownMs: 60000,
+		});
+		service._recordFailure(new Error('timeout'));
+		service._recordFailure(new Error('timeout'));
+		const recordSpy = jest.spyOn(service, '_recordEnrichmentStatus');
+
+		const result = await service.enrichFromAlertText('BTCUSDT(240) pasó a señal de COMPRA', { recordStatus: false });
+		expect(result).toBeNull();
+		expect(recordSpy).not.toHaveBeenCalled();
+	});
 });

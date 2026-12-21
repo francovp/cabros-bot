@@ -1019,6 +1019,7 @@ class TradingViewMcpService {
 	}
 
 	async _enrichFromSignalWithNative(parsedSignal, cfg, budgetController, cleanBudget, options = {}) {
+		const shouldRecordStatus = options.recordStatus !== false;
 		const nativeSignal = options.signal
 			? AbortSignal.any([options.signal, budgetController.signal])
 			: budgetController.signal;
@@ -1084,7 +1085,9 @@ class TradingViewMcpService {
 					|| (confluenceEnabled && !confluenceAnalysis);
 				const enrichmentStatus = anyOptionalMissing ? 'partial' : 'full';
 
-				this._recordEnrichmentStatus(enrichmentStatus);
+				if (shouldRecordStatus) {
+					this._recordEnrichmentStatus(enrichmentStatus);
+				}
 				return this._toEnrichedAlert(
 					parsedSignal.rawText || '',
 					{
@@ -1110,11 +1113,14 @@ class TradingViewMcpService {
 		} finally {
 			cleanBudget();
 		}
-		this._recordEnrichmentStatus('failed', 'native_unavailable');
+		if (shouldRecordStatus) {
+			this._recordEnrichmentStatus('failed', 'native_unavailable');
+		}
 		return null;
 	}
 
 	async enrichFromSignal(parsedSignal, options = {}) {
+		const shouldRecordStatus = options.recordStatus !== false;
 		const cfg = this.getConfig();
 		const budgetMs = options.budgetMs || cfg.enrichmentBudgetMs;
 		const budgetController = new AbortController();
@@ -1137,7 +1143,9 @@ class TradingViewMcpService {
 		if (this.isBreakerOpen()) {
 			cleanBudget();
 			this.logger?.info?.(`[TradingViewMcpService] Circuit breaker is OPEN (${this.consecutiveFailures} consecutive failures); skipping enrichment to fail open immediately.`);
-			this._recordEnrichmentStatus('failed', 'circuit_breaker_open');
+			if (shouldRecordStatus) {
+				this._recordEnrichmentStatus('failed', 'circuit_breaker_open');
+			}
 			return null;
 		}
 
@@ -1310,7 +1318,9 @@ class TradingViewMcpService {
 			if (result.retryable === false) {
 				failure.retryable = false;
 			}
-			this._recordEnrichmentStatus('failed', this._formatFailureReason(failure));
+			if (shouldRecordStatus) {
+				this._recordEnrichmentStatus('failed', this._formatFailureReason(failure));
+			}
 			throw failure;
 		}
 
