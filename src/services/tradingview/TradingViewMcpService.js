@@ -2381,7 +2381,7 @@ class TradingViewMcpService {
 				supports,
 				resistances,
 			},
-			sources: [],
+			sources: this._buildEnrichmentSources({ symbol, exchange, timeframe }, analysis),
 			truncated: false,
 			extraText,
 			confluenceData: confluenceAnalysis || null,
@@ -2399,6 +2399,50 @@ class TradingViewMcpService {
 				: {}),
 			...riskMetadata,
 		};
+	}
+
+	_buildEnrichmentSources({ symbol, exchange, timeframe } = {}, analysis = {}) {
+		const safeSymbol = typeof symbol === 'string' && symbol.trim() ? symbol.trim() : null;
+		if (!safeSymbol) {
+			return [];
+		}
+		const safeExchange = typeof exchange === 'string' && exchange.trim() ? exchange.trim() : null;
+		const safeTimeframe = typeof timeframe === 'string' && timeframe.trim() ? timeframe.trim() : null;
+		const snippet = safeTimeframe ? `Technical analysis (${safeTimeframe})` : 'Technical analysis';
+		const isNative = analysis && analysis.provider === 'native-market-analysis';
+		if (isNative) {
+			const dataSource = String(analysis.dataSource || '').toLowerCase();
+			if (dataSource === 'binance-spot') {
+				return [{
+					title: `Binance Spot (${safeSymbol})`,
+					url: `https://www.binance.com/en/trade/${encodeURIComponent(safeSymbol)}`,
+					snippet,
+				}];
+			}
+			if (dataSource === 'twelve-data') {
+				return [{
+					title: `Twelve Data (${safeSymbol})`,
+					url: 'https://twelvedata.com/',
+					snippet,
+				}];
+			}
+			return [{
+				title: `Native Market Analysis (${safeSymbol})`,
+				url: '',
+				snippet,
+			}];
+		}
+		const tvPair = safeExchange
+			? `${safeExchange}:${safeSymbol}`
+			: safeSymbol;
+		const tvPath = safeExchange
+			? `${encodeURIComponent(safeExchange)}-${encodeURIComponent(safeSymbol)}`
+			: encodeURIComponent(safeSymbol);
+		return [{
+			title: `TradingView (${tvPair})`,
+			url: `https://www.tradingview.com/symbols/${tvPath}/`,
+			snippet,
+		}];
 	}
 
 	_isContradictoryConfluence(side, recommendation, signalsAgree) {
