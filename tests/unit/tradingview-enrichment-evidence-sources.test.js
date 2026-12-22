@@ -63,7 +63,11 @@ describe('TradingView enrichment evidence sources (issue #1636)', () => {
 			}),
 		);
 		// Must not claim TradingView as the source when analysis came from native fallback.
-		expect(enriched.sources.some((s) => s.url.includes('tradingview.com'))).toBe(false);
+		expect(enriched.sources.some((s) => {
+			if (!s.url) return false;
+			const host = new URL(s.url).hostname.toLowerCase();
+			return host === 'tradingview.com' || host.endsWith('.tradingview.com');
+		})).toBe(false);
 	});
 
 	it('populates accurate Twelve Data evidence source for native-market-analysis equity fallback', () => {
