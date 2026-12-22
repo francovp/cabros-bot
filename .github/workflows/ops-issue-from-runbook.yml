@@ -47,7 +47,7 @@ jobs:
 
       - name: Open runbook review issue
         if: steps.detect.outputs.changed == 'true'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const title = `Runbook review needed for ${{ steps.detect.outputs.short_sha }}`;
