@@ -353,4 +353,64 @@ describe('TradingView MCP enrichment failure reason (issue #1636)', () => {
 		expect(result.tradingViewEnrichmentApplied).toBe(true);
 		expect(recordSpy).not.toHaveBeenCalled();
 	});
+
+	it('preserves TradingView/native sources when Gemini grounding succeeds with no sources', async () => {
+		const providerSource = {
+			title: 'Binance Spot (BTCUSDT)',
+			url: 'https://www.binance.com/en/trade/BTCUSDT',
+			snippet: 'Technical analysis (1h)',
+		};
+		jest.spyOn(tradingViewMcpService, 'enrichFromAlertText').mockResolvedValueOnce({
+			tradingViewEnrichmentApplied: true,
+			tradingViewEnrichmentStatus: 'full',
+			sentiment: 'BULLISH',
+			sentiment_score: 0.72,
+			insights: ['RSI 55'],
+			sources: [providerSource],
+		});
+		groundAlert.mockResolvedValueOnce({
+			sentiment: 'BULLISH',
+			sentiment_score: 0.65,
+			insights: ['Gemini context'],
+			sources: [],
+		});
+
+		const result = await enrichAlert({ text: 'BINANCE:BTCUSDT (1h) BUY' }, { useTradingViewData: true });
+		expect(result).toBeTruthy();
+		expect(result.sources).toEqual([providerSource]);
+	});
+
+	it('merges and deduplicates provider and Gemini sources by URL through enrichAlert()', async () => {
+		const providerSource = {
+			title: 'TradingView (BINANCE:BTCUSDT)',
+			url: 'https://www.tradingview.com/symbols/BINANCE-BTCUSDT/',
+			snippet: 'Technical analysis (1h)',
+		};
+		const duplicateGeminiSource = {
+			title: 'TradingView BTCUSDT Chart',
+			url: 'https://www.tradingview.com/symbols/BINANCE-BTCUSDT/',
+		};
+		const uniqueGeminiSource = {
+			title: 'CoinDesk',
+			url: 'https://www.coindesk.com/markets/btc',
+		};
+		jest.spyOn(tradingViewMcpService, 'enrichFromAlertText').mockResolvedValueOnce({
+			tradingViewEnrichmentApplied: true,
+			tradingViewEnrichmentStatus: 'full',
+			sentiment: 'BULLISH',
+			sentiment_score: 0.8,
+			insights: ['RSI 55'],
+			sources: [providerSource],
+		});
+		groundAlert.mockResolvedValueOnce({
+			sentiment: 'BULLISH',
+			sentiment_score: 0.7,
+			insights: ['Gemini context'],
+			sources: [duplicateGeminiSource, uniqueGeminiSource],
+		});
+
+		const result = await enrichAlert({ text: 'BINANCE:BTCUSDT (1h) BUY' }, { useTradingViewData: true });
+		expect(result).toBeTruthy();
+		expect(result.sources).toEqual([providerSource, uniqueGeminiSource]);
+	});
 });
