@@ -82,6 +82,9 @@ describe('MetricsController', () => {
 			const proc = metrics.collectProcess();
 			expect(proc.pid).toBe(process.pid);
 			expect(proc.nodeVersion).toBe(process.version);
+			expect(proc.nodeVersionPinned).toMatch(/^v\d+\.\d+\.\d+$/);
+			expect(typeof proc.nodeVersionEngines).toBe('string');
+			expect(typeof proc.nodeVersionDrift).toBe('boolean');
 			expect(typeof proc.platform).toBe('string');
 			expect(typeof proc.activeHandles).toBe('number');
 			expect(typeof proc.activeRequests).toBe('number');

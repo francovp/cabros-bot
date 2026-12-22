@@ -2,8 +2,10 @@
 require('dotenv').config();
 require('./instrument.js');
 const { printWarnings, validateEnv } = require('./scripts/validate-env');
+const { warnOnNodeVersionDrift } = require('./src/lib/nodeVersionGuard');
 
 printWarnings(validateEnv());
+warnOnNodeVersionDrift();
 
 const {
 	getPrice,
