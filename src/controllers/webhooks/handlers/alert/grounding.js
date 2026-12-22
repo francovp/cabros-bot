@@ -477,6 +477,24 @@ function isMessageFooterMetadataEnabled() {
 	return getRuntimeConfig().ENABLE_MESSAGE_FOOTER_METADATA;
 }
 
+function mergeEnrichmentSources(mcpSources, geminiSources) {
+	const merged = [];
+	const seen = new Set();
+	for (const list of [mcpSources, geminiSources]) {
+		if (!Array.isArray(list)) continue;
+		for (const source of list) {
+			if (!source || typeof source !== 'object') continue;
+			const url = typeof source.url === 'string' ? source.url.trim() : '';
+			const title = typeof source.title === 'string' ? source.title.trim() : '';
+			const key = url ? `url:${url.toLowerCase()}` : (title ? `title:${title.toLowerCase()}` : null);
+			if (!key || seen.has(key)) continue;
+			seen.add(key);
+			merged.push(source);
+		}
+	}
+	return merged;
+}
+
 function mergeEnrichmentData(text, geminiEnriched, mcpEnriched, parsedSignal = null) {
 	try {
 		const gemini = geminiEnriched || {};
@@ -613,7 +631,7 @@ function mergeEnrichmentData(text, geminiEnriched, mcpEnriched, parsedSignal = n
 			insights,
 			...(technicalLevels ? { technical_levels: technicalLevels } : {}),
 			...(levelsSource ? { levelsSource } : {}),
-			sources: Array.isArray(gemini.sources) ? gemini.sources : [],
+			sources: mergeEnrichmentSources(mcp.sources, gemini.sources),
 			truncated: !!(gemini.truncated || mcp.truncated),
 			extraText,
 			confluenceData: mcp.confluenceData || null,
