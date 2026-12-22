@@ -2,6 +2,7 @@
 
 const sentryService = require('../../services/monitoring/SentryService');
 const { sendErrorFrom } = require('../../lib/errorEnvelope');
+const { getNodeVersionInfo } = require('../../lib/nodeVersionGuard');
 
 const EVENT_LOOP_SAMPLE_COUNT = 5;
 const MAX_SAFE_LAG_MS = 60000;
@@ -71,10 +72,19 @@ function collectProcess() {
 	} catch (_) {
 		// node internals may not be available in some sandboxes
 	}
+	let nodeVersionInfo = { pinned: null, engines: null, drift: false };
+	try {
+		nodeVersionInfo = getNodeVersionInfo();
+	} catch (_) {
+		// keep neutral defaults
+	}
 	return {
 		pid: typeof process.pid === 'number' ? process.pid : null,
 		uptime: toFiniteSeconds(process.uptime()),
 		nodeVersion: typeof process.version === 'string' ? process.version : null,
+		nodeVersionPinned: nodeVersionInfo.pinned,
+		nodeVersionEngines: nodeVersionInfo.engines,
+		nodeVersionDrift: nodeVersionInfo.drift,
 		platform: typeof process.platform === 'string' ? process.platform : null,
 		activeHandles: toFiniteNumber(activeHandles),
 		activeRequests: toFiniteNumber(activeRequests),

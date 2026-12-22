@@ -354,3 +354,41 @@ Inspect `src/lib/rateLimiter.js` to confirm the bucket math.
 | `feature: "notification-redrive"` + `queueDepth > 0` | §10 Notification redrive backlog |
 | `category: "RATE_LIMITED"` + `provider: "express-rate-limit"` | §11 Rate-limit storm |
 | Telegram onboarding flow | §12 Telegram deep-link chat ID discovery |
+| `nodeVersionDrift: true` / `[NodeVersionGuard]` | §13 Node.js runtime version drift |
+
+---
+
+## §13 Node.js runtime version drift & rollback (#1638)
+
+**Symptom:** Startup logs emit `[NodeVersionGuard] Runtime Node.js version drift detected` or `GET /api/metrics` reports `process.nodeVersionDrift: true` (for example, `nodeVersion: "v22.22.2"` while `nodeVersionPinned: "v24.18.0"` and `nodeVersionEngines: ">=24.18.0 <27"`).
+
+**Switch OpenClaw host to the pinned runtime:**
+1. Record the current interpreter before changing anything so rollback is exact:
+   ```bash
+   command -v node && node -v
+   pm2 jlist | node -e "const a=JSON.parse(require('fs').readFileSync(0,'utf8')); for (const p of a) if (['cabros-bot','deploy-watchdog'].includes(p.name)) console.log(p.name, p.pm2_env.exec_interpreter, p.pm2_env.node_version);"
+   ```
+2. Install and select Node `24.18.0` via `nvm` (or the host's version manager):
+   ```bash
+   nvm install 24.18.0
+   nvm alias default 24.18.0
+   nvm use 24.18.0
+   which node && node -v
+   ```
+3. Restart `cabros-bot` and `deploy-watchdog` explicitly with the new interpreter:
+   ```bash
+   PINNED_NODE="$(nvm which 24.18.0)"
+   pm2 restart cabros-bot --interpreter "$PINNED_NODE" --update-env
+   pm2 restart deploy-watchdog --interpreter "$PINNED_NODE" --update-env
+   pm2 save
+   ```
+4. **Verification:** Confirm `GET /healthcheck` returns HTTP `200`, `GET /ready` returns HTTP `200`, and authenticated `GET /api/metrics` reports `process.nodeVersion: "v24.18.0"` and `process.nodeVersionDrift: false`.
+
+**Rollback path:**
+If the Node `24.18.0` switch causes an unexpected regression, point both PM2 apps back to the previously recorded interpreter path (e.g. `PREV_NODE="$(nvm which 22.22.2)"`):
+```bash
+pm2 restart cabros-bot --interpreter "$PREV_NODE" --update-env
+pm2 restart deploy-watchdog --interpreter "$PREV_NODE" --update-env
+pm2 save
+```
+Then confirm `GET /healthcheck` returns HTTP `200` and document the failure reason on issue #1638.

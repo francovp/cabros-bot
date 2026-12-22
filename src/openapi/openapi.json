@@ -32973,6 +32973,24 @@
                   "null"
                 ]
               },
+              "nodeVersionPinned": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Pinned Node.js version read from .node-version (e.g. v24.18.0)."
+              },
+              "nodeVersionEngines": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Supported Node.js engines range read from package.json."
+              },
+              "nodeVersionDrift": {
+                "type": "boolean",
+                "description": "True when process.version drifts from the pinned major version or package.json engines.node range."
+              },
               "platform": {
                 "type": [
                   "string",

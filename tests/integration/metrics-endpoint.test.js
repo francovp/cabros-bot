@@ -74,6 +74,9 @@ describe('GET /api/metrics - Process health endpoint', () => {
 		expect(res.body.process).toBeTruthy();
 		expect(res.body.process.pid).toBe(process.pid);
 		expect(res.body.process.nodeVersion).toBe(process.version);
+		expect(res.body.process.nodeVersionPinned).toMatch(/^v\d+\.\d+\.\d+$/);
+		expect(typeof res.body.process.nodeVersionEngines).toBe('string');
+		expect(typeof res.body.process.nodeVersionDrift).toBe('boolean');
 
 		// Uptime and node
 		expect(typeof res.body.uptime === 'number' || res.body.uptime === null).toBe(true);

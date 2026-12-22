@@ -2741,7 +2741,7 @@
 				"name": "Success",
 				"status": "OK",
 				"code": 200,
-				"body": "{\n  \"success\": true,\n  \"uptime\": 12345.678,\n  \"memory\": {\n    \"rss\": 123456789,\n    \"heapUsed\": 98765432,\n    \"heapTotal\": 150000000,\n    \"external\": 12345678,\n    \"arrayBuffers\": 1024000\n  },\n  \"cpu\": {\n    \"user\": 1234567,\n    \"system\": 234567\n  },\n  \"eventLoop\": {\n    \"lagMs\": 2.345,\n    \"maxLagMs\": 4.567,\n    \"samples\": 5\n  },\n  \"process\": {\n    \"pid\": 42,\n    \"uptime\": 12345.678,\n    \"nodeVersion\": \"v24.18.0\",\n    \"platform\": \"linux\",\n    \"activeHandles\": 12,\n    \"activeRequests\": 1\n  },\n  \"node\": \"v24.18.0\"\n}",
+				"body": "{\n  \"success\": true,\n  \"uptime\": 12345.678,\n  \"memory\": {\n    \"rss\": 123456789,\n    \"heapUsed\": 98765432,\n    \"heapTotal\": 150000000,\n    \"external\": 12345678,\n    \"arrayBuffers\": 1024000\n  },\n  \"cpu\": {\n    \"user\": 1234567,\n    \"system\": 234567\n  },\n  \"eventLoop\": {\n    \"lagMs\": 2.345,\n    \"maxLagMs\": 4.567,\n    \"samples\": 5\n  },\n  \"process\": {\n    \"pid\": 42,\n    \"uptime\": 12345.678,\n    \"nodeVersion\": \"v24.18.0\",\n    \"nodeVersionPinned\": \"v24.18.0\",\n    \"nodeVersionEngines\": \">=24.18.0 <27\",\n    \"nodeVersionDrift\": false,\n    \"platform\": \"linux\",\n    \"activeHandles\": 12,\n    \"activeRequests\": 1\n  },\n  \"node\": \"v24.18.0\"\n}",
 				"_postman_previewlanguage": "json"
 			},
 			{
@@ -4559,7 +4559,7 @@
 				"name": "Success",
 				"status": "OK",
 				"code": 200,
-				"body": "{\n  \"success\": true,\n  \"uptime\": 12345.678,\n  \"memory\": {\n    \"rss\": 123456789,\n    \"heapUsed\": 98765432,\n    \"heapTotal\": 150000000,\n    \"external\": 12345678,\n    \"arrayBuffers\": 1024000\n  },\n  \"cpu\": {\n    \"user\": 1234567,\n    \"system\": 234567\n  },\n  \"eventLoop\": {\n    \"lagMs\": 2.345,\n    \"maxLagMs\": 4.567,\n    \"samples\": 5\n  },\n  \"process\": {\n    \"pid\": 42,\n    \"uptime\": 12345.678,\n    \"nodeVersion\": \"v24.18.0\",\n    \"platform\": \"linux\",\n    \"activeHandles\": 12,\n    \"activeRequests\": 1\n  },\n  \"node\": \"v24.18.0\"\n}",
+				"body": "{\n  \"success\": true,\n  \"uptime\": 12345.678,\n  \"memory\": {\n    \"rss\": 123456789,\n    \"heapUsed\": 98765432,\n    \"heapTotal\": 150000000,\n    \"external\": 12345678,\n    \"arrayBuffers\": 1024000\n  },\n  \"cpu\": {\n    \"user\": 1234567,\n    \"system\": 234567\n  },\n  \"eventLoop\": {\n    \"lagMs\": 2.345,\n    \"maxLagMs\": 4.567,\n    \"samples\": 5\n  },\n  \"process\": {\n    \"pid\": 42,\n    \"uptime\": 12345.678,\n    \"nodeVersion\": \"v24.18.0\",\n    \"nodeVersionPinned\": \"v24.18.0\",\n    \"nodeVersionEngines\": \">=24.18.0 <27\",\n    \"nodeVersionDrift\": false,\n    \"platform\": \"linux\",\n    \"activeHandles\": 12,\n    \"activeRequests\": 1\n  },\n  \"node\": \"v24.18.0\"\n}",
 				"_postman_previewlanguage": "json"
 			}
 		],
