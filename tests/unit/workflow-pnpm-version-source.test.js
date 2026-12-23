@@ -19,9 +19,9 @@ describe('CI pnpm version source alignment (GH-559)', () => {
 		}
 	});
 
-	it('ensures all workflows using pnpm/action-setup use the pinned v4 SHA and do not override version', () => {
+	it('ensures all workflows using pnpm/action-setup use the pinned v6.1.1 SHA and do not override version', () => {
 		const files = fs.readdirSync(WORKFLOWS_DIR).filter(file => file.endsWith('.yml') || file.endsWith('.yaml'));
-		const PINNED_ACTION_SETUP = 'pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1';
+		const PINNED_ACTION_SETUP = 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115';
 
 		let checkedStepsCount = 0;
 		for (const file of files) {
