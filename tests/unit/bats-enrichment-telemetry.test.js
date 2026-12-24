@@ -160,7 +160,7 @@ describe('Issue #1670: BATS equity enrichment, native fallback, and path-aware t
 		).rejects.toThrow('TradingView MCP enrichment failed');
 
 		expect(onReason).toHaveBeenCalledWith('http_421');
-		expect(recordSpy).toHaveBeenCalledWith('failed', 'http_421');
+		expect(recordSpy).toHaveBeenCalledWith('failed', 'http_421', { provider: 'native-fallback' });
 	});
 
 	it('breaks out tradingViewStatusByExchange in summarizeAlerts()', async () => {

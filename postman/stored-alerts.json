@@ -1768,7 +1768,7 @@
 						"name": "200 OK - TradingView outcome buckets",
 						"status": "OK",
 						"code": 200,
-						"body": "{\"success\":true,\"summary\":{\"enrichment\":{\"tradingViewStatusCounts\":{\"full\":1,\"partial\":1,\"failed\":1,\"not_applicable\":1,\"unrecorded\":1}}}}"
+						"body": "{\"success\":true,\"summary\":{\"enrichment\":{\"tradingViewStatusCounts\":{\"full\":1,\"partial\":1,\"failed\":1,\"not_applicable\":1,\"unrecorded\":1},\"tradingViewStatusByExchange\":{\"BINANCE\":{\"full\":1,\"partial\":0,\"failed\":0,\"not_applicable\":0,\"unrecorded\":0},\"BATS\":{\"full\":0,\"partial\":1,\"failed\":1,\"not_applicable\":0,\"unrecorded\":0},\"unknown\":{\"full\":0,\"partial\":0,\"failed\":0,\"not_applicable\":1,\"unrecorded\":1}}}}}"
 					}
 				]
 			},

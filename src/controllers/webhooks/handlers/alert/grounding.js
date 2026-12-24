@@ -833,6 +833,7 @@ async function enrichAlert(alert, options = {}) {
 				}
 			}
 		};
+		let nativeFallbackAttempted = false;
 		const tryNativeFallback = async (reasonForLog) => {
 			if (!canFallbackToNative) return null;
 			const remainingBudgetMs = enrichmentBudgetMs > 0
@@ -842,6 +843,7 @@ async function enrichAlert(alert, options = {}) {
 				console.warn(`[Alert] TradingView MCP unavailable (${reasonForLog}); enrichment budget exhausted (${enrichmentBudgetMs}ms), skipping native fallback`);
 				return null;
 			}
+			nativeFallbackAttempted = true;
 			try {
 				const nativeOptions = remainingBudgetMs !== null
 					? { tokenUsage, budgetMs: remainingBudgetMs, recordStatus: false }
@@ -866,7 +868,7 @@ async function enrichAlert(alert, options = {}) {
 				recordFinalEnrichmentOutcome(tradingViewMcpStatus, null, 'native-fallback');
 			} else {
 				tradingViewMcpStatus = 'failed';
-				recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason);
+				recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason, nativeFallbackAttempted ? 'native-fallback' : 'mcp');
 				notifyFailureReason(tradingViewMcpFailureReason);
 			}
 		} else {
@@ -892,7 +894,7 @@ async function enrichAlert(alert, options = {}) {
 						}
 					} else {
 						if (canFallbackToNative && tradingViewMcpStatus === 'failed') {
-							recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason);
+							recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason, nativeFallbackAttempted ? 'native-fallback' : 'mcp');
 						}
 						notifyFailureReason(tradingViewMcpFailureReason);
 					}
@@ -915,7 +917,7 @@ async function enrichAlert(alert, options = {}) {
 					tradingViewMcpStatus = 'failed';
 					tradingViewMcpFailureReason = reason;
 					if (canFallbackToNative) {
-						recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason);
+						recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason, nativeFallbackAttempted ? 'native-fallback' : 'mcp');
 					}
 					notifyFailureReason(tradingViewMcpFailureReason);
 					console.warn('[Alert] TradingView MCP enrichment failed, continuing with grounding flow:', error.message);
