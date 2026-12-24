@@ -143,6 +143,215 @@ describe('NativeMarketAnalysisService', () => {
 		expect(['bullish', 'bearish', 'neutral']).toContain(res.timeframes['1h'].bias);
 	});
 
+	describe('analyzeMultiTimeframe coverage-aware confidence (#1672)', () => {
+		const requestedFrames = ['15m', '1h', '4h', '1D'];
+
+		function stubAnalyzeSymbol(outcomes) {
+			const service = new NativeMarketAnalysisService({ fetchImpl: jest.fn() });
+			jest.spyOn(service, 'analyzeSymbol').mockImplementation(async ({ timeframe }) => {
+				const spec = outcomes[timeframe];
+				if (spec instanceof Error) {
+					throw spec;
+				}
+				return spec || { status: 'unavailable', reason: 'provider_unavailable' };
+			});
+			return service;
+		}
+
+		function okFrame(recommendation) {
+			return {
+				status: 'ok',
+				recommendation,
+				current_price: 100,
+				indicators: { rsi: 60, ema20: 99, ema50: 95 },
+			};
+		}
+
+		test('0/4 available frames remains unavailable with no confidence', async () => {
+			const service = stubAnalyzeSymbol({
+				'15m': new Error('network timeout'),
+				'1h': { status: 'unavailable', reason: 'http_421' },
+			});
+			const res = await service.analyzeMultiTimeframe({
+				symbol: 'BTCUSDT',
+				exchange: 'BINANCE',
+				timeframes: requestedFrames,
+			});
+
+			expect(res.status).toBe('unavailable');
+			expect(res.alignment).toMatchObject({
+				status: 'unavailable',
+				confidence: 'N/A',
+				reason: 'no_available_timeframes',
+				partial: false,
+				coverage: 0,
+				confirmedMultiTimeframe: false,
+			});
+			expect(res.recommendation.action).toBe('N/A');
+			expect(res.summary).toMatchObject({
+				evaluated: 0,
+				total: 4,
+				missing: 4,
+				coverage: 0,
+				bullish: 0,
+				bearish: 0,
+			});
+		});
+
+		test.each([
+			['bullish', 'BUY', 'BUY'],
+			['bearish', 'SELL', 'SELL'],
+		])('1/4 available %s frame cannot produce high confidence', async (expectedStatus, frameRec, expectedAction) => {
+			const service = stubAnalyzeSymbol({
+				'1h': okFrame(frameRec),
+				'4h': new Error('provider rejected'),
+			});
+			const res = await service.analyzeMultiTimeframe({
+				symbol: 'BTCUSDT',
+				exchange: 'BINANCE',
+				timeframes: requestedFrames,
+			});
+
+			expect(res.status).toBe('ok');
+			expect(res.alignment).toMatchObject({
+				status: expectedStatus,
+				confidence: 'low',
+				reason: 'insufficient_timeframe_coverage',
+				partial: true,
+				coverage: 0.25,
+				confirmedMultiTimeframe: false,
+			});
+			expect(res.recommendation.action).toBe(expectedAction);
+			expect(res.summary).toMatchObject({ evaluated: 1, total: 4, missing: 3, coverage: 0.25 });
+		});
+
+		test.each([
+			['bullish', 'BUY'],
+			['bearish', 'SELL'],
+		])('2/4 available %s frames cannot produce high confidence', async (expectedStatus, frameRec) => {
+			const service = stubAnalyzeSymbol({
+				'15m': okFrame(frameRec),
+				'1h': okFrame(frameRec),
+				'4h': new Error('timeout'),
+				'1D': { status: 'unavailable', reason: 'rate_limited' },
+			});
+			const res = await service.analyzeMultiTimeframe({
+				symbol: 'BTCUSDT',
+				exchange: 'BINANCE',
+				timeframes: requestedFrames,
+			});
+
+			expect(res.status).toBe('ok');
+			expect(res.alignment).toMatchObject({
+				status: expectedStatus,
+				confidence: 'low',
+				reason: 'partial_timeframe_coverage',
+				partial: true,
+				coverage: 0.5,
+				confirmedMultiTimeframe: false,
+			});
+			expect(res.alignment.confidence).not.toBe('high');
+			expect(res.summary).toMatchObject({ evaluated: 2, total: 4, missing: 2, coverage: 0.5 });
+		});
+
+		test('3/4 available aligned frames cap confidence at medium with partial reason', async () => {
+			const service = stubAnalyzeSymbol({
+				'15m': okFrame('BUY'),
+				'1h': okFrame('BUY'),
+				'4h': okFrame('BUY'),
+				'1D': { status: 'unavailable', reason: 'rate_limited' },
+			});
+			const res = await service.analyzeMultiTimeframe({
+				symbol: 'BTCUSDT',
+				exchange: 'BINANCE',
+				timeframes: requestedFrames,
+			});
+
+			expect(res.alignment).toMatchObject({
+				status: 'bullish',
+				confidence: 'medium',
+				reason: 'partial_timeframe_coverage',
+				partial: true,
+				coverage: 0.75,
+				confirmedMultiTimeframe: true,
+			});
+			expect(res.summary).toMatchObject({ evaluated: 3, total: 4, missing: 1, coverage: 0.75 });
+		});
+
+		test.each([
+			['bullish', 'BUY', 'BUY'],
+			['bearish', 'SELL', 'SELL'],
+		])('4/4 available %s agreement retains high confidence', async (expectedStatus, frameRec, expectedAction) => {
+			const service = stubAnalyzeSymbol({
+				'15m': okFrame(frameRec),
+				'1h': okFrame(frameRec),
+				'4h': okFrame(frameRec),
+				'1D': okFrame(frameRec),
+			});
+			const res = await service.analyzeMultiTimeframe({
+				symbol: 'BTCUSDT',
+				exchange: 'BINANCE',
+				timeframes: requestedFrames,
+			});
+
+			expect(res.alignment).toMatchObject({
+				status: expectedStatus,
+				confidence: 'high',
+				reason: 'full_timeframe_agreement',
+				partial: false,
+				coverage: 1,
+				confirmedMultiTimeframe: true,
+			});
+			expect(res.recommendation.action).toBe(expectedAction);
+			expect(res.summary).toMatchObject({ evaluated: 4, total: 4, missing: 0, coverage: 1 });
+		});
+
+		test('4/4 conflicting frames report mixed status and low confidence', async () => {
+			const service = stubAnalyzeSymbol({
+				'15m': okFrame('BUY'),
+				'1h': okFrame('BUY'),
+				'4h': okFrame('SELL'),
+				'1D': okFrame('SELL'),
+			});
+			const res = await service.analyzeMultiTimeframe({
+				symbol: 'BTCUSDT',
+				exchange: 'BINANCE',
+				timeframes: requestedFrames,
+			});
+
+			expect(res.alignment).toMatchObject({
+				status: 'mixed',
+				confidence: 'low',
+				reason: 'mixed_timeframe_signals',
+				partial: false,
+				coverage: 1,
+				confirmedMultiTimeframe: false,
+			});
+			expect(res.recommendation.action).toBe('HOLD');
+		});
+
+		test('single-timeframe request is never represented as multi-timeframe confirmation', async () => {
+			const service = stubAnalyzeSymbol({ '1h': okFrame('BUY') });
+			const res = await service.analyzeMultiTimeframe({
+				symbol: 'BTCUSDT',
+				exchange: 'BINANCE',
+				timeframes: ['1h'],
+			});
+
+			expect(res.status).toBe('ok');
+			expect(res.alignment).toMatchObject({
+				status: 'bullish',
+				confidence: 'low',
+				reason: 'single_timeframe_request',
+				partial: false,
+				coverage: 1,
+				confirmedMultiTimeframe: false,
+			});
+			expect(res.recommendation.action).toBe('BUY');
+			expect(res.summary).toMatchObject({ evaluated: 1, total: 1, missing: 0, coverage: 1 });
+		});
+	});
+
 	test('analyzeVolumeConfirmation returns volume ratio, OBV trend, and confirmation status', async () => {
 		const klines = makeBinanceKlines(40, 200, 2);
 		const fetchMock = jest.fn().mockResolvedValue({

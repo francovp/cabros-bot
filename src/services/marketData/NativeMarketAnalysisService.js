@@ -571,8 +571,15 @@ class NativeMarketAnalysisService {
 			}
 		});
 
+		const totalCount = tfList.length;
+		const missingCount = Math.max(0, totalCount - validCount);
+		const coverageRatio = totalCount > 0 ? roundNumber(validCount / totalCount, 4) : 0;
+		const hasMultipleFrames = validCount >= 2;
+		const isPartialCoverage = validCount > 0 && validCount < totalCount;
+		const dominantCount = Math.max(bullishCount, bearishCount);
 		let alignmentStatus = 'unavailable';
 		let alignmentConfidence = 'N/A';
+		let alignmentReason = validCount === 0 ? 'no_available_timeframes' : null;
 		let overallAction = 'N/A';
 		if (validCount > 0) {
 			if (bullishCount > bearishCount && bullishCount >= Math.ceil(validCount / 2)) {
@@ -589,15 +596,32 @@ class NativeMarketAnalysisService {
 				overallAction = 'HOLD';
 			}
 
-			const dominantCount = Math.max(bullishCount, bearishCount);
-			if (dominantCount === validCount && dominantCount > 0) {
+			if (totalCount < 2) {
+				alignmentConfidence = 'low';
+				alignmentReason = 'single_timeframe_request';
+			} else if (!hasMultipleFrames) {
+				alignmentConfidence = 'low';
+				alignmentReason = 'insufficient_timeframe_coverage';
+			} else if (dominantCount === totalCount && (alignmentStatus === 'bullish' || alignmentStatus === 'bearish')) {
 				alignmentConfidence = 'high';
-			} else if (dominantCount >= Math.ceil(validCount / 2) && dominantCount > 0) {
+				alignmentReason = 'full_timeframe_agreement';
+			} else if (isPartialCoverage) {
+				const majorityOfTotal = dominantCount >= Math.ceil(totalCount / 2) && dominantCount > 0;
+				alignmentConfidence = coverageRatio >= 0.75 && majorityOfTotal ? 'medium' : 'low';
+				alignmentReason = 'partial_timeframe_coverage';
+			} else if (dominantCount > Math.floor(validCount / 2) && (alignmentStatus === 'bullish' || alignmentStatus === 'bearish')) {
 				alignmentConfidence = 'medium';
+				alignmentReason = 'majority_timeframe_agreement';
 			} else {
 				alignmentConfidence = 'low';
+				alignmentReason = alignmentStatus === 'mixed' ? 'mixed_timeframe_signals' : 'insufficient_directional_consensus';
 			}
 		}
+
+		const confirmedMultiTimeframe = hasMultipleFrames
+			&& totalCount >= 2
+			&& (alignmentStatus === 'bullish' || alignmentStatus === 'bearish')
+			&& dominantCount > totalCount / 2;
 
 		return {
 			supported: true,
@@ -609,6 +633,10 @@ class NativeMarketAnalysisService {
 			alignment: {
 				status: alignmentStatus,
 				confidence: alignmentConfidence,
+				reason: alignmentReason,
+				partial: isPartialCoverage,
+				coverage: coverageRatio,
+				confirmedMultiTimeframe,
 			},
 			htf_alignment: alignmentStatus,
 			recommendation: {
@@ -616,7 +644,9 @@ class NativeMarketAnalysisService {
 			},
 			summary: {
 				evaluated: validCount,
-				total: tfList.length,
+				total: totalCount,
+				missing: missingCount,
+				coverage: coverageRatio,
 				bullish: bullishCount,
 				bearish: bearishCount,
 			},
