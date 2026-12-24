@@ -823,9 +823,14 @@ async function enrichAlert(alert, options = {}) {
 		const rawBudgetMs = Number(tradingViewMcpService.getConfig?.()?.enrichmentBudgetMs);
 		const enrichmentBudgetMs = Number.isFinite(rawBudgetMs) && rawBudgetMs > 0 ? rawBudgetMs : 0;
 		const enrichmentStartedAt = Date.now();
-		const recordFinalEnrichmentOutcome = (status, failureReason = null) => {
+		const recordFinalEnrichmentOutcome = (status, failureReason = null, provider = 'mcp') => {
 			if (typeof tradingViewMcpService._recordEnrichmentStatus === 'function' && (status === 'full' || status === 'partial' || status === 'failed')) {
-				tradingViewMcpService._recordEnrichmentStatus(status, status === 'failed' ? failureReason : null);
+				const reason = status === 'failed' ? failureReason : null;
+				if (provider && provider !== 'mcp') {
+					tradingViewMcpService._recordEnrichmentStatus(status, reason, { provider });
+				} else {
+					tradingViewMcpService._recordEnrichmentStatus(status, reason);
+				}
 			}
 		};
 		const tryNativeFallback = async (reasonForLog) => {
@@ -858,7 +863,7 @@ async function enrichAlert(alert, options = {}) {
 			if (mcpEnrichedAlert) {
 				tradingViewMcpStatus = getTradingViewProviderStatus(mcpEnrichedAlert, false);
 				tradingViewMcpFailureReason = null;
-				recordFinalEnrichmentOutcome(tradingViewMcpStatus);
+				recordFinalEnrichmentOutcome(tradingViewMcpStatus, null, 'native-fallback');
 			} else {
 				tradingViewMcpStatus = 'failed';
 				recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason);
@@ -875,7 +880,7 @@ async function enrichAlert(alert, options = {}) {
 					} else if (typeof tradingViewMcpService.getLastEnrichmentFailureReason === 'function') {
 						tradingViewMcpFailureReason = tradingViewMcpService.getLastEnrichmentFailureReason();
 					}
-					const nativeResult = tradingViewMcpFailureReason === 'circuit_breaker_open'
+					const nativeResult = canFallbackToNative && tradingViewMcpFailureReason
 						? await tryNativeFallback(tradingViewMcpFailureReason)
 						: null;
 					if (nativeResult) {
@@ -883,7 +888,7 @@ async function enrichAlert(alert, options = {}) {
 						tradingViewMcpStatus = getTradingViewProviderStatus(mcpEnrichedAlert, false);
 						tradingViewMcpFailureReason = null;
 						if (canFallbackToNative) {
-							recordFinalEnrichmentOutcome(tradingViewMcpStatus);
+							recordFinalEnrichmentOutcome(tradingViewMcpStatus, null, 'native-fallback');
 						}
 					} else {
 						if (canFallbackToNative && tradingViewMcpStatus === 'failed') {
@@ -903,7 +908,7 @@ async function enrichAlert(alert, options = {}) {
 					tradingViewMcpStatus = getTradingViewProviderStatus(mcpEnrichedAlert, false);
 					tradingViewMcpFailureReason = null;
 					if (canFallbackToNative) {
-						recordFinalEnrichmentOutcome(tradingViewMcpStatus);
+						recordFinalEnrichmentOutcome(tradingViewMcpStatus, null, 'native-fallback');
 					}
 				} else {
 					mcpEnrichmentFailed = true;

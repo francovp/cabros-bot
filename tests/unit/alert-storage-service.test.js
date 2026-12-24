@@ -3359,6 +3359,15 @@ describe('AlertStorageService', () => {
 						not_applicable: 1,
 						unrecorded: 1,
 					},
+					tradingViewStatusByExchange: {
+						unknown: {
+							full: 0,
+							partial: 0,
+							failed: 0,
+							not_applicable: 1,
+							unrecorded: 1,
+						},
+					},
 					riskMetadataCoverage: {
 						denominator: 1,
 						fields: {

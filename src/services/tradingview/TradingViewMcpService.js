@@ -268,9 +268,15 @@ function createRuntimeStatus({ includeEnrichment = true } = {}) {
 	if (includeEnrichment) {
 		status.enrichment = {
 			lastStatus: null,
+			lastProvider: null,
 			fullCount: 0,
 			partialCount: 0,
 			failedCount: 0,
+			byPath: {
+				mcp: { fullCount: 0, partialCount: 0, failedCount: 0 },
+				nativeFallback: { fullCount: 0, partialCount: 0, failedCount: 0 },
+				native: { fullCount: 0, partialCount: 0, failedCount: 0 },
+			},
 			confluence: createEmptyConfluenceEnrichmentStatus(),
 		};
 	}
@@ -1088,7 +1094,8 @@ class TradingViewMcpService {
 				const enrichmentStatus = anyOptionalMissing ? 'partial' : 'full';
 
 				if (shouldRecordStatus) {
-					this._recordEnrichmentStatus(enrichmentStatus);
+					const nativeProvider = resolveProviderMode() === 'native' ? 'native' : 'native-fallback';
+					this._recordEnrichmentStatus(enrichmentStatus, null, { provider: nativeProvider });
 				}
 				return this._toEnrichedAlert(
 					parsedSignal.rawText || '',
@@ -1116,7 +1123,8 @@ class TradingViewMcpService {
 			cleanBudget();
 		}
 		if (shouldRecordStatus) {
-			this._recordEnrichmentStatus('failed', 'native_unavailable');
+			const nativeProvider = resolveProviderMode() === 'native' ? 'native' : 'native-fallback';
+			this._recordEnrichmentStatus('failed', 'native_unavailable', { provider: nativeProvider });
 		}
 		return null;
 	}
@@ -2615,15 +2623,19 @@ class TradingViewMcpService {
 		return category;
 	}
 
-	_recordEnrichmentStatus(status, failureReason = null) {
+	_recordEnrichmentStatus(status, failureReason = null, options = {}) {
 		if (!['full', 'partial', 'failed'].includes(status)) {
 			return;
 		}
 
+		const rawProvider = typeof options?.provider === 'string' ? options.provider.trim().toLowerCase() : 'mcp';
+		const provider = rawProvider === 'native-fallback' || rawProvider === 'native' ? rawProvider : 'mcp';
+		const pathKey = provider === 'native-fallback' ? 'nativeFallback' : provider;
+
 		const now = Date.now();
 		this.enrichmentEvents = this.enrichmentEvents
 			.filter(event => event.timestamp > now - ENRICHMENT_WINDOW_MS);
-		this.enrichmentEvents.push({ status, timestamp: now });
+		this.enrichmentEvents.push({ status, timestamp: now, provider });
 
 		const normalizedFailureReason = status === 'failed' && typeof failureReason === 'string' && failureReason.trim()
 			? failureReason.trim().slice(0, 64)
@@ -2633,17 +2645,32 @@ class TradingViewMcpService {
 		const countKey = `${status}Count`;
 		const enrichment = this.runtimeStatus.enrichment || {
 			lastStatus: null,
+			lastProvider: null,
 			fullCount: 0,
 			partialCount: 0,
 			failedCount: 0,
 		};
+		const existingByPath = enrichment.byPath || {
+			mcp: { fullCount: 0, partialCount: 0, failedCount: 0 },
+			nativeFallback: { fullCount: 0, partialCount: 0, failedCount: 0 },
+			native: { fullCount: 0, partialCount: 0, failedCount: 0 },
+		};
+		const currentPathCounts = existingByPath[pathKey] || { fullCount: 0, partialCount: 0, failedCount: 0 };
 		this.runtimeStatus = {
 			...this.runtimeStatus,
 			enrichment: {
 				...enrichment,
 				lastStatus: status,
+				lastProvider: provider,
 				lastFailureReason: status === 'failed' ? normalizedFailureReason : null,
 				[countKey]: enrichment[countKey] + 1,
+				byPath: {
+					...existingByPath,
+					[pathKey]: {
+						...currentPathCounts,
+						[countKey]: currentPathCounts[countKey] + 1,
+					},
+				},
 			},
 		};
 	}
@@ -2679,6 +2706,8 @@ class TradingViewMcpService {
 	_getAlertPathEnrichmentStatus() {
 		const cutoff = Date.now() - ENRICHMENT_WINDOW_MS;
 		const events = this.enrichmentEvents.filter(event => event.timestamp > cutoff);
+		const isApplied = event => event.status === 'full' || event.status === 'partial';
+		const isProvider = (event, target) => (event.provider || 'mcp') === target;
 		const fullCount = events.filter(event => event.status === 'full').length;
 		const partialCount = events.filter(event => event.status === 'partial').length;
 		const failedCount = events.filter(event => event.status === 'failed').length;
@@ -2691,6 +2720,12 @@ class TradingViewMcpService {
 			failedCount,
 			appliedRate24h: getPercentage(fullCount + partialCount, totalCount),
 			failureRate24h: getPercentage(failedCount, totalCount),
+			mcpAppliedCount: events.filter(event => isApplied(event) && isProvider(event, 'mcp')).length,
+			nativeFallbackAppliedCount: events.filter(event => isApplied(event) && isProvider(event, 'native-fallback')).length,
+			nativeAppliedCount: events.filter(event => isApplied(event) && isProvider(event, 'native')).length,
+			mcpFailedCount: events.filter(event => event.status === 'failed' && isProvider(event, 'mcp')).length,
+			nativeFallbackFailedCount: events.filter(event => event.status === 'failed' && isProvider(event, 'native-fallback')).length,
+			nativeFailedCount: events.filter(event => event.status === 'failed' && isProvider(event, 'native')).length,
 		};
 	}
 

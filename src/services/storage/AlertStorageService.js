@@ -3759,6 +3759,7 @@ async function summarizeAlerts({ from, to, limit, source, enriched, symbol, even
 			enrichedAlerts: 0,
 			plainAlerts: 0,
 			tradingViewStatusCounts: createTradingViewStatusCounts(),
+			tradingViewStatusByExchange: {},
 			riskMetadataCoverage: {
 				...createRiskMetadataCoverageBucket(),
 				byPromptProvenance: [],
@@ -3895,13 +3896,19 @@ async function summarizeAlerts({ from, to, limit, source, enriched, symbol, even
 			summary.enrichment.plainAlerts += 1;
 		}
 
-		if (VALID_TRADINGVIEW_ENRICHMENT_STATUSES.has(tradingViewEnrichmentStatus)) {
-			summary.enrichment.tradingViewStatusCounts[tradingViewEnrichmentStatus] += 1;
-		} else if (useTradingViewData) {
-			summary.enrichment.tradingViewStatusCounts.unrecorded += 1;
-		} else {
-			summary.enrichment.tradingViewStatusCounts.not_applicable += 1;
+		const resolvedTvStatus = VALID_TRADINGVIEW_ENRICHMENT_STATUSES.has(tradingViewEnrichmentStatus)
+			? tradingViewEnrichmentStatus
+			: (useTradingViewData ? 'unrecorded' : 'not_applicable');
+		summary.enrichment.tradingViewStatusCounts[resolvedTvStatus] += 1;
+
+		const extractedForStatus = extractSymbolAndExchange(data);
+		const exchangePrefix = (typeof extractedForStatus.exchange === 'string' && extractedForStatus.exchange.trim())
+			? extractedForStatus.exchange.trim().toUpperCase()
+			: 'unknown';
+		if (!summary.enrichment.tradingViewStatusByExchange[exchangePrefix]) {
+			summary.enrichment.tradingViewStatusByExchange[exchangePrefix] = createTradingViewStatusCounts();
 		}
+		summary.enrichment.tradingViewStatusByExchange[exchangePrefix][resolvedTvStatus] += 1;
 
 		if (useTradingViewData) {
 			summary.byFeatureFlag.tradingViewData += 1;

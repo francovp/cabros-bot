@@ -118,3 +118,16 @@ Resistances: $85,000
 - **API errors**: Missing `GEMINI_API_KEY` or API rate limits fall back to original text
 - **Long alerts**: Text >4000 chars may be truncated to manage costs
 - **Disabled enrichment**: Set `ENABLE_GEMINI_GROUNDING=false` to skip processing
+
+### OpenClaw Equity Enrichment & Path-Aware Telemetry (#1670)
+
+When the external TradingView MCP endpoint (`tradingview-mcp-yp6b.onrender.com/mcp`) returns `HTTP 421: Invalid Host header`, `MARKET_ANALYSIS_PROVIDER=auto` keeps crypto (`BINANCE:*`) alerts enriched via the public Binance Spot native analyzer. US equity (`BATS:*`, `NASDAQ:*`, `NYSE:*`) alerts require Twelve Data in the native fallback path.
+
+- **Single primary equity fallback path on OpenClaw**: Set `ENABLE_EQUITY_MARKET_DATA=true` and provide `TWELVE_DATA_API_KEY` in the deployment environment (never commit secrets), then restart the service. This keeps `BATS:*` alerts enriched when MCP rejects requests with HTTP 421 or when the breaker is open.
+- **Disambiguating MCP vs native fallback in `/api/status`**:
+  - `dependencies.tradingViewMcp.enrichment.byPath` splits cumulative counts across `mcp`, `nativeFallback`, and `native`.
+  - `dependencies.tradingViewMcp.enrichment.alertPath` reports 24h `mcpAppliedCount`, `nativeFallbackAppliedCount`, `nativeAppliedCount`, `mcpFailedCount`, `nativeFallbackFailedCount`, and `nativeFailedCount` alongside the legacy aggregate totals.
+  - `dependencies.tradingViewMcp.warmup.lastErrorReason` continues to surface upstream MCP probe errors (such as `HTTP 421: Invalid Host header`) even when native fallback keeps alert enrichment `full`.
+- **Per-exchange breakdown in `/api/alerts/summary`**:
+  - `enrichment.tradingViewStatusByExchange` breaks out `full`, `partial`, `failed`, `not_applicable`, and `unrecorded` counts by exchange prefix (e.g. `BINANCE`, `BATS`) alongside `enrichment.tradingViewStatusCounts`.
+- **Fail-open guarantee**: If both MCP and native equity analysis fail or `ENABLE_EQUITY_MARKET_DATA` is off, alerts persist `tradingViewEnrichmentStatus: "failed"` with `tradingViewEnrichmentFailureReason` (e.g. `http_421`) and still deliver the plain alert. Flagged alerts where MCP enrichment is disabled or no signal is parsed persist `tradingViewEnrichmentStatus: "not_applicable"` rather than `unrecorded`.
