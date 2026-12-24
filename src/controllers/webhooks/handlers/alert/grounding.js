@@ -823,11 +823,17 @@ async function enrichAlert(alert, options = {}) {
 		const rawBudgetMs = Number(tradingViewMcpService.getConfig?.()?.enrichmentBudgetMs);
 		const enrichmentBudgetMs = Number.isFinite(rawBudgetMs) && rawBudgetMs > 0 ? rawBudgetMs : 0;
 		const enrichmentStartedAt = Date.now();
-		const recordFinalEnrichmentOutcome = (status, failureReason = null) => {
+		const recordFinalEnrichmentOutcome = (status, failureReason = null, provider = 'mcp') => {
 			if (typeof tradingViewMcpService._recordEnrichmentStatus === 'function' && (status === 'full' || status === 'partial' || status === 'failed')) {
-				tradingViewMcpService._recordEnrichmentStatus(status, status === 'failed' ? failureReason : null);
+				const reason = status === 'failed' ? failureReason : null;
+				if (provider && provider !== 'mcp') {
+					tradingViewMcpService._recordEnrichmentStatus(status, reason, { provider });
+				} else {
+					tradingViewMcpService._recordEnrichmentStatus(status, reason);
+				}
 			}
 		};
+		let nativeFallbackAttempted = false;
 		const tryNativeFallback = async (reasonForLog) => {
 			if (!canFallbackToNative) return null;
 			const remainingBudgetMs = enrichmentBudgetMs > 0
@@ -837,6 +843,7 @@ async function enrichAlert(alert, options = {}) {
 				console.warn(`[Alert] TradingView MCP unavailable (${reasonForLog}); enrichment budget exhausted (${enrichmentBudgetMs}ms), skipping native fallback`);
 				return null;
 			}
+			nativeFallbackAttempted = true;
 			try {
 				const nativeOptions = remainingBudgetMs !== null
 					? { tokenUsage, budgetMs: remainingBudgetMs, recordStatus: false }
@@ -858,10 +865,10 @@ async function enrichAlert(alert, options = {}) {
 			if (mcpEnrichedAlert) {
 				tradingViewMcpStatus = getTradingViewProviderStatus(mcpEnrichedAlert, false);
 				tradingViewMcpFailureReason = null;
-				recordFinalEnrichmentOutcome(tradingViewMcpStatus);
+				recordFinalEnrichmentOutcome(tradingViewMcpStatus, null, 'native-fallback');
 			} else {
 				tradingViewMcpStatus = 'failed';
-				recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason);
+				recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason, nativeFallbackAttempted ? 'native-fallback' : 'mcp');
 				notifyFailureReason(tradingViewMcpFailureReason);
 			}
 		} else {
@@ -875,7 +882,7 @@ async function enrichAlert(alert, options = {}) {
 					} else if (typeof tradingViewMcpService.getLastEnrichmentFailureReason === 'function') {
 						tradingViewMcpFailureReason = tradingViewMcpService.getLastEnrichmentFailureReason();
 					}
-					const nativeResult = tradingViewMcpFailureReason === 'circuit_breaker_open'
+					const nativeResult = canFallbackToNative && tradingViewMcpFailureReason
 						? await tryNativeFallback(tradingViewMcpFailureReason)
 						: null;
 					if (nativeResult) {
@@ -883,11 +890,11 @@ async function enrichAlert(alert, options = {}) {
 						tradingViewMcpStatus = getTradingViewProviderStatus(mcpEnrichedAlert, false);
 						tradingViewMcpFailureReason = null;
 						if (canFallbackToNative) {
-							recordFinalEnrichmentOutcome(tradingViewMcpStatus);
+							recordFinalEnrichmentOutcome(tradingViewMcpStatus, null, 'native-fallback');
 						}
 					} else {
 						if (canFallbackToNative && tradingViewMcpStatus === 'failed') {
-							recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason);
+							recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason, nativeFallbackAttempted ? 'native-fallback' : 'mcp');
 						}
 						notifyFailureReason(tradingViewMcpFailureReason);
 					}
@@ -903,14 +910,14 @@ async function enrichAlert(alert, options = {}) {
 					tradingViewMcpStatus = getTradingViewProviderStatus(mcpEnrichedAlert, false);
 					tradingViewMcpFailureReason = null;
 					if (canFallbackToNative) {
-						recordFinalEnrichmentOutcome(tradingViewMcpStatus);
+						recordFinalEnrichmentOutcome(tradingViewMcpStatus, null, 'native-fallback');
 					}
 				} else {
 					mcpEnrichmentFailed = true;
 					tradingViewMcpStatus = 'failed';
 					tradingViewMcpFailureReason = reason;
 					if (canFallbackToNative) {
-						recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason);
+						recordFinalEnrichmentOutcome('failed', tradingViewMcpFailureReason, nativeFallbackAttempted ? 'native-fallback' : 'mcp');
 					}
 					notifyFailureReason(tradingViewMcpFailureReason);
 					console.warn('[Alert] TradingView MCP enrichment failed, continuing with grounding flow:', error.message);

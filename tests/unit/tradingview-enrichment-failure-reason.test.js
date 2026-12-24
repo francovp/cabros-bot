@@ -311,7 +311,7 @@ describe('TradingView MCP enrichment failure reason (issue #1636)', () => {
 		expect(mcpSpy).toHaveBeenCalledWith('BINANCE:BTCUSDT (1h) BUY', expect.objectContaining({ recordStatus: false }));
 		expect(nativeSpy).toHaveBeenCalledWith('BINANCE:BTCUSDT (1h) BUY', expect.objectContaining({ recordStatus: false }));
 		expect(recordSpy).toHaveBeenCalledTimes(1);
-		expect(recordSpy).toHaveBeenCalledWith('full', null);
+		expect(recordSpy).toHaveBeenCalledWith('full', null, { provider: 'native-fallback' });
 
 		recordSpy.mockClear();
 		mcpSpy.mockRejectedValueOnce(httpError);
@@ -319,7 +319,7 @@ describe('TradingView MCP enrichment failure reason (issue #1636)', () => {
 
 		await enrichAlert({ text: 'BINANCE:BTCUSDT (1h) BUY' }, { useTradingViewData: true });
 		expect(recordSpy).toHaveBeenCalledTimes(1);
-		expect(recordSpy).toHaveBeenCalledWith('failed', 'http_421');
+		expect(recordSpy).toHaveBeenCalledWith('failed', 'http_421', { provider: 'native-fallback' });
 	});
 
 	it('skips recording status when recordStatus is false and breaker is open', async () => {

@@ -15783,10 +15783,28 @@
                   "failureCount": 0,
                   "enrichment": {
                     "lastStatus": "partial",
+                    "lastProvider": "mcp",
                     "lastFailureReason": null,
                     "fullCount": 1,
                     "partialCount": 2,
                     "failedCount": 0,
+                    "byPath": {
+                      "mcp": {
+                        "fullCount": 1,
+                        "partialCount": 2,
+                        "failedCount": 0
+                      },
+                      "nativeFallback": {
+                        "fullCount": 0,
+                        "partialCount": 0,
+                        "failedCount": 0
+                      },
+                      "native": {
+                        "fullCount": 0,
+                        "partialCount": 0,
+                        "failedCount": 0
+                      }
+                    },
                     "confluence": {
                       "enabled": true,
                       "attemptedCount": 3,
@@ -15802,7 +15820,13 @@
                       "appliedCount": 0,
                       "failedCount": 0,
                       "appliedRate24h": 0,
-                      "failureRate24h": 0
+                      "failureRate24h": 0,
+                      "mcpAppliedCount": 0,
+                      "nativeFallbackAppliedCount": 0,
+                      "nativeAppliedCount": 0,
+                      "mcpFailedCount": 0,
+                      "nativeFallbackFailedCount": 0,
+                      "nativeFailedCount": 0
                     },
                     "baseAttempts": {
                       "sampleLimit": 200,
@@ -22080,6 +22104,35 @@
                   "unrecorded": {
                     "type": "integer",
                     "minimum": 0
+                  }
+                }
+              },
+              "tradingViewStatusByExchange": {
+                "type": "object",
+                "description": "Counts TradingView enrichment outcomes grouped by normalized exchange prefix (e.g. BINANCE, BATS, or unknown).",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "full": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "partial": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "failed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "not_applicable": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "unrecorded": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
                   }
                 }
               },

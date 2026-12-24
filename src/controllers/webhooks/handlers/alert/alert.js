@@ -230,6 +230,9 @@ async function processEnrichment(alert, options) {
 	}
 	const isTradingViewMcpEnabled = runtimeConfig.ENABLE_TRADINGVIEW_MCP_ENRICHMENT && useTradingViewData;
 	const isTradingViewMcpAttemptEligible = isTradingViewMcpEnabled && hasTradingViewSignal;
+	if (useTradingViewData && !isTradingViewMcpAttemptEligible) {
+		alert.tradingViewEnrichmentStatus = 'not_applicable';
+	}
 	const enrichmentAttempted = isGeminiEnabled || isTradingViewMcpAttemptEligible;
 	const enrichmentAudit = {
 		attempted: Boolean(enrichmentAttempted),
