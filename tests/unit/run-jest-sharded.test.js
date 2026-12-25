@@ -86,6 +86,10 @@ describe('run-jest-sharded', () => {
 			expect(shouldRunSharded(['--watch'])).toBe(false);
 			expect(shouldRunSharded(['--shard=1/2'])).toBe(false);
 			expect(shouldRunSharded(['--listTests'])).toBe(false);
+			expect(shouldRunSharded(['--json'])).toBe(false);
+			expect(shouldRunSharded(['--outputFile=results.json'])).toBe(false);
+			expect(shouldRunSharded(['--coverage'])).toBe(false);
+			expect(shouldRunSharded(['--coverageDirectory=coverage'])).toBe(false);
 		});
 	});
 

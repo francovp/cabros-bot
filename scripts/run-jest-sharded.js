@@ -29,6 +29,10 @@ const PASSTHROUGH_FLAGS = new Set([
 	'-o',
 	'--lastCommit',
 	'--selectProjects',
+	'--json',
+	'--outputFile',
+	'--coverage',
+	'--coverageDirectory',
 ]);
 
 function parseShardCount(rawValue, fallback = DEFAULT_SHARDS) {
