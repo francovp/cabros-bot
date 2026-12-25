@@ -687,4 +687,27 @@ describe('durable autoTradeHtfState persistence and atomic check', () => {
 			collectionSpy.mockRestore();
 		}
 	});
+
+	it('getDurableHtfState returns unavailable: true when Firestore read exceeds the 2s timeout budget', async () => {
+		jest.useFakeTimers();
+		let rejectPendingRead;
+		const collectionSpy = jest.spyOn(mockFirestore, 'collection').mockImplementationOnce(() => ({
+			doc: () => ({
+				get: () => new Promise((_, reject) => {
+					rejectPendingRead = reject;
+				}),
+			}),
+		}));
+		try {
+			const pending = getDurableHtfState(htfKey);
+			await jest.advanceTimersByTimeAsync(2000);
+			await expect(pending).resolves.toEqual({ found: false, unavailable: true });
+			// Late rejection after timeout must not cause unhandledRejection.
+			rejectPendingRead(new Error('late failure'));
+			await Promise.resolve();
+		} finally {
+			collectionSpy.mockRestore();
+			jest.useRealTimers();
+		}
+	});
 });

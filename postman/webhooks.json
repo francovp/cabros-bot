@@ -985,6 +985,55 @@
 								"value": "application/json"
 							}
 						]
+					},
+					{
+						"name": "HTF Trend Misaligned (AUTO_TRADE_REQUIRE_HTF_ALIGNMENT / AUTO_TRADE_HTF_NATIVE_FALLBACK)",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"text\": \"BINANCE:BTCUSDT(240) COMPRA\",\n  \"signalClass\": \"breakout\",\n  \"autoTrade\": true,\n  \"signalId\": \"bar-htf-1\"\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/webhook/alert?autoTrade=true",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"webhook",
+									"alert"
+								],
+								"query": [
+									{
+										"key": "autoTrade",
+										"value": "true"
+									}
+								]
+							}
+						},
+						"body": "{\"success\": true, \"requestId\": \"req-htf-misaligned\", \"results\": [{\"channel\": \"telegram\", \"success\": true, \"durationMs\": 180}], \"enriched\": true, \"requestedChannels\": [\"telegram\"], \"deliveredChannels\": [\"telegram\"], \"autoTrade\": {\"requested\": true, \"executed\": false, \"reason\": \"HTF_TREND_MISALIGNED\", \"symbol\": \"BTCUSDT\"}}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						]
 					}
 				]
 			},

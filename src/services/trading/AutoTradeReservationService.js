@@ -6,6 +6,7 @@ const COLLECTION = 'autoTradeReservations';
 const COOLDOWN_COLLECTION = 'autoTradeCooldowns';
 const CAPACITY_COLLECTION = 'autoTradePortfolioCapacity';
 const HTF_STATE_COLLECTION = 'autoTradeHtfState';
+const HTF_STATE_READ_TIMEOUT_MS = 2000;
 const MAX_PAGED_RESERVATIONS = 1000;
 
 const pagedReservations = new Set();
@@ -94,8 +95,9 @@ function getAmbiguousCount() {
 
 /**
  * Read the durable Daily (1D) HTF signal side for an exchange|symbol pair.
- * Fail-open: returns `{ found: false, unavailable: true }` when Firestore is
- * unavailable or the read fails, never throwing.
+ * Fail-open and bounded by HTF_STATE_READ_TIMEOUT_MS: returns
+ * `{ found: false, unavailable: true }` when Firestore is unavailable, slow,
+ * or errors, never throwing.
  */
 async function getDurableHtfState(htfKey) {
 	const key = typeof htfKey === 'string' ? htfKey.trim().toUpperCase() : '';
@@ -103,8 +105,20 @@ async function getDurableHtfState(htfKey) {
 	if (!key || !firestore || typeof firestore.collection !== 'function') {
 		return { found: false, unavailable: true };
 	}
+	let timer = null;
 	try {
-		const snap = await firestore.collection(HTF_STATE_COLLECTION).doc(digest(key)).get();
+		const readPromise = Promise.resolve().then(() => (
+			firestore.collection(HTF_STATE_COLLECTION).doc(digest(key)).get()
+		));
+		// Prevent unhandledRejection if timeout settles first and the read later fails.
+		readPromise.catch(() => {});
+		const timeoutPromise = new Promise((_, reject) => {
+			timer = setTimeout(() => {
+				reject(Object.assign(new Error('Durable HTF state read timeout'), { code: 'DEADLINE_EXCEEDED' }));
+			}, HTF_STATE_READ_TIMEOUT_MS);
+			if (typeof timer.unref === 'function') timer.unref();
+		});
+		const snap = await Promise.race([readPromise, timeoutPromise]);
 		if (!snap || !snap.exists) {
 			return { found: false, unavailable: false };
 		}
@@ -124,6 +138,8 @@ async function getDurableHtfState(htfKey) {
 	} catch (error) {
 		console.warn('[AutoTradeReservationService] durable HTF state read failed (fail-open)', { code: error?.code });
 		return { found: false, unavailable: true };
+	} finally {
+		if (timer) clearTimeout(timer);
 	}
 }
 
