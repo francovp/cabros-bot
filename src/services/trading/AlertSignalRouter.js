@@ -3,7 +3,8 @@
 const { binanceOrderService, getConfig, sellableQuantity, multiplyDecimals, formatDecimalParts, roundDownToStep: binanceRoundDownToStep } = require('./BinanceOrderService');
 const { TIMEFRAME_BAR_MS } = require('../alerts/signalRepeatCooldown');
 const { TIMEFRAME_MAP } = require('../tradingview/parseTradingViewSignal');
-const { reserveAutoTrade, finishAutoTrade } = require('./AutoTradeReservationService');
+const { reserveAutoTrade, finishAutoTrade, getDurableHtfState } = require('./AutoTradeReservationService');
+const { nativeMarketAnalysisService } = require('../marketData/NativeMarketAnalysisService');
 const { trackBackgroundTask } = require('../../lib/backgroundTaskTracker');
 const sentryService = require('../monitoring/SentryService');
 const executionGate = require('./AutoTradeExecutionGate');
@@ -31,16 +32,21 @@ const MAX_ENTRY_TTL_BARS = 100;
 const DEFAULT_ENTRY_TTL_MS = 0;
 const MAX_ENTRY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_TRACKED_ENTRIES = 500;
+const HTF_NATIVE_CACHE_TTL_MS = 15 * 60 * 1000;
+const HTF_NATIVE_TIMEOUT_MS = 5000;
 
 // Process-local cooldown for auto-trade. Deliberately separate from the
 // notification signalRepeatCooldown store so order suppression can never
 // interfere with alert delivery suppression (or the reverse).
 const autoTradeCooldown = new Map();
 
-// Process-local latest Daily (1D) signal side per exchange|symbol for the
-// opt-in HTF alignment filter (#1642). Follow-up: persist durably in Firestore
-// if cross-restart / multi-replica HTF trend memory is required.
+// Process-local latest Daily (1D) signal side per exchange|symbol for dry-run
+// and read-unavailable fallback when AUTO_TRADE_REQUIRE_HTF_ALIGNMENT=true.
+// Live mode persists and checks durable state in Firestore (`autoTradeHtfState`).
 const htfSignalSide = new Map();
+
+// Bounded LRU cache for opt-in native 1D candle HTF fallback analyses.
+const htfNativeCache = new Map();
 
 // Mirrors resolveCooldownBars() in signalRepeatCooldown.js: out-of-range integers
 // are clamped to the documented bounds rather than discarded, so an operator typo
@@ -89,6 +95,7 @@ function getAutoTradeConfig() {
 		// Cross-side flip hysteresis and HTF alignment controls (#1642); environment-only, excluded from Remote Config.
 		flipCooldownBars: readIntEnv('AUTO_TRADE_FLIP_COOLDOWN_BARS', DEFAULT_FLIP_COOLDOWN_BARS, { min: 0, max: 10 }),
 		requireHtfAlignment: readBoolEnv('AUTO_TRADE_REQUIRE_HTF_ALIGNMENT', false),
+		htfNativeFallback: readBoolEnv('AUTO_TRADE_HTF_NATIVE_FALLBACK', false),
 		// Monetary-risk & protective-exit controls (environment-only, excluded from Remote Config).
 		riskPerTradeQuote: readFloatEnv('AUTO_TRADE_RISK_PER_TRADE_QUOTE', DEFAULT_RISK_PER_TRADE_QUOTE, { min: 1e-8, max: 1000000 }),
 		minRiskReward: readFloatEnv('AUTO_TRADE_MIN_RISK_REWARD', DEFAULT_MIN_RISK_REWARD, { min: 0, max: 100 }),
@@ -177,23 +184,122 @@ function buildHtfKey({ exchange, symbol }) {
 	].join('|');
 }
 
-function recordHtfSignal({ exchange, symbol, side }) {
+function setBoundedCacheEntry(cache, key, value) {
+	if (cache.has(key)) {
+		cache.delete(key);
+	} else if (cache.size >= MAX_TRACKED_ENTRIES) {
+		const oldest = cache.keys().next();
+		if (!oldest.done) cache.delete(oldest.value);
+	}
+	cache.set(key, value);
+}
+
+function recordHtfSignal({ exchange, symbol, side, observedAtMs } = {}) {
 	const key = buildHtfKey({ exchange, symbol });
 	const normalizedSide = typeof side === 'string' ? side.trim().toUpperCase() : '';
 	if (!key || (normalizedSide !== 'BUY' && normalizedSide !== 'SELL')) return;
-	if (htfSignalSide.has(key)) {
-		htfSignalSide.delete(key);
-	} else if (htfSignalSide.size >= MAX_TRACKED_ENTRIES) {
-		const oldest = htfSignalSide.keys().next();
-		if (!oldest.done) htfSignalSide.delete(oldest.value);
+	const ts = Number.isFinite(observedAtMs) ? observedAtMs : Date.now();
+	const existing = htfSignalSide.get(key);
+	if (existing && Number.isFinite(existing.observedAtMs) && ts < existing.observedAtMs) {
+		return;
 	}
-	htfSignalSide.set(key, normalizedSide);
+	setBoundedCacheEntry(htfSignalSide, key, { side: normalizedSide, observedAtMs: ts });
 }
 
-function isHtfMisaligned({ exchange, symbol }) {
+function readLocalHtfAlignment(htfKey) {
+	if (!htfSignalSide.has(htfKey)) return null;
+	const entry = htfSignalSide.get(htfKey);
+	return { misaligned: entry.side === 'SELL', source: 'local-signal' };
+}
+
+async function resolveNativeHtfSide({ exchange, symbol }) {
 	const key = buildHtfKey({ exchange, symbol });
-	if (!key) return false;
-	return htfSignalSide.get(key) === 'SELL';
+	if (!key) return { side: null, source: null };
+
+	const cached = htfNativeCache.get(key);
+	if (cached && Date.now() - cached.fetchedAtMs < HTF_NATIVE_CACHE_TTL_MS) {
+		setBoundedCacheEntry(htfNativeCache, key, cached);
+		return { side: cached.side, source: 'native-1d-candles-cache' };
+	}
+
+	const controller = new AbortController();
+	let timer = null;
+	const timeoutPromise = new Promise((_, reject) => {
+		timer = setTimeout(() => {
+			const timeoutError = new Error('Native 1D HTF analysis timeout');
+			controller.abort(timeoutError);
+			reject(timeoutError);
+		}, HTF_NATIVE_TIMEOUT_MS);
+		if (typeof timer.unref === 'function') timer.unref();
+	});
+	try {
+		const analysisPromise = Promise.resolve().then(() => nativeMarketAnalysisService.analyzeSymbol({
+			symbol,
+			exchange: exchange || 'BINANCE',
+			timeframe: '1D',
+			signal: controller.signal,
+		}));
+		// Prevent unhandled rejection if timeoutPromise settles first.
+		analysisPromise.catch(() => {});
+		const analysis = await Promise.race([analysisPromise, timeoutPromise]);
+		if (controller.signal.aborted || !analysis || analysis.supported === false || analysis.status !== 'ok') {
+			return { side: null, source: null };
+		}
+		const rec = typeof analysis.recommendation === 'string' ? analysis.recommendation.trim().toUpperCase() : '';
+		let side = null;
+		if (rec === 'SELL' || rec === 'STRONG_SELL') side = 'SELL';
+		else if (rec === 'BUY' || rec === 'STRONG_BUY') side = 'BUY';
+		else if (rec !== 'NEUTRAL') return { side: null, source: null };
+		setBoundedCacheEntry(htfNativeCache, key, { side, fetchedAtMs: Date.now() });
+		return { side, source: 'native-1d-candles' };
+	} catch (error) {
+		console.warn('[AlertSignalRouter] native 1D HTF fallback failed (fail-open)', {
+			exchange,
+			symbol,
+			message: error?.message || String(error),
+		});
+		return { side: null, source: null };
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
+
+async function resolveHtfAlignment({ exchange, symbol, config }) {
+	const htfKey = buildHtfKey({ exchange, symbol });
+	if (!htfKey) return { misaligned: false, source: null };
+
+	const readDurable = async () => {
+		if (typeof getDurableHtfState !== 'function') return { found: false, unavailable: false };
+		return getDurableHtfState(htfKey);
+	};
+
+	if (!config.dryRun) {
+		const durable = await readDurable();
+		if (durable?.found === true) {
+			return { misaligned: durable.side === 'SELL', source: 'durable-signal' };
+		}
+		if (durable?.unavailable === true) {
+			return readLocalHtfAlignment(htfKey) || { misaligned: false, source: null };
+		}
+		if (typeof getDurableHtfState !== 'function') {
+			const local = readLocalHtfAlignment(htfKey);
+			if (local) return local;
+		}
+	} else {
+		const local = readLocalHtfAlignment(htfKey);
+		if (local) return local;
+		const durable = await readDurable();
+		if (durable?.found === true) {
+			return { misaligned: durable.side === 'SELL', source: 'durable-signal' };
+		}
+	}
+
+	if (config.htfNativeFallback === true) {
+		const native = await resolveNativeHtfSide({ exchange, symbol });
+		return { misaligned: native.side === 'SELL', source: native.source };
+	}
+
+	return { misaligned: false, source: null };
 }
 
 function toPositiveNumber(value) {
@@ -1044,12 +1150,15 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		};
 	}
 
-	if (side === 'BUY' && config.requireHtfAlignment && timeframe !== '1D'
-		&& isHtfMisaligned({ exchange: parsed.exchange, symbol })) {
+	const parsedObservedAtMs = typeof observedAt === 'string' ? Date.parse(observedAt) : NaN;
+	const htfObservedAtMs = Number.isFinite(parsedObservedAtMs) ? parsedObservedAtMs : null;
+
+	const skipHtfMisaligned = (htfSource) => {
 		console.info('[AlertSignalRouter] auto-trade skipped: HTF trend misaligned', {
 			symbol,
 			side,
 			timeframe: timeframe || null,
+			htfSource,
 			requestId: requestId || null,
 		});
 		return {
@@ -1059,6 +1168,17 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			side,
 			...(expectancySnapshot ? { expectancySnapshot } : {}),
 		};
+	};
+
+	if (side === 'BUY' && config.requireHtfAlignment && timeframe !== '1D') {
+		const htfCheck = await resolveHtfAlignment({
+			exchange: parsed.exchange,
+			symbol,
+			config,
+		});
+		if (htfCheck.misaligned) {
+			return skipHtfMisaligned(htfCheck.source);
+		}
 	}
 
 	const orderNotional = Number.isFinite(order.quoteOrderQty)
@@ -1083,7 +1203,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 	}
 
 	if (config.dryRun && timeframe === '1D') {
-		recordHtfSignal({ exchange: parsed.exchange, symbol, side });
+		recordHtfSignal({ exchange: parsed.exchange, symbol, side, ...(htfObservedAtMs !== null ? { observedAtMs: htfObservedAtMs } : {}) });
 	}
 
 	// The idempotency key MUST be derived from the signal itself, never from the
@@ -1105,6 +1225,22 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		if (oppositeCooldownKey) {
 			reserveOptions.flipCooldownKey = oppositeCooldownKey;
 			reserveOptions.flipCooldownMs = config.flipCooldownBars * TIMEFRAME_BAR_MS[timeframe];
+		}
+		if (config.requireHtfAlignment === true) {
+			const htfKey = buildHtfKey({ exchange: parsed.exchange, symbol });
+			if (htfKey) {
+				if (timeframe === '1D') {
+					reserveOptions.htfRecord = {
+						htfKey,
+						exchange: parsed.exchange || 'BINANCE',
+						symbol,
+						side,
+						...(htfObservedAtMs !== null ? { observedAtMs: htfObservedAtMs } : {}),
+					};
+				} else if (side === 'BUY') {
+					reserveOptions.htfCheckKey = htfKey;
+				}
+			}
 		}
 		if (
 			side === 'BUY'
@@ -1144,6 +1280,9 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 				...(expectancySnapshot ? { expectancySnapshot } : {}),
 			};
 		}
+		if (reservation.state === 'htf_misaligned') {
+			return skipHtfMisaligned('durable-signal-tx');
+		}
 		if (reservation.state === 'risk_limit') {
 			return {
 				executed: false,
@@ -1155,8 +1294,8 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		}
 		if (reservation.state !== 'reserved') return { executed: false, reason: 'DURABLE_RESERVATION_UNAVAILABLE' };
 
-		if (timeframe === '1D') {
-			recordHtfSignal({ exchange: parsed.exchange, symbol, side });
+		if (config.requireHtfAlignment === true && timeframe === '1D') {
+			recordHtfSignal({ exchange: parsed.exchange, symbol, side, ...(htfObservedAtMs !== null ? { observedAtMs: htfObservedAtMs } : {}) });
 		}
 
 		if (executionGate.isGateEnabled()) {
@@ -1551,5 +1690,6 @@ module.exports = {
 	__resetForTesting: () => {
 		autoTradeCooldown.clear();
 		htfSignalSide.clear();
+		htfNativeCache.clear();
 	},
 };
