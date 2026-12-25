@@ -12,6 +12,14 @@ const {
 } = require('../../scripts/run-jest-sharded');
 
 describe('run-jest-sharded', () => {
+	describe('package.json scripts', () => {
+		it('do not hardcode --shards so JEST_SHARDS remains effective', () => {
+			const pkg = require('../../package.json');
+			expect(pkg.scripts.test).toBe('node scripts/run-jest-sharded.js');
+			expect(pkg.scripts['test:open-handles']).toBe('node scripts/run-jest-sharded.js --detectOpenHandles');
+		});
+	});
+
 	describe('parseShardCount', () => {
 		it('returns fallback for missing values', () => {
 			expect(parseShardCount(undefined)).toBe(DEFAULT_SHARDS);
