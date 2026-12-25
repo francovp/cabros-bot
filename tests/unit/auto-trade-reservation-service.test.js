@@ -111,6 +111,7 @@ const {
 	resolveAmbiguousReservation,
 	getAmbiguousCount,
 	notifyAdminOfAmbiguousReservation,
+	getDurableHtfState,
 	digest,
 	__resetForTesting,
 } = require('../../src/services/trading/AutoTradeReservationService');
@@ -497,5 +498,193 @@ describe('cross-side flip cooldown persistence (#1642)', () => {
 			flipCooldownMs: 0,
 		});
 		expect(res2.state).toBe('reserved');
+	});
+});
+
+describe('durable autoTradeHtfState persistence and atomic check', () => {
+	const htfKey = 'BINANCE|BTCUSDT';
+	const fourHoursMs = 4 * 60 * 60 * 1000;
+	const dayMs = 24 * 60 * 60 * 1000;
+
+	it('atomically persists autoTradeHtfState with sanitized fields on 1D reservation', async () => {
+		const clock = jest.spyOn(Date, 'now').mockReturnValue(50_000);
+		try {
+			const res = await reserveAutoTrade('d-sell-1', 'intent-d-sell', {
+				cooldownKey: 'autotrade|BINANCE|BTCUSDT|1d|SELL',
+				cooldownMs: dayMs,
+				htfRecord: {
+					htfKey: 'binance|btcusdt',
+					exchange: '   ',
+					symbol: 'btcusdt',
+					side: 'SELL',
+					observedAtMs: 49_000,
+				},
+			});
+			expect(res.state).toBe('reserved');
+
+			const htfDoc = mockRecords.get(`autoTradeHtfState/${digest(htfKey)}`);
+			expect(htfDoc).toEqual({
+				htfKey,
+				exchange: 'BINANCE',
+				symbol: 'BTCUSDT',
+				side: 'SELL',
+				signalId: 'd-sell-1',
+				reservationId: digest('d-sell-1'),
+				observedAtMs: 49_000,
+				updatedAtMs: 50_000,
+				updatedAt: expect.any(Date),
+			});
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it('ignores stale out-of-order 1D reservations older than existing observedAtMs', async () => {
+		const newer = await reserveAutoTrade('d-buy-new', 'intent-d-buy-new', {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|1d|BUY',
+			cooldownMs: dayMs,
+			htfRecord: { htfKey, exchange: 'BINANCE', symbol: 'BTCUSDT', side: 'BUY', observedAtMs: 200_000 },
+		});
+		expect(newer.state).toBe('reserved');
+
+		const stale = await reserveAutoTrade('d-sell-stale', 'intent-d-sell-stale', {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|1d|SELL',
+			cooldownMs: dayMs,
+			htfRecord: { htfKey, exchange: 'BINANCE', symbol: 'BTCUSDT', side: 'SELL', observedAtMs: 100_000 },
+		});
+		expect(stale.state).toBe('reserved');
+
+		const htfDoc = mockRecords.get(`autoTradeHtfState/${digest(htfKey)}`);
+		expect(htfDoc.side).toBe('BUY');
+		expect(htfDoc.signalId).toBe('d-buy-new');
+		expect(htfDoc.observedAtMs).toBe(200_000);
+	});
+
+	it('does not write autoTradeHtfState when reservation is duplicate, conflict, cooldown, or risk_limit', async () => {
+		const dBuyRes = await reserveAutoTrade('d-buy-1', 'intent-d-buy', {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|1d|BUY',
+			cooldownMs: dayMs,
+			htfRecord: { htfKey, exchange: 'BINANCE', symbol: 'BTCUSDT', side: 'BUY' },
+		});
+		expect(dBuyRes.state).toBe('reserved');
+
+		const dup = await reserveAutoTrade('d-buy-1', 'intent-d-buy', {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|1d|BUY',
+			cooldownMs: dayMs,
+			htfRecord: { htfKey, exchange: 'BINANCE', symbol: 'BTCUSDT', side: 'SELL' },
+		});
+		expect(dup.state).toBe('duplicate');
+
+		const conflict = await reserveAutoTrade('d-buy-1', 'intent-d-sell-conflict', {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|1d|SELL',
+			cooldownMs: dayMs,
+			htfRecord: { htfKey, exchange: 'BINANCE', symbol: 'BTCUSDT', side: 'SELL' },
+		});
+		expect(conflict.state).toBe('conflict');
+
+		const cooldown = await reserveAutoTrade('d-buy-2', 'intent-d-buy-2', {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|1d|BUY',
+			cooldownMs: dayMs,
+			htfRecord: { htfKey, exchange: 'BINANCE', symbol: 'BTCUSDT', side: 'SELL' },
+		});
+		expect(cooldown.state).toBe('cooldown');
+
+		const riskLimit = await reserveAutoTrade('d-buy-risk', 'intent-d-buy-risk', {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|1d|SELL',
+			cooldownMs: dayMs,
+			htfRecord: { htfKey, exchange: 'BINANCE', symbol: 'BTCUSDT', side: 'SELL' },
+			portfolioCapacity: {
+				environment: 'testnet',
+				symbol: 'BTCUSDT',
+				orderNotional: 100,
+				baseOpenSymbols: ['ETHUSDT'],
+				baseExposureQuote: 100,
+				maxOpenPositions: 1,
+				maxTotalExposure: null,
+			},
+		});
+		expect(riskLimit.state).toBe('risk_limit');
+
+		const htfDoc = mockRecords.get(`autoTradeHtfState/${digest(htfKey)}`);
+		expect(htfDoc.side).toBe('BUY');
+		expect(htfDoc.signalId).toBe('d-buy-1');
+	});
+
+	it('atomically blocks non-Daily BUY with htf_misaligned without mutating reservation, cooldown, or capacity', async () => {
+		const sellRes = await reserveAutoTrade('d-sell-htf', 'intent-d-sell', {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|1d|SELL',
+			cooldownMs: dayMs,
+			htfRecord: { htfKey, exchange: 'BINANCE', symbol: 'BTCUSDT', side: 'SELL' },
+		});
+		expect(sellRes.state).toBe('reserved');
+
+		const blocked = await reserveAutoTrade('h4-buy-blocked', 'intent-h4-buy', {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|4h|BUY',
+			cooldownMs: fourHoursMs,
+			htfCheckKey: htfKey,
+			portfolioCapacity: {
+				environment: 'testnet',
+				symbol: 'BTCUSDT',
+				orderNotional: 50,
+				baseOpenSymbols: [],
+				baseExposureQuote: 0,
+				maxOpenPositions: 5,
+				maxTotalExposure: 500,
+			},
+		});
+		expect(blocked).toEqual({ state: 'htf_misaligned', htfSide: 'SELL' });
+		expect(mockRecords.has(`autoTradeReservations/${digest('h4-buy-blocked')}`)).toBe(false);
+		expect(mockRecords.has(`autoTradeCooldowns/${digest('autotrade|BINANCE|BTCUSDT|4h|BUY')}`)).toBe(false);
+		expect(mockRecords.has('autoTradePortfolioCapacity/testnet')).toBe(false);
+
+		// Flipping durable HTF state to BUY allows the 4h BUY reservation.
+		const dBuy = await reserveAutoTrade('d-buy-flip', 'intent-d-buy', {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|1d|BUY',
+			cooldownMs: dayMs,
+			htfRecord: { htfKey, exchange: 'BINANCE', symbol: 'BTCUSDT', side: 'BUY' },
+		});
+		expect(dBuy.state).toBe('reserved');
+
+		const allowed = await reserveAutoTrade('h4-buy-allowed', 'intent-h4-buy-2', {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|4h|BUY',
+			cooldownMs: fourHoursMs,
+			htfCheckKey: htfKey,
+		});
+		expect(allowed.state).toBe('reserved');
+	});
+
+	it('getDurableHtfState returns found/missing/unavailable states fail-open', async () => {
+		expect(await getDurableHtfState(htfKey)).toEqual({ found: false, unavailable: false });
+
+		mockRecords.set(`autoTradeHtfState/${digest(htfKey)}`, { side: 'INVALID' });
+		expect(await getDurableHtfState(htfKey)).toEqual({ found: false, unavailable: false });
+
+		mockRecords.set(`autoTradeHtfState/${digest(htfKey)}`, {
+			side: 'sell',
+			observedAtMs: 123456,
+		});
+		expect(await getDurableHtfState('binance|btcusdt')).toEqual({
+			found: true,
+			unavailable: false,
+			side: 'SELL',
+			observedAtMs: 123456,
+		});
+
+		mockUnavailable = true;
+		expect(await getDurableHtfState(htfKey)).toEqual({ found: false, unavailable: true });
+
+		mockUnavailable = false;
+		const collectionSpy = jest.spyOn(mockFirestore, 'collection').mockImplementationOnce(() => ({
+			doc: () => ({
+				get: async () => {
+					throw Object.assign(new Error('boom'), { code: 'UNAVAILABLE' });
+				},
+			}),
+		}));
+		try {
+			expect(await getDurableHtfState(htfKey)).toEqual({ found: false, unavailable: true });
+		} finally {
+			collectionSpy.mockRestore();
+		}
 	});
 });

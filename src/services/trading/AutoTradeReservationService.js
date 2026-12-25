@@ -5,6 +5,7 @@ const ambiguousReservationNotifier = require('../notification/ambiguousReservati
 const COLLECTION = 'autoTradeReservations';
 const COOLDOWN_COLLECTION = 'autoTradeCooldowns';
 const CAPACITY_COLLECTION = 'autoTradePortfolioCapacity';
+const HTF_STATE_COLLECTION = 'autoTradeHtfState';
 const MAX_PAGED_RESERVATIONS = 1000;
 
 const pagedReservations = new Set();
@@ -91,9 +92,54 @@ function getAmbiguousCount() {
 	return cachedDurableCount !== null ? cachedDurableCount : activeAmbiguousIds.size;
 }
 
+/**
+ * Read the durable Daily (1D) HTF signal side for an exchange|symbol pair.
+ * Fail-open: returns `{ found: false, unavailable: true }` when Firestore is
+ * unavailable or the read fails, never throwing.
+ */
+async function getDurableHtfState(htfKey) {
+	const key = typeof htfKey === 'string' ? htfKey.trim().toUpperCase() : '';
+	const firestore = getFirestore();
+	if (!key || !firestore || typeof firestore.collection !== 'function') {
+		return { found: false, unavailable: true };
+	}
+	try {
+		const snap = await firestore.collection(HTF_STATE_COLLECTION).doc(digest(key)).get();
+		if (!snap || !snap.exists) {
+			return { found: false, unavailable: false };
+		}
+		const data = typeof snap.data === 'function' ? snap.data() : snap;
+		const side = String(data?.side || '').trim().toUpperCase();
+		if (side !== 'BUY' && side !== 'SELL') {
+			return { found: false, unavailable: false };
+		}
+		return {
+			found: true,
+			unavailable: false,
+			side,
+			observedAtMs: Number.isFinite(data?.observedAtMs)
+				? data.observedAtMs
+				: (Number.isFinite(data?.updatedAtMs) ? data.updatedAtMs : null),
+		};
+	} catch (error) {
+		console.warn('[AutoTradeReservationService] durable HTF state read failed (fail-open)', { code: error?.code });
+		return { found: false, unavailable: true };
+	}
+}
+
 /** Atomically claim a permanent occurrence and a shared cooldown slot. */
 async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
-	const { cooldownKey, cooldownMs, flipCooldownKey, flipCooldownMs, context, intent, portfolioCapacity } = options;
+	const {
+		cooldownKey,
+		cooldownMs,
+		flipCooldownKey,
+		flipCooldownMs,
+		htfCheckKey,
+		htfRecord,
+		context,
+		intent,
+		portfolioCapacity,
+	} = options;
 	const firestore = getFirestore();
 	if (!firestore || typeof firestore.runTransaction !== 'function' || !cooldownKey
 		|| !Number.isFinite(cooldownMs) || cooldownMs <= 0) return { state: 'unavailable' };
@@ -106,6 +152,20 @@ async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
 	);
 	const flipCooldownRef = enforceFlipCooldown
 		? firestore.collection(COOLDOWN_COLLECTION).doc(digest(flipCooldownKey))
+		: null;
+	const normalizedHtfCheckKey = typeof htfCheckKey === 'string' ? htfCheckKey.trim().toUpperCase() : '';
+	const htfCheckRef = normalizedHtfCheckKey
+		? firestore.collection(HTF_STATE_COLLECTION).doc(digest(normalizedHtfCheckKey))
+		: null;
+	const htfRecordObj = htfRecord && typeof htfRecord === 'object' ? htfRecord : null;
+	const htfRecordKey = htfRecordObj && typeof htfRecordObj.htfKey === 'string'
+		? htfRecordObj.htfKey.trim().toUpperCase()
+		: '';
+	const normalizedHtfRecordSide = htfRecordObj
+		? String(htfRecordObj.side || '').trim().toUpperCase()
+		: '';
+	const htfRecordRef = htfRecordKey && (normalizedHtfRecordSide === 'BUY' || normalizedHtfRecordSide === 'SELL')
+		? firestore.collection(HTF_STATE_COLLECTION).doc(digest(htfRecordKey))
 		: null;
 	const enforceCapacity = Boolean(
 		portfolioCapacity
@@ -122,10 +182,14 @@ async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
 			// reservation retries against the latest cooldown document.
 			const reads = [transaction.get(docRef), transaction.get(cooldownRef)];
 			const flipIdx = flipCooldownRef ? reads.push(transaction.get(flipCooldownRef)) - 1 : -1;
+			const htfCheckIdx = htfCheckRef ? reads.push(transaction.get(htfCheckRef)) - 1 : -1;
+			const htfRecordIdx = htfRecordRef ? reads.push(transaction.get(htfRecordRef)) - 1 : -1;
 			const capacityIdx = capacityRef ? reads.push(transaction.get(capacityRef)) - 1 : -1;
 			const snaps = await Promise.all(reads);
 			const [occurrence, cooldown] = snaps;
 			const flipCooldownSnap = flipIdx >= 0 ? snaps[flipIdx] : null;
+			const htfCheckSnap = htfCheckIdx >= 0 ? snaps[htfCheckIdx] : null;
+			const htfRecordSnap = htfRecordIdx >= 0 ? snaps[htfRecordIdx] : null;
 			const capacitySnap = capacityIdx >= 0 ? snaps[capacityIdx] : null;
 			if (occurrence.exists) {
 				const existing = occurrence.data();
@@ -141,6 +205,12 @@ async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
 				const flipFiredAtMs = flipCooldownSnap.data()?.firedAtMs;
 				if (Number.isFinite(flipFiredAtMs) && nowMs - flipFiredAtMs < flipCooldownMs) {
 					return { state: 'flip_cooldown' };
+				}
+			}
+			if (htfCheckSnap && htfCheckSnap.exists) {
+				const existingHtfSide = String(htfCheckSnap.data()?.side || '').trim().toUpperCase();
+				if (existingHtfSide === 'SELL') {
+					return { state: 'htf_misaligned', htfSide: existingHtfSide };
 				}
 			}
 			let nextPendingReservations = null;
@@ -226,6 +296,29 @@ async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
 				reservationId: docId,
 				signalId: String(signalId),
 			});
+			if (htfRecordRef) {
+				const incomingObservedAtMs = Number.isFinite(htfRecordObj.observedAtMs) ? htfRecordObj.observedAtMs : nowMs;
+				const existingData = htfRecordSnap && htfRecordSnap.exists ? (htfRecordSnap.data() || {}) : null;
+				const existingObservedAtMs = existingData
+					? (Number.isFinite(existingData.observedAtMs)
+						? existingData.observedAtMs
+						: (Number.isFinite(existingData.updatedAtMs) ? existingData.updatedAtMs : -Infinity))
+					: -Infinity;
+				if (incomingObservedAtMs >= existingObservedAtMs) {
+					const rawExchange = typeof htfRecordObj.exchange === 'string' ? htfRecordObj.exchange.trim().toUpperCase() : '';
+					transaction.set(htfRecordRef, {
+						htfKey: htfRecordKey,
+						exchange: rawExchange || 'BINANCE',
+						symbol: String(htfRecordObj.symbol || '').trim().toUpperCase(),
+						side: normalizedHtfRecordSide,
+						signalId: String(signalId),
+						reservationId: docId,
+						observedAtMs: incomingObservedAtMs,
+						updatedAtMs: nowMs,
+						updatedAt: now,
+					});
+				}
+			}
 			if (capacityRef && nextPendingReservations) {
 				transaction.set(capacityRef, {
 					pendingReservations: nextPendingReservations,
@@ -577,6 +670,7 @@ module.exports = {
 	trackAmbiguous,
 	untrackAmbiguous,
 	serializeReservation,
+	getDurableHtfState,
 	digest,
 	__resetForTesting: () => {
 		activeAmbiguousIds.clear();
