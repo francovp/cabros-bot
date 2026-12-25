@@ -180,11 +180,20 @@ function createPortfolioRiskGuardService({
 			}
 
 			try {
-				sseService?.publish?.('trading:auto_paused', {
+				const sanitizedMetrics = metrics && typeof metrics === 'object' ? {
+					openPositions: metrics.openPositions ?? null,
+					openSymbols: Array.isArray(metrics.openSymbols) ? [...metrics.openSymbols] : [],
+					totalExposureQuote: metrics.totalExposureQuote ?? null,
+					dailyRealizedLossQuote: metrics.dailyRealizedLossQuote ?? null,
+					consecutiveLosses: metrics.consecutiveLosses ?? null,
+					utcDay: metrics.utcDay ?? null,
+				} : null;
+				sseService?.broadcast?.('trading-auto-paused', {
 					reason,
 					pauseReason: AUTO_PAUSE_REASON,
 					environment,
-					metrics,
+					metrics: sanitizedMetrics,
+					timestamp: new Date().toISOString(),
 				});
 			} catch {
 				// Fail-open

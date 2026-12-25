@@ -9,6 +9,24 @@ const {
 	BinanceOrderServiceError,
 } = require('../../services/trading/BinanceOrderService');
 const { auditLog, AUDIT_CATEGORIES } = require('../../lib/auditLogger');
+const { adminSseService } = require('../../services/sse/AdminSseService');
+
+function emitTradingControlChangedSse({ action, snapshot, reason }) {
+	try {
+		const effectiveState = typeof snapshot?.toJSON === 'function'
+			? snapshot.toJSON().effectiveState
+			: (snapshot?.effectiveState ?? (snapshot?.paused ? 'paused' : 'open'));
+		adminSseService?.broadcast?.('trading-control-changed', {
+			action,
+			paused: Boolean(snapshot?.paused),
+			effectiveState,
+			reason: reason ?? null,
+			timestamp: new Date().toISOString(),
+		});
+	} catch {
+		// Fail-open: never let SSE errors affect trading control mutations
+	}
+}
 
 function sendTradingControlError(res, error) {
 	if (error instanceof TradingControlError) {
@@ -86,6 +104,7 @@ async function postBinancePause(req, res) {
 			'success',
 			req,
 		);
+		emitTradingControlChangedSse({ action: 'pause', snapshot, reason });
 		return res.status(200).json({
 			success: true,
 			action: 'pause',
@@ -112,6 +131,7 @@ async function postBinanceResume(req, res) {
 			'success',
 			req,
 		);
+		emitTradingControlChangedSse({ action: 'resume', snapshot, reason });
 		return res.status(200).json({
 			success: true,
 			action: 'resume',

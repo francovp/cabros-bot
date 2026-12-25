@@ -5,6 +5,7 @@ const { sendErrorFrom } = require('../../lib/errorEnvelope');
 const { binanceOrderAuditService } = require('../../services/trading/BinanceOrderAuditService');
 const autoTradeReservationService = require('../../services/trading/AutoTradeReservationService');
 const { auditLog, AUDIT_CATEGORIES } = require('../../lib/auditLogger');
+const { adminSseService } = require('../../services/sse/AdminSseService');
 
 function readActor(req) {
 	if (req.adminRole) return String(req.adminRole);
@@ -182,6 +183,27 @@ async function postResolveAmbiguousReservation(req, res) {
 			'success',
 			req,
 		);
+
+		if (!outcome.idempotent) {
+			try {
+				const ambiguousCount = typeof autoTradeReservationService.getAmbiguousCount === 'function'
+					? autoTradeReservationService.getAmbiguousCount()
+					: 0;
+				adminSseService?.broadcast?.('trading-reconciliation-updated', {
+					action: 'resolved',
+					reservationId: outcome.reservation?.id || reservationId,
+					symbol: outcome.reservation?.symbol
+						|| outcome.reservation?.signalContext?.symbol
+						|| outcome.reservation?.intent?.symbol
+						|| null,
+					resolvedAs,
+					ambiguousCount,
+					timestamp: new Date().toISOString(),
+				});
+			} catch {
+				// Fail-open: never let SSE errors affect reconciliation responses
+			}
+		}
 
 		return res.status(200).json({
 			success: true,
