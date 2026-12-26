@@ -6197,6 +6197,768 @@
 						"body": "{\n  \"success\": true,\n  \"signalId\": \"gate-signal-1\",\n  \"status\": {\n    \"signalId\": \"gate-signal-1\",\n    \"verdict\": \"would-submit\",\n    \"reason\": \"ELIGIBLE\",\n    \"policyVersion\": \"operator-v2\",\n    \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n    \"state\": \"submitted\",\n    \"recordedAt\": \"2026-12-12T12:00:00.000Z\",\n    \"updatedAt\": \"2026-12-12T12:00:01.000Z\"\n  },\n  \"requestId\": \"req-gate-status-omitted\"\n}"
 					}
 				]
+			},
+			{
+				"name": "GET Binance Open Orders",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"response includes orders array and symbolsQueried\", function () {",
+								"    var json = pm.response.json();",
+								"    pm.expect(json.success).to.eql(true);",
+								"    pm.expect(json.orders).to.be.an(\"array\");",
+								"    pm.expect(json.symbolsQueried).to.be.an(\"array\");",
+								"    pm.expect(json.errors).to.be.an(\"array\");",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Queries currently open Binance Spot orders for a single allow-listed symbol or across BINANCE_TRADING_ALLOWED_SYMBOLS (max 5 in flight). Strictly read-only.",
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/orders/open?symbol=BTCUSDT",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"orders",
+							"open"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "BTCUSDT",
+								"description": "Optional allow-listed Spot symbol; omit to query all allowed symbols."
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success (open orders)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"environment\": \"testnet\",\n  \"orders\": [\n    {\n      \"symbol\": \"BTCUSDT\",\n      \"orderId\": 101,\n      \"orderListId\": 77,\n      \"clientOrderId\": \"cb_open_1\",\n      \"price\": \"61000.00\",\n      \"origQty\": \"0.01000000\",\n      \"executedQty\": \"0.00000000\",\n      \"status\": \"NEW\",\n      \"timeInForce\": \"GTC\",\n      \"type\": \"LIMIT\",\n      \"side\": \"BUY\",\n      \"isWorking\": true\n    }\n  ],\n  \"count\": 1,\n  \"symbolsQueried\": [\"BTCUSDT\"],\n  \"errors\": []\n}"
+					},
+					{
+						"name": "Partial fan-out failure (fail-open)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"environment\": \"testnet\",\n  \"orders\": [\n    {\n      \"symbol\": \"BTCUSDT\",\n      \"orderId\": 101,\n      \"status\": \"NEW\",\n      \"type\": \"LIMIT\",\n      \"side\": \"BUY\",\n      \"price\": \"61000.00\",\n      \"origQty\": \"0.01000000\"\n    }\n  ],\n  \"count\": 1,\n  \"symbolsQueried\": [\"BTCUSDT\", \"ETHUSDT\"],\n  \"errors\": [\n    {\n      \"symbol\": \"ETHUSDT\",\n      \"code\": \"BINANCE_QUERY_FAILED\",\n      \"error\": \"Binance open orders query timed out\"\n    }\n  ]\n}"
+					},
+					{
+						"name": "Trading disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Binance trading is disabled\",\n  \"code\": \"FEATURE_DISABLED\",\n  \"retryable\": false\n}"
+					},
+					{
+						"name": "Binance query failed",
+						"status": "Bad Gateway",
+						"code": 502,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Binance open orders query failed\",\n  \"code\": \"BINANCE_QUERY_FAILED\",\n  \"retryable\": true\n}"
+					},
+					{
+						"name": "Trading unconfigured",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Binance trading is enabled but not configured\",\n  \"code\": \"BINANCE_TRADING_UNAVAILABLE\",\n  \"retryable\": true\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Binance Open Orders (invalid symbol - 400)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"returns INVALID_ORDER_REQUEST\", function () {",
+								"    var json = pm.response.json();",
+								"    pm.expect(json.success).to.eql(false);",
+								"    pm.expect(json.code).to.eql(\"INVALID_ORDER_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Invalid/disallowed symbol query returns 400 INVALID_ORDER_REQUEST before calling Binance.",
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/orders/open?symbol=DOGEUSDT",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"orders",
+							"open"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "DOGEUSDT"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Disallowed symbol",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"symbol is not allowed for Binance trading\",\n  \"code\": \"INVALID_ORDER_REQUEST\",\n  \"retryable\": false\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Binance Open Orders (request ID echo)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"    pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1682-open-orders-001\");",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1682-open-orders-001",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/orders/open",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"orders",
+							"open"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success (request ID echo)",
+						"status": "OK",
+						"code": 200,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1682-open-orders-001"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"environment\": \"testnet\",\n  \"orders\": [],\n  \"count\": 0,\n  \"symbolsQueried\": [\"BTCUSDT\", \"ETHUSDT\"],\n  \"errors\": []\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Binance Open Orders (request ID omitted)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"    var header = pm.response.headers.get(\"X-Request-Id\");",
+								"    pm.expect(header).to.be.a(\"string\");",
+								"    pm.expect(header.length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/orders/open",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"orders",
+							"open"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success (request ID omitted)",
+						"status": "OK",
+						"code": 200,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-open-orders-omitted"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"environment\": \"testnet\",\n  \"orders\": [],\n  \"count\": 0,\n  \"symbolsQueried\": [\"BTCUSDT\", \"ETHUSDT\"],\n  \"errors\": []\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Binance Active Brackets",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"response includes sanitized brackets and pagination\", function () {",
+								"    var json = pm.response.json();",
+								"    pm.expect(json.success).to.eql(true);",
+								"    pm.expect(json.brackets).to.be.an(\"array\");",
+								"    pm.expect(json.pagination).to.have.property(\"limit\");",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Lists active (non-terminal) OTOCO bracket orders from Firestore without calling Binance or mutating storage.",
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/brackets?environment=testnet&symbol=BTCUSDT&limit=20",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"brackets"
+						],
+						"query": [
+							{
+								"key": "environment",
+								"value": "testnet"
+							},
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "limit",
+								"value": "20"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success (active brackets)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"environment\": \"testnet\",\n  \"brackets\": [\n    {\n      \"id\": \"testnet_abc123\",\n      \"environment\": \"testnet\",\n      \"symbol\": \"BTCUSDT\",\n      \"orderListId\": 77,\n      \"listClientOrderId\": \"cb_list_77\",\n      \"status\": \"EXECUTING\",\n      \"pendingFillReconcile\": false,\n      \"cancelReason\": null,\n      \"request\": {\n        \"symbol\": \"BTCUSDT\",\n        \"side\": \"BUY\",\n        \"type\": \"BRACKET_LIMIT\",\n        \"quantity\": \"0.01\",\n        \"price\": \"60000\",\n        \"stopPrice\": \"58000\",\n        \"stopLimitPrice\": \"57900\",\n        \"takeProfitPrice\": \"65000\",\n        \"timeInForce\": \"GTC\",\n        \"origin\": \"auto_trade\"\n      },\n      \"orderList\": {\n        \"orderListId\": 77,\n        \"contingencyType\": \"OTOCO\",\n        \"listStatusType\": \"EXEC_STARTED\",\n        \"listOrderStatus\": \"EXECUTING\",\n        \"listClientOrderId\": \"cb_list_77\",\n        \"symbol\": \"BTCUSDT\"\n      },\n      \"createdAt\": \"2026-12-25T10:00:00.000Z\",\n      \"updatedAt\": \"2026-12-25T10:05:00.000Z\"\n    }\n  ],\n  \"count\": 1,\n  \"pagination\": {\n    \"limit\": 20,\n    \"nextCursor\": null,\n    \"hasMore\": false,\n    \"scanTruncated\": false\n  }\n}"
+					},
+					{
+						"name": "Trading disabled",
+						"status": "Forbidden",
+						"code": 403,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Binance trading is disabled\",\n  \"code\": \"FEATURE_DISABLED\",\n  \"retryable\": false\n}"
+					},
+					{
+						"name": "Storage unavailable",
+						"status": "Service Unavailable",
+						"code": 503,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Bracket order storage is unavailable\",\n  \"code\": \"STORAGE_UNAVAILABLE\",\n  \"retryable\": true\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Binance Active Brackets (invalid limit - 400)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"returns INVALID_REQUEST\", function () {",
+								"    var json = pm.response.json();",
+								"    pm.expect(json.success).to.eql(false);",
+								"    pm.expect(json.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/brackets?limit=100",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"brackets"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "100"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Invalid limit",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"limit must be an integer between 1 and 50\",\n  \"code\": \"INVALID_REQUEST\",\n  \"retryable\": false\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Binance Active Brackets (request ID echo)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"    pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1682-brackets-001\");",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1682-brackets-001",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/brackets",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"brackets"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success (request ID echo)",
+						"status": "OK",
+						"code": 200,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1682-brackets-001"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"environment\": \"testnet\",\n  \"brackets\": [],\n  \"count\": 0,\n  \"pagination\": {\n    \"limit\": 20,\n    \"nextCursor\": null,\n    \"hasMore\": false,\n    \"scanTruncated\": false\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Binance Active Brackets (request ID omitted)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"    var header = pm.response.headers.get(\"X-Request-Id\");",
+								"    pm.expect(header).to.be.a(\"string\");",
+								"    pm.expect(header.length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/brackets",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"brackets"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success (request ID omitted)",
+						"status": "OK",
+						"code": 200,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-brackets-omitted"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"environment\": \"testnet\",\n  \"brackets\": [],\n  \"count\": 0,\n  \"pagination\": {\n    \"limit\": 20,\n    \"nextCursor\": null,\n    \"hasMore\": false,\n    \"scanTruncated\": false\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Auto-Trade Gate Decisions",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"response includes decisions array and totalTracked\", function () {",
+								"    var json = pm.response.json();",
+								"    pm.expect(json.success).to.eql(true);",
+								"    pm.expect(json.decisions).to.be.an(\"array\");",
+								"    pm.expect(json).to.have.property(\"totalTracked\");",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"description": "Lists recent sanitized auto-trade execution-policy gate decisions sorted newest-first, with optional symbol, decision/verdict, state, and limit filters.",
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/auto-trade/decisions?symbol=BTCUSDT&decision=would-submit&limit=50",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"auto-trade",
+							"decisions"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "decision",
+								"value": "would-submit"
+							},
+							{
+								"key": "limit",
+								"value": "50"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success (recent decisions)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"decisions\": [\n    {\n      \"signalId\": \"gate-signal-1\",\n      \"verdict\": \"would-submit\",\n      \"reason\": \"ELIGIBLE\",\n      \"policyVersion\": \"operator-v2\",\n      \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n      \"state\": \"submitted\",\n      \"symbol\": \"BTCUSDT\",\n      \"side\": \"BUY\",\n      \"recordedAt\": \"2026-12-12T12:00:00.000Z\",\n      \"updatedAt\": \"2026-12-12T12:00:01.000Z\",\n      \"details\": {\n        \"orderId\": \"777\"\n      }\n    }\n  ],\n  \"count\": 1,\n  \"totalTracked\": 3,\n  \"requestId\": \"req-gate-decisions-200\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Auto-Trade Gate Decisions (invalid filter - 400)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"returns INVALID_REQUEST\", function () {",
+								"    var json = pm.response.json();",
+								"    pm.expect(json.success).to.eql(false);",
+								"    pm.expect(json.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/auto-trade/decisions?decision=approve&limit=200",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"auto-trade",
+							"decisions"
+						],
+						"query": [
+							{
+								"key": "decision",
+								"value": "approve"
+							},
+							{
+								"key": "limit",
+								"value": "200"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Invalid query parameter",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"limit must be an integer between 1 and 100\",\n  \"code\": \"INVALID_REQUEST\",\n  \"retryable\": false\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Auto-Trade Gate Decisions (request ID echo)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
+								"    pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1682-decisions-001\");",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1682-decisions-001",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/auto-trade/decisions",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"auto-trade",
+							"decisions"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success (request ID echo)",
+						"status": "OK",
+						"code": 200,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "gh1682-decisions-001"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"decisions\": [],\n  \"count\": 0,\n  \"totalTracked\": 0,\n  \"requestId\": \"gh1682-decisions-001\"\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Auto-Trade Gate Decisions (request ID omitted)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 200\", function () {",
+								"    pm.response.to.have.status(200);",
+								"});",
+								"pm.test(\"X-Request-Id response header is populated\", function () {",
+								"    var header = pm.response.headers.get(\"X-Request-Id\");",
+								"    pm.expect(header).to.be.a(\"string\");",
+								"    pm.expect(header.length).to.be.above(0);",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/auto-trade/decisions",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"auto-trade",
+							"decisions"
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Success (request ID omitted)",
+						"status": "OK",
+						"code": 200,
+						"header": [
+							{
+								"key": "X-Request-Id",
+								"value": "req-decisions-omitted"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"decisions\": [],\n  \"count\": 0,\n  \"totalTracked\": 0,\n  \"requestId\": \"req-decisions-omitted\"\n}"
+					}
+				]
 			}
 		]
 	},

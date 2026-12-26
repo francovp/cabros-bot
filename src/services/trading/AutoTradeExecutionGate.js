@@ -119,6 +119,22 @@ function boundedString(value, max = 128) {
 	return trimmed.slice(0, max);
 }
 
+const SAFE_SYMBOL_PATTERN = /^[A-Z0-9._:-]{1,32}$/;
+
+function sanitizeSymbol(value) {
+	const raw = boundedString(value, 32);
+	if (!raw) return null;
+	const upper = raw.toUpperCase();
+	return SAFE_SYMBOL_PATTERN.test(upper) ? upper : null;
+}
+
+function sanitizeSide(value) {
+	const raw = boundedString(value, 8);
+	if (!raw) return null;
+	const upper = raw.toUpperCase();
+	return upper === 'BUY' || upper === 'SELL' ? upper : null;
+}
+
 function positiveNumber(value) {
 	if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
 	if (typeof value === 'string' && value.trim() !== '') {
@@ -452,7 +468,7 @@ function toPublicDecision(decision) {
 	};
 }
 
-function recordDecision(signalId, decision) {
+function recordDecision(signalId, decision, meta = {}) {
 	const id = boundedString(signalId, 128);
 	if (!id || !isPlainObject(decision)) return;
 	decisions.set(id, toPublicDecision(decision));
@@ -460,7 +476,9 @@ function recordDecision(signalId, decision) {
 	const state = decision.verdict === 'blocked'
 		? 'blocked'
 		: 'indeterminate';
-	statuses.set(id, buildStatus(id, decision, state));
+	const statusEntry = buildStatus(id, decision, state, meta);
+	statuses.delete(id);
+	statuses.set(id, statusEntry);
 	prune(statuses);
 }
 
@@ -469,12 +487,14 @@ function recordDecision(signalId, decision) {
 // must not downgrade these to indeterminate.
 const PRESERVED_LIFECYCLE_STATES = new Set(['reserved', 'submitted', 'partially_filled', 'filled']);
 
-function buildStatus(signalId, decision, state) {
+function buildStatus(signalId, decision, state, meta = {}) {
 	const safe = toPublicDecision(decision) || {};
 	const previous = statuses.get(signalId);
 	const preservedState = previous && PRESERVED_LIFECYCLE_STATES.has(previous.state)
 		? previous.state
 		: null;
+	const symbol = sanitizeSymbol(meta?.symbol ?? decision?.symbol ?? safe.sizingBasis?.symbol ?? previous?.symbol);
+	const side = sanitizeSide(meta?.side ?? decision?.side ?? safe.sizingBasis?.side ?? previous?.side);
 	return {
 		signalId,
 		verdict: safe.verdict,
@@ -482,6 +502,8 @@ function buildStatus(signalId, decision, state) {
 		policyVersion: safe.policyVersion,
 		evidenceTime: safe.evidenceTime,
 		state: preservedState || (LIFECYCLE_STATES.includes(state) ? state : 'indeterminate'),
+		symbol,
+		side,
 		recordedAt: previous && previous.recordedAt ? previous.recordedAt : new Date().toISOString(),
 		updatedAt: new Date().toISOString(),
 		...(previous && previous.details ? { details: { ...previous.details } } : {}),
@@ -501,6 +523,7 @@ function recordLifecycle(signalId, state, details = {}) {
 			if (value) safeDetails[key] = value;
 		}
 	}
+	statuses.delete(id);
 	statuses.set(id, {
 		...current,
 		state: safeState,
@@ -532,6 +555,72 @@ function getStatusSnapshot() {
 	return [...statuses.values()].map((status) => ({ ...status }));
 }
 
+function toSanitizedDecisionListItem(entry) {
+	const safeDetails = {};
+	if (isPlainObject(entry?.details)) {
+		for (const key of ['reservationId', 'orderId', 'reason', 'errorCategory']) {
+			const value = boundedString(entry.details[key], 128);
+			if (value) safeDetails[key] = value;
+		}
+	}
+	return {
+		signalId: boundedString(entry?.signalId, 128) || null,
+		verdict: VERDICTS.includes(entry?.verdict) ? entry.verdict : 'unknown',
+		reason: REASONS.includes(entry?.reason) ? entry.reason : 'INTERNAL_ERROR',
+		policyVersion: boundedString(entry?.policyVersion, 64) || null,
+		evidenceTime: boundedString(entry?.evidenceTime, 40) || null,
+		state: LIFECYCLE_STATES.includes(entry?.state) ? entry.state : 'indeterminate',
+		symbol: sanitizeSymbol(entry?.symbol),
+		side: sanitizeSide(entry?.side),
+		recordedAt: boundedString(entry?.recordedAt, 40) || null,
+		updatedAt: boundedString(entry?.updatedAt, 40) || null,
+		...(Object.keys(safeDetails).length ? { details: safeDetails } : {}),
+	};
+}
+
+function listDecisions({ symbol, decision, verdict, state, limit = 50 } = {}) {
+	const snapshot = getStatusSnapshot();
+	const totalTracked = snapshot.length;
+	const hasSymbolFilter = symbol !== undefined && symbol !== null && String(symbol).trim() !== '';
+	const targetSymbol = hasSymbolFilter ? sanitizeSymbol(symbol) : null;
+	if (hasSymbolFilter && !targetSymbol) {
+		return {
+			decisions: [],
+			totalTracked,
+		};
+	}
+	const rawVerdict = decision !== undefined && decision !== null ? decision : verdict;
+	const targetVerdict = typeof rawVerdict === 'string' && rawVerdict.trim()
+		? rawVerdict.trim().toLowerCase()
+		: null;
+	const targetState = typeof state === 'string' && state.trim()
+		? state.trim().toLowerCase()
+		: null;
+	const safeLimit = Math.max(1, Math.min(100, Number.isSafeInteger(limit) ? limit : 50));
+
+	const filtered = snapshot
+		.map((entry, idx) => ({ entry: toSanitizedDecisionListItem(entry), idx }))
+		.filter(({ entry }) => {
+			if (targetSymbol && entry.symbol !== targetSymbol) return false;
+			if (targetVerdict && entry.verdict !== targetVerdict) return false;
+			if (targetState && entry.state !== targetState) return false;
+			return true;
+		})
+		.sort((a, b) => {
+			const aTime = Date.parse(a.entry.updatedAt || a.entry.recordedAt || '') || 0;
+			const bTime = Date.parse(b.entry.updatedAt || b.entry.recordedAt || '') || 0;
+			if (bTime !== aTime) return bTime - aTime;
+			return b.idx - a.idx;
+		})
+		.slice(0, safeLimit)
+		.map(({ entry }) => entry);
+
+	return {
+		decisions: filtered,
+		totalTracked,
+	};
+}
+
 /** Simulation: side-effect free and never an approval. */
 function simulateExecution(args = {}) {
 	const decision = evaluateExecutionGate(args);
@@ -541,7 +630,11 @@ function simulateExecution(args = {}) {
 /** Authorization: evaluates and records scoped status. Still places no order. */
 function authorizeExecution(args = {}) {
 	const decision = evaluateExecutionGate(args);
-	recordDecision(decision.signalId, decision);
+	const occurrence = isPlainObject(args?.occurrence) ? args.occurrence : {};
+	recordDecision(decision.signalId, decision, {
+		symbol: occurrence.symbol,
+		side: occurrence.side,
+	});
 	return { ...decision, simulation: false, approved: decision.verdict === 'would-submit' };
 }
 
@@ -607,5 +700,6 @@ module.exports = {
 	getDecisionBySignalId,
 	getStatus,
 	getStatusSnapshot,
+	listDecisions,
 	resetExecutionGateForTesting,
 };

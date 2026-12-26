@@ -88,6 +88,8 @@ const { listDeliveryIncidents } = require('../controllers/observability/delivery
 const {
 	postBinanceOrder,
 	getBinanceOrders,
+	getBinanceOpenOrders,
+	getBinanceBrackets,
 	deleteBinanceOrder,
 	getBinanceOrderAudit,
 	postBinanceOrderPreview,
@@ -108,7 +110,10 @@ const {
 	getBinanceReconciliationById,
 	postResolveAmbiguousReservation,
 } = require('../controllers/trading/binanceReconciliation');
-const { getAutoTradeGateStatus } = require('../controllers/trading/autoTradeGate');
+const {
+	getAutoTradeGateStatus,
+	listAutoTradeGateDecisions,
+} = require('../controllers/trading/autoTradeGate');
 const { postWatchlistDecisions } = require('../controllers/watchlist/watchlistDecisions');
 const {
 	requireFuturesSandboxEnabled,
@@ -255,7 +260,9 @@ function getRoutes(botOrGetter) {
 	router.post('/jobs/:jobId/cancel', ...adminWrite, postCancelJob);
 	router.post('/jobs/:jobId/retry', ...adminWrite, idempotencyMiddleware, postRetryJob(botOrGetter));
 	router.post('/jobs/:jobId/retry-failed', ...adminWrite, idempotencyMiddleware, postRetryFailedJob(botOrGetter));
+	router.get('/trading/binance/orders/open', ...binanceOrderRead, conditionalGet(getBinanceOpenOrders));
 	router.get('/trading/binance/orders', ...binanceOrderRead, conditionalGet(getBinanceOrders));
+	router.get('/trading/binance/brackets', ...binanceOrderRead, conditionalGet(getBinanceBrackets));
 	router.get('/trading/binance/orders/audit', ...binanceOrderRead, conditionalGet(getBinanceOrderAudit));
 	router.post('/trading/binance/orders/preview', ...binanceOrderRead, postBinanceOrderPreview);
 	router.get('/trading/binance/account/balances', ...binanceOrderRead, conditionalGet(getBinanceAccountBalances));
@@ -264,6 +271,7 @@ function getRoutes(botOrGetter) {
 	router.get('/trading/binance/pause', ...binanceOrderRead, conditionalGet(getBinancePause));
 	router.post('/trading/binance/pause', ...binanceOrderWrite, idempotencyMiddleware, postBinancePause);
 	router.post('/trading/binance/resume', ...binanceOrderWrite, idempotencyMiddleware, postBinanceResume);
+	router.get('/trading/auto-trade/decisions', ...adminRead, conditionalGet(listAutoTradeGateDecisions));
 	router.get('/trading/auto-trade/status/:signalId', ...adminRead, getAutoTradeGateStatus);
 	router.get('/trading/binance/reconciliation', ...binanceOrderRead, conditionalGet(getBinanceReconciliation));
 	router.get('/trading/binance/reconciliation/:reservationId', ...binanceOrderRead, conditionalGet(getBinanceReconciliationById));
