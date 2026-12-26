@@ -188,17 +188,24 @@
 
 	const extractCancelTargetFromBracket = (bracket) => {
 		const symbol = trimFormValue(bracket && bracket.symbol).toUpperCase();
+		const req = defaultAsObject(bracket && bracket.request);
+		const entrySide = trimFormValue(req.side).toUpperCase();
+		if (entrySide !== 'BUY' && entrySide !== 'SELL') return null;
 		const orderList = defaultAsObject(bracket && bracket.orderList);
-		const candidates = [];
-		if (Array.isArray(orderList.orderReports)) candidates.push(...orderList.orderReports);
-		if (Array.isArray(orderList.orders)) candidates.push(...orderList.orders);
-		const active = candidates.find((item) => {
-			const status = String((item && item.status) || '').toUpperCase();
-			return !status || status === 'NEW' || status === 'PARTIALLY_FILLED';
+		const reports = Array.isArray(orderList.orderReports) ? orderList.orderReports : [];
+		if (!reports.length) return null;
+		const workingEntry = reports.find((item) => {
+			if (!item || typeof item !== 'object') return false;
+			const status = trimFormValue(item.status).toUpperCase();
+			const side = trimFormValue(item.side).toUpperCase();
+			const type = trimFormValue(item.type).toUpperCase();
+			return side === entrySide
+				&& type === 'LIMIT'
+				&& (status === 'NEW' || status === 'PARTIALLY_FILLED');
 		});
-		if (!active) return null;
-		const orderId = active.orderId;
-		const origClientOrderId = active.origClientOrderId || active.clientOrderId;
+		if (!workingEntry) return null;
+		const orderId = workingEntry.orderId;
+		const origClientOrderId = workingEntry.origClientOrderId || workingEntry.clientOrderId;
 		if (orderId !== undefined && orderId !== null && ORDER_LIST_QUERY_VALIDATION.orderId(String(orderId))) {
 			return { symbol, orderId: Number(orderId), label: `orderId #${orderId}` };
 		}
@@ -1466,10 +1473,23 @@
 
 		const envBadge = element('p', { className: 'order-environment', text: 'Environment: —' });
 		const list = element('div', { className: 'form-fields' });
+		const loadMoreBtn = element('button', { text: t('orders.action.loadMore', { default: 'Load older entries' }) });
+		loadMoreBtn.type = 'button';
+		loadMoreBtn.disabled = true;
 		const output = element('div', { className: 'response-block', text: 'No request sent.' });
-		panel.append(toolbar, envBadge, list, output);
+		panel.append(toolbar, envBadge, list, loadMoreBtn, output);
 
 		let requestVersion = 0;
+		let loadedBrackets = [];
+		let nextCursor = null;
+		let hasMore = false;
+		let activeEnvironment = null;
+
+		const isEnvironmentMatched = (bracket) => {
+			const bracketEnv = trimFormValue(bracket && bracket.environment).toLowerCase();
+			if (!activeEnvironment || !bracketEnv) return false;
+			return bracketEnv === activeEnvironment;
+		};
 
 		const renderBrackets = (brackets) => {
 			list.replaceChildren();
@@ -1480,6 +1500,8 @@
 			const isOperator = isOperatorRole(deps);
 			brackets.forEach((bracket) => {
 				const req = defaultAsObject(bracket && bracket.request);
+				const envMatches = isEnvironmentMatched(bracket);
+				const envMismatchTitle = `Disabled: bracket environment (${formatOrderValue(bracket && bracket.environment)}) does not match active execution environment (${formatOrderValue(activeEnvironment)}).`;
 				const card = element('article', { className: 'operation-card order-card' });
 				const heading = element('h3', {
 					text: `${formatOrderValue(bracket && bracket.symbol)} · OTOCO #${formatOrderValue(bracket && bracket.orderListId)}`,
@@ -1539,7 +1561,12 @@
 				const observeHost = element('div');
 				const observeBtn = element('button', { text: t('orders.action.observe', { default: 'Inspect (observation)' }) });
 				observeBtn.type = 'button';
+				if (!envMatches) {
+					observeBtn.disabled = true;
+					observeBtn.title = envMismatchTitle;
+				}
 				observeBtn.addEventListener('click', async () => {
+					if (!envMatches) return;
 					const built = buildObservationQuery({
 						symbol: bracket && bracket.symbol,
 						orderListId: bracket && bracket.orderListId,
@@ -1565,12 +1592,15 @@
 					const cancelTarget = extractCancelTargetFromBracket(bracket);
 					const cancelBtn = element('button', { text: t('orders.action.cancelBracket', { default: 'Cancel Bracket Entry' }) });
 					cancelBtn.type = 'button';
-					if (!cancelTarget) {
+					if (!envMatches) {
+						cancelBtn.disabled = true;
+						cancelBtn.title = envMismatchTitle;
+					} else if (!cancelTarget) {
 						cancelBtn.disabled = true;
 						cancelBtn.title = t('orders.brackets.noCancelId', { default: 'No resting entry orderId/clientOrderId available to cancel via DELETE /api/trading/binance/orders.' });
 					}
 					cancelBtn.addEventListener('click', () => {
-						if (!cancelTarget) return;
+						if (!envMatches || !cancelTarget) return;
 						const built = buildCancelPayload(cancelTarget);
 						if (!built.ok) {
 							showError(output, built.error);
@@ -1586,7 +1616,7 @@
 							cancelLabel: t('orders.action.dismiss', { default: 'Dismiss' }),
 							onCancel: () => confirmHost.replaceChildren(),
 							onConfirm: async () => {
-								if (!isOperatorRole(deps)) return;
+								if (!isOperatorRole(deps) || !isEnvironmentMatched(bracket)) return;
 								const data = await sendRequest({
 									definition: { method: 'DELETE', path: '/api/trading/binance/orders', label: 'Cancel bracket entry', requiredRole: 'admin.operator' },
 									path: '/api/trading/binance/orders',
@@ -1596,7 +1626,7 @@
 									formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 								});
 								confirmHost.replaceChildren();
-								if (data && data.success) load();
+								if (data && data.success) load({ append: false });
 							},
 						}, deps));
 					});
@@ -1608,7 +1638,7 @@
 			});
 		};
 
-		const load = async () => {
+		const load = async ({ append = false } = {}) => {
 			const current = ++requestVersion;
 			const query = {};
 			const symbolValue = trimFormValue(symbolField.value).toUpperCase();
@@ -1621,28 +1651,41 @@
 			}
 			const envValue = trimFormValue(envField.value);
 			if (envValue) query.environment = envValue;
+			if (append && nextCursor) query.cursor = nextCursor;
 			const data = await sendRequest({
 				definition: { method: 'GET', path: '/api/trading/binance/brackets', label: 'Load active brackets', requiredRole: 'admin.viewer' },
 				path: '/api/trading/binance/brackets',
 				query,
-				button: refreshBtn,
+				button: append ? loadMoreBtn : refreshBtn,
 				output,
 				isCurrent: () => current === requestVersion,
 				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 			});
 			if (current !== requestVersion || !data) return;
-			envBadge.replaceChildren(formatOrderEnvironment(data.environment, { element }));
-			const brackets = Array.isArray(data.brackets) ? data.brackets : [];
-			if (typeof state.onCountUpdate === 'function') {
-				state.onCountUpdate('brackets', typeof data.count === 'number' ? data.count : brackets.length);
+			if (!envValue && data.environment) {
+				activeEnvironment = trimFormValue(data.environment).toLowerCase();
 			}
-			renderBrackets(brackets);
+			envBadge.replaceChildren(formatOrderEnvironment(activeEnvironment || data.environment, { element }));
+			const page = Array.isArray(data.brackets) ? data.brackets : [];
+			loadedBrackets = append ? loadedBrackets.concat(page) : page;
+			const pagination = defaultAsObject(data.pagination);
+			nextCursor = pagination.nextCursor || null;
+			hasMore = Boolean(pagination.hasMore && nextCursor);
+			loadMoreBtn.disabled = !hasMore;
+			if (typeof state.onCountUpdate === 'function') {
+				const countLabel = hasMore ? `${loadedBrackets.length}+` : loadedBrackets.length;
+				state.onCountUpdate('brackets', countLabel);
+			}
+			renderBrackets(loadedBrackets);
 		};
 
 		toolbar.addEventListener('submit', (event) => {
 			event.preventDefault();
-			load();
+			nextCursor = null;
+			hasMore = false;
+			load({ append: false });
 		});
+		loadMoreBtn.addEventListener('click', () => load({ append: true }));
 
 		return { element: panel, load };
 	}

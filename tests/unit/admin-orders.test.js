@@ -225,15 +225,28 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			expect(adminOrders.buildResolvePayload({ resolvedAs: 'placed', orderId: 'abc' }).ok).toBe(false);
 		});
 
-		it('extracts cancel target from active bracket orderList only when available', () => {
+		it('extracts only the working entry LIMIT leg from bracket orderReports', () => {
 			expect(adminOrders.extractCancelTargetFromBracket({
 				symbol: 'BTCUSDT',
-				orderList: { orderReports: [{ orderId: 101, status: 'NEW' }] },
+				request: { side: 'BUY' },
+				orderList: {
+					orderReports: [
+						{ orderId: 101, side: 'BUY', type: 'LIMIT', status: 'NEW' },
+						{ orderId: 102, side: 'SELL', type: 'LIMIT_MAKER', status: 'NEW' },
+					],
+				},
 			})).toEqual({ symbol: 'BTCUSDT', orderId: 101, label: 'orderId #101' });
 
+			// Entry filled, protective SELL exit working -> MUST NOT cancel exit leg!
 			expect(adminOrders.extractCancelTargetFromBracket({
 				symbol: 'BTCUSDT',
-				orderList: { orderReports: [{ orderId: 101, status: 'FILLED' }] },
+				request: { side: 'BUY' },
+				orderList: {
+					orderReports: [
+						{ orderId: 101, side: 'BUY', type: 'LIMIT', status: 'FILLED' },
+						{ orderId: 102, side: 'SELL', type: 'LIMIT_MAKER', status: 'NEW' },
+					],
+				},
 			})).toBeNull();
 		});
 
@@ -388,6 +401,49 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			expect(getAllText(view)).toContain('404 ORDER_LIST_NOT_FOUND');
 		});
 
+		it('paginates active brackets and disables actions on environment mismatch', async () => {
+			const { deps, requests } = createMockDeps({
+				isOperator: true,
+				initialTab: 'brackets',
+				responses: {
+					'GET /api/trading/binance/brackets': (req) => ({
+						success: true,
+						environment: 'live',
+						count: 1,
+						brackets: [{
+							id: req.query.cursor ? 'b-2' : 'b-1',
+							environment: req.query.cursor ? 'live' : 'testnet',
+							symbol: 'BTCUSDT',
+							orderListId: req.query.cursor ? 9002 : 9001,
+							status: 'EXECUTING',
+							pendingFillReconcile: false,
+							request: { side: 'BUY', price: '60000', stopPrice: '58000', takeProfitPrice: '66000', quantity: '0.01' },
+							orderList: { orderReports: [{ orderId: 501, side: 'BUY', type: 'LIMIT', status: 'NEW' }] },
+						}],
+						pagination: req.query.cursor ? { nextCursor: null, hasMore: false } : { nextCursor: 'cur-b2', hasMore: true },
+					}),
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+
+			const observeBtns = findAll(view, (n) => n.tagName === 'BUTTON' && n.textContent === 'Inspect (observation)');
+			const cancelBtns = findAll(view, (n) => n.tagName === 'BUTTON' && n.textContent === 'Cancel Bracket Entry');
+			expect(observeBtns[0].disabled).toBe(true);
+			expect(cancelBtns[0].disabled).toBe(true);
+
+			const bracketsPanel = findOne(view, (n) => n.attributes['data-tab-panel'] === 'brackets');
+			const loadMore = findOne(bracketsPanel, (n) => n.tagName === 'BUTTON' && n.textContent === 'Load older entries');
+			expect(loadMore.disabled).toBe(false);
+			await loadMore.emit('click');
+			await flush();
+
+			const secondReq = requests.filter((r) => r.path === '/api/trading/binance/brackets')[1];
+			expect(secondReq.query.cursor).toBe('cur-b2');
+			expect(loadMore.disabled).toBe(true);
+		});
+
 		it('loads allowedSymbols from /api/status and paginates audit trail with sanitized payloads', async () => {
 			const { deps, requests } = createMockDeps({
 				isOperator: false,
@@ -427,7 +483,8 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			expect(getAllText(view)).not.toContain('should-redact');
 			expect(getAllText(view)).toContain('[REDACTED]');
 
-			const loadMore = findOne(view, (n) => n.tagName === 'BUTTON' && n.textContent === 'Load older entries');
+			const historyPanel = findOne(view, (n) => n.attributes['data-tab-panel'] === 'history');
+			const loadMore = findOne(historyPanel, (n) => n.tagName === 'BUTTON' && n.textContent === 'Load older entries');
 			expect(loadMore.disabled).toBe(false);
 			await loadMore.emit('click');
 			await flush();
