@@ -30,7 +30,7 @@ const { McpToolInventory } = require('./mcpToolInventory');
 const { appendEnvironmentFooter } = require('../../lib/environmentBanner');
 
 const { normalizeUsageMetadata } = require('../../lib/tokenUsage');
-const { hasConfluenceEvidence } = require('./confluenceEvidence');
+const { hasConfluenceEvidence, resolveEnrichmentConfidence } = require('./confluenceEvidence');
 const remoteConfigService = require('../remoteConfig/RemoteConfigService');
 const { getRuntimeConfig } = remoteConfigService;
 const alertStorageService = require('../storage/AlertStorageService');
@@ -2369,6 +2369,10 @@ class TradingViewMcpService {
 		}
 
 		const sentiment = sentimentScore > 0.15 ? 'BULLISH' : sentimentScore < -0.15 ? 'BEARISH' : 'NEUTRAL';
+		const resolvedConfidence = resolveEnrichmentConfidence({
+			confluenceData: confluenceAnalysis,
+			multiTimeframeData: multiTimeframeAnalysis,
+		});
 		const extraText = appendEnvironmentFooter(
 			getRuntimeConfig().ENABLE_MESSAGE_FOOTER_METADATA
 				? '*Grounding*: `tradingview-mcp`'
@@ -2381,6 +2385,7 @@ class TradingViewMcpService {
 			tradingViewEnrichmentStatus,
 			sentiment,
 			sentiment_score: sentimentScore,
+			...(resolvedConfidence !== null ? { confidence: resolvedConfidence } : {}),
 			current_price: validCurrentPrice,
 			...(validCurrentPrice !== null ? { priceSource: 'tradingview-mcp' } : {}),
 			price_data: priceData,

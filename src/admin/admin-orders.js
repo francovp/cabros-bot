@@ -14,6 +14,27 @@
 	const defaultAsObject = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
 	const trimFormValue = (value) => (value === undefined || value === null ? '' : String(value).trim());
 	const formatOrderValue = (value) => (value === undefined || value === null || value === '' ? '—' : String(value));
+	const createFallbackT = (key, options = {}) => {
+		const template = options && options.default !== undefined ? String(options.default) : String(key);
+		if (!options || typeof options !== 'object') return template;
+		return template.replace(/\{(\w+)\}/g, (match, name) => (
+			Object.prototype.hasOwnProperty.call(options, name) ? String(options[name]) : match
+		));
+	};
+	const resolveT = (deps = {}) => {
+		if (typeof deps.t === 'function') return deps.t;
+		if (typeof window !== 'undefined' && window.CabrosAdminI18n && typeof window.CabrosAdminI18n.t === 'function') {
+			return window.CabrosAdminI18n.t;
+		}
+		return createFallbackT;
+	};
+	const isOperatorRole = (deps = {}) => (
+		typeof deps.canPerformMutation === 'function' ? Boolean(deps.canPerformMutation()) : false
+	);
+
+	const DESK_TABS = ['open', 'brackets', 'history', 'reconciliation', 'ticket'];
+	const ORDER_SSE_EVENTS = ['auto-trade-outcome', 'trading-order-updated', 'trading-reconciliation-updated'];
+	const SENSITIVE_KEY_PATTERN = /(api[-_]?key|secret|token|password|authorization|signature|cookie|credential)/i;
 
 	const ORDER_SUMMARY_FIELDS = [
 		['Symbol', 'symbol'],
@@ -49,6 +70,280 @@
 			const normalized = String(value).trim();
 			return /^[A-Za-z0-9._:-]{1,36}$/.test(normalized);
 		},
+	};
+
+	const sanitizePayload = (value, depth = 0) => {
+		if (depth > 5) return '[truncated]';
+		if (value === null || value === undefined) return value;
+		if (Array.isArray(value)) return value.slice(0, 25).map((item) => sanitizePayload(item, depth + 1));
+		if (typeof value === 'object') {
+			const out = {};
+			Object.keys(value).slice(0, 40).forEach((key) => {
+				out[key] = SENSITIVE_KEY_PATTERN.test(key) ? '[REDACTED]' : sanitizePayload(value[key], depth + 1);
+			});
+			return out;
+		}
+		return value;
+	};
+
+	const toPositiveNumber = (value) => {
+		if (value === undefined || value === null || value === '') return null;
+		const parsed = Number(value);
+		return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+	};
+
+	const computeFillProgress = (order) => {
+		const orig = Number(order && order.origQty);
+		const executed = Number(order && order.executedQty);
+		if (!Number.isFinite(orig) || orig <= 0 || !Number.isFinite(executed) || executed < 0) {
+			return { executed: formatOrderValue(order && order.executedQty), orig: formatOrderValue(order && order.origQty), pct: 0 };
+		}
+		const pct = Math.max(0, Math.min(100, Math.round((executed / orig) * 100)));
+		return {
+			executed: formatOrderValue(order.executedQty),
+			orig: formatOrderValue(order.origQty),
+			pct,
+		};
+	};
+
+	const computeImpliedRiskReward = (request) => {
+		const req = defaultAsObject(request);
+		const entry = toPositiveNumber(req.price);
+		const stop = toPositiveNumber(req.stopPrice);
+		const tp = toPositiveNumber(req.takeProfitPrice);
+		if (entry === null || stop === null || tp === null) return null;
+		const side = String(req.side || 'BUY').toUpperCase();
+		const risk = side === 'SELL' ? stop - entry : entry - stop;
+		const reward = side === 'SELL' ? entry - tp : tp - entry;
+		if (!Number.isFinite(risk) || risk <= 0 || !Number.isFinite(reward) || reward <= 0) return null;
+		return (reward / risk).toFixed(2);
+	};
+
+	const formatEntryTtl = (entryExpiresAt, nowMs = Date.now()) => {
+		if (!entryExpiresAt) return '—';
+		const expiresMs = Date.parse(entryExpiresAt);
+		if (!Number.isFinite(expiresMs)) return formatOrderValue(entryExpiresAt);
+		const diffMs = expiresMs - nowMs;
+		if (diffMs <= 0) return 'EXPIRED';
+		const totalSeconds = Math.floor(diffMs / 1000);
+		if (totalSeconds < 60) return `${totalSeconds}s`;
+		const minutes = Math.floor(totalSeconds / 60);
+		const seconds = totalSeconds % 60;
+		if (minutes < 60) return `${minutes}m ${seconds}s`;
+		const hours = Math.floor(minutes / 60);
+		const remMinutes = minutes % 60;
+		return `${hours}h ${remMinutes}m`;
+	};
+
+	const buildCancelPayload = ({ symbol, orderId, origClientOrderId } = {}) => {
+		const normalizedSymbol = trimFormValue(symbol).toUpperCase();
+		if (!ORDER_LIST_QUERY_VALIDATION.symbol(normalizedSymbol)) {
+			return { ok: false, error: 'Symbol must be a Binance Spot symbol such as BTCUSDT.' };
+		}
+		const rawOrderId = trimFormValue(orderId);
+		const rawClientId = trimFormValue(origClientOrderId);
+		if (!rawOrderId && !rawClientId) {
+			return { ok: false, error: 'orderId or origClientOrderId is required to cancel an order.' };
+		}
+		if (rawOrderId && rawClientId) {
+			return { ok: false, error: 'Provide exactly one of orderId or origClientOrderId.' };
+		}
+		if (rawOrderId) {
+			if (!ORDER_LIST_QUERY_VALIDATION.orderId(rawOrderId)) {
+				return { ok: false, error: 'orderId must be a positive integer.' };
+			}
+			return {
+				ok: true,
+				payload: { symbol: normalizedSymbol, orderId: Number(rawOrderId) },
+			};
+		}
+		if (!ORDER_LIST_QUERY_VALIDATION.origClientOrderId(rawClientId)) {
+			return { ok: false, error: 'origClientOrderId must contain 1-36 safe characters.' };
+		}
+		return {
+			ok: true,
+			payload: { symbol: normalizedSymbol, origClientOrderId: rawClientId },
+		};
+	};
+
+	const buildResolvePayload = ({ resolvedAs, orderId, notes } = {}) => {
+		const outcome = trimFormValue(resolvedAs);
+		if (outcome !== 'placed' && outcome !== 'not_placed') {
+			return { ok: false, error: 'resolvedAs must be placed or not_placed.' };
+		}
+		const payload = { resolvedAs: outcome };
+		const rawOrderId = trimFormValue(orderId);
+		if (rawOrderId) {
+			if (!ORDER_LIST_QUERY_VALIDATION.orderId(rawOrderId)) {
+				return { ok: false, error: 'orderId must be a positive integer.' };
+			}
+			payload.orderId = Number(rawOrderId);
+		}
+		const trimmedNotes = trimFormValue(notes);
+		if (trimmedNotes) {
+			payload.notes = trimmedNotes;
+		}
+		return { ok: true, payload };
+	};
+
+	const extractCancelTargetFromBracket = (bracket) => {
+		const symbol = trimFormValue(bracket && bracket.symbol).toUpperCase();
+		const req = defaultAsObject(bracket && bracket.request);
+		const entrySide = trimFormValue(req.side).toUpperCase();
+		if (entrySide !== 'BUY' && entrySide !== 'SELL') return null;
+		const orderList = defaultAsObject(bracket && bracket.orderList);
+		const reports = Array.isArray(orderList.orderReports) ? orderList.orderReports : [];
+		if (!reports.length) return null;
+		const workingEntry = reports.find((item) => {
+			if (!item || typeof item !== 'object') return false;
+			const status = trimFormValue(item.status).toUpperCase();
+			const side = trimFormValue(item.side).toUpperCase();
+			const type = trimFormValue(item.type).toUpperCase();
+			return side === entrySide
+				&& type === 'LIMIT'
+				&& (status === 'NEW' || status === 'PARTIALLY_FILLED');
+		});
+		if (!workingEntry) return null;
+		const orderId = workingEntry.orderId;
+		const origClientOrderId = workingEntry.origClientOrderId || workingEntry.clientOrderId;
+		if (orderId !== undefined && orderId !== null && ORDER_LIST_QUERY_VALIDATION.orderId(String(orderId))) {
+			return { symbol, orderId: Number(orderId), label: `orderId #${orderId}` };
+		}
+		if (origClientOrderId && ORDER_LIST_QUERY_VALIDATION.origClientOrderId(String(origClientOrderId))) {
+			return { symbol, origClientOrderId: String(origClientOrderId), label: `clientOrderId ${origClientOrderId}` };
+		}
+		return null;
+	};
+
+	const buildObservationQuery = ({ symbol, orderId, origClientOrderId, orderListId } = {}) => {
+		const normalizedSymbol = trimFormValue(symbol).toUpperCase();
+		if (!ORDER_LIST_QUERY_VALIDATION.symbol(normalizedSymbol)) {
+			return { ok: false, error: 'Symbol must be a Binance Spot symbol such as BTCUSDT.' };
+		}
+		const query = {
+			symbol: normalizedSymbol,
+			mode: 'observation',
+		};
+		if (orderListId !== undefined && orderListId !== null && String(orderListId).trim() !== '') {
+			if (!ORDER_LIST_QUERY_VALIDATION.orderId(String(orderListId))) {
+				return { ok: false, error: 'orderListId must be a positive integer.' };
+			}
+			query.orderListId = String(Number(orderListId));
+			return { ok: true, query };
+		}
+		if (orderId !== undefined && orderId !== null && String(orderId).trim() !== '') {
+			if (!ORDER_LIST_QUERY_VALIDATION.orderId(String(orderId))) {
+				return { ok: false, error: 'orderId must be a positive integer.' };
+			}
+			query.orderId = String(Number(orderId));
+			return { ok: true, query };
+		}
+		if (origClientOrderId !== undefined && origClientOrderId !== null && String(origClientOrderId).trim() !== '') {
+			if (!ORDER_LIST_QUERY_VALIDATION.origClientOrderId(String(origClientOrderId))) {
+				return { ok: false, error: 'origClientOrderId must contain 1-36 safe characters.' };
+			}
+			query.origClientOrderId = String(origClientOrderId).trim();
+			return { ok: true, query };
+		}
+		return { ok: false, error: 'Observation lookup requires orderListId, orderId, or origClientOrderId.' };
+	};
+
+	const renderObservationResult = (container, data, deps = {}) => {
+		const { element } = deps;
+		const t = resolveT(deps);
+		container.replaceChildren();
+		const panel = element('div', { className: 'orders-observation-panel' });
+		panel.append(element('p', {
+			className: 'status-badge status-disabled',
+			text: t('orders.observation.banner', { default: 'Read-only observation: reconciled: false · persisted: false' }),
+		}));
+		const isNotFound = data && (
+			data.code === 'ORDER_LIST_NOT_FOUND'
+			|| data.errorCode === 'ORDER_LIST_NOT_FOUND'
+			|| data.status === 404
+			|| (typeof data.error === 'string' && data.error.includes('ORDER_LIST_NOT_FOUND'))
+		);
+		if (isNotFound) {
+			panel.append(element('p', {
+				className: 'status-badge status-danger',
+				text: t('orders.observation.notFound', { default: '404 ORDER_LIST_NOT_FOUND — non-authoritative evidence only. Never release or replay automatically.' }),
+			}));
+		} else if (!data || data.success === false) {
+			panel.append(element('p', {
+				className: 'status-badge status-danger',
+				text: (data && data.error) || t('orders.observation.unavailable', { default: 'Observation query unavailable or timed out (retryable).' }),
+			}));
+		} else {
+			const meta = element('p', {
+				className: 'mono-line',
+				text: `mode: ${formatOrderValue(data.mode || 'observation')} · reconciled: ${String(Boolean(data.reconciled))} · persisted: ${String(Boolean(data.persisted))}`,
+			});
+			panel.append(meta);
+			const pre = element('pre', {
+				className: 'orders-payload-pre',
+				text: JSON.stringify(sanitizePayload(data.orderList || data.order || data), null, 2),
+			});
+			panel.append(pre);
+		}
+		container.append(panel);
+	};
+
+	const renderPreviewResult = (container, data, deps = {}) => {
+		const { element } = deps;
+		const t = resolveT(deps);
+		container.replaceChildren();
+		if (!data || data.success === false) {
+			container.append(element('p', {
+				className: 'status-badge status-danger',
+				text: (data && data.error) || 'Preview unavailable.',
+			}));
+			return;
+		}
+		const panel = element('div', { className: 'orders-preview-panel' });
+		panel.append(element('h5', { text: t('orders.preview.title', { default: 'Pre-trade slippage & cost preview' }) }));
+		const dl = element('dl');
+		dl.append(
+			element('dt', { text: t('orders.preview.effectivePrice', { default: 'Effective price' }) }),
+			element('dd', { text: `${formatOrderValue(data.effectivePriceEstimate)} (${formatOrderValue(data.priceSource)})` }),
+			element('dt', { text: 'Adjusted quantity' }),
+			element('dd', { text: formatOrderValue(data.adjustedQuantity) }),
+		);
+		if (data.adjustedNotional !== undefined) {
+			dl.append(
+				element('dt', { text: 'Adjusted notional' }),
+				element('dd', { text: formatOrderValue(data.adjustedNotional) }),
+			);
+		}
+		const fee = defaultAsObject(data.feeEstimate);
+		dl.append(
+			element('dt', { text: t('orders.preview.feeEstimate', { default: 'Estimated fee' }) }),
+			element('dd', { text: `${formatOrderValue(fee.estimatedFeeQuote)} (${formatOrderValue(fee.appliedFeeBps)} bps · ${formatOrderValue(fee.label)})` }),
+		);
+		if (data.slippage) {
+			const exceedsText = typeof data.slippage.wouldExceedBudget === 'boolean'
+				? String(data.slippage.wouldExceedBudget)
+				: 'not evaluated';
+			dl.append(
+				element('dt', { text: t('orders.preview.slippage', { default: 'Slippage' }) }),
+				element('dd', {
+					text: `budget ${formatOrderValue(data.slippage.slippageBudgetBps)} bps · exceeds: ${exceedsText}`,
+				}),
+			);
+		}
+		const flags = defaultAsObject(data.flags);
+		const flagText = ['lotSizeOk', 'priceFilterOk', 'minNotionalOk', 'maxNotionalOk']
+			.map((key) => `${key}: ${flags[key] === undefined ? '—' : String(Boolean(flags[key]))}`)
+			.join(' · ');
+		dl.append(
+			element('dt', { text: t('orders.preview.constraints', { default: 'Exchange filter flags' }) }),
+			element('dd', { text: flagText }),
+			element('dt', { text: t('orders.preview.expiresAt', { default: 'Expires at' }) }),
+			element('dd', { text: formatOrderValue(data.expiresAt) }),
+			element('dt', { text: t('orders.preview.fingerprint', { default: 'Fingerprint' }) }),
+			element('dd', { text: formatOrderValue(data.previewFingerprint) }),
+		);
+		panel.append(dl);
+		container.append(panel);
 	};
 
 	function formatOrderEnvironment(environment, deps = {}) {
@@ -202,6 +497,7 @@
 		const { alert, position, environment, defaultOrigin = 'manual', onOrderSubmitted } = options;
 		const resolvedDeps = options.deps || deps;
 		const { element, addField, sendRequest, showError, canPerformMutation, asObject } = resolvedDeps;
+		const t = resolveT(resolvedDeps);
 
 		const panel = element('article', { className: 'operation-card trade-ticket' });
 		const candidate = alert ? parseAlertTradeCandidate(alert, { asObject }) : {
@@ -245,9 +541,9 @@
 		sideField.value = candidate.side;
 
 		const typeField = addField(form, 'Type', 'ticket-type', { tag: 'select' });
-		['LIMIT', 'MARKET'].forEach((t) => {
-			const opt = element('option', { text: t });
-			opt.value = t;
+		['LIMIT', 'MARKET'].forEach((tVal) => {
+			const opt = element('option', { text: tVal });
+			opt.value = tVal;
 			typeField.append(opt);
 		});
 		typeField.value = candidate.price ? 'LIMIT' : 'MARKET';
@@ -285,6 +581,12 @@
 		syncTypeFields();
 
 		const actions = element('div', { className: 'ticket-actions' });
+		const previewBtn = element('button', {
+			text: t('orders.action.preview', { default: 'Preview Slippage & Cost' }),
+			className: 'trade-preview-btn',
+		});
+		previewBtn.type = 'button';
+
 		const dryRunBtn = element('button', { text: 'Validate (Dry Run)', className: 'trade-dry-run-btn' });
 		dryRunBtn.type = 'button';
 
@@ -302,11 +604,12 @@
 		submitBtn.type = 'button';
 		submitBtn.disabled = true;
 
+		const previewHost = element('div', { className: 'ticket-preview-host' });
 		const output = element('div', { className: 'response-block ticket-output', text: 'No validation run yet.' });
 		const validationNotice = element('div', { className: 'ticket-validation-notice' });
 
-		actions.append(dryRunBtn, confirmInput, submitBtn);
-		form.append(actions, validationNotice, output);
+		actions.append(previewBtn, dryRunBtn, confirmInput, submitBtn);
+		form.append(actions, previewHost, validationNotice, output);
 		panel.append(form);
 
 		let currentEnv = initialEnv;
@@ -319,7 +622,7 @@
 
 			if (!isOperator) {
 				submitBtn.disabled = true;
-				submitBtn.title = 'Requires admin.operator role';
+				submitBtn.title = t('orders.rbac.operatorRequired', { default: 'Requires admin.operator role' });
 				return;
 			}
 			if (isLiveBlocked) {
@@ -383,6 +686,50 @@
 			}
 			return payload;
 		};
+
+		let ticketVersion = 0;
+		const invalidatePreview = () => {
+			ticketVersion += 1;
+			previewHost.replaceChildren();
+			previewBtn.disabled = false;
+		};
+		[symbolField, sideField, typeField, priceField, quantityField, quoteQtyField].forEach((field) => {
+			field.addEventListener(field === sideField || field === typeField ? 'change' : 'input', invalidatePreview);
+		});
+
+		previewBtn.addEventListener('click', async () => {
+			const requestedVersion = ticketVersion;
+			const payload = buildOrderPayload(true);
+			delete payload.dryRun;
+			delete payload.origin;
+			delete payload.alertId;
+			delete payload.setupType;
+			if (!ORDER_LIST_QUERY_VALIDATION.symbol(payload.symbol)) {
+				showError(output, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
+				return;
+			}
+			if (payload.type === 'LIMIT') {
+				payload.timeInForce = 'GTC';
+			}
+			const definition = {
+				method: 'POST',
+				path: '/api/trading/binance/orders/preview',
+				label: 'Preview Order',
+				requiredRole: 'admin.viewer',
+			};
+			const data = await sendRequest({
+				definition,
+				path: definition.path,
+				body: payload,
+				button: previewBtn,
+				output,
+				isCurrent: () => requestedVersion === ticketVersion,
+				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+			});
+			if (requestedVersion !== ticketVersion) return;
+			if (data && data.environment) updateEnvironmentBadge(data.environment);
+			renderPreviewResult(previewHost, data, resolvedDeps);
+		});
 
 		dryRunBtn.addEventListener('click', async () => {
 			dryRunSuccessful = false;
@@ -473,6 +820,7 @@
 	function createSpotBracketForm(deps = {}) {
 		const { element, addField, sendRequest, showError, canPerformMutation } = deps;
 		const asObject = deps.asObject || defaultAsObject;
+		const t = resolveT(deps);
 
 		const form = element('form', { className: 'operation-card trade-ticket' });
 		form.append(
@@ -508,6 +856,16 @@
 		const latestAlertStatus = element('p', { className: 'request-state', text: 'No alert levels loaded.' });
 		form.append(loadLatestButton, latestAlertStatus);
 		const environmentBadge = element('p', { className: 'order-environment', text: 'Environment: testnet' });
+		const previewNote = element('p', {
+			className: 'hint',
+			text: t('orders.preview.entryLegNote', { default: 'Preview estimates the LIMIT entry leg only (never submits an order).' }),
+		});
+		const previewButton = element('button', {
+			text: t('orders.action.preview', { default: 'Preview Slippage & Cost' }),
+			className: 'trade-preview-btn',
+		});
+		previewButton.type = 'button';
+		const previewHost = element('div', { className: 'ticket-preview-host' });
 		const dryRunButton = element('button', { text: 'Validate bracket (Dry Run)' });
 		dryRunButton.type = 'button';
 		const confirmInput = addField(form, 'Type CONFIRM to enable live submission', 'bracket-confirm', {
@@ -519,7 +877,7 @@
 		submitButton.disabled = true;
 		const validationNotice = element('div', { className: 'ticket-validation-notice' });
 		const output = element('div', { className: 'response-block ticket-output', text: 'No validation run yet.' });
-		form.append(environmentBadge, dryRunButton, submitButton, validationNotice, output);
+		form.append(environmentBadge, previewNote, previewButton, previewHost, dryRunButton, submitButton, validationNotice, output);
 
 		let currentEnvironment = 'testnet';
 		let formVersion = 0;
@@ -551,7 +909,9 @@
 			confirmInput.value = '';
 			confirmInput.disabled = true;
 			submitButton.disabled = true;
+			previewButton.disabled = false;
 			validationNotice.replaceChildren();
+			previewHost.replaceChildren();
 			output.className = 'response-block request-state';
 			output.textContent = 'Inputs changed. Validate the bracket again before submitting.';
 		};
@@ -594,6 +954,35 @@
 			}
 			return payload;
 		};
+
+		previewButton.addEventListener('click', async () => {
+			const requestedVersion = formVersion;
+			const sym = trimFormValue(symbol.value).toUpperCase();
+			if (!ORDER_LIST_QUERY_VALIDATION.symbol(sym)) {
+				showError(output, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
+				return;
+			}
+			const previewBody = {
+				symbol: sym,
+				side: side.value,
+				type: 'LIMIT',
+				quantity: trimFormValue(quantity.value),
+				price: trimFormValue(entryPrice.value),
+				timeInForce: timeInForce.value || 'GTC',
+			};
+			const data = await sendRequest({
+				definition: { method: 'POST', path: '/api/trading/binance/orders/preview', label: 'Preview bracket entry', requiredRole: 'admin.viewer' },
+				path: '/api/trading/binance/orders/preview',
+				body: previewBody,
+				button: previewButton,
+				output,
+				isCurrent: () => requestedVersion === formVersion,
+				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+			});
+			if (requestedVersion !== formVersion) return;
+			if (data && data.environment) updateEnvironment(data.environment);
+			renderPreviewResult(previewHost, data, deps);
+		});
 
 		loadLatestButton.addEventListener('click', async () => {
 			const requestedVersion = formVersion;
@@ -769,6 +1158,10 @@
 			}
 		});
 
+		form.setSymbol = (nextSymbol) => {
+			symbol.value = trimFormValue(nextSymbol).toUpperCase();
+		};
+
 		return form;
 	}
 
@@ -859,24 +1252,1047 @@
 		return form;
 	}
 
-	function createOrdersView(deps = {}) {
+	function createConfirmationPanel({ promptText, confirmLabel, cancelLabel, onConfirm, onCancel }, deps = {}) {
 		const { element } = deps;
-		const wrap = element('div', { className: 'dashboard orders-view' });
-		wrap.append(
+		const panel = element('div', { className: 'orders-confirm-panel' });
+		panel.append(element('p', { text: promptText }));
+		const actions = element('div', { className: 'orders-confirm-actions' });
+		const confirmBtn = element('button', { text: confirmLabel, className: 'status-danger' });
+		confirmBtn.type = 'button';
+		const dismissBtn = element('button', { text: cancelLabel });
+		dismissBtn.type = 'button';
+		confirmBtn.addEventListener('click', () => {
+			if (typeof onConfirm === 'function') onConfirm();
+		});
+		dismissBtn.addEventListener('click', () => {
+			if (typeof onCancel === 'function') onCancel();
+		});
+		actions.append(confirmBtn, dismissBtn);
+		panel.append(actions);
+		return panel;
+	}
+
+	function createOpenOrdersTab(deps = {}, state = {}) {
+		const { element, addField, sendRequest, showError, createEmptyState, createCopyButton, createTimestamp } = deps;
+		const t = resolveT(deps);
+		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'open' });
+
+		const toolbar = element('form', { className: 'orders-toolbar' });
+		const symbolField = addField(toolbar, t('orders.filter.symbol', { default: 'Symbol' }), 'open-symbol', {
+			placeholder: t('orders.filter.symbolPlaceholder', { default: 'All symbols (e.g. BTCUSDT)' }),
+		});
+		const sideField = addField(toolbar, t('orders.filter.side', { default: 'Side' }), 'open-side', { tag: 'select' });
+		[
+			['', t('orders.filter.sideAll', { default: 'All sides' })],
+			['BUY', 'BUY'],
+			['SELL', 'SELL'],
+		].forEach(([val, label]) => {
+			const opt = element('option', { text: label });
+			opt.value = val;
+			sideField.append(opt);
+		});
+		const refreshBtn = element('button', { text: t('orders.action.refresh', { default: 'Refresh' }) });
+		refreshBtn.type = 'submit';
+		toolbar.append(refreshBtn);
+
+		const envBadge = element('p', { className: 'order-environment', text: 'Environment: —' });
+		const errorBanner = element('div', { className: 'orders-partial-errors-host' });
+		const list = element('div', { className: 'form-fields' });
+		const output = element('div', { className: 'response-block', text: 'No request sent.' });
+		panel.append(toolbar, envBadge, errorBanner, list, output);
+
+		let lastOrders = [];
+		let lastEnvironment = null;
+		let requestVersion = 0;
+
+		const renderOrders = () => {
+			list.replaceChildren();
+			const sideFilter = trimFormValue(sideField.value).toUpperCase();
+			const filtered = sideFilter
+				? lastOrders.filter((order) => String((order && order.side) || '').toUpperCase() === sideFilter)
+				: lastOrders;
+
+			if (!filtered.length) {
+				list.append(createEmptyState(t('orders.open.empty', { default: 'No open orders found.' })));
+				return;
+			}
+
+			const isOperator = isOperatorRole(deps);
+			filtered.forEach((order) => {
+				const card = createOrderCard(order, { element, createCopyButton, createTimestamp });
+				const progress = computeFillProgress(order);
+				const progressWrap = element('div', { className: 'orders-fill-progress' });
+				progressWrap.append(element('p', {
+					className: 'hint',
+					text: t('orders.open.filledProgress', {
+						default: 'Filled {executed} / {orig} ({pct}%)',
+						executed: progress.executed,
+						orig: progress.orig,
+						pct: progress.pct,
+					}),
+				}));
+				const bar = element('div', { className: 'orders-fill-bar' });
+				const inner = element('div', { className: 'orders-fill-bar-inner', style: `width:${progress.pct}%` });
+				bar.append(inner);
+				progressWrap.append(bar);
+				card.append(progressWrap);
+
+				const rowActions = element('div', { className: 'orders-row-actions' });
+				const observeHost = element('div');
+				const observeBtn = element('button', { text: t('orders.action.observe', { default: 'Inspect (observation)' }) });
+				observeBtn.type = 'button';
+				observeBtn.addEventListener('click', async () => {
+					const built = buildObservationQuery({
+						symbol: order && order.symbol,
+						orderId: order && order.orderId,
+						origClientOrderId: order && order.orderId ? undefined : (order && (order.origClientOrderId || order.clientOrderId)),
+					});
+					if (!built.ok) {
+						showError(output, built.error);
+						return;
+					}
+					const data = await sendRequest({
+						definition: { method: 'GET', path: '/api/trading/binance/orders', label: 'Observe open order', requiredRole: 'admin.viewer' },
+						path: '/api/trading/binance/orders',
+						query: built.query,
+						button: observeBtn,
+						output,
+						formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+					});
+					renderObservationResult(observeHost, data, deps);
+				});
+				rowActions.append(observeBtn);
+
+				const confirmHost = element('div');
+				if (isOperator) {
+					const cancelBtn = element('button', { text: t('orders.action.cancel', { default: 'Cancel Order' }) });
+					cancelBtn.type = 'button';
+					const cancelCheck = buildCancelPayload({
+						symbol: order && order.symbol,
+						orderId: order && order.orderId,
+						origClientOrderId: order && order.orderId ? undefined : (order && (order.origClientOrderId || order.clientOrderId)),
+					});
+					if (!cancelCheck.ok) {
+						cancelBtn.disabled = true;
+						cancelBtn.title = t('orders.open.noIdentifier', { default: 'Cannot cancel: missing orderId and clientOrderId.' });
+					}
+					cancelBtn.addEventListener('click', () => {
+						if (!cancelCheck.ok) return;
+						const refLabel = cancelCheck.payload.orderId
+							? `orderId #${cancelCheck.payload.orderId}`
+							: `clientOrderId ${cancelCheck.payload.origClientOrderId}`;
+						confirmHost.replaceChildren(createConfirmationPanel({
+							promptText: t('orders.cancel.confirmPrompt', {
+								default: 'Cancel {symbol} ({ref})? This sends DELETE /api/trading/binance/orders.',
+								symbol: cancelCheck.payload.symbol,
+								ref: refLabel,
+							}),
+							confirmLabel: t('orders.action.confirmCancel', { default: 'Confirm Cancel' }),
+							cancelLabel: t('orders.action.dismiss', { default: 'Dismiss' }),
+							onCancel: () => confirmHost.replaceChildren(),
+							onConfirm: async () => {
+								if (!isOperatorRole(deps)) return;
+								const data = await sendRequest({
+									definition: { method: 'DELETE', path: '/api/trading/binance/orders', label: 'Cancel order', requiredRole: 'admin.operator' },
+									path: '/api/trading/binance/orders',
+									body: cancelCheck.payload,
+									button: cancelBtn,
+									output,
+									formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+								});
+								confirmHost.replaceChildren();
+								if (data && data.success) {
+									load();
+								}
+							},
+						}, deps));
+					});
+					rowActions.append(cancelBtn);
+				}
+
+				card.append(rowActions, confirmHost, observeHost);
+				list.append(card);
+			});
+		};
+
+		const load = async () => {
+			const current = ++requestVersion;
+			const query = {};
+			const symbolValue = trimFormValue(symbolField.value).toUpperCase();
+			if (symbolValue) {
+				if (!ORDER_LIST_QUERY_VALIDATION.symbol(symbolValue)) {
+					showError(output, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
+					return;
+				}
+				query.symbol = symbolValue;
+			}
+			const data = await sendRequest({
+				definition: { method: 'GET', path: '/api/trading/binance/orders/open', label: 'Load open orders', requiredRole: 'admin.viewer' },
+				path: '/api/trading/binance/orders/open',
+				query,
+				button: refreshBtn,
+				output,
+				isCurrent: () => current === requestVersion,
+				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+			});
+			if (current !== requestVersion || !data) return;
+			lastEnvironment = data.environment || lastEnvironment;
+			envBadge.replaceChildren(formatOrderEnvironment(lastEnvironment, { element }));
+			lastOrders = Array.isArray(data.orders) ? data.orders : [];
+			if (typeof state.onCountUpdate === 'function') {
+				state.onCountUpdate('open', typeof data.count === 'number' ? data.count : lastOrders.length);
+			}
+
+			errorBanner.replaceChildren();
+			const errors = Array.isArray(data.errors) ? data.errors : [];
+			if (errors.length) {
+				const box = element('div', { className: 'orders-partial-errors' });
+				box.append(element('strong', {
+					text: t('orders.open.partialErrors', { default: 'Partial query errors ({count} symbol(s))', count: errors.length }),
+				}));
+				const ul = element('ul');
+				errors.forEach((err) => {
+					ul.append(element('li', {
+						text: `${formatOrderValue(err && err.symbol)} [${formatOrderValue(err && err.code)}]: ${formatOrderValue(err && err.error)}`,
+					}));
+				});
+				box.append(ul);
+				errorBanner.append(box);
+			}
+
+			renderOrders();
+		};
+
+		toolbar.addEventListener('submit', (event) => {
+			event.preventDefault();
+			load();
+		});
+		sideField.addEventListener('change', renderOrders);
+
+		return { element: panel, load };
+	}
+
+	function createBracketsTab(deps = {}, state = {}) {
+		const { element, addField, sendRequest, showError, createEmptyState, createTimestamp } = deps;
+		const t = resolveT(deps);
+		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'brackets' });
+
+		const toolbar = element('form', { className: 'orders-toolbar' });
+		const symbolField = addField(toolbar, t('orders.filter.symbol', { default: 'Symbol' }), 'bracket-filter-symbol', {
+			placeholder: t('orders.filter.symbolPlaceholder', { default: 'All symbols (e.g. BTCUSDT)' }),
+		});
+		const envField = addField(toolbar, t('orders.filter.environment', { default: 'Environment' }), 'bracket-filter-env', { tag: 'select' });
+		[['', 'All'], ['testnet', 'testnet'], ['demo', 'demo'], ['live', 'live']].forEach(([val, label]) => {
+			const opt = element('option', { text: label });
+			opt.value = val;
+			envField.append(opt);
+		});
+		const refreshBtn = element('button', { text: t('orders.action.refresh', { default: 'Refresh' }) });
+		refreshBtn.type = 'submit';
+		toolbar.append(refreshBtn);
+
+		const envBadge = element('p', { className: 'order-environment', text: 'Environment: —' });
+		const list = element('div', { className: 'form-fields' });
+		const loadMoreBtn = element('button', { text: t('orders.action.loadMore', { default: 'Load older entries' }) });
+		loadMoreBtn.type = 'button';
+		loadMoreBtn.disabled = true;
+		const output = element('div', { className: 'response-block', text: 'No request sent.' });
+		panel.append(toolbar, envBadge, list, loadMoreBtn, output);
+
+		let requestVersion = 0;
+		let loadedBrackets = [];
+		let nextCursor = null;
+		let hasMore = false;
+		let activeEnvironment = null;
+
+		const isEnvironmentMatched = (bracket) => {
+			const bracketEnv = trimFormValue(bracket && bracket.environment).toLowerCase();
+			if (!activeEnvironment || !bracketEnv) return false;
+			return bracketEnv === activeEnvironment;
+		};
+
+		const renderBrackets = (brackets) => {
+			list.replaceChildren();
+			if (!brackets.length) {
+				list.append(createEmptyState(t('orders.brackets.empty', { default: 'No active OTOCO brackets found.' })));
+				return;
+			}
+			const isOperator = isOperatorRole(deps);
+			brackets.forEach((bracket) => {
+				const req = defaultAsObject(bracket && bracket.request);
+				const envMatches = isEnvironmentMatched(bracket);
+				const envMismatchTitle = `Disabled: bracket environment (${formatOrderValue(bracket && bracket.environment)}) does not match active execution environment (${formatOrderValue(activeEnvironment)}).`;
+				const card = element('article', { className: 'operation-card order-card' });
+				const heading = element('h3', {
+					text: `${formatOrderValue(bracket && bracket.symbol)} · OTOCO #${formatOrderValue(bracket && bracket.orderListId)}`,
+				});
+				card.append(heading);
+
+				const badges = element('div', { className: 'orders-row-actions' });
+				badges.append(
+					element('span', { className: 'status-badge status-ready', text: formatOrderValue(bracket && bracket.status) }),
+					formatOrderEnvironment(bracket && bracket.environment, { element }),
+				);
+				if (bracket && bracket.pendingFillReconcile) {
+					badges.append(element('span', {
+						className: 'status-badge status-danger',
+						text: t('orders.brackets.pendingFillReconcile', { default: 'Pending fill reconcile' }),
+					}));
+				}
+				const rr = computeImpliedRiskReward(req);
+				if (rr !== null) {
+					badges.append(element('span', {
+						className: 'status-badge status-disabled',
+						text: `${t('orders.brackets.rr', { default: 'Implied R:R' })}: ${rr}R`,
+					}));
+				}
+				card.append(badges);
+
+				const levels = element('div', { className: 'orders-bracket-levels' });
+				[
+					['Entry', req.price],
+					['Take-Profit', req.takeProfitPrice],
+					['Stop Trigger', req.stopPrice],
+					['Stop Limit', req.stopLimitPrice],
+					['Qty', req.quantity],
+					[t('orders.brackets.ttl', { default: 'Entry TTL' }), formatEntryTtl(req.entryExpiresAt)],
+				].forEach(([label, value]) => {
+					const item = element('div', { className: 'orders-level-item' });
+					item.append(
+						element('span', { className: 'orders-level-label', text: label }),
+						element('span', { className: 'orders-level-value', text: formatOrderValue(value) }),
+					);
+					levels.append(item);
+				});
+				card.append(levels);
+
+				const meta = element('dl');
+				if (bracket && bracket.listClientOrderId) {
+					meta.append(element('dt', { text: 'listClientOrderId' }), element('dd', { text: bracket.listClientOrderId }));
+				}
+				if (bracket && bracket.updatedAt && typeof createTimestamp === 'function') {
+					const dd = element('dd');
+					dd.append(createTimestamp(bracket.updatedAt));
+					meta.append(element('dt', { text: 'Updated' }), dd);
+				}
+				if (meta.children.length) card.append(meta);
+
+				const rowActions = element('div', { className: 'orders-row-actions' });
+				const observeHost = element('div');
+				const observeBtn = element('button', { text: t('orders.action.observe', { default: 'Inspect (observation)' }) });
+				observeBtn.type = 'button';
+				if (!envMatches) {
+					observeBtn.disabled = true;
+					observeBtn.title = envMismatchTitle;
+				}
+				observeBtn.addEventListener('click', async () => {
+					if (!envMatches) return;
+					const built = buildObservationQuery({
+						symbol: bracket && bracket.symbol,
+						orderListId: bracket && bracket.orderListId,
+					});
+					if (!built.ok) {
+						showError(output, built.error);
+						return;
+					}
+					const data = await sendRequest({
+						definition: { method: 'GET', path: '/api/trading/binance/orders', label: 'Observe bracket', requiredRole: 'admin.viewer' },
+						path: '/api/trading/binance/orders',
+						query: built.query,
+						button: observeBtn,
+						output,
+						formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+					});
+					renderObservationResult(observeHost, data, deps);
+				});
+				rowActions.append(observeBtn);
+
+				const confirmHost = element('div');
+				if (isOperator) {
+					const cancelTarget = extractCancelTargetFromBracket(bracket);
+					const cancelBtn = element('button', { text: t('orders.action.cancelBracket', { default: 'Cancel Bracket Entry' }) });
+					cancelBtn.type = 'button';
+					if (!envMatches) {
+						cancelBtn.disabled = true;
+						cancelBtn.title = envMismatchTitle;
+					} else if (!cancelTarget) {
+						cancelBtn.disabled = true;
+						cancelBtn.title = t('orders.brackets.noCancelId', { default: 'No resting entry orderId/clientOrderId available to cancel via DELETE /api/trading/binance/orders.' });
+					}
+					cancelBtn.addEventListener('click', () => {
+						if (!envMatches || !cancelTarget) return;
+						const built = buildCancelPayload(cancelTarget);
+						if (!built.ok) {
+							showError(output, built.error);
+							return;
+						}
+						confirmHost.replaceChildren(createConfirmationPanel({
+							promptText: t('orders.cancel.confirmPrompt', {
+								default: 'Cancel {symbol} ({ref})? This sends DELETE /api/trading/binance/orders.',
+								symbol: cancelTarget.symbol,
+								ref: cancelTarget.label,
+							}),
+							confirmLabel: t('orders.action.confirmCancel', { default: 'Confirm Cancel' }),
+							cancelLabel: t('orders.action.dismiss', { default: 'Dismiss' }),
+							onCancel: () => confirmHost.replaceChildren(),
+							onConfirm: async () => {
+								if (!isOperatorRole(deps) || !isEnvironmentMatched(bracket)) return;
+								const data = await sendRequest({
+									definition: { method: 'DELETE', path: '/api/trading/binance/orders', label: 'Cancel bracket entry', requiredRole: 'admin.operator' },
+									path: '/api/trading/binance/orders',
+									body: built.payload,
+									button: cancelBtn,
+									output,
+									formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+								});
+								confirmHost.replaceChildren();
+								if (data && data.success) load({ append: false });
+							},
+						}, deps));
+					});
+					rowActions.append(cancelBtn);
+				}
+
+				card.append(rowActions, confirmHost, observeHost);
+				list.append(card);
+			});
+		};
+
+		const load = async ({ append = false } = {}) => {
+			const current = ++requestVersion;
+			const query = {};
+			const symbolValue = trimFormValue(symbolField.value).toUpperCase();
+			if (symbolValue) {
+				if (!ORDER_LIST_QUERY_VALIDATION.symbol(symbolValue)) {
+					showError(output, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
+					return;
+				}
+				query.symbol = symbolValue;
+			}
+			const envValue = trimFormValue(envField.value);
+			if (envValue) query.environment = envValue;
+			if (append && nextCursor) query.cursor = nextCursor;
+			const data = await sendRequest({
+				definition: { method: 'GET', path: '/api/trading/binance/brackets', label: 'Load active brackets', requiredRole: 'admin.viewer' },
+				path: '/api/trading/binance/brackets',
+				query,
+				button: append ? loadMoreBtn : refreshBtn,
+				output,
+				isCurrent: () => current === requestVersion,
+				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+			});
+			if (current !== requestVersion || !data) return;
+			if (!envValue && data.environment) {
+				activeEnvironment = trimFormValue(data.environment).toLowerCase();
+			}
+			envBadge.replaceChildren(formatOrderEnvironment(activeEnvironment || data.environment, { element }));
+			const page = Array.isArray(data.brackets) ? data.brackets : [];
+			loadedBrackets = append ? loadedBrackets.concat(page) : page;
+			const pagination = defaultAsObject(data.pagination);
+			nextCursor = pagination.nextCursor || null;
+			hasMore = Boolean(pagination.hasMore && nextCursor);
+			loadMoreBtn.disabled = !hasMore;
+			if (typeof state.onCountUpdate === 'function') {
+				const countLabel = hasMore ? `${loadedBrackets.length}+` : loadedBrackets.length;
+				state.onCountUpdate('brackets', countLabel);
+			}
+			renderBrackets(loadedBrackets);
+		};
+
+		toolbar.addEventListener('submit', (event) => {
+			event.preventDefault();
+			nextCursor = null;
+			hasMore = false;
+			load({ append: false });
+		});
+		loadMoreBtn.addEventListener('click', () => load({ append: true }));
+
+		return { element: panel, load };
+	}
+
+	function createHistoryTab(deps = {}) {
+		const { element, addField, sendRequest, showError, createEmptyState, createTimestamp } = deps;
+		const t = resolveT(deps);
+		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'history' });
+
+		const ordersSection = element('div', { className: 'orders-panel' });
+		ordersSection.append(element('h3', { text: t('orders.history.sectionOrders', { default: 'Binance order history & single-order lookup' }) }));
+
+		const symbolPresetRow = element('div', { className: 'orders-toolbar' });
+		const allowedSymbolSelect = addField(symbolPresetRow, 'Allowed symbols (from /api/status)', 'history-allowed-symbol', { tag: 'select' });
+		const placeholderOpt = element('option', { text: '— Select allowed symbol —' });
+		placeholderOpt.value = '';
+		allowedSymbolSelect.append(placeholderOpt);
+
+		const listForm = createOrderListForm(deps);
+		const lookupForm = createOrderLookupForm(deps);
+		allowedSymbolSelect.addEventListener('change', () => {
+			if (allowedSymbolSelect.value && typeof listForm.setSymbol === 'function') {
+				listForm.setSymbol(allowedSymbolSelect.value);
+			}
+		});
+		ordersSection.append(symbolPresetRow, listForm, lookupForm);
+
+		const auditSection = element('div', { className: 'orders-panel' });
+		auditSection.append(element('h3', { text: t('orders.history.sectionAudit', { default: 'Durable order audit trail' }) }));
+		const auditToolbar = element('form', { className: 'orders-toolbar' });
+		const auditSymbol = addField(auditToolbar, t('orders.filter.symbol', { default: 'Symbol' }), 'audit-symbol', { placeholder: 'BTCUSDT' });
+		const auditStatus = addField(auditToolbar, t('orders.filter.status', { default: 'Status' }), 'audit-status', { placeholder: 'e.g. FILLED' });
+		const auditEnv = addField(auditToolbar, t('orders.filter.environment', { default: 'Environment' }), 'audit-env', { tag: 'select' });
+		[['', 'All'], ['testnet', 'testnet'], ['demo', 'demo'], ['live', 'live']].forEach(([val, label]) => {
+			const opt = element('option', { text: label });
+			opt.value = val;
+			auditEnv.append(opt);
+		});
+		const auditFrom = addField(auditToolbar, t('orders.filter.from', { default: 'From (ISO)' }), 'audit-from', { placeholder: '2026-01-01T00:00:00Z' });
+		const auditTo = addField(auditToolbar, t('orders.filter.to', { default: 'To (ISO)' }), 'audit-to', { placeholder: '2026-12-31T23:59:59Z' });
+		const auditApplyBtn = element('button', { text: t('orders.action.applyFilters', { default: 'Apply filters' }) });
+		auditApplyBtn.type = 'submit';
+		auditToolbar.append(auditApplyBtn);
+
+		const auditList = element('div', { className: 'form-fields' });
+		const loadMoreBtn = element('button', { text: t('orders.action.loadMore', { default: 'Load older entries' }) });
+		loadMoreBtn.type = 'button';
+		loadMoreBtn.disabled = true;
+		const auditOutput = element('div', { className: 'response-block', text: 'No request sent.' });
+		auditSection.append(auditToolbar, auditList, loadMoreBtn, auditOutput);
+
+		panel.append(ordersSection, auditSection);
+
+		let nextCursor = null;
+		let loadedEntries = [];
+		let statusLoaded = false;
+
+		const renderAuditEntries = () => {
+			auditList.replaceChildren();
+			if (!loadedEntries.length) {
+				auditList.append(createEmptyState(t('orders.history.auditEmpty', { default: 'No audit trail entries found.' })));
+				return;
+			}
+			loadedEntries.forEach((entry) => {
+				const item = element('article', { className: 'orders-audit-item' });
+				const header = element('div', { className: 'orders-row-actions' });
+				header.append(
+					element('strong', { text: formatOrderValue(entry && entry.symbol) }),
+					element('span', { className: 'status-badge status-disabled', text: formatOrderValue(entry && entry.status) }),
+					formatOrderEnvironment(entry && entry.environment, { element }),
+				);
+				if (entry && entry.createdAt && typeof createTimestamp === 'function') {
+					header.append(createTimestamp(entry.createdAt));
+				}
+				item.append(header);
+
+				const details = element('details', { className: 'orders-payload-details' });
+				details.append(
+					element('summary', { text: t('orders.history.payloadToggle', { default: 'Sanitized payload' }) }),
+					element('pre', { className: 'orders-payload-pre', text: JSON.stringify(sanitizePayload(entry), null, 2) }),
+				);
+				item.append(details);
+				auditList.append(item);
+			});
+		};
+
+		const loadAllowedSymbols = async () => {
+			if (statusLoaded) return;
+			statusLoaded = true;
+			const statusButton = element('button', { type: 'button', text: 'Load allowed symbols', hidden: true });
+			const statusOutput = element('div', { className: 'response-block', hidden: true });
+			try {
+				const statusData = await sendRequest({
+					definition: { method: 'GET', path: '/api/status', label: 'Load allowed symbols', requiredRole: 'admin.viewer' },
+					path: '/api/status',
+					button: statusButton,
+					output: statusOutput,
+					silent: true,
+				});
+				const symbols = statusData
+					&& statusData.dependencies
+					&& statusData.dependencies.binanceTrading
+					&& Array.isArray(statusData.dependencies.binanceTrading.allowedSymbols)
+					? statusData.dependencies.binanceTrading.allowedSymbols
+					: [];
+				symbols.forEach((sym) => {
+					const opt = element('option', { text: sym });
+					opt.value = sym;
+					allowedSymbolSelect.append(opt);
+				});
+			} catch (_) {
+				// Fail-open: manual symbol entry still works.
+			}
+		};
+
+		const loadAudit = async ({ append = false } = {}) => {
+			const query = {};
+			const sym = trimFormValue(auditSymbol.value).toUpperCase();
+			if (sym) {
+				if (!ORDER_LIST_QUERY_VALIDATION.symbol(sym)) {
+					showError(auditOutput, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
+					return;
+				}
+				query.symbol = sym;
+			}
+			const st = trimFormValue(auditStatus.value);
+			if (st) query.status = st;
+			const env = trimFormValue(auditEnv.value);
+			if (env) query.environment = env;
+			const from = trimFormValue(auditFrom.value);
+			if (from) query.from = from;
+			const to = trimFormValue(auditTo.value);
+			if (to) query.to = to;
+			if (append && nextCursor) query.before = nextCursor;
+
+			const data = await sendRequest({
+				definition: { method: 'GET', path: '/api/trading/binance/orders/audit', label: 'Load order audit trail', requiredRole: 'admin.viewer' },
+				path: '/api/trading/binance/orders/audit',
+				query,
+				button: append ? loadMoreBtn : auditApplyBtn,
+				output: auditOutput,
+				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+			});
+			if (!data) return;
+			const rows = Array.isArray(data.records)
+				? data.records
+				: (Array.isArray(data.audit)
+					? data.audit
+					: (Array.isArray(data.entries)
+						? data.entries
+						: (Array.isArray(data.audits) ? data.audits : (Array.isArray(data.items) ? data.items : []))));
+			loadedEntries = append ? loadedEntries.concat(rows) : rows;
+			nextCursor = (data.pagination && (data.pagination.nextBefore || data.pagination.nextCursor))
+				|| data.nextBefore
+				|| data.nextCursor
+				|| null;
+			loadMoreBtn.disabled = !nextCursor;
+			renderAuditEntries();
+		};
+
+		auditToolbar.addEventListener('submit', (event) => {
+			event.preventDefault();
+			nextCursor = null;
+			loadAudit({ append: false });
+		});
+		loadMoreBtn.addEventListener('click', () => loadAudit({ append: true }));
+
+		const load = async () => {
+			await loadAllowedSymbols();
+			await loadAudit({ append: false });
+		};
+
+		return { element: panel, load };
+	}
+
+	function createReconciliationTab(deps = {}, state = {}) {
+		const { element, addField, sendRequest, showError, createEmptyState, createTimestamp } = deps;
+		const t = resolveT(deps);
+		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'reconciliation' });
+
+		const toolbar = element('form', { className: 'orders-toolbar' });
+		const symbolField = addField(toolbar, t('orders.filter.symbol', { default: 'Symbol' }), 'reconcile-symbol', {
+			placeholder: t('orders.filter.symbolPlaceholder', { default: 'All symbols (e.g. BTCUSDT)' }),
+		});
+		const refreshBtn = element('button', { text: t('orders.action.refresh', { default: 'Refresh' }) });
+		refreshBtn.type = 'submit';
+		toolbar.append(refreshBtn);
+
+		const grid = element('div', { className: 'orders-reconcile-grid' });
+		const listHost = element('div', { className: 'form-fields' });
+		const detailHost = element('div', { className: 'operation-card' });
+		detailHost.append(element('h4', { text: t('orders.reconciliation.detailTitle', { default: 'Reservation detail' }) }));
+		const detailBody = element('div');
+		detailHost.append(detailBody);
+		grid.append(listHost, detailHost);
+
+		const output = element('div', { className: 'response-block', text: 'No request sent.' });
+		panel.append(toolbar, grid, output);
+
+		let requestVersion = 0;
+
+		const inspectReservation = async (reservationId, triggerButton) => {
+			const encoded = encodeURIComponent(String(reservationId));
+			const button = triggerButton || element('button', { type: 'button', text: 'Inspect', hidden: true });
+			const data = await sendRequest({
+				definition: { method: 'GET', path: '/api/trading/binance/reconciliation/{reservationId}', label: 'Inspect reservation', requiredRole: 'admin.viewer' },
+				path: `/api/trading/binance/reconciliation/${encoded}`,
+				button,
+				output,
+				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+			});
+			const reservation = data && data.reservation ? data.reservation : null;
+			detailBody.replaceChildren();
+			if (!reservation) {
+				detailBody.append(createEmptyState('Reservation detail unavailable.'));
+				return;
+			}
+			const pre = element('pre', {
+				className: 'orders-payload-pre',
+				text: JSON.stringify(sanitizePayload(reservation), null, 2),
+			});
+			detailBody.append(pre);
+
+			const obsHost = element('div');
+			const obsControls = element('div', { className: 'orders-toolbar' });
+			const ctx = defaultAsObject(reservation.signalContext);
+			const lastAttempt = defaultAsObject(reservation.lastAttempt);
+			const obsSymbol = ctx.symbol || lastAttempt.symbol;
+			const defaultObsOrderId = reservation.orderId || lastAttempt.orderId || '';
+			const defaultObsClientOrderId = lastAttempt.clientOrderId || lastAttempt.origClientOrderId || '';
+			const obsOrderIdField = addField(obsControls, 'Order ID (optional)', 'obs-order-id', {
+				placeholder: 'e.g. 123456',
+				value: defaultObsOrderId ? String(defaultObsOrderId) : '',
+			});
+			const obsClientIdField = addField(obsControls, 'origClientOrderId (optional)', 'obs-client-order-id', {
+				placeholder: 'Client order ID if not persisted',
+				value: defaultObsOrderId ? '' : String(defaultObsClientOrderId),
+			});
+			const obsBtn = element('button', { text: t('orders.action.observe', { default: 'Inspect (observation)' }) });
+			obsBtn.type = 'button';
+			obsBtn.addEventListener('click', async () => {
+				const enteredOrderId = trimFormValue(obsOrderIdField.value);
+				const enteredClientId = trimFormValue(obsClientIdField.value);
+				const built = buildObservationQuery({
+					symbol: obsSymbol,
+					orderId: enteredOrderId || undefined,
+					origClientOrderId: enteredOrderId ? undefined : (enteredClientId || undefined),
+				});
+				if (!built.ok) {
+					showError(output, built.error);
+					return;
+				}
+				const obsData = await sendRequest({
+					definition: { method: 'GET', path: '/api/trading/binance/orders', label: 'Observe reservation order', requiredRole: 'admin.viewer' },
+					path: '/api/trading/binance/orders',
+					query: built.query,
+					button: obsBtn,
+					output,
+					formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+				});
+				renderObservationResult(obsHost, obsData, deps);
+			});
+			obsControls.append(obsBtn);
+			detailBody.append(obsControls, obsHost);
+
+			if (isOperatorRole(deps)) {
+				const resolveForm = element('form', { className: 'ticket-form' });
+				resolveForm.append(element('h5', { text: t('orders.reconciliation.resolveTitle', { default: 'Resolve ambiguous reservation' }) }));
+				const resolvedAsField = addField(resolveForm, t('orders.reconciliation.resolvedAs', { default: 'Outcome' }), 'resolve-as', { tag: 'select' });
+				[['placed', 'placed'], ['not_placed', 'not_placed']].forEach(([val, label]) => {
+					const opt = element('option', { text: label });
+					opt.value = val;
+					resolvedAsField.append(opt);
+				});
+				resolvedAsField.value = 'placed';
+				const orderIdField = addField(resolveForm, t('orders.reconciliation.orderId', { default: 'Order ID (optional positive integer)' }), 'resolve-order-id', {
+					placeholder: 'e.g. 123456',
+				});
+				const notesField = addField(resolveForm, t('orders.reconciliation.notes', { default: 'Operator notes' }), 'resolve-notes', {
+					placeholder: 'Verified via observation / exchange logs',
+				});
+				const resolveBtn = element('button', { text: t('orders.action.resolve', { default: 'Resolve Reservation' }) });
+				resolveBtn.type = 'submit';
+				const confirmHost = element('div');
+				resolveForm.append(resolveBtn, confirmHost);
+
+				resolveForm.addEventListener('submit', (event) => {
+					event.preventDefault();
+					const built = buildResolvePayload({
+						resolvedAs: resolvedAsField.value,
+						orderId: orderIdField.value,
+						notes: notesField.value,
+					});
+					if (!built.ok) {
+						showError(output, built.error);
+						return;
+					}
+					confirmHost.replaceChildren(createConfirmationPanel({
+						promptText: t('orders.reconciliation.confirmPrompt', {
+							default: 'Confirm resolution as "{outcome}" for reservation {id}?',
+							outcome: built.payload.resolvedAs,
+							id: reservation.id || reservationId,
+						}),
+						confirmLabel: t('orders.action.confirmResolve', { default: 'Confirm Resolution' }),
+						cancelLabel: t('orders.action.dismiss', { default: 'Dismiss' }),
+						onCancel: () => confirmHost.replaceChildren(),
+						onConfirm: async () => {
+							if (!isOperatorRole(deps)) return;
+							const dataResolve = await sendRequest({
+								definition: { method: 'POST', path: '/api/trading/binance/reconciliation/{reservationId}', label: 'Resolve reservation', requiredRole: 'admin.operator' },
+								path: `/api/trading/binance/reconciliation/${encoded}`,
+								body: built.payload,
+								button: resolveBtn,
+								output,
+								formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+							});
+							confirmHost.replaceChildren();
+							if (dataResolve && dataResolve.success) {
+								load();
+							}
+						},
+					}, deps));
+				});
+
+				detailBody.append(resolveForm);
+			}
+		};
+
+		const load = async () => {
+			const current = ++requestVersion;
+			const query = {};
+			const symbolValue = trimFormValue(symbolField.value).toUpperCase();
+			if (symbolValue) {
+				if (!ORDER_LIST_QUERY_VALIDATION.symbol(symbolValue)) {
+					showError(output, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
+					return;
+				}
+				query.symbol = symbolValue;
+			}
+			const data = await sendRequest({
+				definition: { method: 'GET', path: '/api/trading/binance/reconciliation', label: 'Load reconciliation queue', requiredRole: 'admin.viewer' },
+				path: '/api/trading/binance/reconciliation',
+				query,
+				button: refreshBtn,
+				output,
+				isCurrent: () => current === requestVersion,
+				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+			});
+			if (current !== requestVersion || !data) return;
+			const reservations = Array.isArray(data.reservations) ? data.reservations : [];
+			const ambiguousCount = typeof data.ambiguousCount === 'number' ? data.ambiguousCount : reservations.length;
+			if (typeof state.onCountUpdate === 'function') {
+				state.onCountUpdate('reconciliation', ambiguousCount);
+			}
+			listHost.replaceChildren();
+			if (!reservations.length) {
+				listHost.append(createEmptyState(t('orders.reconciliation.empty', { default: 'No indeterminate reservations awaiting reconciliation.' })));
+				return;
+			}
+			reservations.forEach((res) => {
+				const card = element('article', { className: 'operation-card order-card' });
+				const ctx = defaultAsObject(res && res.signalContext);
+				card.append(
+					element('h4', { text: `${formatOrderValue(ctx.symbol)} · ${formatOrderValue(res && res.id)}` }),
+					element('p', {
+						className: 'hint',
+						text: `${formatOrderValue(res && res.status)} · ${formatOrderValue(res && res.ambiguousReason)}`,
+					}),
+				);
+				if (res && res.createdAt && typeof createTimestamp === 'function') {
+					card.append(createTimestamp(res.createdAt));
+				}
+				const inspectBtn = element('button', { text: t('orders.action.inspect', { default: 'Inspect' }) });
+				inspectBtn.type = 'button';
+				inspectBtn.addEventListener('click', () => inspectReservation(res && res.id, inspectBtn));
+				card.append(inspectBtn);
+				listHost.append(card);
+			});
+		};
+
+		toolbar.addEventListener('submit', (event) => {
+			event.preventDefault();
+			load();
+		});
+
+		return { element: panel, load };
+	}
+
+	function createTicketTab(deps = {}) {
+		const { element } = deps;
+		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'ticket' });
+		const grid = element('div', { className: 'orders-ticket-grid' });
+		grid.append(
+			createTradeTicket({}, deps),
 			createSpotBracketForm(deps),
-			createOrderListForm(deps),
-			createOrderLookupForm(deps),
 		);
+		panel.append(grid);
+		return { element: panel, load: async () => {} };
+	}
+
+	function resolveInitialTab(deps = {}) {
+		if (deps.initialTab && DESK_TABS.includes(deps.initialTab)) return deps.initialTab;
+		if (typeof deps.readConsoleParams === 'function') {
+			const params = deps.readConsoleParams();
+			const rawTab = params && typeof params.get === 'function'
+				? params.get('tab')
+				: defaultAsObject(params).tab;
+			const tab = trimFormValue(rawTab).toLowerCase();
+			if (DESK_TABS.includes(tab)) return tab;
+		}
+		return 'open';
+	}
+
+	function createOrdersView(deps = {}) {
+		const { element, onSseEvent, onDetach } = deps;
+		const t = resolveT(deps);
+		const wrap = element('div', { className: 'dashboard orders-view orders-desk' });
+
+		const header = element('header', { className: 'orders-desk-header' });
+		const titleBlock = element('div');
+		titleBlock.append(
+			element('h2', { text: t('orders.title', { default: 'Orders & Execution Desk' }) }),
+			element('p', {
+				className: 'orders-desk-subtitle',
+				text: t('orders.subtitle', { default: 'Inspect open orders, active OTOCO brackets, execution history, reconciliation queue, and pre-trade previews.' }),
+			}),
+		);
+		const statusStrip = element('div', { className: 'orders-desk-status' });
+		const sseBadge = element('span', {
+			className: 'status-badge status-disabled',
+			text: typeof onSseEvent === 'function'
+				? t('orders.sse.live', { default: 'Live SSE sync active' })
+				: t('orders.sse.disconnected', { default: 'SSE unavailable' }),
+		});
+		statusStrip.append(sseBadge);
+		if (!isOperatorRole(deps)) {
+			statusStrip.append(element('span', {
+				className: 'status-badge status-disabled',
+				text: t('orders.rbac.viewerReadOnly', { default: 'Read-only view (admin.viewer). Mutations require admin.operator.' }),
+			}));
+		}
+		header.append(titleBlock, statusStrip);
+
+		const tabBar = element('div', { className: 'orders-tabs', role: 'tablist' });
+		const tabButtons = {};
+		const tabBadges = {};
+		const tabDefs = [
+			['open', 'orders.tab.open', 'Pending / Open Orders'],
+			['brackets', 'orders.tab.brackets', 'Active OTOCO Brackets'],
+			['history', 'orders.tab.history', 'Executed & Audit Trail'],
+			['reconciliation', 'orders.tab.reconciliation', 'Reconciliation Queue'],
+			['ticket', 'orders.tab.ticket', 'Order & Bracket Ticket'],
+		];
+
+		const updateBadge = (tabKey, count) => {
+			const badge = tabBadges[tabKey];
+			if (!badge) return;
+			const numeric = Number(count);
+			if (!Number.isFinite(numeric) || numeric < 0) return;
+			badge.textContent = String(Math.trunc(numeric));
+			if (tabKey === 'reconciliation') {
+				badge.className = numeric > 0 ? 'orders-tab-badge orders-tab-badge-warn' : 'orders-tab-badge';
+			}
+		};
+
+		const state = { onCountUpdate: updateBadge };
+		const panels = {
+			open: createOpenOrdersTab(deps, state),
+			brackets: createBracketsTab(deps, state),
+			history: createHistoryTab(deps),
+			reconciliation: createReconciliationTab(deps, state),
+			ticket: createTicketTab(deps),
+		};
+
+		const panelHost = element('div', { className: 'orders-panel-host' });
+		let activeTab = resolveInitialTab(deps);
+
+		tabDefs.forEach(([key]) => {
+			const panelEl = panels[key].element;
+			panelEl.setAttribute('role', 'tabpanel');
+			const isActive = key === activeTab;
+			panelEl.hidden = !isActive;
+			panelEl.setAttribute('aria-hidden', isActive ? 'false' : 'true');
+			panelHost.append(panelEl);
+		});
+
+		const activateTab = (tabKey, { autoLoad = true } = {}) => {
+			const target = DESK_TABS.includes(tabKey) ? tabKey : 'open';
+			activeTab = target;
+			tabDefs.forEach(([key]) => {
+				const btn = tabButtons[key];
+				const isActive = key === target;
+				if (btn && typeof btn.setAttribute === 'function') {
+					btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+				}
+				const panelEl = panels[key].element;
+				panelEl.hidden = !isActive;
+				panelEl.setAttribute('aria-hidden', isActive ? 'false' : 'true');
+			});
+			if (autoLoad && typeof panels[target].load === 'function') {
+				Promise.resolve(panels[target].load()).catch(() => {});
+			}
+		};
+
+		tabDefs.forEach(([key, i18nKey, fallback]) => {
+			const btn = element('button', {
+				className: 'orders-tab',
+				role: 'tab',
+				'data-tab': key,
+				'aria-selected': key === activeTab ? 'true' : 'false',
+			});
+			btn.type = 'button';
+			btn.append(element('span', { text: t(i18nKey, { default: fallback }) }));
+			if (key === 'open' || key === 'brackets' || key === 'reconciliation') {
+				const badge = element('span', { className: 'orders-tab-badge', text: '—' });
+				tabBadges[key] = badge;
+				btn.append(badge);
+			}
+			btn.addEventListener('click', () => activateTab(key));
+			tabButtons[key] = btn;
+			tabBar.append(btn);
+		});
+
+		wrap.append(header, tabBar, panelHost);
+		activateTab(activeTab, { autoLoad: true });
+
+		let unsubscribeSse = null;
+		if (typeof onSseEvent === 'function') {
+			unsubscribeSse = onSseEvent((eventType, payload) => {
+				if (!ORDER_SSE_EVENTS.includes(eventType)) return;
+				sseBadge.textContent = t('orders.sse.lastEvent', { default: 'Last sync: {event}', event: eventType });
+				sseBadge.className = 'status-badge status-ready';
+				if (eventType === 'trading-reconciliation-updated') {
+					const data = defaultAsObject(payload);
+					const rawCount = data.ambiguousReservationsCount !== undefined
+						? data.ambiguousReservationsCount
+						: data.ambiguousCount;
+					if (rawCount !== undefined && rawCount !== null && rawCount !== '') {
+						updateBadge('reconciliation', rawCount);
+					}
+					if (activeTab === 'reconciliation') {
+						Promise.resolve(panels.reconciliation.load()).catch(() => {});
+					}
+				} else if (eventType === 'trading-order-updated') {
+					if (activeTab === 'open') Promise.resolve(panels.open.load()).catch(() => {});
+					else if (activeTab === 'brackets') Promise.resolve(panels.brackets.load()).catch(() => {});
+				} else if (eventType === 'auto-trade-outcome') {
+					if (activeTab === 'open') Promise.resolve(panels.open.load()).catch(() => {});
+					else if (activeTab === 'brackets') Promise.resolve(panels.brackets.load()).catch(() => {});
+					else if (activeTab === 'reconciliation') Promise.resolve(panels.reconciliation.load()).catch(() => {});
+				}
+			});
+		}
+
+		const destroy = () => {
+			if (typeof unsubscribeSse === 'function') {
+				unsubscribeSse();
+				unsubscribeSse = null;
+			}
+		};
+		if (typeof onDetach === 'function') {
+			onDetach(destroy);
+		}
+		wrap.destroy = destroy;
+		wrap.activateTab = activateTab;
+		wrap.getActiveTab = () => activeTab;
+
 		return wrap;
 	}
 
 	return {
+		DESK_TABS,
+		ORDER_SSE_EVENTS,
 		ORDER_SUMMARY_FIELDS,
 		ORDER_IDENTIFIER_FIELDS,
 		ORDER_LIST_QUERY_VALIDATION,
 		formatOrderValue,
 		formatOrderEnvironment,
 		parseAlertTradeCandidate,
+		sanitizePayload,
+		computeFillProgress,
+		computeImpliedRiskReward,
+		formatEntryTtl,
+		buildCancelPayload,
+		buildResolvePayload,
+		buildObservationQuery,
+		extractCancelTargetFromBracket,
 		createOrderCard,
 		createTradeTicket,
 		createSpotBracketForm,

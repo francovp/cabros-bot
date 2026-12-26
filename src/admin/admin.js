@@ -5034,6 +5034,9 @@ const createOrdersDeps = () => ({
 	createResultTable,
 	canPerformMutation,
 	onSseEvent,
+	readConsoleParams,
+	onDetach: (fn) => { detachActiveViewPoll = fn; },
+	t: (typeof window !== 'undefined' && window.CabrosAdminI18n && window.CabrosAdminI18n.t) || undefined,
 });
 
 const formatOrderValue = (value) => {
