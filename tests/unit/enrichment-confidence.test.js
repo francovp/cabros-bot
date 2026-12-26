@@ -67,6 +67,15 @@ describe('enrichment confidence normalization and propagation (#1679)', () => {
 			})).toBeNull();
 		});
 
+		it('ignores nested confluence confidence when confluence evidence is absent', () => {
+			expect(resolveEnrichmentConfidence({
+				confluenceData: {
+					news: { count: 0 },
+					confluence: { recommendation: 'BUY', confidence: 'high', signals_agree: true },
+				},
+			})).toBeNull();
+		});
+
 		it('prefers explicit MCP confidence over nested sources', () => {
 			expect(resolveEnrichmentConfidence({
 				explicitConfidence: 0.91,

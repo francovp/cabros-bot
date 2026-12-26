@@ -68,7 +68,9 @@ function resolveEnrichmentConfidence({
 	const direct = normalizeConfidenceUnit(explicitConfidence);
 	if (direct !== null) return direct;
 
-	const nestedConfluence = confluenceData && typeof confluenceData === 'object'
+	const nestedConfluence = confluenceData
+		&& typeof confluenceData === 'object'
+		&& hasConfluenceEvidence(confluenceData)
 		? normalizeConfidenceUnit(confluenceData.confluence?.confidence)
 		: null;
 	if (nestedConfluence !== null) return nestedConfluence;
