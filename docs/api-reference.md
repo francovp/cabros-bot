@@ -465,6 +465,30 @@ Spot Demo BUY bracket responses can include `orderList.protectionStatus`, includ
 
 Bracket lifecycle detail has no expiry while pending or partially filled. Once terminal, `expiresAt` is set to one hour after the observed terminal transition and Firestore TTL cleanup is asynchronous; the permanent reservation remains keyed by the SHA-256 idempotency-key hash. The `/admin` Orders view has an operator-only bracket form whose latest-alert prices remain editable suggestions. No new environment or Firebase Remote Config setting is required.
 
+### GET /api/trading/binance/orders/open
+
+`GET /api/trading/binance/orders/open` is a strictly read-only Spot open-order view mounted behind the same `admin.viewer` / `BINANCE_TRADING_API_KEY` access gate as other Binance reads. It performs zero audit writes, zero trade-ledger writes, zero Firestore writes, and zero order mutations.
+
+Query parameters:
+- `symbol` (optional) — normalized uppercase Spot symbol matching `/^[A-Z0-9]{5,20}$/` from `BINANCE_TRADING_ALLOWED_SYMBOLS` (`400 INVALID_ORDER_REQUEST` if invalid or disallowed).
+
+Behavior:
+- When `symbol` is supplied, queries `client.getOpenOrders({ symbol })` with `BINANCE_TRADING_TIMEOUT_MS` and propagates single-symbol failures (`400 BINANCE_REQUEST_REJECTED` on definitive exchange rejection, `502 BINANCE_QUERY_FAILED` otherwise).
+- When `symbol` is omitted, queries all symbols in `BINANCE_TRADING_ALLOWED_SYMBOLS` with bounded concurrency (max 5 in flight) and collects per-symbol failures fail-open in `errors: [{ symbol, code, error }]` (sanitized, never leaking secrets or raw provider payloads) while still returning all successful orders.
+- Returns `{ success: true, environment, orders, count, symbolsQueried, errors }`. Returns `403 FEATURE_DISABLED` when `ENABLE_BINANCE_TRADING=false`, `503 BINANCE_TRADING_UNAVAILABLE` when unconfigured, and `503 BINANCE_CLIENT_UNAVAILABLE` if the client lacks `getOpenOrders`.
+
+### GET /api/trading/binance/brackets
+
+`GET /api/trading/binance/brackets` is a strictly read-only Firestore listing of active (non-terminal) OTOCO bracket orders mounted behind the Binance trading read gate (`admin.viewer` / `BINANCE_TRADING_API_KEY`). It makes zero Binance API calls, zero Firestore writes, and zero TTL mutations.
+
+Query parameters:
+- `environment` (optional) — `testnet`, `demo`, or `live` (defaults to `BINANCE_TRADING_ENV`; invalid -> `400 INVALID_REQUEST`).
+- `symbol` (optional) — normalized uppercase Spot symbol matching `/^[A-Z0-9]{5,20}$/` (invalid -> `400 INVALID_REQUEST`).
+- `limit` (optional) — integer `1`–`50` (default `20`; invalid -> `400 INVALID_REQUEST`).
+- `cursor` (optional) — non-empty safe document cursor ID from `pagination.nextCursor`.
+
+Returns `{ success: true, environment, brackets, count, pagination: { limit, nextCursor, hasMore, scanTruncated } }` where each bracket contains sanitized allow-listed fields only (never internal `docSnapshot`, `idempotencyKey`, or raw secrets). Returns `403 FEATURE_DISABLED` when `ENABLE_BINANCE_TRADING=false` and `503 STORAGE_UNAVAILABLE` when bracket storage is unavailable.
+
 ### POST /api/trading/binance/orders/preview
 
 `POST /api/trading/binance/orders/preview` returns a pre-trade cost preview without ever calling `submitNewOrder`. It is exposed behind the existing `admin.viewer`/`admin.operator` flow (API-key or Firebase bearer) and fails closed if neither mechanism is configured, mirroring the live endpoint.
@@ -535,6 +559,18 @@ Demo verification: keep `BINANCE_TRADING_ENV=testnet` and `AUTO_TRADE_DRY_RUN=tr
 ### GET /api/trading/auto-trade/status/:signalId
 
 `GET /api/trading/auto-trade/status/:signalId` returns the scoped, sanitized gate decision and lifecycle state for one signal ID (`blocked`, `reserved`, `submitted`, `partially_filled`, `filled`, `rejected` or `indeterminate` where evidenced), behind `admin.viewer` access. Unknown IDs return `404 SIGNAL_NOT_FOUND`; simulation records no status. The response never contains alert text, chat ids, credentials or provider payloads.
+
+### GET /api/trading/auto-trade/decisions
+
+`GET /api/trading/auto-trade/decisions` returns recent sanitized auto-trade execution-policy gate decisions recorded in this process, sorted newest-first (`updatedAt` descending), behind `admin.viewer` access. Strictly read-only with allow-listed fields (`signalId`, `verdict`, `reason`, `policyVersion`, `evidenceTime`, `state`, `symbol`, `side`, `recordedAt`, `updatedAt`, and optional sanitized `details`), never exposing alert text, chat IDs, credentials, or raw payloads.
+
+Query parameters:
+- `symbol` (optional) — symbol filter matching `/^[A-Z0-9._:-]{1,32}$/` (normalized uppercase).
+- `decision` / `verdict` (optional) — `would-submit`, `blocked`, or `unknown`.
+- `state` (optional) — `blocked`, `reserved`, `submitted`, `partially_filled`, `filled`, `rejected`, or `indeterminate`.
+- `limit` (optional) — integer `1`–`100` (default `50`).
+
+Returns `{ success: true, decisions, count, totalTracked, requestId }`. Invalid query parameters return `400 INVALID_REQUEST`. No new environment variables or Firebase Remote Config settings are introduced by these read-only endpoints.
 
 ### Binance USDⓈ-M Futures Sandbox (protected shorts, issue #1605)
 

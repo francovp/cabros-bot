@@ -6601,6 +6601,299 @@
         ]
       }
     },
+    "/api/trading/binance/orders/open": {
+      "get": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "Read currently open Binance Spot orders",
+        "description": "Queries Binance Spot open orders for a single allow-listed symbol or fans out across BINANCE_TRADING_ALLOWED_SYMBOLS with bounded concurrency (max 5 in flight). Strictly read-only: performs zero audit, ledger, or Firestore writes and zero order mutations. Multi-symbol fanout collects per-symbol failures fail-open in errors while still returning successful orders; single-symbol queries propagate definitive rejections as 400 and transient failures as 502. Authentication is conditional: when BINANCE_TRADING_API_KEY is configured, only the BinanceTradingApiKeyHeader is accepted. When unset, the route uses admin auth, which accepts Firebase bearer tokens when enabled and API-key credentials under the ADMIN_API_KEY/WEBHOOK_API_KEY fallback rules. Legacy query authentication requires ADMIN_API_KEY to be unset.",
+        "operationId": "getBinanceOpenOrders",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "description": "Optional Binance Spot symbol from BINANCE_TRADING_ALLOWED_SYMBOLS (e.g. BTCUSDT). Omit to query all configured allowed symbols.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9]{5,20}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sanitized open Binance Spot orders",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BinanceOpenOrdersResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "description": "Invalid or disallowed symbol, or definitive Binance rejection on single-symbol lookup",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Binance trading is disabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "502": {
+            "description": "Binance open orders query failed or timed out for a single-symbol lookup",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "503": {
+            "description": "Binance trading misconfigured or client unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BinanceTradingApiKeyHeader": []
+          },
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
+      }
+    },
+    "/api/trading/binance/brackets": {
+      "get": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "List active (non-terminal) Binance OTOCO bracket orders",
+        "description": "Reads active non-terminal OTOCO bracket records from Firestore storage with optional environment, symbol, limit, and cursor filtering. Strictly read-only: performs zero Binance API calls, zero Firestore writes, and zero TTL mutations, and strips internal snapshots or sensitive metadata. Authentication is conditional: when BINANCE_TRADING_API_KEY is configured, only the BinanceTradingApiKeyHeader is accepted. When unset, the route uses admin auth, which accepts Firebase bearer tokens when enabled and API-key credentials under the ADMIN_API_KEY/WEBHOOK_API_KEY fallback rules. Legacy query authentication requires ADMIN_API_KEY to be unset.",
+        "operationId": "getBinanceBrackets",
+        "parameters": [
+          {
+            "name": "environment",
+            "in": "query",
+            "required": false,
+            "description": "Binance trading environment (testnet, demo, or live). Defaults to BINANCE_TRADING_ENV.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "testnet",
+                "demo",
+                "live"
+              ]
+            }
+          },
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "description": "Optional Binance Spot symbol filter (e.g. BTCUSDT).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z0-9]{5,20}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum number of active brackets to return (1-50, default 20).",
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "minimum": 1,
+              "maximum": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Opaque cursor ID returned by pagination.nextCursor.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active non-terminal Binance OTOCO brackets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BinanceBracketsResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Binance trading is disabled or insufficient permissions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "description": "Bracket order storage is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BinanceTradingApiKeyHeader": []
+          },
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
+      }
+    },
     "/api/trading/binance/orders": {
       "get": {
         "tags": [
@@ -7253,6 +7546,144 @@
           {
             "BinanceTradingApiKeyHeader": []
           },
+          {
+            "AdminApiKeyHeader": []
+          },
+          {
+            "ApiKeyHeader": []
+          },
+          {
+            "ApiKeyQuery": []
+          },
+          {
+            "FirebaseBearerAuth": []
+          }
+        ],
+        "x-admin-role": "admin.viewer"
+      }
+    },
+    "/api/trading/auto-trade/decisions": {
+      "get": {
+        "tags": [
+          "Trading"
+        ],
+        "summary": "List recent auto-trade execution-policy gate decisions",
+        "description": "Returns recent sanitized execution-policy gate decisions and lifecycle states recorded in this process, sorted newest-first with optional filtering by symbol, decision/verdict, state, and limit. Requires admin.viewer or higher. Strictly read-only and never exposes alert text, chat IDs, credentials, or raw payloads.",
+        "operationId": "listAutoTradeGateDecisions",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "description": "Optional symbol filter (case-insensitive, normalized uppercase).",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "^[A-Z0-9._:-]{1,32}$"
+            }
+          },
+          {
+            "name": "decision",
+            "in": "query",
+            "required": false,
+            "description": "Filter by gate verdict (would-submit, blocked, or unknown).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "would-submit",
+                "blocked",
+                "unknown"
+              ]
+            }
+          },
+          {
+            "name": "verdict",
+            "in": "query",
+            "required": false,
+            "description": "Alias for decision query filter (would-submit, blocked, or unknown).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "would-submit",
+                "blocked",
+                "unknown"
+              ]
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "Filter by lifecycle state.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "blocked",
+                "reserved",
+                "submitted",
+                "partially_filled",
+                "filled",
+                "rejected",
+                "indeterminate"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum number of decisions to return (1-100, default 50).",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XRequestIdHeader"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recent sanitized auto-trade gate decisions",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestIdResponseHeader"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoTradeGateDecisionsResponse"
+                }
+              }
+            }
+          },
+          "304": {
+            "$ref": "#/components/responses/NotModified"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
           {
             "AdminApiKeyHeader": []
           },
@@ -26628,6 +27059,302 @@
         },
         "additionalProperties": false
       },
+      "BinanceOpenOrderError": {
+        "type": "object",
+        "required": [
+          "symbol",
+          "code",
+          "error"
+        ],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "example": "ETHUSDT"
+          },
+          "code": {
+            "type": "string",
+            "example": "BINANCE_QUERY_FAILED"
+          },
+          "error": {
+            "type": "string",
+            "example": "Binance open orders query timed out"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BinanceOpenOrdersResponse": {
+        "type": "object",
+        "required": [
+          "success",
+          "environment",
+          "orders",
+          "count",
+          "symbolsQueried",
+          "errors"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "testnet",
+              "demo",
+              "live"
+            ]
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JsonObject"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "symbolsQueried": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BinanceOpenOrderError"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "BinanceBracketRequestSummary": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "price": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "stopPrice": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "stopLimitPrice": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "takeProfitPrice": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "timeInForce": {
+            "type": "string"
+          },
+          "signalTimeframe": {
+            "type": "string"
+          },
+          "entryExpiresAt": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "alertId": {
+            "type": "string"
+          },
+          "setupType": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BinanceBracketRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "environment",
+          "symbol",
+          "orderListId",
+          "listClientOrderId",
+          "status",
+          "pendingFillReconcile",
+          "cancelReason",
+          "request",
+          "orderList",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "testnet",
+              "demo",
+              "live"
+            ]
+          },
+          "symbol": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "orderListId": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "listClientOrderId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "pendingFillReconcile": {
+            "type": "boolean"
+          },
+          "cancelReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BinanceBracketRequestSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "orderList": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BinanceSpotOrderList"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "BinanceBracketsPagination": {
+        "type": "object",
+        "required": [
+          "limit",
+          "nextCursor",
+          "hasMore",
+          "scanTruncated"
+        ],
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "scanTruncated": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BinanceBracketsResponse": {
+        "type": "object",
+        "required": [
+          "success",
+          "environment",
+          "brackets",
+          "count",
+          "pagination"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "testnet",
+              "demo",
+              "live"
+            ]
+          },
+          "brackets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BinanceBracketRecord"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/BinanceBracketsPagination"
+          }
+        },
+        "additionalProperties": false
+      },
       "BinanceOrderPreviewRequest": {
         "type": "object",
         "description": "Pre-trade preview body. The endpoint never calls submitNewOrder; the response includes a 5-second expiresAt token. maxSlippageBps is honored for MARKET BUY orders that include a depth snapshot.",
@@ -31441,6 +32168,144 @@
           "signalId",
           "status"
         ]
+      },
+      "AutoTradeGateDecisionListItem": {
+        "type": "object",
+        "required": [
+          "signalId",
+          "verdict",
+          "reason",
+          "policyVersion",
+          "evidenceTime",
+          "state",
+          "symbol",
+          "side",
+          "recordedAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "signalId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "would-submit",
+              "blocked",
+              "unknown"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "policyVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidenceTime": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "blocked",
+              "reserved",
+              "submitted",
+              "partially_filled",
+              "filled",
+              "rejected",
+              "indeterminate"
+            ]
+          },
+          "symbol": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "side": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "BUY",
+              "SELL",
+              null
+            ]
+          },
+          "recordedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "reservationId": {
+                "type": "string"
+              },
+              "orderId": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "errorCategory": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "AutoTradeGateDecisionsResponse": {
+        "type": "object",
+        "required": [
+          "success",
+          "decisions",
+          "count",
+          "totalTracked"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutoTradeGateDecisionListItem"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalTracked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "NewsMonitorCacheDependency": {
         "type": "object",

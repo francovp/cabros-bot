@@ -765,12 +765,80 @@ async function getBinanceAccountBalances(req, res) {
 	}
 }
 
+async function getBinanceOpenOrders(req, res) {
+	try {
+		const result = await binanceOrderService.getOpenOrders(req.query, {
+			signal: req.requestDeadlineSignal,
+			deadlineAt: req.requestDeadlineAt,
+		});
+		return res.status(200).json(result);
+	} catch (error) {
+		if (error instanceof BinanceOrderRequestError || error instanceof BinanceOrderServiceError) {
+			console.warn('[BinanceOrdersController] open orders query rejected', { code: error.code });
+			return sendErrorFrom(res, error.statusCode || 400, {
+				success: false,
+				error: error.message,
+				code: error.code,
+			}, { req });
+		}
+
+		console.error('[BinanceOrdersController] open orders query failed', { code: 'BINANCE_QUERY_FAILED' });
+		sentryService.captureRuntimeError({
+			channel: 'binance-orders-controller',
+			error,
+			http: {
+				endpoint: '/api/trading/binance/orders/open',
+				method: 'GET',
+				statusCode: 502,
+			},
+		});
+		return sendErrorFrom(res, 502, {
+			success: false,
+			error: 'Binance open orders query failed',
+			code: 'BINANCE_QUERY_FAILED',
+		}, { req });
+	}
+}
+
+async function getBinanceBrackets(req, res) {
+	try {
+		const result = await binanceOrderService.listActiveBrackets(req.query);
+		return res.status(200).json(result);
+	} catch (error) {
+		if (error instanceof BinanceOrderRequestError || error instanceof BinanceOrderServiceError) {
+			console.warn('[BinanceOrdersController] brackets query rejected', { code: error.code });
+			return sendErrorFrom(res, error.statusCode || 400, {
+				success: false,
+				error: error.message,
+				code: error.code,
+			}, { req });
+		}
+
+		console.error('[BinanceOrdersController] brackets query failed', { code: 'INTERNAL_ERROR' });
+		sentryService.captureRuntimeError({
+			channel: 'binance-orders-controller',
+			error,
+			http: {
+				endpoint: '/api/trading/binance/brackets',
+				method: 'GET',
+				statusCode: 500,
+			},
+		});
+		return sendErrorFrom(res, 500, {
+			success: false,
+			error: 'Failed to retrieve active Binance bracket orders',
+			code: 'INTERNAL_ERROR',
+		}, { req });
+	}
+}
+
 module.exports = {
 	postBinanceOrder,
 	getBinanceOrders,
+	getBinanceOpenOrders,
+	getBinanceBrackets,
 	deleteBinanceOrder,
 	getBinanceOrderAudit,
 	postBinanceOrderPreview,
 	getBinanceAccountBalances,
 };
-

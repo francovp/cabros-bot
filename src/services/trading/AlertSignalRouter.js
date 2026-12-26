@@ -1096,7 +1096,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			|| evidence.executionOptIn !== true || !identityMatches || !evidenceMatches) {
 			const reason = stored && evidence && (!identityMatches || !evidenceMatches)
 				? 'INPUTS_CHANGED' : 'SIGNAL_NOT_VERIFIED';
-			executionGate.recordDecision(signalId, { signalId, verdict: 'blocked', reason });
+			executionGate.recordDecision(signalId, { signalId, verdict: 'blocked', reason, symbol, side });
 			return { executed: false, reason };
 		}
 		gateStoredOccurrence = stored;
@@ -1143,7 +1143,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		// Still scope a block that carries no occurrence id to the request's
 		// signal ID so operators can find it in the status endpoint.
 		if (!decision.signalId && typeof signalId === 'string' && signalId) {
-			executionGate.recordDecision(signalId, decision);
+			executionGate.recordDecision(signalId, decision, { symbol, side });
 		}
 		if (decision.verdict !== 'would-submit') {
 			console.info('[AlertSignalRouter] execution policy blocked', {

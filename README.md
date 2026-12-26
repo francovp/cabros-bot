@@ -194,6 +194,9 @@ Webhook ingest uses `WEBHOOK_API_KEY`. Admin/operator routes accept Firebase ID 
 | `POST` | `/api/trading/binance/orders/preview` | Pre-trade Binance Spot cost & slippage preview | [API Reference](docs/api-reference.md#post-apitradingbinanceorderspreview) |
 | `POST` | `/api/trading/binance/orders` | Operator-gated Binance Spot market, limit, contingent, and native `BRACKET_LIMIT` OTOCO orders | [API Reference](docs/api-reference.md#post-apitradingbinanceorders) |
 | `GET`/`DELETE` | `/api/trading/binance/orders` | Read recent orders or reconcile order lists (or observe them no-write with `?mode=observation`); cancel a single order | [API Reference](docs/api-reference.md#post-apitradingbinanceorders) |
+| `GET` | `/api/trading/binance/orders/open` | Read open Spot orders; requires `admin.viewer` or API key and enabled Binance trading | [API Reference](docs/api-reference.md) |
+| `GET` | `/api/trading/binance/brackets` | Read active bracket orders with pagination; requires `admin.viewer` or API key and enabled Binance trading | [API Reference](docs/api-reference.md) |
+| `GET` | `/api/trading/auto-trade/decisions` | Read sanitized gate decisions; requires `admin.viewer` or API key | [API Reference](docs/api-reference.md) |
 | `GET` | `/api/trading/binance/account/balances` | Read-only Binance Spot balances for allowed assets | [API Reference](docs/api-reference.md#get-apitradingbinanceaccountbalances) |
 | `GET`/`POST` | `/api/trading/binance/pause` | Read or activate the operator runtime kill-switch for Binance Spot orders | [API Reference](docs/api-reference.md) |
 | `POST` | `/api/trading/binance/resume` | Clear the operator runtime kill-switch and resume Binance Spot order flow | [API Reference](docs/api-reference.md) |
