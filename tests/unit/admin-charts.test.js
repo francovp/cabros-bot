@@ -18,23 +18,55 @@ const CONSOL_SOURCES = fs.readdirSync(ADMIN_DIR)
 const CONSOLE_SOURCE = CONSOL_SOURCES.find(({ file }) => file === 'admin.js').source;
 
 class FakeNode {
-	constructor(tagName, namespaceURI = null) {
+	constructor(tagName, namespaceURI = null, ownerDocument = null) {
 		this.tagName = String(tagName).toUpperCase();
 		this.namespaceURI = namespaceURI;
+		this._ownerDocument = ownerDocument;
 		this.children = [];
 		this.attributes = {};
+		this.listeners = {};
+		this.scrollLeft = 0;
 		this._text = '';
-		// The DOM exposes `className` for both HTML and SVG elements, so back it with the
-		// `class` attribute to catch paint classes that were applied with setAttribute.
-		Object.defineProperty(this, 'className', {
-			configurable: true,
-			get() {
-				return Object.hasOwn(this.attributes, 'class') ? this.attributes.class : '';
+		const node = this;
+		if (namespaceURI === SVG_NS) {
+			// Real browsers expose SVGElement.className as a read-only SVGAnimatedString.
+			Object.defineProperty(this, 'className', {
+				configurable: true,
+				get() {
+					const val = Object.hasOwn(node.attributes, 'class') ? node.attributes.class : '';
+					return { baseVal: val, animVal: val };
+				},
+			});
+		} else {
+			Object.defineProperty(this, 'className', {
+				configurable: true,
+				get() {
+					return Object.hasOwn(this.attributes, 'class') ? this.attributes.class : '';
+				},
+				set(value) {
+					this.attributes.class = String(value);
+				},
+			});
+		}
+		this.classList = {
+			contains(name) {
+				const raw = Object.hasOwn(node.attributes, 'class') ? node.attributes.class : '';
+				return String(raw).split(/\s+/).filter(Boolean).includes(name);
 			},
-			set(value) {
-				this.attributes.class = String(value);
+			add(...names) {
+				const raw = Object.hasOwn(node.attributes, 'class') ? node.attributes.class : '';
+				const list = String(raw).split(/\s+/).filter(Boolean);
+				names.forEach((name) => {
+					if (name && !list.includes(name)) list.push(name);
+				});
+				node.attributes.class = list.join(' ');
 			},
-		});
+			remove(...names) {
+				const raw = Object.hasOwn(node.attributes, 'class') ? node.attributes.class : '';
+				const list = String(raw).split(/\s+/).filter((item) => item && !names.includes(item));
+				node.attributes.class = list.join(' ');
+			},
+		};
 		FORBIDDEN_SINKS.forEach((name) => {
 			Object.defineProperty(this, name, {
 				configurable: true,
@@ -64,6 +96,12 @@ class FakeNode {
 		});
 	}
 
+	replaceChildren(...nodes) {
+		this.children = [];
+		this._text = '';
+		this.append(...nodes);
+	}
+
 	setAttribute(name, value) {
 		this.attributes[name] = String(value);
 	}
@@ -71,14 +109,50 @@ class FakeNode {
 	getAttribute(name) {
 		return Object.hasOwn(this.attributes, name) ? this.attributes[name] : null;
 	}
+
+	hasAttribute(name) {
+		return Object.hasOwn(this.attributes, name);
+	}
+
+	removeAttribute(name) {
+		delete this.attributes[name];
+	}
+
+	focus() {
+		if (this._ownerDocument) {
+			this._ownerDocument.activeElement = this;
+		}
+	}
+
+	addEventListener(type, listener) {
+		(this.listeners[type] ||= []).push(listener);
+	}
+
+	removeEventListener(type, listener) {
+		if (!this.listeners[type]) return;
+		this.listeners[type] = this.listeners[type].filter((fn) => fn !== listener);
+	}
+
+	dispatchEvent(eventOrType) {
+		const event = typeof eventOrType === 'string' ? { type: eventOrType } : { ...eventOrType };
+		if (!event.target) event.target = this;
+		if (!event.currentTarget) event.currentTarget = this;
+		if (typeof event.preventDefault !== 'function') {
+			event.defaultPrevented = false;
+			event.preventDefault = function preventDefault() { this.defaultPrevented = true; };
+		}
+		(this.listeners[event.type] || []).slice().forEach((listener) => listener(event));
+		return event;
+	}
 }
 
 const createDocument = () => {
 	const document = {
-		createElement: (tag) => new FakeNode(tag),
+		activeElement: null,
+		createElement: (tag) => new FakeNode(tag, null, document),
 		createElementNS: (namespaceURI, tag) => {
 			if (namespaceURI !== SVG_NS) throw new Error(`Unexpected SVG namespace: ${namespaceURI}`);
-			return new FakeNode(tag, namespaceURI);
+			return new FakeNode(tag, namespaceURI, document);
 		},
 	};
 	Object.defineProperty(document, 'write', {
@@ -99,7 +173,7 @@ const loadCharts = () => {
 
 const walk = (node, visit) => {
 	visit(node);
-	node.children.forEach((child) => walk(child, visit));
+	Array.from(node.children || []).forEach((child) => walk(child, visit));
 };
 
 const byTag = (root, tagName) => {
@@ -118,7 +192,12 @@ const svgOf = (root) => {
 	return found[0];
 };
 
-const classesOf = (node) => String(node.className || '').split(/\s+/).filter(Boolean);
+const classesOf = (node) => {
+	const raw = typeof node.getAttribute === 'function'
+		? node.getAttribute('class')
+		: (typeof node.className === 'string' ? node.className : '');
+	return String(raw || '').split(/\s+/).filter(Boolean);
+};
 
 const viewBoxOf = (root) => {
 	const box = String(svgOf(root).getAttribute('viewBox') || '').split(/\s+/).map(Number);
@@ -151,14 +230,27 @@ const tableRows = (root) => byTag(root, 'tr').slice(1).map((row) => byTag(row, '
 
 describe('admin chart primitives', () => {
 	let charts;
+	let doc;
 
 	beforeEach(() => {
-		({ charts } = loadCharts());
+		({ charts, document: doc } = loadCharts());
 	});
 
 	describe('module surface', () => {
-		it('exposes the four documented render functions on the browser global', () => {
-			['sparkline', 'lineChart', 'barChart', 'donutChart'].forEach((name) => {
+		const documentedExports = [
+			'sparkline',
+			'lineChart',
+			'barChart',
+			'groupedBarChart',
+			'donutChart',
+			'equityChart',
+			'drawdownChart',
+			'columnChart',
+			'createLiveChart',
+		];
+
+		it('exposes all documented render functions on the browser global', () => {
+			documentedExports.forEach((name) => {
 				expect(typeof charts[name]).toBe('function');
 			});
 			expect(charts.SERIES_SLOTS).toBe(6);
@@ -167,7 +259,7 @@ describe('admin chart primitives', () => {
 
 		it('is also requireable as a CommonJS module for node-side assertions', () => {
 			const required = require('../../src/admin/admin-charts');
-			['sparkline', 'lineChart', 'barChart', 'donutChart'].forEach((name) => {
+			documentedExports.forEach((name) => {
 				expect(typeof required[name]).toBe('function');
 			});
 		});
@@ -651,6 +743,571 @@ describe('admin chart primitives', () => {
 		});
 	});
 
+	describe('equityChart', () => {
+		it('bounds long equity and drawdown labels without losing table values', () => {
+			const label = 'very-long-bucket-'.repeat(20);
+			for (const render of [charts.equityChart, charts.drawdownChart]) {
+				const chart = render([{ date: label, value: 10 }]);
+				const { width } = viewBoxOf(chart);
+				for (const item of textBoxes(chart)) {
+					const size = item.text.length * item.fontSize * 0.6;
+					const left = item.anchor === 'end' ? item.x - size : item.anchor === 'middle' ? item.x - size / 2 : item.x;
+					const right = item.anchor === 'end' ? item.x : item.anchor === 'middle' ? item.x + size / 2 : item.x + size;
+					expect(left).toBeGreaterThanOrEqual(0);
+					expect(right).toBeLessThanOrEqual(width);
+				}
+				expect(tableRows(chart)[0][0]).toBe(label);
+			}
+		});
+
+		it('reserves enough space for wide glyphs in axis labels', () => {
+			const chart = charts.equityChart([{ date: 'W'.repeat(400), value: 10 }]);
+			const label = textBoxes(chart).find((item) => item.text.startsWith('WWW'));
+			const estimatedWidth = label.text.length * label.fontSize * 1.2;
+			expect(label.x - estimatedWidth / 2).toBeGreaterThanOrEqual(0);
+			expect(label.x + estimatedWidth / 2).toBeLessThanOrEqual(viewBoxOf(chart).width);
+		});
+		const byClass = (root, cls) => {
+			const matches = [];
+			walk(root, (node) => {
+				if (classesOf(node).includes(cls)) matches.push(node);
+			});
+			return matches;
+		};
+
+		it('splits area fills at zero with linear interpolation for mixed positive/negative curves', () => {
+			const node = charts.equityChart([
+				{ date: '2026-01-01', cumulativePnl: -10 },
+				{ date: '2026-01-02', cumulativePnl: 10 },
+				{ date: '2026-01-03', cumulativePnl: -10 },
+			], { label: 'Cumulative P&L' });
+
+			const posAreas = byClass(node, 'chart-area-positive');
+			const negAreas = byClass(node, 'chart-area-negative');
+			const lines = byClass(node, 'chart-equity-line');
+			const zeroLine = byClass(node, 'chart-zero-line');
+
+			expect(zeroLine).toHaveLength(1);
+			expect(lines).toHaveLength(1);
+			expect(posAreas).toHaveLength(1);
+			expect(negAreas).toHaveLength(2);
+			// Crossings occur halfway between point 0->1 and 1->2; verify y0 matches zeroLine y1.
+			const y0 = zeroLine[0].getAttribute('y1');
+			expect(posAreas[0].getAttribute('d')).toContain(`,${y0}`);
+			expect(negAreas[0].getAttribute('d')).toContain(`,${y0}`);
+			expect(svgOf(node).getAttribute('aria-label')).toContain('Cumulative P&L');
+			expect(tableRows(byTag(node, 'details')[0])).toEqual([
+				['2026-01-01', '-10'],
+				['2026-01-02', '10'],
+				['2026-01-03', '-10'],
+			]);
+			expectNoBrokenNumbers(node);
+		});
+
+		it('renders only positive area for all-positive series and only negative area for all-negative series', () => {
+			const pos = charts.equityChart([{ x: 'D1', y: 10 }, { x: 'D2', y: 25 }], { xKey: 'x', yKey: 'y' });
+			expect(byClass(pos, 'chart-area-positive')).toHaveLength(1);
+			expect(byClass(pos, 'chart-area-negative')).toHaveLength(0);
+			expectNoBrokenNumbers(pos);
+
+			const neg = charts.equityChart([{ x: 'D1', y: -15 }, { x: 'D2', y: -5 }], { xKey: 'x', yKey: 'y' });
+			expect(byClass(neg, 'chart-area-positive')).toHaveLength(0);
+			expect(byClass(neg, 'chart-area-negative')).toHaveLength(1);
+			expectNoBrokenNumbers(neg);
+		});
+
+		it('handles flat zero, single point, numeric array, and non-finite gaps without NaN geometry', () => {
+			const flatZero = charts.equityChart([0, 0, 0], { label: 'Flat Zero' });
+			expect(byClass(flatZero, 'chart-zero-line')).toHaveLength(1);
+			expect(byClass(flatZero, 'chart-area-positive')).toHaveLength(0);
+			expect(byClass(flatZero, 'chart-area-negative')).toHaveLength(0);
+			expectNoBrokenNumbers(flatZero);
+
+			const single = charts.equityChart([{ label: 'Only', value: 42 }]);
+			expect(byClass(single, 'chart-zero-line')).toHaveLength(1);
+			expect(byClass(single, 'chart-equity-point')).toHaveLength(1);
+			expect(byTag(single, 'circle').filter((c) => classesOf(c).includes('chart-equity-point'))).toHaveLength(1);
+			expectNoBrokenNumbers(single);
+
+			const gappy = charts.equityChart([
+				{ date: 'D1', cumulativePnl: 10 },
+				{ date: 'D2', cumulativePnl: Number.NaN },
+				{ date: 'D3', cumulativePnl: 20 },
+				{ date: 'D4', cumulativePnl: 30 },
+			]);
+			expect(byClass(gappy, 'chart-equity-line')).toHaveLength(1);
+			expect(byClass(gappy, 'chart-equity-point')).toHaveLength(1);
+			expect(tableRows(byTag(gappy, 'details')[0])).toEqual([
+				['D1', '10'],
+				['D2', '—'],
+				['D3', '20'],
+				['D4', '30'],
+			]);
+			expectNoBrokenNumbers(gappy);
+		});
+	});
+
+	describe('drawdownChart', () => {
+		const byClass = (root, cls) => {
+			const matches = [];
+			walk(root, (node) => {
+				if (classesOf(node).includes(cls)) matches.push(node);
+			});
+			return matches;
+		};
+
+		it('computes peak-to-trough drawdown from cumulative equity starting with peak 0', () => {
+			const node = charts.drawdownChart([
+				{ date: 'D1', cumulativePnl: 100 },
+				{ date: 'D2', cumulativePnl: 120 },
+				{ date: 'D3', cumulativePnl: 90 },
+				{ date: 'D4', cumulativePnl: 110 },
+				{ date: 'D5', cumulativePnl: 130 },
+			], { label: 'Account drawdown' });
+
+			const zeroLine = byClass(node, 'chart-zero-line')[0];
+			expect(Number(zeroLine.getAttribute('y1'))).toBe(16);
+			expect(byClass(node, 'chart-drawdown-area')).toHaveLength(1);
+			expect(byClass(node, 'chart-drawdown-line')).toHaveLength(1);
+			expect(svgOf(node).getAttribute('aria-label')).toContain('-30');
+			expect(tableRows(byTag(node, 'details')[0])).toEqual([
+				['D1', '0', '100', '100'],
+				['D2', '0', '120', '120'],
+				['D3', '-30', '120', '90'],
+				['D4', '-10', '120', '110'],
+				['D5', '0', '130', '130'],
+			]);
+			expectNoBrokenNumbers(node);
+		});
+
+		it('handles negative start, rising-only equity, precomputed mode, and non-finite gaps', () => {
+			const negStart = charts.drawdownChart([-25, -10, 15]);
+			expect(tableRows(byTag(negStart, 'details')[0])).toEqual([
+				['1', '-25', '0', '-25'],
+				['2', '-10', '0', '-10'],
+				['3', '0', '15', '15'],
+			]);
+			expectNoBrokenNumbers(negStart);
+
+			const rising = charts.drawdownChart([10, 20, 30]);
+			expect(Number(byClass(rising, 'chart-zero-line')[0].getAttribute('y1'))).toBe(16);
+			expectNoBrokenNumbers(rising);
+
+			const precomputed = charts.drawdownChart([
+				{ date: 'D1', drawdown: -5 },
+				{ date: 'D2', drawdown: -20 },
+				{ date: 'D3', drawdown: 0 },
+			], { yKey: 'drawdown', precomputed: true });
+			expect(tableRows(byTag(precomputed, 'details')[0])).toEqual([
+				['D1', '-5'],
+				['D2', '-20'],
+				['D3', '0'],
+			]);
+			expectNoBrokenNumbers(precomputed);
+
+			const singleDd = charts.drawdownChart([{ date: 'D1', cumulativePnl: 10 }]);
+			expect(byClass(singleDd, 'chart-drawdown-point')).toHaveLength(1);
+			expectNoBrokenNumbers(singleDd);
+
+			const precomputedPos = charts.drawdownChart([
+				{ date: 'D1', drawdown: 5 },
+				{ date: 'D2', drawdown: -10 },
+			], { yKey: 'drawdown', precomputed: true });
+			const ddCircles = byClass(precomputedPos, 'chart-drawdown-point');
+			expect(ddCircles).toHaveLength(0);
+			expect(byClass(precomputedPos, 'chart-drawdown-line')).toHaveLength(1);
+			expectNoBrokenNumbers(precomputedPos);
+
+			const gappy = charts.drawdownChart([
+				{ date: 'D1', value: 10 },
+				{ date: 'D2', value: null },
+				{ date: 'D3', value: 5 },
+				{ date: 'D4', value: 2 },
+			]);
+			expect(byClass(gappy, 'chart-drawdown-line')).toHaveLength(1);
+			expect(byClass(gappy, 'chart-drawdown-point')).toHaveLength(1);
+			expectNoBrokenNumbers(gappy);
+		});
+	});
+
+	describe('columnChart', () => {
+		it('keeps long bucket labels inside the viewBox while preserving table values', () => {
+			const label = 'very-long-bucket-'.repeat(20);
+			for (const rows of [[{ date: label, realizedPnl: 1 }], [{ date: label, realizedPnl: 1 }, { date: label, realizedPnl: 2 }]]) {
+				const chart = charts.columnChart(rows);
+				const { width } = viewBoxOf(chart);
+				for (const item of textBoxes(chart)) {
+					const size = item.text.length * item.fontSize * 0.6;
+					const left = item.anchor === 'end' ? item.x - size : item.anchor === 'middle' ? item.x - size / 2 : item.x;
+					const right = item.anchor === 'end' ? item.x : item.anchor === 'middle' ? item.x + size / 2 : item.x + size;
+					expect(left).toBeGreaterThanOrEqual(0);
+					expect(right).toBeLessThanOrEqual(width);
+				}
+				expect(tableRows(chart)[0][0]).toBe(label);
+			}
+		});
+		const byClass = (root, cls) => {
+			const matches = [];
+			walk(root, (node) => {
+				if (classesOf(node).includes(cls)) matches.push(node);
+			});
+			return matches;
+		};
+
+		it('anchors positive and negative columns at zero with start/mid/end x labels', () => {
+			const node = charts.columnChart([
+				{ date: 'D1', realizedPnl: 40 },
+				{ date: 'D2', realizedPnl: -20 },
+				{ date: 'D3', realizedPnl: 15 },
+			], { label: 'Daily Realized P&L' });
+
+			const svg = svgOf(node);
+			expect(classesOf(svg)).toContain('chart-column-svg');
+			const zeroLine = byClass(node, 'chart-zero-line')[0];
+			const yZero = Number(zeroLine.getAttribute('y1'));
+			const posCols = byClass(node, 'chart-column-positive');
+			const negCols = byClass(node, 'chart-column-negative');
+
+			expect(posCols).toHaveLength(2);
+			expect(negCols).toHaveLength(1);
+			expect(Number(posCols[0].getAttribute('y')) + Number(posCols[0].getAttribute('height'))).toBeCloseTo(yZero, 1);
+			expect(Number(negCols[0].getAttribute('y'))).toBeCloseTo(yZero, 1);
+			expect(byTag(node, 'text').map((t) => t.textContent)).toEqual(expect.arrayContaining(['D1', 'D2', 'D3']));
+			expectNoBrokenNumbers(node);
+		});
+
+		it('handles single bucket, all-zero, and non-finite buckets without broken numbers', () => {
+			const single = charts.columnChart([{ label: 'Only', value: -12 }]);
+			expect(byClass(single, 'chart-column-negative')).toHaveLength(1);
+			expectNoBrokenNumbers(single);
+
+			const gappy = charts.columnChart([
+				{ label: 'B1', value: 10 },
+				{ label: 'B2', value: 'bad' },
+				{ label: 'B3', value: -5 },
+			]);
+			expect(byClass(gappy, 'chart-column-positive')).toHaveLength(1);
+			expect(byClass(gappy, 'chart-column-negative')).toHaveLength(1);
+			expect(tableRows(byTag(gappy, 'details')[0])).toEqual([
+				['B1', '10'],
+				['B2', '—'],
+				['B3', '-5'],
+			]);
+			expectNoBrokenNumbers(gappy);
+		});
+	});
+
+	describe('interactive crosshair and accessible tooltip', () => {
+		const byClass = (root, cls) => {
+			const matches = [];
+			walk(root, (node) => {
+				if (classesOf(node).includes(cls)) matches.push(node);
+			});
+			return matches;
+		};
+
+		it('navigates points via keyboard on .chart-scroll and resets on Escape across interactive charts', () => {
+			const line = charts.lineChart([
+				{ label: 'P&L', points: [{ t: 'T1', v: 10 }, { t: 'T2', v: 25 }, { t: 'T3', v: 15 }] },
+			], { xKey: 't', yKey: 'v', label: 'Line' });
+			const equity = charts.equityChart([
+				{ date: '2026-01-01', cumulativePnl: 100 },
+				{ date: '2026-01-02', cumulativePnl: 150 },
+				{ date: '2026-01-03', cumulativePnl: 120 },
+			], { label: 'Equity' });
+			const drawdown = charts.drawdownChart([
+				{ date: '2026-01-01', cumulativePnl: 100 },
+				{ date: '2026-01-02', cumulativePnl: 120 },
+				{ date: '2026-01-03', cumulativePnl: 90 },
+			], { label: 'Drawdown' });
+			const column = charts.columnChart([
+				{ date: '2026-01-01', realizedPnl: 10 },
+				{ date: '2026-01-02', realizedPnl: -5 },
+			], { label: 'Daily P&L' });
+
+			[line, equity, drawdown, column].forEach((chart) => {
+				const scroller = byClass(chart, 'chart-scroll')[0];
+				const crosshair = byClass(chart, 'chart-crosshair')[0];
+				const tooltip = byClass(chart, 'chart-tooltip')[0];
+				const initialHint = tooltip.textContent;
+
+				expect(tooltip.getAttribute('role')).toBe('status');
+				expect(tooltip.getAttribute('aria-live')).toBe('polite');
+				expect(crosshair.getAttribute('hidden')).not.toBeNull();
+
+				const rightEv = scroller.dispatchEvent({ type: 'keydown', key: 'ArrowRight' });
+				expect(rightEv.defaultPrevented).toBe(true);
+				expect(crosshair.getAttribute('hidden')).toBeNull();
+				expect(tooltip.textContent).not.toBe(initialHint);
+
+				scroller.dispatchEvent({ type: 'keydown', key: 'End' });
+				const xAtEnd = crosshair.getAttribute('x1');
+				scroller.dispatchEvent({ type: 'keydown', key: 'Home' });
+				const xAtHome = crosshair.getAttribute('x1');
+				expect(Number(xAtEnd)).toBeGreaterThan(Number(xAtHome));
+
+				scroller.dispatchEvent({ type: 'keydown', key: 'ArrowRight' });
+				expect(Number(crosshair.getAttribute('x1'))).toBeGreaterThan(Number(xAtHome));
+				scroller.dispatchEvent({ type: 'keydown', key: 'ArrowLeft' });
+				expect(crosshair.getAttribute('x1')).toBe(xAtHome);
+
+				scroller.dispatchEvent({ type: 'keydown', key: 'Escape' });
+				expect(crosshair.getAttribute('hidden')).not.toBeNull();
+				expect(tooltip.textContent).toBe(initialHint);
+			});
+
+			// Verify drawdown tooltip includes peak & drawdown and column toggles active class
+			const ddScroller = byClass(drawdown, 'chart-scroll')[0];
+			const ddTooltip = byClass(drawdown, 'chart-tooltip')[0];
+			ddScroller.dispatchEvent({ type: 'keydown', key: 'End' });
+			expect(ddTooltip.textContent).toContain('-30');
+			expect(ddTooltip.textContent).toContain('120');
+
+			const eqScroller = byClass(equity, 'chart-scroll')[0];
+			const eqMarker = byClass(equity, 'chart-point-active')[0];
+			expect(eqMarker.getAttribute('hidden')).not.toBeNull();
+			eqScroller.dispatchEvent({ type: 'keydown', key: 'ArrowRight' });
+			expect(eqMarker.getAttribute('hidden')).toBeNull();
+			eqScroller.dispatchEvent({ type: 'keydown', key: 'Escape' });
+			expect(eqMarker.getAttribute('hidden')).not.toBeNull();
+
+			const colScroller = byClass(column, 'chart-scroll')[0];
+			colScroller.dispatchEvent({ type: 'keydown', key: 'ArrowRight' });
+			expect(byClass(column, 'chart-column-active')).toHaveLength(1);
+			colScroller.dispatchEvent({ type: 'keydown', key: 'Escape' });
+			expect(byClass(column, 'chart-column-active')).toHaveLength(0);
+		});
+
+		it('keeps keyboard selection visible and column endpoint labels inside the viewBox', () => {
+			const rows = Array.from({ length: 30 }, (_, i) => ({ date: `2026-01-${String(i + 1).padStart(2, '0')}T12:00:00.000Z`, realizedPnl: i }));
+			const chart = charts.columnChart(rows);
+			const scroller = byClass(chart, 'chart-scroll')[0];
+			const svg = scroller.children[0];
+			scroller.clientWidth = 320;
+			svg.getBoundingClientRect = () => ({ left: -scroller.scrollLeft, width: 720 });
+			scroller.getBoundingClientRect = () => ({ left: 0, right: 320, width: 320 });
+			scroller.dispatchEvent({ type: 'keydown', key: 'End' });
+			expect(scroller.scrollLeft).toBeGreaterThan(0);
+			const labels = svg.children.filter((node) => node.tagName === 'TEXT' && node.textContent.includes('T12:00'));
+			expect(labels[0].getAttribute('text-anchor')).toBe('start');
+			expect(labels[labels.length - 1].getAttribute('text-anchor')).toBe('end');
+		});
+
+		it('updates on pointerenter over .chart-hit-target and resets on mouseleave', () => {
+			const equity = charts.equityChart([
+				{ date: 'D1', value: 10 },
+				{ date: 'D2', value: 35 },
+			], { label: 'Equity' });
+			const targets = byClass(equity, 'chart-hit-target');
+			const crosshair = byClass(equity, 'chart-crosshair')[0];
+			const tooltip = byClass(equity, 'chart-tooltip')[0];
+			const marker = byClass(equity, 'chart-point-active')[0];
+			const svg = svgOf(equity);
+			const hint = tooltip.textContent;
+
+			expect(targets).toHaveLength(2);
+			targets[1].dispatchEvent('pointerenter');
+			expect(crosshair.getAttribute('hidden')).toBeNull();
+			expect(marker.getAttribute('hidden')).toBeNull();
+			expect(tooltip.textContent).toContain('D2');
+			expect(tooltip.textContent).toContain('35');
+			expect(tooltip.textContent).toContain('+25');
+
+			svg.dispatchEvent('mouseleave');
+			expect(crosshair.getAttribute('hidden')).not.toBeNull();
+			expect(marker.getAttribute('hidden')).not.toBeNull();
+			expect(tooltip.textContent).toBe(hint);
+		});
+
+		it('keeps keyboard selection when scrolling triggers pointer boundary events', () => {
+			const chart = charts.columnChart([{ date: 'D1', realizedPnl: 1 }, { date: 'D2', realizedPnl: 2 }]);
+			const scroller = byClass(chart, 'chart-scroll')[0];
+			const targets = byClass(chart, 'chart-hit-target');
+			const tooltip = byClass(chart, 'chart-tooltip')[0];
+			scroller.dispatchEvent({ type: 'keydown', key: 'End' });
+			targets[0].dispatchEvent('pointerenter');
+			targets[0].dispatchEvent('mouseenter');
+			expect(tooltip.textContent).toContain('D2');
+			targets[0].dispatchEvent('pointermove');
+			expect(tooltip.textContent).toContain('D1');
+			scroller.dispatchEvent({ type: 'keydown', key: 'End' });
+			targets[0].dispatchEvent('pointerdown');
+			expect(tooltip.textContent).toContain('D1');
+		});
+
+		it('handles pointer hover on lineChart and columnChart with read-only SVG className and attribute fallback, deduplicates repeat hits, and avoids (+0)', () => {
+			const line = charts.lineChart([
+				{ label: 'P&L', points: [{ t: 'T1', v: 10 }, { t: 'T2', v: 25 }] },
+			], { xKey: 't', yKey: 'v', label: 'Line' });
+			const column = charts.columnChart([
+				{ date: 'D1', realizedPnl: 10 },
+				{ date: 'D2', realizedPnl: -5 },
+			], { label: 'Daily P&L' });
+
+			const lineTargets = byClass(line, 'chart-hit-target');
+			const lineTooltip = byClass(line, 'chart-tooltip')[0];
+			lineTargets[0].dispatchEvent('pointerenter');
+			expect(lineTooltip.textContent).toContain('T1');
+			expect(byClass(line, 'chart-point-active')).toHaveLength(1);
+			// Same-index mouseenter short-circuits without resetting or duplicating work
+			let textSetCount = 0;
+			const origDesc = Object.getOwnPropertyDescriptor(FakeNode.prototype, 'textContent');
+			Object.defineProperty(lineTooltip, 'textContent', {
+				configurable: true,
+				get() { return origDesc.get.call(this); },
+				set(v) { textSetCount += 1; origDesc.set.call(this, v); },
+			});
+			lineTargets[0].dispatchEvent('mouseenter');
+			expect(textSetCount).toBe(0);
+			svgOf(line).dispatchEvent('mouseleave');
+			expect(byClass(line, 'chart-point-active')).toHaveLength(0);
+
+			// Strip classList from column rects to exercise getAttribute/setAttribute fallback on SVG nodes
+			byClass(column, 'chart-column').forEach((rect) => { delete rect.classList; });
+			const colTargets = byClass(column, 'chart-hit-target');
+			colTargets[1].dispatchEvent('pointerenter');
+			expect(byClass(column, 'chart-column-active')).toHaveLength(1);
+			expect(byClass(column, 'chart-tooltip')[0].textContent).toContain('D2');
+			svgOf(column).dispatchEvent('mouseleave');
+			expect(byClass(column, 'chart-column-active')).toHaveLength(0);
+
+			// Flat equity series should never emit (+0)
+			const flatEq = charts.equityChart([
+				{ date: 'D1', value: 10 },
+				{ date: 'D2', value: 10 },
+			]);
+			byClass(flatEq, 'chart-hit-target')[1].dispatchEvent('pointerenter');
+			expect(byClass(flatEq, 'chart-tooltip')[0].textContent).not.toContain('(+0)');
+			expect(byClass(flatEq, 'chart-tooltip')[0].textContent).toContain('(0)');
+		});
+	});
+
+	describe('createLiveChart', () => {
+		const byClass = (root, cls) => {
+			const matches = [];
+			walk(root, (node) => {
+				if (classesOf(node).includes(cls)) matches.push(node);
+			});
+			return matches;
+		};
+
+		it('renders inside .chart-live-host, preserves scrollLeft and active index across updates, and handles empty transitions', () => {
+			const live = charts.createLiveChart(
+				(data, opts) => charts.equityChart(data, opts),
+				[{ date: 'D1', value: 10 }, { date: 'D2', value: 25 }, { date: 'D3', value: 40 }],
+				{ label: 'Live Equity', emptyText: 'Nothing yet' },
+			);
+
+			expect(live.element.tagName).toBe('DIV');
+			expect(classesOf(live.element)).toContain('chart-live-host');
+			const initialScroller = byClass(live.element, 'chart-scroll')[0];
+			initialScroller.scrollLeft = 140;
+			initialScroller.dispatchEvent({ type: 'keydown', key: 'End' });
+			expect(byClass(live.element, 'chart-tooltip')[0].textContent).toContain('D3');
+
+			live.update([
+				{ date: 'D1', value: 10 },
+				{ date: 'D2', value: 30 },
+			]);
+			const nextScroller = byClass(live.element, 'chart-scroll')[0];
+			expect(nextScroller.scrollLeft).toBe(140);
+			// Previous active index 2 clamps to last index 1 (D2)
+			expect(byClass(live.element, 'chart-tooltip')[0].textContent).toContain('D2');
+			byClass(live.element, 'chart-hit-target')[0].dispatchEvent('pointerenter');
+			expect(byClass(live.element, 'chart-tooltip')[0].textContent).toContain('D2');
+			byClass(live.element, 'chart-hit-target')[0].dispatchEvent('pointermove');
+			expect(byClass(live.element, 'chart-tooltip')[0].textContent).toContain('D1');
+			expect(byClass(live.element, 'chart-crosshair')[0].getAttribute('hidden')).toBeNull();
+
+			live.update([]);
+			expect(live.element.children[0].className).toBe('empty-state');
+			expect(live.element.children[0].textContent).toBe('Nothing yet');
+
+			live.update([{ date: 'D4', value: 55 }]);
+			expect(byClass(live.element, 'chart-equity-line')).toHaveLength(0);
+			expect(byClass(live.element, 'chart-equity-point')).toHaveLength(1);
+			expect(byClass(live.element, 'chart-zero-line')).toHaveLength(1);
+
+			live.destroy();
+			live.update([{ date: 'D5', value: 99 }]);
+			expect(live.element.children).toHaveLength(0);
+		});
+
+		it('works with non-Array HTMLCollection children and preserves focus and open details across updates', () => {
+			const toHtmlCollection = (arr) => {
+				const col = { length: arr.length, item: (i) => arr[i] || null };
+				arr.forEach((item, idx) => { col[idx] = item; });
+				return col;
+			};
+			const wrapChildrenAsHtmlCollection = (root) => {
+				walk(root, (node) => {
+					if (!node.children || !node.children.length) return;
+					const items = node.children.slice();
+					Object.defineProperty(node, 'firstElementChild', {
+						configurable: true,
+						get() { return items[0] || null; },
+					});
+					Object.defineProperty(node, 'children', {
+						configurable: true,
+						get() { return toHtmlCollection(items); },
+					});
+				});
+			};
+
+			const live = charts.createLiveChart(
+				(data, opts) => {
+					const fig = charts.equityChart(data, opts);
+					wrapChildrenAsHtmlCollection(fig);
+					return fig;
+				},
+				[{ date: 'D1', value: 10 }, { date: 'D2', value: 25 }],
+				{ label: 'HTMLCollection Equity' },
+			);
+
+			const hostItems = () => live.element.children;
+			const origReplace = live.element.replaceChildren.bind(live.element);
+			let backed = hostItems().slice();
+			Object.defineProperty(live.element, 'children', {
+				configurable: true,
+				get() { return toHtmlCollection(backed); },
+			});
+			live.element.replaceChildren = (...nodes) => {
+				backed = nodes.slice();
+				nodes.forEach((n) => { n.parentNode = live.element; });
+			};
+
+			const prevFig = backed[0];
+			const scroller = byClass(prevFig, 'chart-scroll')[0];
+			const details = byClass(prevFig, 'chart-data')[0];
+			expect(scroller.listeners.keydown).toHaveLength(1);
+			scroller.scrollLeft = 88;
+			scroller.focus();
+			scroller.dispatchEvent({ type: 'keydown', key: 'ArrowRight' });
+			details.open = true;
+			details.setAttribute('open', '');
+			expect(doc.activeElement).toBe(scroller);
+
+			live.update([{ date: 'D1', value: 10 }, { date: 'D2', value: 50 }]);
+			expect(scroller.listeners.keydown).toHaveLength(0);
+
+			const nextFig = backed[0];
+			const nextScroller = byClass(nextFig, 'chart-scroll')[0];
+			const nextDetails = byClass(nextFig, 'chart-data')[0];
+			expect(nextScroller.scrollLeft).toBe(88);
+			expect(doc.activeElement).toBe(nextScroller);
+			expect(nextDetails.open).toBe(true);
+			expect(nextDetails.hasAttribute('open')).toBe(true);
+			expect(byClass(nextFig, 'chart-tooltip')[0].textContent).toContain('D1');
+			expect(nextScroller.listeners.keydown).toHaveLength(1);
+
+			live.destroy();
+			expect(nextScroller.listeners.keydown).toHaveLength(0);
+			expect(backed).toHaveLength(0);
+			// Restore replaceChildren cleanly
+			live.element.replaceChildren = origReplace;
+		});
+	});
+
 	describe('empty input', () => {
 		it('renders the existing .empty-state element with the caller message, never an empty svg', () => {
 			const message = 'No alerts in the selected window.';
@@ -659,6 +1316,9 @@ describe('admin chart primitives', () => {
 				() => charts.lineChart([], { emptyText: message }),
 				() => charts.barChart([], { emptyText: message }),
 				() => charts.donutChart([], { emptyText: message }),
+				() => charts.equityChart([], { emptyText: message }),
+				() => charts.drawdownChart([], { emptyText: message }),
+				() => charts.columnChart([], { emptyText: message }),
 			];
 
 			renderers.forEach((render) => {
@@ -678,6 +1338,9 @@ describe('admin chart primitives', () => {
 				() => charts.lineChart(null, { emptyText: 'none' }),
 				() => charts.barChart({}, { emptyText: 'none' }),
 				() => charts.donutChart(7, { emptyText: 'none' }),
+				() => charts.equityChart(null, { emptyText: 'none' }),
+				() => charts.drawdownChart('nope', { emptyText: 'none' }),
+				() => charts.columnChart({}, { emptyText: 'none' }),
 			];
 
 			renderers.forEach((render) => {
@@ -690,6 +1353,9 @@ describe('admin chart primitives', () => {
 			expect(charts.lineChart([]).textContent).toBe(charts.DEFAULT_EMPTY_TEXT);
 			expect(charts.barChart([]).textContent).toBe(charts.DEFAULT_EMPTY_TEXT);
 			expect(charts.donutChart([]).textContent).toBe(charts.DEFAULT_EMPTY_TEXT);
+			expect(charts.equityChart([]).textContent).toBe(charts.DEFAULT_EMPTY_TEXT);
+			expect(charts.drawdownChart([]).textContent).toBe(charts.DEFAULT_EMPTY_TEXT);
+			expect(charts.columnChart([]).textContent).toBe(charts.DEFAULT_EMPTY_TEXT);
 		});
 	});
 
@@ -823,6 +1489,12 @@ describe('admin chart primitives', () => {
 				fresh.lineChart([{ label: 'S', points: [{ x: 1, y: 1 }] }], { xKey: 'x', yKey: 'y' });
 				fresh.barChart([{ label: 'C', value: 1 }], { valueKey: 'value' });
 				fresh.donutChart([{ label: 'D', value: 1 }]);
+				fresh.equityChart([{ date: 'D1', cumulativePnl: -5 }, { date: 'D2', cumulativePnl: 15 }]);
+				fresh.drawdownChart([{ date: 'D1', cumulativePnl: 10 }, { date: 'D2', cumulativePnl: 4 }]);
+				fresh.columnChart([{ date: 'D1', realizedPnl: 12 }, { date: 'D2', realizedPnl: -3 }]);
+				const live = fresh.createLiveChart((d) => fresh.equityChart(d), [{ date: 'D1', value: 1 }]);
+				live.update([{ date: 'D1', value: 2 }]);
+				live.destroy();
 			};
 
 			expect(renderAll).not.toThrow();
@@ -847,17 +1519,25 @@ describe('admin chart primitives', () => {
 			expect(SOURCE).not.toMatch(/\b(?:rgb|rgba|hsl|hsla|oklch|color-mix)\s*\(/);
 		});
 
-		it('routes every series through a chart-series-N class rather than inline paint', () => {
-			const node = charts.lineChart(
-				Array.from({ length: 3 }, (unused, index) => ({ label: `S${index + 1}`, points: [{ x: 1, y: index + 1 }, { x: 2, y: index + 2 }] })),
-				{ xKey: 'x', yKey: 'y' },
-			);
+		it('routes every series through a chart-series-N class rather than inline paint across all chart primitives', () => {
+			const nodes = [
+				charts.lineChart(
+					Array.from({ length: 3 }, (unused, index) => ({ label: `S${index + 1}`, points: [{ x: 1, y: index + 1 }, { x: 2, y: index + 2 }] })),
+					{ xKey: 'x', yKey: 'y' },
+				),
+				charts.equityChart([{ date: 'D1', cumulativePnl: -5 }, { date: 'D2', cumulativePnl: 15 }]),
+				charts.drawdownChart([{ date: 'D1', cumulativePnl: 15 }, { date: 'D2', cumulativePnl: 5 }]),
+				charts.columnChart([{ date: 'D1', realizedPnl: 10 }, { date: 'D2', realizedPnl: -5 }]),
+				charts.createLiveChart((d) => charts.equityChart(d), [{ date: 'D1', value: 1 }, { date: 'D2', value: -2 }]).element,
+			];
 
-			walk(node, (current) => {
-				const style = current.getAttribute && current.getAttribute('style');
-				if (style !== null && style !== undefined) throw new Error(`Inline style found on ${current.tagName}: ${style}`);
-				['fill', 'stroke', 'color', 'stop-color'].forEach((paint) => {
-					expect(current.getAttribute(paint)).toBeNull();
+			nodes.forEach((node) => {
+				walk(node, (current) => {
+					const style = current.getAttribute && current.getAttribute('style');
+					if (style !== null && style !== undefined) throw new Error(`Inline style found on ${current.tagName}: ${style}`);
+					['fill', 'stroke', 'color', 'stop-color'].forEach((paint) => {
+						expect(current.getAttribute(paint)).toBeNull();
+					});
 				});
 			});
 		});
@@ -872,7 +1552,16 @@ describe('admin chart primitives', () => {
 	describe('design tokens', () => {
 		it('defines every documented chart custom property in the existing :root block', () => {
 			const root = CSS.slice(0, CSS.indexOf('\n}'));
-			['--chart-surface', '--chart-grid', '--chart-axis'].forEach((token) => {
+			[
+				'--chart-surface',
+				'--chart-grid',
+				'--chart-axis',
+				'--chart-positive',
+				'--chart-negative',
+				'--chart-tooltip-bg',
+				'--chart-tooltip-border',
+				'--chart-tooltip-text',
+			].forEach((token) => {
 				expect(root).toContain(token);
 			});
 			for (let slot = 1; slot <= charts.SERIES_SLOTS; slot += 1) {
@@ -880,12 +1569,30 @@ describe('admin chart primitives', () => {
 			}
 		});
 
-		it('maps each series class to its token so CSS owns every colour', () => {
+		it('maps each series class to its token and defines upgraded chart classes in CSS', () => {
 			for (let slot = 1; slot <= charts.SERIES_SLOTS; slot += 1) {
 				expect(CSS).toContain(`.chart-series-${slot} { --chart-series-color: var(--chart-series-${slot}); }`);
 			}
 			expect(CSS).toMatch(/\.chart-axis-text[^{]*\{\s*fill:\s*var\(--chart-axis\)/);
 			expect(CSS).toMatch(/\.chart-grid-line \{\s*stroke:\s*var\(--chart-grid\)/);
+			[
+				'.chart-column-svg',
+				'.chart-zero-line',
+				'.chart-crosshair',
+				'.chart-point-active',
+				'.chart-hit-target',
+				'.chart-tooltip',
+				'.chart-area-positive',
+				'.chart-area-negative',
+				'.chart-equity-line',
+				'.chart-drawdown-area',
+				'.chart-drawdown-line',
+				'.chart-column-positive',
+				'.chart-column-negative',
+				'.chart-live-host',
+			].forEach((selector) => {
+				expect(CSS).toContain(selector);
+			});
 		});
 
 		it('provides the accessibility helper class the hidden sparkline table relies on', () => {
