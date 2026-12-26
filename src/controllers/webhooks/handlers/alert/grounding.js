@@ -6,7 +6,11 @@ const { tradingViewMcpService } = require('../../../../services/tradingview/Trad
 const { resolveProviderMode } = require('../../../../services/marketData/capabilityMatrix');
 const { parseTradingViewSignal } = require('../../../../services/tradingview/parseTradingViewSignal');
 const { isEnrichmentRenderable } = require('../../../../services/grounding/renderableEnrichment');
-const { hasConfluenceEvidence } = require('../../../../services/tradingview/confluenceEvidence');
+const {
+	hasConfluenceEvidence,
+	normalizeConfidenceUnit,
+	resolveEnrichmentConfidence,
+} = require('../../../../services/tradingview/confluenceEvidence');
 const {
 	deriveFallbackTradePlan,
 	calculateFallbackRiskLevels,
@@ -606,12 +610,20 @@ function mergeEnrichmentData(text, geminiEnriched, mcpEnriched, parsedSignal = n
 			}
 		}
 
+		const resolvedConfidence = resolveEnrichmentConfidence({
+			explicitConfidence: mcp.confidence,
+			confluenceData: mcp.confluenceData,
+			multiTimeframeData: mcp.multiTimeframeData,
+			geminiConfidence: gemini.budgetExceeded === true ? null : gemini.confidence,
+		});
+
 		return sanitizeSetupPairing({
 			original_text: text,
 			tradingViewEnrichmentApplied: mcp.tradingViewEnrichmentApplied === true,
 			...(mcp.tradingViewEnrichmentStatus ? { tradingViewEnrichmentStatus: mcp.tradingViewEnrichmentStatus } : {}),
 			sentiment,
 			sentiment_score,
+			...(resolvedConfidence !== null ? { confidence: resolvedConfidence } : {}),
 			...(typeof gemini.sentiment_score_raw === 'number' && Number.isFinite(gemini.sentiment_score_raw)
 				? { sentiment_score_raw: gemini.sentiment_score_raw }
 				: {}),
@@ -678,6 +690,8 @@ async function enrichWithGemini(text, tokenUsage) {
 		risk_reward_ratio,
 		current_price,
 		price_currency,
+		confidence,
+		budgetExceeded,
 	} = await groundAlert({
 		text,
 		options: {
@@ -696,6 +710,7 @@ async function enrichWithGemini(text, tokenUsage) {
 
 	const hasSentiment = typeof sentiment === 'string' || typeof sentiment_score === 'number';
 	const guarded = hasSentiment ? applySignCoherenceGuard(sentiment, sentiment_score) : null;
+	const validatedConfidence = budgetExceeded === true ? null : normalizeConfidenceUnit(confidence);
 
 	return {
 		original_text: text,
@@ -703,6 +718,7 @@ async function enrichWithGemini(text, tokenUsage) {
 		...(typeof sentiment_score_raw === 'number' && Number.isFinite(sentiment_score_raw)
 			? { sentiment_score_raw }
 			: {}),
+		...(validatedConfidence !== null ? { confidence: validatedConfidence } : {}),
 		insights,
 		sources,
 		truncated,

@@ -354,10 +354,23 @@ describe('Alert auto-trade endpoint wiring', () => {
 		]));
 	});
 
-	it('delivers the alert when AUTO_TRADE_MIN_CONFIDENCE rejects a low-confidence BUY (#1679)', async () => {
+	it('delivers the alert when AUTO_TRADE_MIN_CONFIDENCE rejects a low-confidence BUY via real adapters (#1679)', async () => {
 		process.env.ENABLE_AUTO_TRADE = 'true';
 		process.env.AUTO_TRADE_MIN_CONFIDENCE = '0.7';
-		enrichAlert.mockResolvedValue({ ...BULLISH_ENRICHMENT, confidence: 0.4 });
+		const { tradingViewMcpService } = require('../../src/services/tradingview/TradingViewMcpService');
+		const { _mergeEnrichmentDataForTesting: mergeEnrichmentData } = jest.requireActual('../../src/controllers/webhooks/handlers/alert/grounding');
+		const parsed = { symbol: 'BTCUSDT', exchange: 'BINANCE', timeframe: '1h', side: 'BUY' };
+		const mcpEnriched = tradingViewMcpService._toEnrichedAlert(
+			'BINANCE:BTCUSDT(1h) COMPRA',
+			parsed,
+			{ price_data: { current_price: 50000 }, market_sentiment: { overall_rating: 3 } },
+			null,
+			{ news: { count: 2 }, confluence: { recommendation: 'BUY', confidence: 'low', signals_agree: true } },
+			null,
+		);
+		const merged = mergeEnrichmentData('BINANCE:BTCUSDT(1h) COMPRA', {}, mcpEnriched, parsed);
+		expect(merged.confidence).toBe(0.35);
+		enrichAlert.mockResolvedValue(merged);
 
 		const response = await request(app)
 			.post('/api/webhook/alert?autoTrade=true')
@@ -377,20 +390,31 @@ describe('Alert auto-trade endpoint wiring', () => {
 		expect(mockPlaceOrder).not.toHaveBeenCalled();
 	});
 
-	it('exposes confidence and scaled effectiveRiskPerTradeQuote on BRACKET_LIMIT plan (#1679)', async () => {
+	it('exposes confidence and scaled effectiveRiskPerTradeQuote on BRACKET_LIMIT plan via real adapters (#1679)', async () => {
 		process.env.ENABLE_AUTO_TRADE = 'true';
 		process.env.AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT = 'true';
 		process.env.AUTO_TRADE_RISK_SCALE_BY_CONFIDENCE = 'true';
 		process.env.AUTO_TRADE_RISK_PER_TRADE_QUOTE = '10';
 		process.env.AUTO_TRADE_MAX_NOTIONAL = '500';
-		enrichAlert.mockResolvedValue({
-			...BULLISH_ENRICHMENT,
-			current_price: 100,
+		const { tradingViewMcpService } = require('../../src/services/tradingview/TradingViewMcpService');
+		const { _mergeEnrichmentDataForTesting: mergeEnrichmentData } = jest.requireActual('../../src/controllers/webhooks/handlers/alert/grounding');
+		const parsed = { symbol: 'BTCUSDT', exchange: 'BINANCE', timeframe: '1h', side: 'BUY' };
+		const mcpEnriched = tradingViewMcpService._toEnrichedAlert(
+			'BINANCE:BTCUSDT(1h) COMPRA',
+			parsed,
+			{ price_data: { current_price: 100 }, market_sentiment: { overall_rating: 3 }, atr: { value: 2 } },
+			null,
+			{ news: { count: 2 }, confluence: { recommendation: 'BUY', confidence: 60, signals_agree: true } },
+			null,
+		);
+		const merged = {
+			...mergeEnrichmentData('BINANCE:BTCUSDT(1h) COMPRA', {}, mcpEnriched, parsed),
 			invalidation_level: 95,
 			target_level: 115,
 			risk_reward_ratio: 3,
-			confidence: 0.6,
-		});
+		};
+		expect(merged.confidence).toBe(0.6);
+		enrichAlert.mockResolvedValue(merged);
 
 		const response = await request(app)
 			.post('/api/webhook/alert?autoTrade=true')
