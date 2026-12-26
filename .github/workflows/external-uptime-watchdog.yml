@@ -20,9 +20,10 @@ name: External Uptime Watchdog
 # Configuration — repository variables (both optional):
 #   UPTIME_WATCHDOG_MAX_AGE_MINUTES  how stale the last monitor run may be
 #                                   (default: 30; the monitor runs every 5)
-#   UPTIME_WATCHDOG_TARGETS_JSON    optional JSON array of additional active target
-#                                   workflows to check independently for freshness
-#                                   (see docs/monitoring.md)
+#   UPTIME_WATCHDOG_TARGETS_JSON    optional target schema for multi-target runs via
+#                                   `node ops/external-uptime-watchdog.js --fixture=<path>`
+#                                   (this workflow runs the single-workflow API check
+#                                   below without checkout; see docs/monitoring.md)
 
 on:
   schedule:

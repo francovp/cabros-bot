@@ -310,7 +310,7 @@ function normalizeIsoTimestamp(value) {
  * credential-bearing URLs) with an actionable error instead of falling back to
  * a stale hardcoded host.
  */
-function parseTargetConfig(rawInput) {
+function parseTargetConfig(rawInput, { allowStandbyOnly = false } = {}) {
 	let parsed = rawInput;
 	if (typeof rawInput === 'string') {
 		try {
@@ -398,7 +398,7 @@ function parseTargetConfig(rawInput) {
 		});
 	}
 
-	if (activeCount === 0) {
+	if (!allowStandbyOnly && activeCount === 0) {
 		return { error: 'target configuration must declare at least one "active" target' };
 	}
 
@@ -436,13 +436,21 @@ function probeReadiness(baseUrl, options, fetchImpl) {
 				return { ok: false, check };
 			}
 			const payload = parseJsonSafe(outcome.body);
-			if (isPlainObject(payload) && payload.ready === false) {
+			if (!isPlainObject(payload)) {
+				check.reason = 'body_invalid_readiness_payload';
+				return { ok: false, check };
+			}
+			if (payload.ready === false || payload.status === 'not_ready') {
 				check.reason = 'not_ready';
 				return { ok: false, check };
 			}
-			check.ok = true;
-			check.reason = 'ok';
-			return { ok: true, check };
+			if (payload.ready === true || payload.status === 'ready') {
+				check.ok = true;
+				check.reason = 'ok';
+				return { ok: true, check };
+			}
+			check.reason = 'body_missing_ready_signal';
+			return { ok: false, check };
 		});
 }
 
@@ -727,46 +735,60 @@ async function evaluateSingleTarget(target, options = {}, deps = {}) {
 	let readiness = null;
 	let docs = null;
 	let verdict = health.verdict;
+	const isSuspendedStandby = target.role === 'standby' && target.expectedState === 'suspended' && !health.check.ok;
 
-	if (probeOpts.readinessPath) {
-		const readinessOutcome = await probeReadiness(target.origin, probeOpts, fetchImpl);
-		readiness = readinessOutcome.check;
-		checks.push(readinessOutcome.check);
-	}
+	// Avoid wasting 2 * timeoutMs on an intentionally suspended standby target.
+	if (!isSuspendedStandby) {
+		if (probeOpts.readinessPath) {
+			const readinessOutcome = await probeReadiness(target.origin, probeOpts, fetchImpl);
+			readiness = readinessOutcome.check;
+			checks.push(readinessOutcome.check);
+		}
 
-	if (probeOpts.checkDocs) {
-		const docsOutcome = await probeDocs(target.origin, probeOpts, fetchImpl);
-		docs = docsOutcome.check;
-		checks.push(docsOutcome.check);
-		if (verdict === EXIT_CODES.UP) {
-			verdict = docsOutcome.verdict;
+		if (probeOpts.checkDocs) {
+			const docsOutcome = await probeDocs(target.origin, probeOpts, fetchImpl);
+			docs = docsOutcome.check;
+			checks.push(docsOutcome.check);
+			if (verdict === EXIT_CODES.UP) {
+				verdict = docsOutcome.verdict;
+			}
 		}
 	}
 
 	const finishedAt = now();
 	const checkedAt = new Date(finishedAt).toISOString();
 	const ok = verdict === EXIT_CODES.UP && (readiness === null || readiness.ok === true);
-	const isSuspendedStandby = target.role === 'standby' && target.expectedState === 'suspended' && !health.check.ok;
 
 	let status;
 	let reason;
 	let intentional = false;
+	let exitCode = EXIT_CODES.UP;
 	if (isSuspendedStandby) {
 		status = 'suspended_standby';
 		reason = 'STANDBY_SUSPENDED';
 		intentional = true;
+		exitCode = EXIT_CODES.UP;
 	} else if (target.role === 'standby' && !ok) {
 		status = 'standby_down';
-		reason = health.check.ok && readiness && !readiness.ok ? 'READINESS_NOT_READY' : reasonNameForExitCode(verdict);
+		if (health.check.ok && readiness && !readiness.ok) {
+			reason = 'READINESS_NOT_READY';
+			exitCode = EXIT_CODES.HEALTHCHECK_UNREACHABLE;
+		} else {
+			reason = reasonNameForExitCode(verdict);
+			exitCode = verdict === EXIT_CODES.UP ? EXIT_CODES.HEALTHCHECK_UNREACHABLE : verdict;
+		}
 	} else if (ok) {
 		status = 'up';
 		reason = 'UP';
+		exitCode = EXIT_CODES.UP;
 	} else if (health.check.ok && readiness && !readiness.ok) {
 		status = 'degraded';
 		reason = 'READINESS_NOT_READY';
+		exitCode = EXIT_CODES.HEALTHCHECK_UNREACHABLE;
 	} else {
 		status = 'down';
 		reason = reasonNameForExitCode(verdict);
+		exitCode = verdict === EXIT_CODES.UP ? EXIT_CODES.HEALTHCHECK_UNREACHABLE : verdict;
 	}
 
 	return {
@@ -781,7 +803,7 @@ async function evaluateSingleTarget(target, options = {}, deps = {}) {
 		intentional,
 		status,
 		reason,
-		exitCode: isSuspendedStandby ? EXIT_CODES.UP : (ok ? EXIT_CODES.UP : verdict),
+		exitCode,
 		checkedAt,
 		lastSuccessAt: ok ? checkedAt : normalizeIsoTimestamp(target.lastSuccessAt),
 		durationMs: Math.max(0, finishedAt - startedAt),
@@ -850,21 +872,21 @@ async function evaluateTargets(rawTargets, options = {}, deps = {}) {
 		}
 	}
 
-	const primary = activeResults[0];
+	const focus = activeDown || activeUnknown || activeResults[0];
 	return {
 		status: overallStatus,
 		reason: overallReason,
 		exitCode: overallExitCode,
-		baseUrl: primary.origin,
-		origin: primary.origin,
-		role: primary.role,
-		coverage: primary.coverage,
-		checkedAt: primary.checkedAt,
+		baseUrl: focus.origin,
+		origin: focus.origin,
+		role: focus.role,
+		coverage: focus.coverage,
+		checkedAt: focus.checkedAt,
 		durationMs: results.reduce((sum, item) => sum + item.durationMs, 0),
 		activeStatus,
 		standbyStatus,
 		targets: results,
-		checks: primary.checks,
+		checks: focus.checks,
 		paging: { attempted: false, delivered: false, reason: 'not_evaluated' },
 	};
 }
@@ -938,6 +960,29 @@ function buildTelegramMessage(result, transition) {
 			'External uptime monitor (issue #1107) reports production answering again.',
 		].join('\n');
 	}
+	if (transition === 'coverage_unknown') {
+		return [
+			'⚠️ <b>Uptime monitor: COVERAGE_UNKNOWN</b>',
+			`Target: ${result.baseUrl || 'unset'}`,
+			`Verdict: ${result.reason} (exit ${result.exitCode})`,
+			`Probe duration: ${result.durationMs}ms`,
+			endpointRows,
+			'',
+			'Private target could not be probed from the current runner vantage.',
+			'Runbook: docs/monitoring.md',
+		].join('\n');
+	}
+	if (result.status === 'degraded') {
+		return [
+			'🟠 <b>Uptime monitor: DEGRADED (readiness not ready)</b>',
+			`Target: ${result.baseUrl || 'unset'}`,
+			`Verdict: ${result.reason} (exit ${result.exitCode})`,
+			`Probe duration: ${result.durationMs}ms`,
+			endpointRows,
+			'',
+			'Liveness answered, but readiness reported not ready. Runbook: docs/monitoring.md',
+		].join('\n');
+	}
 	return [
 		'🔴 <b>Uptime monitor: DOWN</b>',
 		`Target: ${result.baseUrl || 'unset'}`,
@@ -985,10 +1030,20 @@ async function resolvePaging(result, options, deps) {
 	if (options.pagingDisabled) {
 		return { attempted: false, delivered: false, reason: 'paging_disabled' };
 	}
-	const transition = shouldPage({
-		ok: result.status === 'up',
-		previousConclusion: options.previousConclusion,
-	});
+	if (result.intentional === true || result.status === 'suspended_standby') {
+		return { attempted: false, delivered: false, reason: 'standby_suspended' };
+	}
+	const transition = result.role
+		? shouldPageTarget({
+			role: result.role,
+			status: result.status,
+			intentional: result.intentional === true,
+			previousState: FAILURE_CONCLUSIONS.has(normalizeConclusion(options.previousConclusion)) ? 'down' : 'none',
+		})
+		: shouldPage({
+			ok: result.status === 'up',
+			previousConclusion: options.previousConclusion,
+		});
 	if (!transition) {
 		return { attempted: false, delivered: false, reason: 'no_state_transition' };
 	}
@@ -1010,6 +1065,22 @@ async function resolvePaging(result, options, deps) {
 }
 
 function formatSummary(result) {
+	if (Array.isArray(result.targets) && result.targets.length > 0) {
+		const targetRows = result.targets
+			.map((target) => `| \`${target.id}\` | ${target.role} | \`${target.origin}\` | **${target.status}** | ${target.coverage} | ${target.liveness && target.liveness.ok ? 'ok' : 'FAILED'} | ${target.readiness ? (target.readiness.ok ? 'ok' : 'FAILED') : 'n/a'} | ${target.lastSuccessAt || 'none'} |`)
+			.join('\n');
+		return [
+			'### External uptime monitor',
+			'',
+			`Verdict: **${result.reason}** (exit \`${result.exitCode}\`) in ${result.durationMs}ms`,
+			`Active: \`${result.activeStatus}\` | Standby: \`${result.standbyStatus}\` | Paging: \`${result.paging.reason}\``,
+			'',
+			'| Target | Role | Origin | Status | Coverage | Liveness | Readiness | Last success |',
+			'| --- | --- | --- | --- | --- | --- | --- | --- |',
+			targetRows,
+			'',
+		].join('\n');
+	}
 	const rows = result.checks
 		.map((check) => {
 			const endpoint = check.path || 'base-url';
@@ -1064,6 +1135,38 @@ async function main(deps = {}) {
 		options = parseArgs(argv, env);
 		if (options.targetsJson) {
 			result = await evaluateTargets(options.targetsJson, options, { fetchImpl, env, now: deps.now });
+		} else if (
+			options.targetRole === 'standby'
+			|| options.readinessPath
+			|| options.lastSuccessAt
+			|| !TARGET_ROLES.has(options.targetRole)
+			|| !RUNNER_VANTAGES.has(options.runnerVantage)
+			|| (options.standbyState !== null && !STANDBY_STATES.has(options.standbyState))
+		) {
+			const singleTarget = [{
+				id: options.targetRole === 'standby' ? 'standby' : 'active',
+				role: options.targetRole,
+				baseUrl: options.baseUrl,
+				expectedState: options.targetRole === 'standby' ? (options.standbyState || 'enabled') : 'enabled',
+				requiredVantage: options.runnerVantage,
+				checkDocs: options.checkDocs,
+				healthcheckPath: options.healthcheckPath,
+				readinessPath: options.readinessPath,
+				lastSuccessAt: options.lastSuccessAt,
+			}];
+			const parsedSingle = parseTargetConfig(singleTarget, { allowStandbyOnly: true });
+			if (parsedSingle.error) {
+				result = { ...buildInvalidBaseUrlResult(parsedSingle.error), targets: [], activeStatus: 'none', standbyStatus: 'unknown' };
+			} else {
+				const evaluated = await evaluateSingleTarget(parsedSingle.targets[0], options, { fetchImpl, env, now: deps.now });
+				result = {
+					...evaluated,
+					activeStatus: evaluated.role === 'active' ? evaluated.status : 'none',
+					standbyStatus: evaluated.role === 'standby' ? evaluated.status : 'none',
+					targets: [evaluated],
+					paging: { attempted: false, delivered: false, reason: 'not_evaluated' },
+				};
+			}
 		} else {
 			result = await run(options, { fetchImpl, env, now: deps.now });
 		}

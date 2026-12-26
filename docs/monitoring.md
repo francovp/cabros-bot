@@ -291,7 +291,7 @@ When OpenClaw production (`https://openclaw.tail5e4271.ts.net`) is active alongs
 | `UPTIME_MONITOR_RUNNER_VANTAGE` | `github-hosted` | Current runner vantage (`github-hosted`, `openclaw-tailnet`, or `self-hosted`). Private tailnet targets probed from `github-hosted` report `COVERAGE_UNKNOWN` instead of a false UP/DOWN verdict. |
 | `UPTIME_MONITOR_READINESS_PATH` | empty | Optional separate readiness probe path (e.g. `/readyz`), reported independently from liveness (`/healthcheck`). |
 | `UPTIME_MONITOR_TARGETS_JSON` | empty | Optional explicit JSON array of `{ id, role, baseUrl, expectedState, requiredVantage, checkDocs, readinessPath, lastSuccessAt }` targets. Rejects empty arrays, missing `active` targets, duplicate IDs/origins, and active/standby origin collisions. |
-| `UPTIME_WATCHDOG_TARGETS_JSON` | empty | Optional JSON array of additional active monitor workflows checked independently for schedule freshness by `ops/external-uptime-watchdog.js`. |
+| `UPTIME_WATCHDOG_TARGETS_JSON` | empty | Documented target schema for offline/external multi-target freshness checks via `node ops/external-uptime-watchdog.js --fixture=<path>`. The hosted `external-uptime-watchdog.yml` workflow intentionally keeps its checkout-free single-workflow check so it survives broken repository contents. |
 
 **Runner reachability and activation checklist (before switching production vars):**
 

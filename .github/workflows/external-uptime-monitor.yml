@@ -104,6 +104,7 @@ jobs:
           UPTIME_MONITOR_STANDBY_STATE: ${{ vars.UPTIME_MONITOR_STANDBY_STATE || 'enabled' }}
           UPTIME_MONITOR_RUNNER_VANTAGE: ${{ vars.UPTIME_MONITOR_RUNNER_VANTAGE || 'github-hosted' }}
           UPTIME_MONITOR_READINESS_PATH: ${{ vars.UPTIME_MONITOR_READINESS_PATH || '' }}
+          UPTIME_MONITOR_TARGETS_JSON: ${{ vars.UPTIME_MONITOR_TARGETS_JSON || '' }}
           UPTIME_MONITOR_PREVIOUS_CONCLUSION: ${{ steps.prev.outputs.conclusion }}
           # A manual workflow_dispatch defaults to no paging so an operator test
           # run cannot page the admin chat; `force_page` opts back in. Scheduled

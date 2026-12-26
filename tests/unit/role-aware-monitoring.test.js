@@ -226,7 +226,77 @@ describe('role-aware target evaluation (#1701)', () => {
 		expect(target.readiness.ok).toBe(false);
 		expect(target.status).toBe('degraded');
 		expect(target.reason).toBe('READINESS_NOT_READY');
+		expect(target.exitCode).toBe(monitor.EXIT_CODES.HEALTHCHECK_UNREACHABLE);
 		expect(target.lastSuccessAt).toBe(priorSuccess);
+	});
+
+	it('matches webProbes /readyz contract and rejects 200 non-JSON or status=not_ready', async () => {
+		const htmlRes = await monitor.probeReadiness(
+			OPENCLAW_ORIGIN,
+			{ readinessPath: '/readyz', timeoutMs: 5000 },
+			makeRouter({ [`${OPENCLAW_ORIGIN}/readyz`]: htmlResponse('<html>proxy error</html>', 200) }),
+		);
+		expect(htmlRes.ok).toBe(false);
+		expect(htmlRes.check.reason).toBe('body_invalid_readiness_payload');
+
+		const notReadyRes = await monitor.probeReadiness(
+			OPENCLAW_ORIGIN,
+			{ readinessPath: '/readyz', timeoutMs: 5000 },
+			makeRouter({ [`${OPENCLAW_ORIGIN}/readyz`]: jsonResponse({ status: 'not_ready', checks: [] }, 200) }),
+		);
+		expect(notReadyRes.ok).toBe(false);
+		expect(notReadyRes.check.reason).toBe('not_ready');
+
+		const readyRes = await monitor.probeReadiness(
+			OPENCLAW_ORIGIN,
+			{ readinessPath: '/readyz', timeoutMs: 5000 },
+			makeRouter({ [`${OPENCLAW_ORIGIN}/readyz`]: jsonResponse({ status: 'ready', checks: [] }, 200) }),
+		);
+		expect(readyRes.ok).toBe(true);
+	});
+
+	it('attributes top-level origin and checks to the failing non-first active target', async () => {
+		const secondOrigin = 'https://secondary.example.com';
+		const fetchImpl = makeRouter({
+			[`${OPENCLAW_ORIGIN}/healthcheck`]: jsonResponse({ uptime: 12 }),
+			[`${OPENCLAW_ORIGIN}/docs`]: htmlResponse('<html>swagger</html>'),
+			[`${secondOrigin}/healthcheck`]: jsonResponse({ error: 'down' }, 503),
+			[`${secondOrigin}/docs`]: htmlResponse('<html>swagger</html>'),
+		});
+
+		const result = await monitor.evaluateTargets(
+			[
+				{ id: 'first', role: 'active', baseUrl: OPENCLAW_ORIGIN, requiredVantage: 'openclaw-tailnet' },
+				{ id: 'second', role: 'active', baseUrl: secondOrigin, requiredVantage: 'github-hosted' },
+			],
+			{ runnerVantage: 'openclaw-tailnet' },
+			{ fetchImpl, now: () => fixedNow },
+		);
+
+		expect(result.status).toBe('down');
+		expect(result.origin).toBe(secondOrigin);
+		expect(result.baseUrl).toBe(secondOrigin);
+		expect(result.checks[0].httpStatus).toBe(503);
+	});
+
+	it('wires single-target standby suspended mode through monitor.main() without paging or extra probes', async () => {
+		const fetchImpl = makeRouter({
+			[`${RENDER_ORIGIN}/healthcheck`]: jsonResponse({ error: 'suspended' }, 503),
+		});
+		const chunks = [];
+		const code = await monitor.main({
+			argv: ['--base-url', RENDER_ORIGIN, '--target-role', 'standby', '--standby-state', 'suspended', '--readiness-path', '/readyz'],
+			env: { TELEGRAM_BOT_TOKEN: 't', TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID: '1' },
+			fetchImpl,
+			stdout: { write: (s) => chunks.push(s) },
+			now: () => fixedNow,
+		});
+
+		expect(code).toBe(0);
+		expect(fetchImpl).toHaveBeenCalledTimes(1);
+		const parsed = JSON.parse(chunks.join(''));
+		expect(parsed.standbyStatus).toBe('suspended_standby');
+		expect(parsed.targets[0].intentional).toBe(true);
 	});
 });
 
@@ -329,8 +399,36 @@ describe('role-aware watchdog schedule freshness (#1701)', () => {
 			const parsed = JSON.parse(chunks.join(''));
 			expect(parsed.results[0].ageMinutes).toBe(182);
 			expect(parsed.results[0].status).toBe('stale');
+
+			// Missing fixture returns exit code 6 instead of throwing uncaught.
+			const errChunks = [];
+			const errCode = watchdog.main([`--fixture=${path.join(tmpDir, 'missing.json')}`], {}, { write: (s) => errChunks.push(s) });
+			expect(errCode).toBe(6);
+			expect(JSON.parse(errChunks.join('')).ok).toBe(false);
 		} finally {
 			fs.rmSync(tmpDir, { recursive: true, force: true });
 		}
+	});
+
+	it('handles invalid timestamps and trims target ids cleanly', () => {
+		const invalidNow = watchdog.evaluateWatchdogTargets(
+			[{ id: 'openclaw', role: 'active', maxAgeMinutes: 30 }],
+			{ openclaw: [{ status: 'completed', conclusion: 'success', created_at: '2026-12-26T06:25:00Z' }] },
+			{ nowMs: Number.NaN },
+		);
+		expect(invalidNow.exitCode).toBe(6);
+
+		const mixedRuns = watchdog.evaluateWatchdogTargets(
+			[{ id: ' openclaw ', role: 'active', maxAgeMinutes: 30 }],
+			{
+				openclaw: [
+					{ status: 'completed', conclusion: 'success', created_at: 'not-a-date' },
+					{ status: 'completed', conclusion: 'success', created_at: '2026-12-26T16:25:00Z' },
+				],
+			},
+			{ nowMs: Date.parse('2026-12-26T16:30:00Z') },
+		);
+		expect(mixedRuns.exitCode).toBe(0);
+		expect(mixedRuns.results[0].status).toBe('fresh');
 	});
 });
