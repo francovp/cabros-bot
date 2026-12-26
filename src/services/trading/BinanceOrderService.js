@@ -9,7 +9,10 @@ const {
 } = require('./orderProvenance');
 const AlertStorageService = require('../storage/AlertStorageService');
 const { tradingControlService } = require('./TradingControlService');
-const { createBinanceBracketOrderStorageService } = require('./BinanceBracketOrderStorageService');
+const {
+	BinanceBracketStorageError,
+	createBinanceBracketOrderStorageService,
+} = require('./BinanceBracketOrderStorageService');
 const { fromUnits, toUnits } = require('./tradePnl');
 
 const defaultBracketOrderStorageService = createBinanceBracketOrderStorageService({
@@ -1246,7 +1249,12 @@ function getTradingPausedError(pauseState) {
 	return new BinanceOrderServiceError(message, 'TRADING_PAUSED', 503);
 }
 
+function isPlainObject(value) {
+	return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function sanitizeFill(fill) {
+	if (!isPlainObject(fill)) return {};
 	return Object.fromEntries(Object.entries({
 		price: fill.price,
 		qty: fill.qty,
@@ -1258,6 +1266,7 @@ function sanitizeFill(fill) {
 }
 
 function sanitizeOrderResponse(response) {
+	if (!isPlainObject(response)) return {};
 	const order = Object.fromEntries(Object.entries({
 		symbol: response.symbol,
 		orderId: response.orderId,
@@ -1281,7 +1290,7 @@ function sanitizeOrderResponse(response) {
 		isWorking: response.isWorking,
 		workingTime: response.workingTime,
 		selfTradePreventionMode: response.selfTradePreventionMode,
-		fills: Array.isArray(response.fills) ? response.fills.map(sanitizeFill) : undefined,
+		fills: Array.isArray(response.fills) ? response.fills.filter(isPlainObject).map(sanitizeFill) : undefined,
 	}).filter(([, value]) => value !== undefined));
 	return order;
 }
@@ -1384,6 +1393,92 @@ async function buildOrderListResponse(response = {}, { client, config, bracketSi
 		});
 	}
 	return list;
+}
+
+const BRACKET_REQUEST_ALLOWLIST = [
+	'symbol',
+	'side',
+	'type',
+	'quantity',
+	'price',
+	'stopPrice',
+	'stopLimitPrice',
+	'takeProfitPrice',
+	'timeInForce',
+	'signalTimeframe',
+	'entryExpiresAt',
+	'origin',
+	'alertId',
+	'setupType',
+];
+const BRACKET_ENVIRONMENTS = new Set(['testnet', 'demo', 'live']);
+const OPEN_ORDERS_MAX_CONCURRENCY = 5;
+const BRACKET_LIST_MAX_SCAN_PAGES = 10;
+
+function sanitizeStoredBracketRequest(request) {
+	if (!request || typeof request !== 'object' || Array.isArray(request)) return null;
+	const sanitized = {};
+	for (const key of BRACKET_REQUEST_ALLOWLIST) {
+		if (request[key] !== undefined) {
+			sanitized[key] = request[key];
+		}
+	}
+	return sanitized;
+}
+
+function sanitizeStoredOrderList(orderList) {
+	if (!orderList || typeof orderList !== 'object' || Array.isArray(orderList)) return null;
+	return Object.fromEntries(Object.entries({
+		orderListId: orderList.orderListId,
+		contingencyType: orderList.contingencyType,
+		listStatusType: orderList.listStatusType,
+		listOrderStatus: orderList.listOrderStatus,
+		listClientOrderId: orderList.listClientOrderId,
+		transactionTime: orderList.transactionTime,
+		symbol: orderList.symbol,
+		orders: Array.isArray(orderList.orders) ? orderList.orders.filter(isPlainObject).map((order) => Object.fromEntries(Object.entries({
+			symbol: order.symbol,
+			orderId: order.orderId,
+			clientOrderId: order.clientOrderId,
+		}).filter(([, value]) => value !== undefined))) : undefined,
+		orderReports: Array.isArray(orderList.orderReports)
+			? orderList.orderReports.filter(isPlainObject).map(sanitizeOrderResponse)
+			: undefined,
+		reportReadUnavailable: orderList.reportReadUnavailable === true ? true : undefined,
+		protectionStatus: orderList.protectionStatus,
+	}).filter(([, value]) => value !== undefined));
+}
+
+function toIsoTimestamp(value) {
+	if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+		return new Date(value).toISOString();
+	}
+	if (value instanceof Date && Number.isFinite(value.getTime())) {
+		return value.toISOString();
+	}
+	if (typeof value === 'string' && value.trim()) {
+		const parsed = Date.parse(value.trim());
+		if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+	}
+	return null;
+}
+
+function sanitizeBracketRecord(item, fallbackEnvironment) {
+	const symbol = item?.symbol || item?.orderList?.symbol || item?.request?.symbol || null;
+	return {
+		id: item?.id || null,
+		environment: item?.environment || fallbackEnvironment,
+		symbol,
+		orderListId: item?.orderListId ?? item?.orderList?.orderListId ?? null,
+		listClientOrderId: item?.listClientOrderId || item?.orderList?.listClientOrderId || null,
+		status: item?.status || item?.orderList?.listOrderStatus || item?.orderList?.listStatusType || 'UNKNOWN',
+		pendingFillReconcile: Boolean(item?.pendingFillReconcile),
+		cancelReason: item?.cancelReason ?? null,
+		request: sanitizeStoredBracketRequest(item?.request),
+		orderList: sanitizeStoredOrderList(item?.orderList),
+		createdAt: toIsoTimestamp(item?.createdAt ?? item?.createdAtMs),
+		updatedAt: toIsoTimestamp(item?.updatedAt ?? item?.updatedAtMs),
+	};
 }
 
 function hasQueryParam(value) {
@@ -2120,6 +2215,312 @@ function createBinanceOrderService({
 					throw new BinanceOrderRequestError('Binance rejected the request', 'BINANCE_REQUEST_REJECTED', 400);
 				}
 				throw new BinanceOrderServiceError('Binance order query failed', 'BINANCE_QUERY_FAILED', 502);
+			}
+		},
+
+		async getOpenOrders(query = {}, { signal, deadlineAt } = {}) {
+			const config = getConfig();
+			if (!config.enabled) {
+				throw new BinanceOrderRequestError('Binance trading is disabled', 'FEATURE_DISABLED', 403);
+			}
+			if (!config.configured) {
+				throw new BinanceOrderRequestError(
+					'Binance trading is enabled but not configured',
+					'BINANCE_TRADING_UNAVAILABLE',
+					503,
+				);
+			}
+
+			let targetSymbol = null;
+			if (query.symbol !== undefined && query.symbol !== null) {
+				if (typeof query.symbol !== 'string') {
+					throw new BinanceOrderRequestError('symbol must be a Binance Spot symbol such as BTCUSDT');
+				}
+				const normalized = query.symbol.trim().toUpperCase();
+				if (!/^[A-Z0-9]{5,20}$/.test(normalized)) {
+					throw new BinanceOrderRequestError('symbol must be a Binance Spot symbol such as BTCUSDT');
+				}
+				if (!config.allowedSymbols.includes(normalized)) {
+					throw new BinanceOrderRequestError('symbol is not allowed for Binance trading');
+				}
+				targetSymbol = normalized;
+			}
+
+			let client;
+			try {
+				client = createClient(config);
+			} catch {
+				throw new BinanceOrderServiceError('Binance client could not be initialized', 'BINANCE_CLIENT_UNAVAILABLE', 503);
+			}
+			if (!client || typeof client.getOpenOrders !== 'function') {
+				throw new BinanceOrderServiceError(
+					'Binance open orders query method is unavailable',
+					'BINANCE_CLIENT_UNAVAILABLE',
+					503,
+				);
+			}
+
+			const symbolsQueried = targetSymbol ? [targetSymbol] : [...config.allowedSymbols];
+
+			if (targetSymbol) {
+				let rawOrders;
+				try {
+					rawOrders = await withTimeout(client.getOpenOrders({ symbol: targetSymbol }), config.timeoutMs);
+				} catch (error) {
+					if (error instanceof BinanceOrderRequestError || error instanceof BinanceOrderServiceError) throw error;
+					if (isDefinitiveBinanceRejection(error)) {
+						throw new BinanceOrderRequestError(
+							'Binance rejected the open orders query',
+							'BINANCE_REQUEST_REJECTED',
+							400,
+						);
+					}
+					throw new BinanceOrderServiceError('Binance open orders query failed', 'BINANCE_QUERY_FAILED', 502);
+				}
+				const orders = Array.isArray(rawOrders) ? rawOrders.filter(isPlainObject).map(sanitizeOrderResponse) : [];
+				return {
+					success: true,
+					environment: config.environment,
+					orders,
+					count: orders.length,
+					symbolsQueried,
+					errors: [],
+				};
+			}
+
+			const perSymbolResults = new Array(symbolsQueried.length);
+			const concurrency = Math.min(OPEN_ORDERS_MAX_CONCURRENCY, symbolsQueried.length);
+			let nextIndex = 0;
+
+			async function worker() {
+				while (nextIndex < symbolsQueried.length && !signal?.aborted && (!deadlineAt || Date.now() < deadlineAt)) {
+					const currentIndex = nextIndex;
+					nextIndex += 1;
+					const sym = symbolsQueried[currentIndex];
+					try {
+						const timeoutMs = deadlineAt ? Math.max(1, Math.min(config.timeoutMs, deadlineAt - Date.now())) : config.timeoutMs;
+						const rawOrders = await withTimeout(client.getOpenOrders({ symbol: sym }), timeoutMs);
+						const sanitized = Array.isArray(rawOrders)
+							? rawOrders.filter(isPlainObject).map(sanitizeOrderResponse)
+							: [];
+						perSymbolResults[currentIndex] = { orders: sanitized, error: null };
+					} catch (error) {
+						const isRejected = isDefinitiveBinanceRejection(error);
+						const isTimeout = typeof error?.message === 'string' && error.message.startsWith('operation timed out after');
+						perSymbolResults[currentIndex] = {
+							orders: [],
+							error: {
+								symbol: sym,
+								code: isRejected ? 'BINANCE_REQUEST_REJECTED' : 'BINANCE_QUERY_FAILED',
+								error: isRejected
+									? 'Binance rejected the open orders query'
+									: isTimeout
+										? 'Binance open orders query timed out'
+										: 'Binance open orders query failed',
+							},
+						};
+					}
+				}
+			}
+
+			if (concurrency > 0) {
+				await Promise.all(Array.from({ length: concurrency }, () => worker()));
+			}
+
+			const orders = perSymbolResults.flatMap((entry) => (entry ? entry.orders : []));
+			const errors = perSymbolResults.map((entry) => (entry ? entry.error : null)).filter(Boolean);
+
+			return {
+				success: true,
+				environment: config.environment,
+				orders,
+				count: orders.length,
+				symbolsQueried,
+				errors,
+			};
+		},
+
+		async listActiveBrackets(query = {}) {
+			const config = getConfig();
+			if (!config.enabled) {
+				throw new BinanceOrderRequestError('Binance trading is disabled', 'FEATURE_DISABLED', 403);
+			}
+
+			let targetEnvironment = config.environment;
+			if (query.environment !== undefined && query.environment !== null) {
+				if (typeof query.environment !== 'string') {
+					throw new BinanceOrderRequestError('environment must be testnet, demo, or live', 'INVALID_REQUEST', 400);
+				}
+				const trimmedEnv = query.environment.trim().toLowerCase();
+				if (!BRACKET_ENVIRONMENTS.has(trimmedEnv)) {
+					throw new BinanceOrderRequestError('environment must be testnet, demo, or live', 'INVALID_REQUEST', 400);
+				}
+				targetEnvironment = trimmedEnv;
+			}
+			if (!BRACKET_ENVIRONMENTS.has(targetEnvironment)) {
+				throw new BinanceOrderRequestError('environment must be testnet, demo, or live', 'INVALID_REQUEST', 400);
+			}
+
+			let targetSymbol = null;
+			if (query.symbol !== undefined && query.symbol !== null) {
+				if (typeof query.symbol !== 'string') {
+					throw new BinanceOrderRequestError('symbol must be a Binance Spot symbol such as BTCUSDT', 'INVALID_REQUEST', 400);
+				}
+				const normalizedSymbol = query.symbol.trim().toUpperCase();
+				if (!/^[A-Z0-9]{5,20}$/.test(normalizedSymbol)) {
+					throw new BinanceOrderRequestError('symbol must be a Binance Spot symbol such as BTCUSDT', 'INVALID_REQUEST', 400);
+				}
+				targetSymbol = normalizedSymbol;
+			}
+
+			let limit = 20;
+			if (query.limit !== undefined && query.limit !== null) {
+				const rawLimit = typeof query.limit === 'number' ? String(query.limit) : String(query.limit).trim();
+				if (!/^\d+$/.test(rawLimit)) {
+					throw new BinanceOrderRequestError('limit must be an integer between 1 and 50', 'INVALID_REQUEST', 400);
+				}
+				const parsed = Number.parseInt(rawLimit, 10);
+				if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 50) {
+					throw new BinanceOrderRequestError('limit must be an integer between 1 and 50', 'INVALID_REQUEST', 400);
+				}
+				limit = parsed;
+			}
+
+			let cursor = null;
+			if (query.cursor !== undefined && query.cursor !== null) {
+				if (typeof query.cursor !== 'string') {
+					throw new BinanceOrderRequestError('cursor must be a non-empty safe string', 'INVALID_REQUEST', 400);
+				}
+				const trimmedCursor = query.cursor.trim();
+				if (!trimmedCursor || trimmedCursor.includes('..') || !/^[A-Za-z0-9._:-]{1,128}$/.test(trimmedCursor)) {
+					throw new BinanceOrderRequestError('cursor must be a non-empty safe string', 'INVALID_REQUEST', 400);
+				}
+				const envPrefixMatch = /^(testnet|demo|live)_/i.exec(trimmedCursor);
+				if (envPrefixMatch && envPrefixMatch[1].toLowerCase() !== targetEnvironment) {
+					throw new BinanceOrderRequestError(
+						'cursor does not belong to the requested environment',
+						'INVALID_REQUEST',
+						400,
+					);
+				}
+				cursor = trimmedCursor;
+			}
+
+			if (!bracketOrderStorageService || typeof bracketOrderStorageService.listNonTerminalOrderLists !== 'function') {
+				throw new BinanceOrderServiceError('Bracket order storage is unavailable', 'STORAGE_UNAVAILABLE', 503);
+			}
+
+			try {
+				if (!targetSymbol) {
+					const page = await bracketOrderStorageService.listNonTerminalOrderLists({
+						environment: targetEnvironment,
+						limit,
+						afterId: cursor,
+					});
+					const rawOrders = Array.isArray(page?.orders) ? page.orders.slice(0, limit) : [];
+					const brackets = rawOrders.map((item) => sanitizeBracketRecord(item, targetEnvironment));
+					const nextCursor = page?.nextCursorId || null;
+					return {
+						success: true,
+						environment: targetEnvironment,
+						brackets,
+						count: brackets.length,
+						pagination: {
+							limit,
+							nextCursor,
+							hasMore: Boolean(nextCursor),
+							scanTruncated: false,
+						},
+					};
+				}
+
+				const matched = [];
+				let nextAfterDoc = null;
+				let nextAfterId = cursor;
+				let lastPageNextCursorId = null;
+				let scanTruncated = false;
+				const seenCursors = new Set();
+				const seenCursorDocs = new Set();
+				if (cursor) seenCursors.add(cursor);
+
+				for (let pageIndex = 0; pageIndex < BRACKET_LIST_MAX_SCAN_PAGES; pageIndex += 1) {
+					const page = await bracketOrderStorageService.listNonTerminalOrderLists({
+						environment: targetEnvironment,
+						limit: 50,
+						afterDoc: nextAfterDoc,
+						afterId: nextAfterId,
+					});
+					const pageOrders = Array.isArray(page?.orders) ? page.orders : [];
+					for (const item of pageOrders) {
+						const itemSymbol = String(item?.symbol || item?.orderList?.symbol || item?.request?.symbol || '').trim().toUpperCase();
+						if (itemSymbol === targetSymbol) {
+							matched.push(item);
+						}
+					}
+					const pageCursorDoc = page?.nextCursor || null;
+					const pageCursorId = page?.nextCursorId || pageCursorDoc?.id || null;
+					lastPageNextCursorId = pageCursorId;
+					if (matched.length >= limit) break;
+					if (!pageCursorDoc && !pageCursorId) break;
+					const repeatedId = Boolean(pageCursorId && seenCursors.has(pageCursorId));
+					const repeatedDoc = Boolean(pageCursorDoc && (pageCursorDoc === nextAfterDoc || seenCursorDocs.has(pageCursorDoc)));
+					if (repeatedId || repeatedDoc) {
+						lastPageNextCursorId = null;
+						break;
+					}
+					if (pageIndex === BRACKET_LIST_MAX_SCAN_PAGES - 1) {
+						scanTruncated = true;
+						break;
+					}
+					if (pageCursorId) seenCursors.add(pageCursorId);
+					if (pageCursorDoc) seenCursorDocs.add(pageCursorDoc);
+					nextAfterDoc = pageCursorDoc;
+					nextAfterId = pageCursorId;
+				}
+
+				const hasOverflow = matched.length > limit;
+				const pageItems = matched.slice(0, limit);
+				const brackets = pageItems.map((item) => sanitizeBracketRecord(item, targetEnvironment));
+				const nextCursor = hasOverflow
+					? (pageItems[pageItems.length - 1]?.id || lastPageNextCursorId || null)
+					: ((matched.length === limit || scanTruncated) ? lastPageNextCursorId : null);
+
+				return {
+					success: true,
+					environment: targetEnvironment,
+					brackets,
+					count: brackets.length,
+					pagination: {
+						limit,
+						nextCursor,
+						hasMore: Boolean(nextCursor),
+						scanTruncated,
+					},
+				};
+			} catch (error) {
+				if (error instanceof BinanceOrderRequestError || error instanceof BinanceOrderServiceError) throw error;
+				if (error instanceof BinanceBracketStorageError) {
+					if (error.statusCode === 400 || error.code === 'INVALID_REQUEST') {
+						throw new BinanceOrderRequestError(
+							error.message || 'Invalid bracket query request',
+							error.code || 'INVALID_REQUEST',
+							400,
+						);
+					}
+					throw new BinanceOrderServiceError(
+						error.message || 'Bracket order storage is unavailable',
+						'STORAGE_UNAVAILABLE',
+						503,
+					);
+				}
+				if (error?.code === 'STORAGE_UNAVAILABLE') {
+					throw new BinanceOrderServiceError(
+						'Bracket order storage is unavailable',
+						'STORAGE_UNAVAILABLE',
+						503,
+					);
+				}
+				throw error;
 			}
 		},
 

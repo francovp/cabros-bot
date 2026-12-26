@@ -374,6 +374,14 @@ function createBinanceBracketOrderStorageService({
 			if (!cursorDoc && afterId && typeof firestore.collection(ORDER_COLLECTION).doc === 'function') {
 				const cursorSnap = await firestore.collection(ORDER_COLLECTION).doc(afterId).get();
 				if (cursorSnap?.exists) {
+					const cursorData = typeof cursorSnap.data === 'function' ? (cursorSnap.data() || {}) : {};
+					if (cursorData.environment && cursorData.environment !== targetEnv) {
+						throw new BinanceBracketStorageError(
+							'Cursor does not belong to the requested environment',
+							'INVALID_REQUEST',
+							400,
+						);
+					}
 					cursorDoc = cursorSnap;
 				}
 			}
