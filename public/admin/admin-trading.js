@@ -699,6 +699,7 @@
 
 		const realPanelHost = element('div');
 		const realOutput = element('div', { className: 'response-block', text: '' });
+		const measuredDashboardHost = element('div', { className: 'measured-pnl-host' });
 		const positionsPanel = createTradingPanelShell('positions-panel', 'Open positions',
 			'Durable positions from recorded fills.', deps);
 		const positionsHost = element('div', { className: 'positions-host' });
@@ -706,7 +707,7 @@
 		const positionsOutput = element('div', { className: 'response-block', text: '' });
 		positionsPanel.append(positionsHost, positionsTicketHost, positionsOutput);
 		const analyticsOutput = element('div', { className: 'response-block', text: '' });
-		main.append(paperPanel, realPanelHost, positionsPanel, realOutput);
+		main.append(paperPanel, realPanelHost, measuredDashboardHost, positionsPanel, realOutput);
 
 		const curveHost = element('div');
 		const barsHost = element('div');
@@ -1151,10 +1152,54 @@
 
 		auditButton.addEventListener('click', () => loadAudit(generation));
 
+		const detachCallbacks = [];
+		const pnlAdapter = deps.pnlAdapter || (typeof window !== 'undefined' ? window.CabrosPnlAdapter : null);
+		const pnlView = deps.pnlView || (typeof window !== 'undefined' ? window.CabrosPnlView : null);
+		const doc = deps.document || (typeof window !== 'undefined' && window.document ? window.document : null);
+		const hasLedgerContract = Boolean(contract && contract.paths && contract.paths[TRADING_LEDGER_PATH]);
+		if (hasLedgerContract && pnlAdapter && pnlView && doc
+			&& typeof pnlAdapter.createDashboardData === 'function'
+			&& typeof pnlView.createMeasuredDashboard === 'function') {
+			const chartKit = charts || (typeof window !== 'undefined' ? window.CabrosAdminCharts : undefined);
+			const locale = deps.locale
+				|| (typeof window !== 'undefined' && window.i18n && typeof window.i18n.getLocale === 'function' ? window.i18n.getLocale() : 'en');
+			const measuredOutput = element('div', { className: 'response-block', text: '' });
+			const getJson = (url) => {
+				const parsed = new URL(url, 'http://localhost');
+				const query = Object.fromEntries(parsed.searchParams.entries());
+				return sendRequest({
+					definition: { method: 'GET', path: parsed.pathname, label: 'Load measured trading data' },
+					path: parsed.pathname,
+					query,
+					output: measuredOutput,
+					isCurrent: () => true,
+					formatResponse: () => '',
+				});
+			};
+			const subscribeEvents = typeof deps.onSseEvent === 'function'
+				? (events, callback) => deps.onSseEvent((type, data) => {
+					if (Array.isArray(events) && events.includes(type)) callback(data);
+				})
+				: undefined;
+			const dashboard = pnlView.createMeasuredDashboard({
+				document: doc,
+				charts: chartKit,
+				createData: pnlAdapter.createDashboardData,
+				get: getJson,
+				subscribe: subscribeEvents,
+				onDetach: (fn) => { if (typeof fn === 'function') detachCallbacks.push(fn); },
+				locale,
+				csv: pnlAdapter.tradesCsv,
+				compareDecimal: pnlAdapter.compareDecimal,
+			});
+			measuredDashboardHost.append(dashboard);
+		}
+
 		if (typeof onDetach === 'function') {
 			onDetach(() => {
 				generation += 1;
 				unsubscribeFeed();
+				detachCallbacks.forEach((fn) => fn());
 			});
 		}
 
