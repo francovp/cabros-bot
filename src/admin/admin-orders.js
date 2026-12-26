@@ -687,7 +687,18 @@
 			return payload;
 		};
 
+		let ticketVersion = 0;
+		const invalidatePreview = () => {
+			ticketVersion += 1;
+			previewHost.replaceChildren();
+			previewBtn.disabled = false;
+		};
+		[symbolField, sideField, typeField, priceField, quantityField, quoteQtyField].forEach((field) => {
+			field.addEventListener(field === sideField || field === typeField ? 'change' : 'input', invalidatePreview);
+		});
+
 		previewBtn.addEventListener('click', async () => {
+			const requestedVersion = ticketVersion;
 			const payload = buildOrderPayload(true);
 			delete payload.dryRun;
 			delete payload.origin;
@@ -712,8 +723,10 @@
 				body: payload,
 				button: previewBtn,
 				output,
+				isCurrent: () => requestedVersion === ticketVersion,
 				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 			});
+			if (requestedVersion !== ticketVersion) return;
 			if (data && data.environment) updateEnvironmentBadge(data.environment);
 			renderPreviewResult(previewHost, data, resolvedDeps);
 		});
@@ -896,6 +909,7 @@
 			confirmInput.value = '';
 			confirmInput.disabled = true;
 			submitButton.disabled = true;
+			previewButton.disabled = false;
 			validationNotice.replaceChildren();
 			previewHost.replaceChildren();
 			output.className = 'response-block request-state';
