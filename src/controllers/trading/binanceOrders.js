@@ -714,7 +714,10 @@ async function getBinanceAccountBalances(req, res) {
 
 async function getBinanceOpenOrders(req, res) {
 	try {
-		const result = await binanceOrderService.getOpenOrders(req.query);
+		const result = await binanceOrderService.getOpenOrders(req.query, {
+			signal: req.requestDeadlineSignal,
+			deadlineAt: req.requestDeadlineAt,
+		});
 		return res.status(200).json(result);
 	} catch (error) {
 		if (error instanceof BinanceOrderRequestError || error instanceof BinanceOrderServiceError) {

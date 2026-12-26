@@ -2218,7 +2218,7 @@ function createBinanceOrderService({
 			}
 		},
 
-		async getOpenOrders(query = {}) {
+		async getOpenOrders(query = {}, { signal, deadlineAt } = {}) {
 			const config = getConfig();
 			if (!config.enabled) {
 				throw new BinanceOrderRequestError('Binance trading is disabled', 'FEATURE_DISABLED', 403);
@@ -2293,12 +2293,13 @@ function createBinanceOrderService({
 			let nextIndex = 0;
 
 			async function worker() {
-				while (nextIndex < symbolsQueried.length) {
+				while (nextIndex < symbolsQueried.length && !signal?.aborted && (!deadlineAt || Date.now() < deadlineAt)) {
 					const currentIndex = nextIndex;
 					nextIndex += 1;
 					const sym = symbolsQueried[currentIndex];
 					try {
-						const rawOrders = await withTimeout(client.getOpenOrders({ symbol: sym }), config.timeoutMs);
+						const timeoutMs = deadlineAt ? Math.max(1, Math.min(config.timeoutMs, deadlineAt - Date.now())) : config.timeoutMs;
+						const rawOrders = await withTimeout(client.getOpenOrders({ symbol: sym }), timeoutMs);
 						const sanitized = Array.isArray(rawOrders)
 							? rawOrders.filter(isPlainObject).map(sanitizeOrderResponse)
 							: [];

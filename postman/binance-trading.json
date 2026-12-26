@@ -6812,7 +6812,7 @@
 						}
 					],
 					"url": {
-						"raw": "{{baseUrl}}/api/trading/auto-trade/decisions?decision=approve&limit=200",
+						"raw": "{{baseUrl}}/api/trading/auto-trade/decisions?decision=approve",
 						"host": [
 							"{{baseUrl}}"
 						],
@@ -6826,10 +6826,6 @@
 							{
 								"key": "decision",
 								"value": "approve"
-							},
-							{
-								"key": "limit",
-								"value": "200"
 							}
 						]
 					}
@@ -6839,7 +6835,7 @@
 						"name": "Invalid query parameter",
 						"status": "Bad Request",
 						"code": 400,
-						"body": "{\n  \"success\": false,\n  \"error\": \"limit must be an integer between 1 and 100\",\n  \"code\": \"INVALID_REQUEST\",\n  \"retryable\": false\n}"
+						"body": "{\n  \"success\": false,\n  \"error\": \"decision must be one of: would-submit, blocked, unknown\",\n  \"code\": \"INVALID_REQUEST\",\n  \"retryable\": false\n}"
 					}
 				]
 			},
@@ -6959,6 +6955,270 @@
 						"body": "{\n  \"success\": true,\n  \"decisions\": [],\n  \"count\": 0,\n  \"totalTracked\": 0,\n  \"requestId\": \"req-decisions-omitted\"\n}"
 					}
 				]
+			},
+			{
+				"name": "valid verdict",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 200\", function () { pm.response.to.have.status(200); });",
+								"pm.test(\"valid response envelope\", function () { var json = pm.response.json(); pm.expect(json.success).to.eql(true); pm.expect(json.decisions).to.exist; });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/auto-trade/decisions?verdict=blocked",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"auto-trade",
+							"decisions"
+						],
+						"query": [
+							{
+								"key": "verdict",
+								"value": "blocked"
+							}
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "invalid verdict",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 400\", function () { pm.response.to.have.status(400); });",
+								"pm.test(\"valid response envelope\", function () { var json = pm.response.json(); pm.expect(json.success).to.eql(false); pm.expect(json.code).to.eql(\"INVALID_REQUEST\"); });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/auto-trade/decisions?verdict=invalid",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"auto-trade",
+							"decisions"
+						],
+						"query": [
+							{
+								"key": "verdict",
+								"value": "invalid"
+							}
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "valid state",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 200\", function () { pm.response.to.have.status(200); });",
+								"pm.test(\"valid response envelope\", function () { var json = pm.response.json(); pm.expect(json.success).to.eql(true); pm.expect(json.decisions).to.exist; });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/auto-trade/decisions?state=submitted",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"auto-trade",
+							"decisions"
+						],
+						"query": [
+							{
+								"key": "state",
+								"value": "submitted"
+							}
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "invalid state",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 400\", function () { pm.response.to.have.status(400); });",
+								"pm.test(\"valid response envelope\", function () { var json = pm.response.json(); pm.expect(json.success).to.eql(false); pm.expect(json.code).to.eql(\"INVALID_REQUEST\"); });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/auto-trade/decisions?state=invalid",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"auto-trade",
+							"decisions"
+						],
+						"query": [
+							{
+								"key": "state",
+								"value": "invalid"
+							}
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "valid bracket cursor",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 200\", function () { pm.response.to.have.status(200); });",
+								"pm.test(\"valid response envelope\", function () { var json = pm.response.json(); pm.expect(json.success).to.eql(true); pm.expect(json.pagination).to.exist; });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/brackets?cursor=testnet_example",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"brackets"
+						],
+						"query": [
+							{
+								"key": "cursor",
+								"value": "testnet_example"
+							}
+						]
+					}
+				},
+				"response": []
+			},
+			{
+				"name": "invalid bracket cursor",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 400\", function () { pm.response.to.have.status(400); });",
+								"pm.test(\"valid response envelope\", function () { var json = pm.response.json(); pm.expect(json.success).to.eql(false); pm.expect(json.code).to.eql(\"INVALID_REQUEST\"); });"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{binanceTradingApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/binance/brackets?cursor=..",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"binance",
+							"brackets"
+						],
+						"query": [
+							{
+								"key": "cursor",
+								"value": ".."
+							}
+						]
+					}
+				},
+				"response": []
 			}
 		]
 	},

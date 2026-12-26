@@ -148,6 +148,22 @@ describe('Read-only trading endpoints (issue #1682)', () => {
 	});
 
 	describe('GET /api/trading/binance/orders/open', () => {
+		it('does not dispatch queued symbols after the request deadline', async () => {
+			process.env.BINANCE_TRADING_ALLOWED_SYMBOLS = 'BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,ADAUSDT,XRPUSDT,DOGEUSDT';
+			const controller = new AbortController();
+			const pending = [];
+			client.getOpenOrders.mockImplementation(() => pending.length < 5
+				? new Promise((resolve) => pending.push(resolve)) : Promise.resolve([]));
+			const deadlineApp = express();
+			deadlineApp.use((req, res, next) => { req.requestDeadlineSignal = controller.signal; next(); });
+			deadlineApp.use('/api', getRoutes(() => null));
+			const response = request(deadlineApp).get('/api/trading/binance/orders/open').set('x-api-key', 'test-key').then((res) => res);
+			while (pending.length < 5) await new Promise((resolve) => setTimeout(resolve, 5));
+			controller.abort();
+			pending.forEach((resolve) => resolve([]));
+			await response;
+			expect(client.getOpenOrders).toHaveBeenCalledTimes(5);
+		});
 		it('rejects unauthenticated requests and allows admin.viewer + API key', async () => {
 			const unauthRes = await request(app).get('/api/trading/binance/orders/open');
 			expect(unauthRes.status).toBe(401);
