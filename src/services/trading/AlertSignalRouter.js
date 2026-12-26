@@ -18,6 +18,8 @@ const { executionSignalFingerprint } = require('./executionSignalEvidence');
 
 const DEFAULT_MAX_NOTIONAL = 100;
 const DEFAULT_MIN_ABS_SENTIMENT = 0.3;
+const DEFAULT_MIN_CONFIDENCE = 0;
+const MIN_CONFIDENCE_RISK_SCALE = 0.25;
 const DEFAULT_COOLDOWN_BARS = 1;
 const DEFAULT_FLIP_COOLDOWN_BARS = 0;
 const DEFAULT_RISK_PER_TRADE_QUOTE = 10;
@@ -91,6 +93,13 @@ function getAutoTradeConfig() {
 		// By default SELL exits require direction-aligned bearish LLM sentiment; set false to allow risk-reducing exits when enrichment is missing or neutral.
 		sellRequireSentiment: readBoolEnv('AUTO_TRADE_SELL_REQUIRE_SENTIMENT', true),
 		minAbsSentiment: readFloatEnv('AUTO_TRADE_MIN_ABS_SENTIMENT', DEFAULT_MIN_ABS_SENTIMENT, { min: 0, max: 1 }),
+		// Confidence gate and <=1.0x confidence-weighted risk scaling (#1679); environment-only, excluded from Remote Config.
+		minConfidence: readFloatEnv('AUTO_TRADE_MIN_CONFIDENCE', DEFAULT_MIN_CONFIDENCE, {
+			min: 0,
+			max: 1,
+			clamp: true,
+		}) || 0,
+		riskScaleByConfidence: readBoolEnv('AUTO_TRADE_RISK_SCALE_BY_CONFIDENCE', false),
 		cooldownBars: readIntEnv('AUTO_TRADE_COOLDOWN_BARS', DEFAULT_COOLDOWN_BARS, { min: 1, max: 10 }),
 		// Cross-side flip hysteresis and HTF alignment controls (#1642); environment-only, excluded from Remote Config.
 		flipCooldownBars: readIntEnv('AUTO_TRADE_FLIP_COOLDOWN_BARS', DEFAULT_FLIP_COOLDOWN_BARS, { min: 0, max: 10 }),
@@ -344,6 +353,29 @@ function normalizeStopLimitOffsetBps(value) {
 	return value;
 }
 
+function normalizeMinConfidence(value) {
+	if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_MIN_CONFIDENCE;
+	return Math.min(1, Math.max(0, value)) || 0;
+}
+
+function parseEnrichedConfidence(enriched) {
+	if (!enriched || typeof enriched !== 'object') return null;
+	const raw = enriched.confidence;
+	if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0 || raw > 1) return null;
+	return raw || 0;
+}
+
+function resolveConfidenceRiskScale(confidence) {
+	if (typeof confidence !== 'number' || !Number.isFinite(confidence)) return MIN_CONFIDENCE_RISK_SCALE;
+	return Math.min(1, Math.max(MIN_CONFIDENCE_RISK_SCALE, confidence));
+}
+
+function formatQuoteAmount(value, maxValue) {
+	if (!Number.isFinite(value) || value <= 0) return value;
+	const formatted = Number.parseFloat(value.toPrecision(12));
+	return formatted <= maxValue ? formatted : value;
+}
+
 function extractRiskPlan({
 	enriched,
 	currentPrice,
@@ -501,6 +533,13 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 	// conditions that triggered execution.
 	if (currentPrice === null) return { skip: 'NO_CURRENT_PRICE' };
 
+	const minConfidence = normalizeMinConfidence(config.minConfidence);
+	const riskScaleByConfidence = config.riskScaleByConfidence === true;
+	const confidence = parseEnrichedConfidence(enriched);
+	if (minConfidence > 0 && (confidence === null || confidence < minConfidence)) {
+		return { skip: 'CONFIDENCE_BELOW_THRESHOLD' };
+	}
+
 	const maxNotional = resolveEffectiveMaxNotional(config);
 	if (maxNotional === null) return { skip: 'INVALID_MAX_NOTIONAL' };
 
@@ -543,8 +582,10 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 		};
 	}
 
+	const confidenceScale = riskScaleByConfidence ? resolveConfidenceRiskScale(confidence) : 1;
+	const effectiveRiskPerTradeQuote = Math.min(riskPerTradeQuote, riskPerTradeQuote * confidenceScale);
 	const riskPerUnit = riskPlan.netRiskPerUnit;
-	const rawQty = riskPerTradeQuote / riskPerUnit;
+	const rawQty = effectiveRiskPerTradeQuote / riskPerUnit;
 	// placeBracketOrder() enforces maxNotional on every leg (entry, stop, take-profit).
 	const maxLegPrice = Math.max(riskPlan.entryPrice, riskPlan.takeProfitPrice);
 	const maxQtyByNotional = maxNotional / maxLegPrice;
@@ -594,6 +635,8 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 			stopSlippageBps: riskPlan.stopSlippageBps,
 			estimatedRoundTripCostAtStopQuote: Number((quantity * riskPlan.estimatedRoundTripCostAtStopPerUnit).toFixed(8)),
 			estimatedRoundTripCostAtTargetQuote: Number((quantity * riskPlan.estimatedRoundTripCostAtTargetPerUnit).toFixed(8)),
+			...(confidence !== null ? { confidence } : {}),
+			...(riskScaleByConfidence ? { effectiveRiskPerTradeQuote: formatQuoteAmount(effectiveRiskPerTradeQuote, riskPerTradeQuote) } : {}),
 		},
 		order: {
 			symbol,

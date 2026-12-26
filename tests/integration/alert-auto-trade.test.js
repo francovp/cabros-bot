@@ -353,4 +353,63 @@ describe('Alert auto-trade endpoint wiring', () => {
 			expect.objectContaining({ channel: 'telegram', success: true }),
 		]));
 	});
+
+	it('delivers the alert when AUTO_TRADE_MIN_CONFIDENCE rejects a low-confidence BUY (#1679)', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_MIN_CONFIDENCE = '0.7';
+		enrichAlert.mockResolvedValue({ ...BULLISH_ENRICHMENT, confidence: 0.4 });
+
+		const response = await request(app)
+			.post('/api/webhook/alert?autoTrade=true')
+			.set('x-api-key', 'test-key')
+			.send({ text: 'BINANCE:BTCUSDT(1h) COMPRA' })
+			.expect(200);
+
+		expect(response.body.success).toBe(true);
+		expect(response.body.autoTrade).toEqual({
+			requested: true,
+			executed: false,
+			reason: 'CONFIDENCE_BELOW_THRESHOLD',
+		});
+		expect(response.body.results).toEqual(expect.arrayContaining([
+			expect.objectContaining({ channel: 'telegram', success: true }),
+		]));
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it('exposes confidence and scaled effectiveRiskPerTradeQuote on BRACKET_LIMIT plan (#1679)', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT = 'true';
+		process.env.AUTO_TRADE_RISK_SCALE_BY_CONFIDENCE = 'true';
+		process.env.AUTO_TRADE_RISK_PER_TRADE_QUOTE = '10';
+		process.env.AUTO_TRADE_MAX_NOTIONAL = '500';
+		enrichAlert.mockResolvedValue({
+			...BULLISH_ENRICHMENT,
+			current_price: 100,
+			invalidation_level: 95,
+			target_level: 115,
+			risk_reward_ratio: 3,
+			confidence: 0.6,
+		});
+
+		const response = await request(app)
+			.post('/api/webhook/alert?autoTrade=true')
+			.set('x-api-key', 'test-key')
+			.send({ text: 'BINANCE:BTCUSDT(1h) COMPRA' })
+			.expect(200);
+
+		expect(response.body.success).toBe(true);
+		expect(response.body.autoTrade).toMatchObject({
+			requested: true,
+			executed: true,
+			orderType: 'BRACKET_LIMIT',
+			plan: {
+				confidence: 0.6,
+				effectiveRiskPerTradeQuote: 6,
+				quantity: '1.2',
+				riskQuote: 6,
+				notionalQuote: 120,
+			},
+		});
+	});
 });

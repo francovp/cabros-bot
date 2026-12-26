@@ -1034,6 +1034,104 @@
 								"value": "application/json"
 							}
 						]
+					},
+					{
+						"name": "Auto-trade skipped (confidence below threshold)",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"text\": \"BINANCE:BTCUSDT(1h) COMPRA\",\n  \"signalClass\": \"breakout\",\n  \"autoTrade\": true\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/webhook/alert?autoTrade=true",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"webhook",
+									"alert"
+								],
+								"query": [
+									{
+										"key": "autoTrade",
+										"value": "true"
+									}
+								]
+							}
+						},
+						"body": "{\"success\": true, \"requestId\": \"req-conf-skip\", \"results\": [{\"channel\": \"telegram\", \"success\": true, \"durationMs\": 180}], \"enriched\": true, \"requestedChannels\": [\"telegram\"], \"deliveredChannels\": [\"telegram\"], \"autoTrade\": {\"requested\": true, \"executed\": false, \"reason\": \"CONFIDENCE_BELOW_THRESHOLD\"}}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						]
+					},
+					{
+						"name": "Auto-trade dry-run BRACKET_LIMIT (confidence-scaled risk)",
+						"status": "OK",
+						"code": 200,
+						"_postman_previewlanguage": "json",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"text\": \"BINANCE:BTCUSDT(1h) COMPRA\",\n  \"signalClass\": \"breakout\",\n  \"autoTrade\": true\n}"
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/webhook/alert?autoTrade=true",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"webhook",
+									"alert"
+								],
+								"query": [
+									{
+										"key": "autoTrade",
+										"value": "true"
+									}
+								]
+							}
+						},
+						"body": "{\n  \"success\": true,\n  \"requestId\": \"req-conf-scaled\",\n  \"results\": [\n    {\n      \"channel\": \"telegram\",\n      \"success\": true,\n      \"durationMs\": 180\n    }\n  ],\n  \"enriched\": true,\n  \"requestedChannels\": [\n    \"telegram\"\n  ],\n  \"deliveredChannels\": [\n    \"telegram\"\n  ],\n  \"autoTrade\": {\n    \"requested\": true,\n    \"executed\": true,\n    \"symbol\": \"BTCUSDT\",\n    \"dryRun\": true,\n    \"orderId\": 4242,\n    \"orderType\": \"BRACKET_LIMIT\",\n    \"plan\": {\n      \"entryPrice\": \"100\",\n      \"stopPrice\": \"95\",\n      \"takeProfitPrice\": \"115\",\n      \"quantity\": \"1.2\",\n      \"riskQuote\": 6,\n      \"notionalQuote\": 120,\n      \"riskRewardRatio\": 3,\n      \"grossRiskRewardRatio\": 3,\n      \"netRiskRewardRatio\": 3,\n      \"feeBpsPerLeg\": 0,\n      \"stopSlippageBps\": 0,\n      \"estimatedRoundTripCostAtStopQuote\": 0,\n      \"estimatedRoundTripCostAtTargetQuote\": 0,\n      \"confidence\": 0.6,\n      \"effectiveRiskPerTradeQuote\": 6\n    }\n  }\n}",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						]
 					}
 				]
 			},

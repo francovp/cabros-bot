@@ -74,6 +74,8 @@ const TRADING_ENV_KEYS = [
 	'AUTO_TRADE_SELL_CAP_TO_MAX_NOTIONAL',
 	'AUTO_TRADE_SELL_REQUIRE_SENTIMENT',
 	'AUTO_TRADE_MIN_ABS_SENTIMENT',
+	'AUTO_TRADE_MIN_CONFIDENCE',
+	'AUTO_TRADE_RISK_SCALE_BY_CONFIDENCE',
 	'AUTO_TRADE_COOLDOWN_BARS',
 	'AUTO_TRADE_FLIP_COOLDOWN_BARS',
 	'AUTO_TRADE_REQUIRE_HTF_ALIGNMENT',
@@ -3316,5 +3318,457 @@ describe('durable HTF alignment and opt-in native 1D fallback', () => {
 		expect(blocked).toMatchObject({ executed: false, reason: 'HTF_TREND_MISALIGNED', symbol: 'BTCUSDT', side: 'BUY' });
 		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
 		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+});
+
+describe('confidence gate & <=1.0x confidence-weighted risk sizing (#1679)', () => {
+	const buyOneHourParsed = (overrides = {}) => ({
+		exchange: 'BINANCE',
+		symbol: 'BTCUSDT',
+		timeframe: '1h',
+		rawTimeframe: '1h',
+		side: 'BUY',
+		...overrides,
+	});
+	const sellParsed = () => ({
+		exchange: 'BINANCE',
+		symbol: 'BTCUSDT',
+		timeframe: '1h',
+		rawTimeframe: '1h',
+		side: 'SELL',
+	});
+	const bracketAlert = (overrides = {}) => ({
+		text: 'BINANCE:BTCUSDT(1h) COMPRA',
+		enriched: {
+			sentiment_score: 0.8,
+			current_price: 100,
+			invalidation_level: 95,
+			target_level: 115,
+			risk_reward_ratio: 3,
+			...overrides,
+		},
+	});
+	const baseConfig = {
+		dryRun: true,
+		maxNotional: 2000,
+		minAbsSentiment: 0.3,
+		cooldownBars: 1,
+		requireRepeatSuppression: false,
+		riskPerTradeQuote: 10,
+		minRiskReward: 1.5,
+		requireProtectiveExit: true,
+	};
+	const filters = { tickSize: '0.01', stepSize: '0.01', minQty: '0.01', minNotional: '10' };
+
+	it('defaults AUTO_TRADE_MIN_CONFIDENCE=0 and AUTO_TRADE_RISK_SCALE_BY_CONFIDENCE=false and parses/clamps safely', () => {
+		const defaults = getAutoTradeConfig();
+		expect(Object.is(defaults.minConfidence, 0)).toBe(true);
+		expect(defaults.riskScaleByConfidence).toBe(false);
+
+		for (const [raw, expected] of [
+			['0', 0],
+			['-0', 0],
+			['0.5', 0.5],
+			['0.75', 0.75],
+			['1', 1],
+			['-0.2', 0],
+			['1.5', 1],
+			['abc', 0],
+			['NaN', 0],
+			['Infinity', 0],
+			['', 0],
+		]) {
+			process.env.AUTO_TRADE_MIN_CONFIDENCE = raw;
+			const cfg = getAutoTradeConfig();
+			expect(Object.is(cfg.minConfidence, expected)).toBe(true);
+		}
+
+		for (const [raw, expected] of [
+			['true', true],
+			['TRUE', true],
+			['false', false],
+			['1', false],
+			['invalid', false],
+			['', false],
+		]) {
+			process.env.AUTO_TRADE_RISK_SCALE_BY_CONFIDENCE = raw;
+			expect(getAutoTradeConfig().riskScaleByConfidence).toBe(expected);
+		}
+	});
+
+	it('preserves exact default sizing and omits effectiveRiskPerTradeQuote when flags are off', () => {
+		const withoutConfidence = deriveOrderIntent({
+			alert: bracketAlert(),
+			parsed: buyOneHourParsed(),
+			config: baseConfig,
+			symbolFilters: filters,
+		});
+		expect(withoutConfidence.skip).toBeUndefined();
+		expect(withoutConfidence.plan.quantity).toBe('2');
+		expect(withoutConfidence.plan.riskQuote).toBe(10);
+		expect(withoutConfidence.plan.notionalQuote).toBe(200);
+		expect(withoutConfidence.plan).not.toHaveProperty('confidence');
+		expect(withoutConfidence.plan).not.toHaveProperty('effectiveRiskPerTradeQuote');
+
+		const withConfidence = deriveOrderIntent({
+			alert: bracketAlert({ confidence: 0.8 }),
+			parsed: buyOneHourParsed(),
+			config: baseConfig,
+			symbolFilters: filters,
+		});
+		expect(withConfidence.skip).toBeUndefined();
+		expect(withConfidence.plan.confidence).toBe(0.8);
+		expect(withConfidence.plan).not.toHaveProperty('effectiveRiskPerTradeQuote');
+		expect(withConfidence.plan.quantity).toBe('2');
+		expect(withConfidence.plan.riskQuote).toBe(10);
+
+		const negZero = deriveOrderIntent({
+			alert: bracketAlert({ confidence: -0 }),
+			parsed: buyOneHourParsed(),
+			config: baseConfig,
+			symbolFilters: filters,
+		});
+		expect(Object.is(negZero.plan.confidence, 0)).toBe(true);
+	});
+
+	it('gates BUY entries with CONFIDENCE_BELOW_THRESHOLD when minConfidence > 0 (including MARKET fallback)', () => {
+		const cfg = { ...baseConfig, minConfidence: 0.6 };
+
+		for (const bad of [undefined, null, '0.9', NaN, Infinity, -0.1, 1.5, 0.59]) {
+			const alert = bracketAlert();
+			if (bad === undefined) delete alert.enriched.confidence;
+			else alert.enriched.confidence = bad;
+			expect(deriveOrderIntent({ alert, parsed: buyOneHourParsed(), config: cfg, symbolFilters: filters })).toEqual({
+				skip: 'CONFIDENCE_BELOW_THRESHOLD',
+			});
+		}
+
+		// Exact threshold and above pass.
+		expect(deriveOrderIntent({
+			alert: bracketAlert({ confidence: 0.6 }),
+			parsed: buyOneHourParsed(),
+			config: cfg,
+			symbolFilters: filters,
+		}).skip).toBeUndefined();
+		expect(deriveOrderIntent({
+			alert: bracketAlert({ confidence: 0.85 }),
+			parsed: buyOneHourParsed(),
+			config: cfg,
+			symbolFilters: filters,
+		}).skip).toBeUndefined();
+
+		// Also gates MARKET BUY when requireProtectiveExit is false.
+		expect(deriveOrderIntent({
+			alert: bracketAlert({ confidence: 0.4 }),
+			parsed: buyOneHourParsed(),
+			config: { ...cfg, requireProtectiveExit: false },
+			symbolFilters: filters,
+		})).toEqual({ skip: 'CONFIDENCE_BELOW_THRESHOLD' });
+
+		// Direct config clamping & non-finite fallback.
+		expect(deriveOrderIntent({
+			alert: bracketAlert({ confidence: 0.99 }),
+			parsed: buyOneHourParsed(),
+			config: { ...baseConfig, minConfidence: 1.5 },
+			symbolFilters: filters,
+		})).toEqual({ skip: 'CONFIDENCE_BELOW_THRESHOLD' });
+		expect(deriveOrderIntent({
+			alert: bracketAlert(),
+			parsed: buyOneHourParsed(),
+			config: { ...baseConfig, minConfidence: -0.5 },
+			symbolFilters: filters,
+		}).skip).toBeUndefined();
+		expect(deriveOrderIntent({
+			alert: bracketAlert(),
+			parsed: buyOneHourParsed(),
+			config: { ...baseConfig, minConfidence: NaN },
+			symbolFilters: filters,
+		}).skip).toBeUndefined();
+		expect(deriveOrderIntent({
+			alert: bracketAlert(),
+			parsed: buyOneHourParsed(),
+			config: { ...baseConfig, minConfidence: -0 },
+			symbolFilters: filters,
+		}).skip).toBeUndefined();
+	});
+
+	it('scales risk strictly in (0, riskPerTradeQuote] with 0.25x floor and <=1.0x ceiling', () => {
+		const cfg = { ...baseConfig, riskScaleByConfidence: true };
+
+		const scaled = deriveOrderIntent({
+			alert: bracketAlert({ confidence: 0.6 }),
+			parsed: buyOneHourParsed(),
+			config: cfg,
+			symbolFilters: filters,
+		});
+		expect(scaled.skip).toBeUndefined();
+		expect(scaled.order.quantity).toBe('1.2');
+		expect(scaled.plan).toMatchObject({
+			confidence: 0.6,
+			effectiveRiskPerTradeQuote: 6,
+			quantity: '1.2',
+			riskQuote: 6,
+			notionalQuote: 120,
+		});
+
+		const full = deriveOrderIntent({
+			alert: bracketAlert({ confidence: 1 }),
+			parsed: buyOneHourParsed(),
+			config: cfg,
+			symbolFilters: filters,
+		});
+		expect(full.plan).toMatchObject({
+			confidence: 1,
+			effectiveRiskPerTradeQuote: 10,
+			quantity: '2',
+			riskQuote: 10,
+		});
+
+		// Low confidence clamps at conservative 0.25x floor (never <= 0).
+		for (const low of [0, 0.1]) {
+			const floored = deriveOrderIntent({
+				alert: bracketAlert({ confidence: low }),
+				parsed: buyOneHourParsed(),
+				config: cfg,
+				symbolFilters: filters,
+			});
+			expect(floored.plan).toMatchObject({
+				confidence: low,
+				effectiveRiskPerTradeQuote: 2.5,
+				quantity: '0.5',
+				riskQuote: 2.5,
+			});
+		}
+
+		// Missing or out-of-range confidence uses conservative 0.25x floor when minConfidence=0.
+		for (const invalid of [undefined, 1.5]) {
+			const alert = bracketAlert();
+			if (invalid !== undefined) alert.enriched.confidence = invalid;
+			const floored = deriveOrderIntent({
+				alert,
+				parsed: buyOneHourParsed(),
+				config: cfg,
+				symbolFilters: filters,
+			});
+			expect(floored.plan.effectiveRiskPerTradeQuote).toBe(2.5);
+			expect(floored.plan.quantity).toBe('0.5');
+			expect(floored.plan).not.toHaveProperty('confidence');
+		}
+
+		// Gate runs before floor fallback when minConfidence > 0.
+		expect(deriveOrderIntent({
+			alert: bracketAlert(),
+			parsed: buyOneHourParsed(),
+			config: { ...cfg, minConfidence: 0.5 },
+			symbolFilters: filters,
+		})).toEqual({ skip: 'CONFIDENCE_BELOW_THRESHOLD' });
+
+		// Still bounded by AUTO_TRADE_MAX_NOTIONAL.
+		const capped = deriveOrderIntent({
+			alert: bracketAlert({ confidence: 0.8 }),
+			parsed: buyOneHourParsed(),
+			config: { ...cfg, maxNotional: 50 },
+			symbolFilters: filters,
+		});
+		expect(capped.skip).toBeUndefined();
+		expect(capped.plan.effectiveRiskPerTradeQuote).toBe(8);
+		expect(capped.plan.notionalQuote).toBeLessThanOrEqual(50);
+
+		// Sub-minimum quantity after scaling still skips with RISK_QUANTITY_BELOW_MINIMUM.
+		const belowMin = deriveOrderIntent({
+			alert: bracketAlert({ confidence: 0.25 }),
+			parsed: buyOneHourParsed(),
+			config: { ...cfg, riskPerTradeQuote: 1 },
+			symbolFilters: { tickSize: '0.01', stepSize: '0.01', minQty: '0.1', minNotional: '10' },
+		});
+		expect(belowMin).toEqual({ skip: 'RISK_QUANTITY_BELOW_MINIMUM' });
+
+		// Interacts cleanly with net fee/slippage sizing.
+		const netScaled = deriveOrderIntent({
+			alert: bracketAlert({ confidence: 0.6 }),
+			parsed: buyOneHourParsed(),
+			config: { ...cfg, feeBpsPerLeg: 10, stopSlippageBps: 0 },
+			symbolFilters: filters,
+		});
+		// effectiveRisk = 6, netRisk = 5.195 -> 6 / 5.195 = 1.1549... -> stepped down to 1.15
+		expect(netScaled.skip).toBeUndefined();
+		expect(netScaled.order.quantity).toBe('1.15');
+		expect(netScaled.plan.effectiveRiskPerTradeQuote).toBe(6);
+
+		// Tiny riskPerTradeQuote does not underflow to 0 or round up to 1e-8 in plan reporting.
+		const tiny = deriveOrderIntent({
+			alert: bracketAlert({ current_price: 1, invalidation_level: 0.99, target_level: 1.03, confidence: 0.5 }),
+			parsed: buyOneHourParsed(),
+			config: { ...cfg, riskPerTradeQuote: 1e-8 },
+			symbolFilters: null,
+		});
+		expect(tiny.skip).toBeUndefined();
+		expect(tiny.plan.effectiveRiskPerTradeQuote).toBeGreaterThan(0);
+		expect(tiny.plan.effectiveRiskPerTradeQuote).toBe(5e-9);
+
+		// MARKET fallback stays unscaled with no plan when risk levels are absent.
+		const marketFallback = deriveOrderIntent({
+			alert: { text: 'BINANCE:BTCUSDT(1h) COMPRA', enriched: { sentiment_score: 0.8, current_price: 100, confidence: 0.5 } },
+			parsed: buyOneHourParsed(),
+			config: { ...cfg, requireProtectiveExit: false, maxNotional: 100 },
+		});
+		expect(marketFallback.order.type).toBe('MARKET');
+		expect(marketFallback.order.quoteOrderQty).toBe(100);
+		expect(marketFallback.plan).toBeUndefined();
+	});
+
+	it('never gates or blocks protective SELL exits regardless of confidence', () => {
+		const cfg = { ...baseConfig, minConfidence: 0.9, riskScaleByConfidence: true };
+
+		for (const alert of [
+			{ text: 'BINANCE:BTCUSDT(1h) VENTA', enriched: { sentiment_score: -0.8 } },
+			{ text: 'BINANCE:BTCUSDT(1h) VENTA', enriched: { sentiment_score: -0.8, confidence: 0 } },
+			{ text: 'BINANCE:BTCUSDT(1h) VENTA', enriched: { sentiment_score: -0.8, confidence: 0.1 } },
+		]) {
+			const intent = deriveOrderIntent({ alert, parsed: sellParsed(), config: cfg });
+			expect(intent.skip).toBeUndefined();
+			expect(intent.side).toBe('SELL');
+			expect(intent.order.type).toBe('MARKET');
+		}
+
+		const bypassed = deriveOrderIntent({
+			alert: { text: 'BINANCE:BTCUSDT(1h) VENTA', enriched: null },
+			parsed: sellParsed(),
+			config: { ...cfg, sellRequireSentiment: false },
+		});
+		expect(bypassed.skip).toBeUndefined();
+		expect(bypassed.side).toBe('SELL');
+	});
+
+	it('applies env vars in routeAlertToOrder dry-run and passes SELL exits through', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT = 'true';
+		process.env.AUTO_TRADE_RISK_PER_TRADE_QUOTE = '10';
+		process.env.AUTO_TRADE_MAX_NOTIONAL = '500';
+		process.env.AUTO_TRADE_MIN_CONFIDENCE = '0.7';
+		process.env.AUTO_TRADE_RISK_SCALE_BY_CONFIDENCE = 'true';
+
+		const skipped = await routeAlertToOrder({
+			alert: bracketAlert({ confidence: 0.5 }),
+			parsed: buyOneHourParsed(),
+			requestId: 'r-conf-skip',
+		});
+		expect(skipped).toEqual({ executed: false, reason: 'CONFIDENCE_BELOW_THRESHOLD' });
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+		const accepted = await routeAlertToOrder({
+			alert: bracketAlert({ confidence: 0.8 }),
+			parsed: buyOneHourParsed(),
+			requestId: 'r-conf-ok',
+		});
+		expect(accepted.executed).toBe(true);
+		expect(accepted.plan).toMatchObject({
+			confidence: 0.8,
+			effectiveRiskPerTradeQuote: 8,
+			quantity: '1.6',
+			riskQuote: 8,
+			notionalQuote: 160,
+		});
+		const [submittedOrder] = mockPlaceOrder.mock.calls[0];
+		const fp = buildExecutionFingerprint({
+			parsed: buyOneHourParsed(),
+			order: submittedOrder,
+			binanceConfig: { environment: 'testnet' },
+			intent: { needsBalanceLookup: false },
+		});
+		expect(JSON.parse(fp).quantity).toBe('1.6');
+
+		mockGetSellableQuantity.mockResolvedValueOnce({ sellable: true, quantity: '0.5' });
+		const sellRes = await routeAlertToOrder({
+			alert: { text: 'BINANCE:BTCUSDT(1h) VENTA', enriched: { sentiment_score: -0.8, confidence: 0.05 } },
+			parsed: sellParsed(),
+			requestId: 'r-conf-sell',
+		});
+		expect(sellRes.executed).toBe(true);
+		expect(sellRes.side).toBe('SELL');
+	});
+
+	it('enforces policy gate maxNotional against confidence-scaled notional (#1679)', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT = 'true';
+		process.env.AUTO_TRADE_RISK_PER_TRADE_QUOTE = '10';
+		process.env.AUTO_TRADE_MAX_NOTIONAL = '500';
+		process.env.AUTO_TRADE_MIN_CONFIDENCE = '0.7';
+		process.env.AUTO_TRADE_RISK_SCALE_BY_CONFIDENCE = 'true';
+		process.env.ENABLE_AUTO_TRADE_POLICY_GATE = 'true';
+
+		const feed = require('../../src/services/watchlist/WatchlistFeedService').watchlistFeedService;
+		const { executionSignalFingerprint } = require('../../src/services/trading/executionSignalEvidence');
+		const parsed = buyOneHourParsed();
+		const alert = bracketAlert({ setup_type: 'breakout', confidence: 0.8 });
+		const sigFp = executionSignalFingerprint(parsed, {
+			strategy: 'breakout',
+			sentiment: 0.8,
+			price: 100,
+			stop: 95,
+			target: 115,
+		});
+		const readSpy = jest.spyOn(feed, 'getExecutionOccurrence').mockResolvedValue({
+			signalId: 'sig-conf-gate',
+			symbol: 'BTCUSDT',
+			side: 'buy',
+			venue: 'BINANCE',
+			timeframe: '1h',
+			observedAt: new Date().toISOString(),
+			referencePrice: 100,
+			executionEvidence: {
+				provenance: 'original-webhook',
+				executionOptIn: true,
+				fingerprint: sigFp,
+				strategy: 'breakout',
+				sentiment: 0.8,
+			},
+		});
+		try {
+			const basePolicy = {
+				version: 'operator-v2',
+				sources: ['webhook'],
+				strategies: ['breakout'],
+				symbols: ['BTCUSDT'],
+				sides: ['BUY'],
+				maxAgeMs: 60000,
+				maxPriceDriftPct: 2,
+			};
+			process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({ ...basePolicy, maxNotional: 170 });
+			mockGetAveragePrice.mockResolvedValue({ price: '100' });
+
+			// Unscaled notional would be 200 (> 170), scaled notional is 160 (<= 170) -> would-submit.
+			const simAllowed = await routeAlertToOrder({
+				alert,
+				parsed,
+				signalId: 'sig-conf-gate',
+				requestId: 'r-conf-gate-ok',
+				executionOptIn: true,
+			});
+			expect(simAllowed.reason).toBe('SIMULATION_ONLY');
+			expect(simAllowed.simulated).toMatchObject({
+				verdict: 'would-submit',
+				approved: false,
+				sizingBasis: expect.objectContaining({ plannedNotional: 160, maxNotional: 170 }),
+			});
+
+			// Policy cap below scaled notional (150 < 160) -> blocked NOTIONAL_EXCEEDS_CAP.
+			process.env.AUTO_TRADE_POLICY_JSON = JSON.stringify({ ...basePolicy, maxNotional: 150 });
+			const simBlocked = await routeAlertToOrder({
+				alert,
+				parsed,
+				signalId: 'sig-conf-gate',
+				requestId: 'r-conf-gate-cap',
+				executionOptIn: true,
+			});
+			expect(simBlocked.reason).toBe('SIMULATION_ONLY');
+			expect(simBlocked.simulated).toMatchObject({
+				verdict: 'blocked',
+				reason: 'NOTIONAL_EXCEEDS_CAP',
+				approved: false,
+			});
+		} finally {
+			readSpy.mockRestore();
+		}
 	});
 });
