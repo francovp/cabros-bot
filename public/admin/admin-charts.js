@@ -629,20 +629,31 @@
 				deactivate();
 				return;
 			}
+			const select = (index) => {
+				activate(index);
+				if (typeof svg.getBoundingClientRect !== 'function' || typeof scroller.getBoundingClientRect !== 'function') return;
+				const bounds = svg.getBoundingClientRect();
+				const viewport = scroller.getBoundingClientRect();
+				const viewBox = (svg.getAttribute('viewBox') || '').split(/\s+/).map(Number);
+				if (!viewBox[2] || !bounds.width) return;
+				const x = bounds.left + ((items[activeIndex].x - viewBox[0]) / viewBox[2]) * bounds.width;
+				if (x < viewport.left) scroller.scrollLeft -= viewport.left - x;
+				else if (x > viewport.right) scroller.scrollLeft += x - viewport.right;
+			};
 			if (key === 'Home') {
-				activate(0);
+				select(0);
 				return;
 			}
 			if (key === 'End') {
-				activate(items.length - 1);
+				select(items.length - 1);
 				return;
 			}
 			if (key === 'ArrowRight') {
-				activate(activeIndex < 0 ? 0 : activeIndex + 1);
+				select(activeIndex < 0 ? 0 : activeIndex + 1);
 				return;
 			}
 			if (key === 'ArrowLeft') {
-				activate(activeIndex < 0 ? items.length - 1 : activeIndex - 1);
+				select(activeIndex < 0 ? items.length - 1 : activeIndex - 1);
 			}
 		}));
 
@@ -1364,7 +1375,7 @@
 			svg.append(svgText(displayText(row.x), {
 				x: round(centerX),
 				y: pad.top + plotHeight + 18,
-				'text-anchor': 'middle',
+				'text-anchor': rows.length > 1 && position === 0 ? 'start' : (rows.length > 1 && position === rows.length - 1 ? 'end' : 'middle'),
 			}));
 		});
 

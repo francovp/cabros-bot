@@ -1040,6 +1040,21 @@ describe('admin chart primitives', () => {
 			expect(byClass(column, 'chart-column-active')).toHaveLength(0);
 		});
 
+		it('keeps keyboard selection visible and column endpoint labels inside the viewBox', () => {
+			const rows = Array.from({ length: 30 }, (_, i) => ({ date: `2026-01-${String(i + 1).padStart(2, '0')}T12:00:00.000Z`, realizedPnl: i }));
+			const chart = charts.columnChart(rows);
+			const scroller = byClass(chart, 'chart-scroll')[0];
+			const svg = scroller.children[0];
+			scroller.clientWidth = 320;
+			svg.getBoundingClientRect = () => ({ left: -scroller.scrollLeft, width: 720 });
+			scroller.getBoundingClientRect = () => ({ left: 0, right: 320, width: 320 });
+			scroller.dispatchEvent({ type: 'keydown', key: 'End' });
+			expect(scroller.scrollLeft).toBeGreaterThan(0);
+			const labels = svg.children.filter((node) => node.tagName === 'TEXT' && node.textContent.includes('T12:00'));
+			expect(labels[0].getAttribute('text-anchor')).toBe('start');
+			expect(labels[labels.length - 1].getAttribute('text-anchor')).toBe('end');
+		});
+
 		it('updates on pointerenter over .chart-hit-target and resets on mouseleave', () => {
 			const equity = charts.equityChart([
 				{ date: 'D1', value: 10 },
