@@ -762,6 +762,7 @@ const handleFirebaseCredentialSubmit = async (event) => {
 const showSignedOutState = () => {
 	if (typeof detachActiveViewPoll === 'function') detachActiveViewPoll();
 	detachActiveViewPoll = null;
+	clearTradingTelemetry();
 	setHidden('auth-form', false);
 	setHidden('sign-out', true);
 	clearCredentialError();
@@ -804,6 +805,7 @@ const setupFirebaseAuth = async (config) => {
 
 		getElement('sign-out')?.addEventListener('click', () => {
 			if (getElement('api-key')) getElement('api-key').value = '';
+			clearTradingTelemetry();
 			return auth.signOut();
 		});
 		auth.onAuthStateChanged(async (user) => {
@@ -819,6 +821,7 @@ const setupFirebaseAuth = async (config) => {
 				authState.role = window.CabrosAdminRequest.getAdminRole(tokenResult.claims);
 				if (!authState.role) {
 					disconnectSse();
+					clearTradingTelemetry();
 					showAuthState('This account is not authorized for the admin console.', true);
 					return;
 				}
@@ -830,7 +833,9 @@ const setupFirebaseAuth = async (config) => {
 					{ history: 'replace', alertId: requested.alertId, hash: requested.hash },
 				);
 			} catch (error) {
+				authState.role = null;
 				disconnectSse();
+				clearTradingTelemetry();
 				showAuthState('Unable to verify the signed-in account.', true);
 			}
 		});
@@ -3352,6 +3357,9 @@ const sendRequest = async ({
 				}
 			}
 			if (typeof captureResponseData === 'function') captureResponseData(data, response);
+			if (requestIsCurrent() && isTelemetryAuthenticated() && response.ok && definition.path === '/api/status' && data && typeof data === 'object') {
+				updateTradingTelemetry(data);
+			}
 			return { response, data, formatted, elapsed };
 		});
 		const { response, data, formatted, elapsed } = result;
@@ -5003,26 +5011,32 @@ const getQueryEnum = (contract, definition, name) => {
 	return parameter && parameter.schema && parameter.schema.enum || [];
 };
 
-const formatOrderValue = (value) => value === undefined || value === null || value === '' ? '—' : String(value);
+const getOrdersApi = () => (typeof window !== 'undefined' && window.CabrosAdminOrders) || null;
+
+const createOrdersDeps = () => ({
+	element,
+	addField,
+	sendRequest,
+	showError,
+	asObject,
+	createCopyButton,
+	createTimestamp,
+	createEmptyState,
+	createResultTable,
+	canPerformMutation,
+	onSseEvent,
+});
+
+const formatOrderValue = (value) => {
+	const api = getOrdersApi();
+	if (api && typeof api.formatOrderValue === 'function') return api.formatOrderValue(value);
+	return value === undefined || value === null || value === '' ? '—' : String(value);
+};
 
 const formatOrderEnvironment = (environment) => {
-	if (environment === 'live') {
-		return element('span', {
-			className: 'status-badge status-danger',
-			text: 'Environment: live',
-		});
-	}
-	if (environment === 'testnet') {
-		return element('span', {
-			className: 'status-badge status-ready',
-			text: 'Environment: testnet',
-		});
-	}
-	if (environment === 'demo') {
-		return element('span', {
-			className: 'status-badge status-ready',
-			text: 'Environment: demo',
-		});
+	const api = getOrdersApi();
+	if (api && typeof api.formatOrderEnvironment === 'function') {
+		return api.formatOrderEnvironment(environment, { element });
 	}
 	return element('span', {
 		className: 'status-badge status-disabled',
@@ -5030,814 +5044,13 @@ const formatOrderEnvironment = (environment) => {
 	});
 };
 
-const ORDER_SUMMARY_FIELDS = [
-	['Symbol', 'symbol'],
-	['Side', 'side'],
-	['Type', 'type'],
-	['Status', 'status'],
-	['Price', 'price'],
-	['Orig qty', 'origQty'],
-	['Executed qty', 'executedQty'],
-	['Cumulative quote', 'cummulativeQuoteQty'],
-	['Time in force', 'timeInForce'],
-	['Stop price', 'stopPrice'],
-];
-
-const ORDER_IDENTIFIER_FIELDS = [
-	['Order ID', 'orderId'],
-	['Client order ID', 'clientOrderId'],
-];
-
-const createOrderCard = (order) => {
-	const card = element('article', { className: 'operation-card order-card' });
-	const symbol = formatOrderValue(order && order.symbol);
-	const heading = element('h3');
-	heading.append(
-		element('span', { text: symbol }),
-		createCopyButton(() => `${formatOrderValue(order && order.symbol)} · ${formatOrderValue(order && order.orderId)}`, 'Copy summary'),
-	);
-	card.append(heading);
-
-	const identifiers = element('dl');
-	ORDER_IDENTIFIER_FIELDS.forEach(([label, key]) => {
-		if (!order || order[key] === undefined || order[key] === null) return;
-		const dd = element('dd');
-		dd.append(element('span', { text: formatOrderValue(order[key]) }));
-		dd.append(createCopyButton(() => formatOrderValue(order[key]), 'Copy'));
-		identifiers.append(element('dt', { text: label }), dd);
-	});
-	if (identifiers.children.length) card.append(identifiers);
-
-	const details = element('dl');
-	ORDER_SUMMARY_FIELDS.forEach(([label, key]) => {
-		details.append(
-			element('dt', { text: label }),
-			element('dd', { text: formatOrderValue(order && order[key]) }),
-		);
-	});
-	card.append(details);
-
-	const timestamps = element('dl');
-	const stampFields = [
-		['Created', order && order.time],
-		['Transact', order && order.transactTime],
-		['Working', order && order.workingTime],
-		['Updated', order && order.updateTime],
-	];
-	stampFields.forEach(([label, value]) => {
-		const dd = element('dd');
-		if (value !== undefined && value !== null && value !== '') dd.append(createTimestamp(value));
-		else dd.textContent = '—';
-		timestamps.append(element('dt', { text: label }), dd);
-	});
-	card.append(timestamps);
-
-	const fills = Array.isArray(order && order.fills) ? order.fills : [];
-	if (fills.length) {
-		const fillsBlock = element('div', { className: 'order-fills' });
-		fillsBlock.append(element('h4', { text: `Fills (${fills.length})` }));
-		const list = element('dl');
-		fills.forEach((fill) => {
-			['price', 'qty', 'commission', 'commissionAsset', 'tradeId'].forEach((key) => {
-				if (fill[key] === undefined || fill[key] === null) return;
-				list.append(element('dt', { text: key }), element('dd', { text: formatOrderValue(fill[key]) }));
-			});
-		});
-		fillsBlock.append(list);
-		card.append(fillsBlock);
+function createTradeTicket(options = {}) {
+	const api = getOrdersApi();
+	if (!api || typeof api.createTradeTicket !== 'function') {
+		return createEmptyState('Orders module unavailable.');
 	}
-
-	return card;
-};
-
-const ORDER_LIST_QUERY_VALIDATION = {
-	symbol: (value) => typeof value === 'string' && /^[A-Z0-9]{5,20}$/.test(String(value).trim().toUpperCase()),
-	limit: (value) => {
-		const normalized = String(value).trim();
-		const parsed = Number(normalized);
-		return /^\d+$/.test(normalized) && Number.isFinite(parsed) && parsed >= 1 && parsed <= 100;
-	},
-	orderId: (value) => {
-		const normalized = String(value).trim();
-		const parsed = Number(normalized);
-		return /^\d+$/.test(normalized) && Number.isFinite(parsed) && parsed > 0;
-	},
-	origClientOrderId: (value) => {
-		const normalized = String(value).trim();
-		return /^[A-Za-z0-9._:-]{1,36}$/.test(normalized);
-	},
-};
-
-const trimFormValue = (value) => (value === undefined || value === null ? '' : String(value).trim());
-
-function parseAlertTradeCandidate(alert) {
-	if (!alert || typeof alert !== 'object') {
-		return { symbol: '', side: 'BUY', price: '', setupType: null };
-	}
-
-	const enrichment = asObject(alert.enrichmentData);
-	let rawSymbol = alert.symbol || enrichment.symbol || enrichment.asset || enrichment.ticker || '';
-	const text = typeof alert.text === 'string' ? alert.text : '';
-
-	if (!rawSymbol && text) {
-		const symbolMatch = text.match(/(?:^|\s)(?:([A-Z_]+):)?([A-Z0-9._-]{3,20})(?:\s*\(|\s+)/i);
-		if (symbolMatch) {
-			rawSymbol = symbolMatch[2];
-		}
-	}
-
-	let symbol = String(rawSymbol).trim().toUpperCase();
-	if (symbol.includes(':')) {
-		symbol = symbol.split(':').pop().trim().toUpperCase();
-	}
-
-	let side = 'BUY';
-	const candidateText = `${alert.signal || ''} ${enrichment.signal || ''} ${text}`;
-	const buyMatch = candidateText.match(/\b(COMPRA|BUY)\b/i);
-	const sellMatch = candidateText.match(/\b(VENTA|SELL)\b/i);
-	if (buyMatch && !sellMatch) {
-		side = 'BUY';
-	} else if (sellMatch && !buyMatch) {
-		side = 'SELL';
-	} else if (buyMatch && sellMatch) {
-		side = buyMatch.index < sellMatch.index ? 'BUY' : 'SELL';
-	}
-
-	let price = '';
-	if (alert.price != null && Number.isFinite(Number(alert.price)) && Number(alert.price) > 0) {
-		price = String(alert.price);
-	} else if (enrichment.price != null && Number.isFinite(Number(enrichment.price)) && Number(enrichment.price) > 0) {
-		price = String(enrichment.price);
-	} else if (enrichment.current_price != null && Number.isFinite(Number(enrichment.current_price)) && Number(enrichment.current_price) > 0) {
-		price = String(enrichment.current_price);
-	} else if (text) {
-		const priceMatch = text.match(/(?:precio|price|entry|at)\s*[:=]?\s*\$?([0-9]+(?:\.[0-9]+)?)/i);
-		if (priceMatch) {
-			price = priceMatch[1];
-		}
-	}
-
-	const setupType = enrichment.setup_type || enrichment.setupType || alert.setupType || null;
-
-	return {
-		symbol,
-		side,
-		price,
-		setupType: setupType ? String(setupType).trim().toLowerCase() : null,
-	};
+	return api.createTradeTicket(options, createOrdersDeps());
 }
-
-function createTradeTicket({ alert, position, environment, defaultOrigin = 'manual', onOrderSubmitted } = {}) {
-	const panel = element('article', { className: 'operation-card trade-ticket' });
-	const candidate = alert ? parseAlertTradeCandidate(alert) : {
-		symbol: position && position.symbol ? String(position.symbol).trim().toUpperCase() : '',
-		side: position ? 'SELL' : 'BUY',
-		price: position && (position.markPrice || position.currentPrice) ? String(position.markPrice || position.currentPrice) : '',
-		setupType: null,
-	};
-
-	let initialQuantity = '';
-	let initialQuoteOrderQty = '50';
-	const resolvedPositionQty = position && (position.quantity ?? position.qty);
-	if (resolvedPositionQty) {
-		initialQuantity = String(resolvedPositionQty);
-		initialQuoteOrderQty = '';
-	}
-
-	const initialEnv = environment ? String(environment).trim().toLowerCase() : 'testnet';
-	const heading = element('h4', { text: alert ? 'Trade this alert' : (position ? `Close position (${position.symbol})` : 'Trade ticket') });
-	const environmentBadge = element('p', { className: 'order-environment' });
-	environmentBadge.append(formatOrderEnvironment(initialEnv));
-	panel.append(heading, environmentBadge);
-
-	if (alert && alert.id) {
-		const alertMeta = element('p', { className: 'mono-line', text: `Linked alert: ${alert.id}` });
-		panel.append(alertMeta);
-	}
-
-	const form = element('form', { className: 'ticket-form' });
-	const symbolField = addField(form, 'Symbol', 'ticket-symbol', {
-		placeholder: 'e.g. BTCUSDT',
-		value: candidate.symbol,
-		required: true,
-	});
-	const sideField = addField(form, 'Side', 'ticket-side', { tag: 'select' });
-	['BUY', 'SELL'].forEach((s) => {
-		const opt = element('option', { text: s });
-		opt.value = s;
-		sideField.append(opt);
-	});
-	sideField.value = candidate.side;
-
-	const typeField = addField(form, 'Type', 'ticket-type', { tag: 'select' });
-	['LIMIT', 'MARKET'].forEach((t) => {
-		const opt = element('option', { text: t });
-		opt.value = t;
-		typeField.append(opt);
-	});
-	typeField.value = candidate.price ? 'LIMIT' : 'MARKET';
-
-	const priceField = addField(form, 'Price', 'ticket-price', {
-		placeholder: 'e.g. 50000.00',
-		value: candidate.price,
-	});
-
-	const quantityField = addField(form, 'Quantity', 'ticket-quantity', {
-		placeholder: 'e.g. 0.001',
-		value: initialQuantity,
-	});
-
-	const quoteQtyField = addField(form, 'Quote Order Qty (USDT)', 'ticket-quote-qty', {
-		placeholder: 'e.g. 50',
-		value: initialQuoteOrderQty,
-	});
-
-	const syncTypeFields = () => {
-		const isLimit = typeField.value === 'LIMIT';
-		priceField.disabled = !isLimit;
-		if (isLimit) {
-			quoteQtyField.disabled = true;
-			quoteQtyField.value = '';
-			quantityField.disabled = false;
-		} else {
-			priceField.disabled = true;
-			priceField.value = '';
-			quoteQtyField.disabled = false;
-			quantityField.disabled = false;
-		}
-	};
-	typeField.addEventListener('change', syncTypeFields);
-	syncTypeFields();
-
-	const actions = element('div', { className: 'ticket-actions' });
-	const dryRunBtn = element('button', { text: 'Validate (Dry Run)', className: 'trade-dry-run-btn' });
-	dryRunBtn.type = 'button';
-
-	const confirmInput = element('input', {
-		className: 'ticket-confirm-input',
-		placeholder: 'Type "CONFIRM" to enable live order',
-	});
-	confirmInput.type = 'text';
-	confirmInput.disabled = true;
-
-	const submitBtn = element('button', {
-		text: 'Submit Live Order',
-		className: 'trade-submit-btn',
-	});
-	submitBtn.type = 'button';
-	submitBtn.disabled = true;
-
-	const output = element('div', { className: 'response-block ticket-output', text: 'No validation run yet.' });
-	const validationNotice = element('div', { className: 'ticket-validation-notice' });
-
-	actions.append(dryRunBtn, confirmInput, submitBtn);
-	form.append(actions, validationNotice, output);
-	panel.append(form);
-
-	let currentEnv = initialEnv;
-	let dryRunSuccessful = false;
-
-	const updateEnvironmentBadge = (env) => {
-		currentEnv = env || currentEnv;
-		environmentBadge.replaceChildren(formatOrderEnvironment(currentEnv));
-		checkSubmitReadiness();
-	};
-
-	const checkSubmitReadiness = () => {
-		const isOperator = typeof canPerformMutation === 'function' ? canPerformMutation() : true;
-		const isConfirmed = confirmInput.value.trim() === 'CONFIRM';
-		const isLiveBlocked = currentEnv === 'live';
-
-		if (!isOperator) {
-			submitBtn.disabled = true;
-			submitBtn.title = 'Requires admin.operator role';
-			return;
-		}
-		if (isLiveBlocked) {
-			submitBtn.disabled = true;
-			submitBtn.title = 'Live trading is disabled on tickets (testnet/demo only until #769)';
-			return;
-		}
-		if (!dryRunSuccessful) {
-			submitBtn.disabled = true;
-			submitBtn.title = 'Run Dry Run validation first';
-			return;
-		}
-		if (!isConfirmed) {
-			submitBtn.disabled = true;
-			submitBtn.title = 'Type "CONFIRM" to enable submission';
-			return;
-		}
-
-		submitBtn.disabled = false;
-		submitBtn.title = 'Submit order to Binance';
-	};
-
-	checkSubmitReadiness();
-	confirmInput.addEventListener('input', checkSubmitReadiness);
-
-	const buildOrderPayload = (dryRun) => {
-		const sym = trimFormValue(symbolField.value).toUpperCase();
-		const side = sideField.value;
-		const type = typeField.value;
-		const payload = {
-			symbol: sym,
-			side,
-			type,
-			dryRun,
-		};
-		if (alert && alert.id) {
-			payload.alertId = String(alert.id).trim();
-			payload.origin = 'admin_alert';
-		} else if (defaultOrigin) {
-			payload.origin = defaultOrigin;
-		}
-		if (candidate.setupType) {
-			payload.setupType = candidate.setupType;
-		}
-		if (type === 'LIMIT') {
-			const pr = trimFormValue(priceField.value);
-			if (pr) payload.price = pr;
-			const qty = trimFormValue(quantityField.value);
-			if (qty) payload.quantity = qty;
-		} else {
-			const quote = trimFormValue(quoteQtyField.value);
-			const qty = trimFormValue(quantityField.value);
-			if (quote) payload.quoteOrderQty = quote;
-			else if (qty) payload.quantity = qty;
-		}
-		return payload;
-	};
-
-	dryRunBtn.addEventListener('click', async () => {
-		dryRunSuccessful = false;
-		confirmInput.disabled = true;
-		confirmInput.value = '';
-		submitBtn.disabled = true;
-		validationNotice.replaceChildren();
-
-		const payload = buildOrderPayload(true);
-		if (!ORDER_LIST_QUERY_VALIDATION.symbol(payload.symbol)) {
-			showError(output, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
-			return;
-		}
-
-		const definition = {
-			method: 'POST',
-			path: '/api/trading/binance/orders',
-			label: 'Dry Run Order',
-			requiredRole: 'admin.operator',
-		};
-
-		const data = await sendRequest({
-			definition,
-			path: definition.path,
-			body: payload,
-			button: dryRunBtn,
-			output,
-			formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
-		});
-
-		if (data && data.success) {
-			dryRunSuccessful = true;
-			if (data.environment) updateEnvironmentBadge(data.environment);
-			validationNotice.replaceChildren(
-				element('p', { className: 'status-badge status-ready', text: `Dry run passed (${data.environment || currentEnv})` }),
-			);
-			confirmInput.disabled = false;
-			checkSubmitReadiness();
-		} else {
-			dryRunSuccessful = false;
-			validationNotice.replaceChildren(
-				element('p', { className: 'status-badge status-danger', text: 'Dry run failed' }),
-			);
-		}
-	});
-
-	submitBtn.addEventListener('click', async () => {
-		if (submitBtn.disabled) return;
-		const payload = buildOrderPayload(false);
-		const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-		const basePrefix = alert && alert.id ? String(alert.id).trim() : 'manual';
-		const idempotencyKey = `${basePrefix}-${payload.side.toLowerCase()}-${nonce}`;
-
-		payload.idempotencyKey = idempotencyKey;
-
-		const definition = {
-			method: 'POST',
-			path: '/api/trading/binance/orders',
-			label: 'Submit Live Order',
-			requiredRole: 'admin.operator',
-		};
-
-		submitBtn.disabled = true;
-		dryRunBtn.disabled = true;
-
-		const data = await sendRequest({
-			definition,
-			path: definition.path,
-			body: payload,
-			headers: { 'idempotency-key': idempotencyKey },
-			button: submitBtn,
-			output,
-			formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
-		});
-
-		dryRunBtn.disabled = false;
-		if (data && data.success) {
-			validationNotice.replaceChildren(
-				element('p', { className: 'status-badge status-ready', text: `Order placed: #${data.order?.orderId || 'submitted'}` }),
-			);
-			if (typeof onOrderSubmitted === 'function') onOrderSubmitted(data);
-		}
-	});
-
-	return panel;
-}
-
-const createSpotBracketForm = () => {
-	const form = element('form', { className: 'operation-card trade-ticket' });
-	form.append(
-		element('h3', { text: 'Place Spot bracket' }),
-		element('code', { text: 'POST /api/trading/binance/orders · BRACKET_LIMIT' }),
-		element('p', {
-			className: 'hint',
-			text: 'A LIMIT entry arms a Spot OTOCO take-profit and stop-limit pair after it fills. Review every level before submitting.',
-		}),
-	);
-	const symbol = addField(form, 'Symbol', 'bracket-symbol', { placeholder: 'BTCUSDT', required: true });
-	const side = addField(form, 'Entry side', 'bracket-side', { tag: 'select' });
-	['BUY', 'SELL'].forEach((value) => {
-		const option = element('option', { text: value });
-		option.value = value;
-		side.append(option);
-	});
-	const quantity = addField(form, 'Quantity', 'bracket-quantity', { placeholder: 'e.g. 0.001', required: true });
-	const entryPrice = addField(form, 'Entry limit price', 'bracket-entry-price', { placeholder: 'e.g. 60000.00', required: true });
-	const stopPrice = addField(form, 'Stop trigger price', 'bracket-stop-price', { placeholder: 'From alert invalidation level', required: true });
-	const stopLimitPrice = addField(form, 'Stop limit price', 'bracket-stop-limit-price', { placeholder: 'Set the limit price for the stop exit', required: true });
-	const takeProfitPrice = addField(form, 'Take-profit price', 'bracket-take-profit-price', { placeholder: 'From alert target level', required: true });
-	const timeInForce = addField(form, 'Time in force', 'bracket-time-in-force', { tag: 'select' });
-	['GTC', 'IOC', 'FOK'].forEach((value) => {
-		const option = element('option', { text: value });
-		option.value = value;
-		timeInForce.append(option);
-	});
-	timeInForce.value = 'GTC';
-
-	const loadLatestButton = element('button', { text: 'Load latest alert levels' });
-	loadLatestButton.type = 'button';
-	const latestAlertStatus = element('p', { className: 'request-state', text: 'No alert levels loaded.' });
-	form.append(loadLatestButton, latestAlertStatus);
-	const environmentBadge = element('p', { className: 'order-environment', text: 'Environment: testnet' });
-	const dryRunButton = element('button', { text: 'Validate bracket (Dry Run)' });
-	dryRunButton.type = 'button';
-	const confirmInput = addField(form, 'Type CONFIRM to enable live submission', 'bracket-confirm', {
-		placeholder: 'CONFIRM',
-	});
-	confirmInput.disabled = true;
-	const submitButton = element('button', { text: 'Submit live bracket' });
-	submitButton.type = 'button';
-	submitButton.disabled = true;
-	const validationNotice = element('div', { className: 'ticket-validation-notice' });
-	const output = element('div', { className: 'response-block ticket-output', text: 'No validation run yet.' });
-	form.append(environmentBadge, dryRunButton, submitButton, validationNotice, output);
-
-	let currentEnvironment = 'testnet';
-	let formVersion = 0;
-	let dryRunSuccessful = false;
-	let liveIdempotencyKey = null;
-	let latestAlert = null;
-	let latestCandidate = null;
-	const updateEnvironment = (value) => {
-		currentEnvironment = value || currentEnvironment;
-		environmentBadge.replaceChildren(formatOrderEnvironment(currentEnvironment));
-		checkSubmitReadiness();
-	};
-	const checkSubmitReadiness = () => {
-		const isOperator = typeof canPerformMutation === 'function' ? canPerformMutation() : true;
-		if (!isOperator || currentEnvironment === 'live' || !dryRunSuccessful || confirmInput.value.trim() !== 'CONFIRM') {
-			submitButton.disabled = true;
-			submitButton.title = currentEnvironment === 'live'
-				? 'Live submissions are disabled in the admin ticket'
-				: 'Validate the bracket, then type CONFIRM to enable submission';
-			return;
-		}
-		submitButton.disabled = false;
-		submitButton.title = 'Submit the validated Spot bracket';
-	};
-	const invalidateValidation = () => {
-		formVersion += 1;
-		dryRunSuccessful = false;
-		liveIdempotencyKey = null;
-		confirmInput.value = '';
-		confirmInput.disabled = true;
-		submitButton.disabled = true;
-		validationNotice.replaceChildren();
-		output.className = 'response-block request-state';
-		output.textContent = 'Inputs changed. Validate the bracket again before submitting.';
-	};
-	[symbol, side, quantity, entryPrice, stopPrice, stopLimitPrice, takeProfitPrice, timeInForce].forEach((field) => {
-		field.addEventListener(field === side || field === timeInForce ? 'change' : 'input', invalidateValidation);
-	});
-	confirmInput.addEventListener('input', checkSubmitReadiness);
-	symbol.addEventListener('input', () => {
-		latestAlert = null;
-		latestCandidate = null;
-		entryPrice.value = '';
-		stopPrice.value = '';
-		stopLimitPrice.value = '';
-		takeProfitPrice.value = '';
-		latestAlertStatus.textContent = 'Symbol changed. Load alert levels again if needed.';
-	});
-	form.addEventListener('submit', (event) => event.preventDefault());
-
-	const buildPayload = (dryRun) => {
-		const payload = {
-			symbol: trimFormValue(symbol.value).toUpperCase(),
-			side: side.value,
-			type: 'BRACKET_LIMIT',
-			quantity: trimFormValue(quantity.value),
-			price: trimFormValue(entryPrice.value),
-			stopPrice: trimFormValue(stopPrice.value),
-			stopLimitPrice: trimFormValue(stopLimitPrice.value),
-			takeProfitPrice: trimFormValue(takeProfitPrice.value),
-			timeInForce: timeInForce.value,
-			dryRun,
-		};
-		const alertSymbol = latestAlert && (
-			(latestCandidate && latestCandidate.symbol)
-			|| trimFormValue(latestAlert.symbol || (latestAlert.enrichmentData && latestAlert.enrichmentData.symbol)).toUpperCase()
-		);
-		if (latestAlert && latestAlert.id && alertSymbol === payload.symbol) {
-			payload.alertId = String(latestAlert.id).trim();
-			payload.origin = 'admin_alert';
-			if (latestCandidate && latestCandidate.setupType) payload.setupType = latestCandidate.setupType;
-		}
-		return payload;
-	};
-
-	loadLatestButton.addEventListener('click', async () => {
-		const requestedVersion = formVersion;
-		const symbolValue = trimFormValue(symbol.value).toUpperCase();
-		if (!ORDER_LIST_QUERY_VALIDATION.symbol(symbolValue)) {
-			showError(latestAlertStatus, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
-			return;
-		}
-		const data = await sendRequest({
-			definition: { method: 'GET', path: '/api/alerts', label: 'Load latest alert levels', requiredRole: 'admin.viewer' },
-			path: '/api/alerts',
-			query: { symbol: symbolValue, limit: '1' },
-			button: loadLatestButton,
-			output: latestAlertStatus,
-			formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
-		});
-		if (requestedVersion !== formVersion || trimFormValue(symbol.value).toUpperCase() !== symbolValue) {
-			return;
-		}
-		const alert = data && Array.isArray(data.alerts) ? data.alerts[0] : null;
-		if (!alert) {
-			latestAlert = null;
-			latestCandidate = null;
-			latestAlertStatus.textContent = `No stored alert found for ${symbolValue}.`;
-			return;
-		}
-		const candidate = parseAlertTradeCandidate(alert);
-		if (candidate.symbol && candidate.symbol !== symbolValue) {
-			latestAlertStatus.textContent = 'The latest alert did not match the requested symbol.';
-			return;
-		}
-		const enrichment = asObject(alert.enrichmentData);
-		const traderIntent = asObject(alert.traderIntent);
-		const validPrice = (...values) => values.map(trimFormValue).find((value) => (
-			/^\d+(?:\.\d+)?$/.test(value) && Number.isFinite(Number(value)) && Number(value) > 0
-		)) || '';
-		const invalidation = validPrice(traderIntent.invalidation, enrichment.invalidation_level, enrichment.invalidationLevel);
-		const target = validPrice(traderIntent.target, enrichment.target_level, enrichment.targetLevel);
-		latestAlert = alert;
-		latestCandidate = candidate;
-		if (candidate.side) side.value = candidate.side;
-		if (candidate.price) entryPrice.value = candidate.price;
-		if (invalidation) stopPrice.value = invalidation;
-		if (target) takeProfitPrice.value = target;
-		invalidateValidation();
-		latestAlertStatus.textContent = invalidation && target
-			? `Loaded ${alert.id || 'latest alert'}; set the stop-limit price and review all levels.`
-			: `Loaded ${alert.id || 'latest alert'}, but it has no complete invalidation/target pair.`;
-	});
-
-	dryRunButton.addEventListener('click', async () => {
-		invalidateValidation();
-		const currentVersion = formVersion;
-		const payload = buildPayload(true);
-		if (!ORDER_LIST_QUERY_VALIDATION.symbol(payload.symbol)) {
-			showError(output, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
-			return;
-		}
-		const data = await sendRequest({
-			definition: { method: 'POST', path: '/api/trading/binance/orders', label: 'Validate Spot bracket', requiredRole: 'admin.operator' },
-			path: '/api/trading/binance/orders',
-			body: payload,
-			button: dryRunButton,
-			output,
-			formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
-		});
-		if (data && data.success && currentVersion === formVersion) {
-			dryRunSuccessful = true;
-			updateEnvironment(data.environment);
-			validationNotice.replaceChildren(element('p', {
-				className: 'status-badge status-ready',
-				text: `Bracket validated (${data.environment || currentEnvironment}); the pending OCO exits arm after the LIMIT entry fills.`,
-			}));
-			confirmInput.disabled = false;
-			checkSubmitReadiness();
-		}
-	});
-
-	submitButton.addEventListener('click', async () => {
-		if (submitButton.disabled) return;
-		const payload = buildPayload(false);
-		if (!liveIdempotencyKey) {
-			liveIdempotencyKey = `bracket-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-		}
-		payload.idempotencyKey = liveIdempotencyKey;
-		const data = await sendRequest({
-			definition: { method: 'POST', path: '/api/trading/binance/orders', label: 'Submit live bracket', requiredRole: 'admin.operator' },
-			path: '/api/trading/binance/orders',
-			body: payload,
-			headers: { 'idempotency-key': liveIdempotencyKey },
-			button: submitButton,
-			output,
-			formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
-		});
-		if (data && data.success) {
-			submitButton.disabled = true;
-			validationNotice.replaceChildren(element('p', {
-				className: 'status-badge status-ready',
-				text: `Bracket submitted: #${data.orderList?.orderListId || 'submitted'}`,
-			}));
-		}
-	});
-
-	return form;
-};
-
-const createOrderListForm = () => {
-	const definition = { method: 'GET', path: '/api/trading/binance/orders', label: 'Load recent orders' };
-	const form = element('form', { className: 'operation-card' });
-	form.append(
-		element('h3', { text: definition.label }),
-		element('code', { text: `${definition.method} ${definition.path}` }),
-	);
-	const symbol = addField(form, 'Symbol', 'symbol', { placeholder: 'BTCUSDT', required: true });
-	const limit = addField(form, 'Limit', 'limit', { type: 'number', min: 1, max: 100, value: 50 });
-	const button = element('button', { text: definition.label });
-	button.type = 'submit';
-	const environmentBadge = element('p', { className: 'order-environment', text: 'Environment: —' });
-	const list = element('div', { className: 'form-fields' });
-	const output = element('div', { className: 'response-block', text: 'No request sent.' });
-	form.append(button, environmentBadge, list, output);
-
-	let listRequestVersion = 0;
-	const invalidateListRequest = () => {
-		listRequestVersion += 1;
-		list.replaceChildren();
-		environmentBadge.replaceChildren(element('span', { text: 'Environment: —' }));
-		button.disabled = false;
-		output.className = 'response-block request-state';
-		output.textContent = 'Filters changed. Submit to load recent orders.';
-	};
-	symbol.addEventListener('input', invalidateListRequest);
-	limit.addEventListener('input', invalidateListRequest);
-
-	const renderOrders = (orders, environment) => {
-		list.replaceChildren();
-		environmentBadge.replaceChildren(formatOrderEnvironment(environment));
-		if (!orders.length) {
-			list.append(createEmptyState('No recent orders found.'));
-			return;
-		}
-		orders.forEach((order) => list.append(createOrderCard(order)));
-	};
-
-	form.addEventListener('submit', async (event) => {
-		event.preventDefault();
-		list.replaceChildren();
-		environmentBadge.replaceChildren(element('span', { text: 'Environment: —' }));
-		const requestVersion = ++listRequestVersion;
-		const query = {};
-		const symbolValue = trimFormValue(symbol.value).toUpperCase();
-		if (ORDER_LIST_QUERY_VALIDATION.symbol(symbolValue)) query.symbol = symbolValue;
-		const limitValue = trimFormValue(limit.value);
-		if (limitValue && ORDER_LIST_QUERY_VALIDATION.limit(limitValue)) query.limit = String(Number(limitValue));
-		if (!query.symbol) {
-			showError(output, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
-			return;
-		}
-		const data = await sendRequest({
-			definition,
-			path: definition.path,
-			query,
-			button,
-			output,
-			isCurrent: () => requestVersion === listRequestVersion,
-			formatResponse: ({ summary, status: responseStatus, elapsed }) => (
-				`${summary}\nHTTP ${responseStatus} · ${elapsed} ms`
-			),
-		});
-		if (requestVersion === listRequestVersion && data && Array.isArray(data.orders)) {
-			renderOrders(data.orders, data.environment);
-		}
-	});
-
-	return form;
-};
-
-const createOrderLookupForm = () => {
-	const definition = { method: 'GET', path: '/api/trading/binance/orders', label: 'Get single order' };
-	const form = element('form', { className: 'operation-card' });
-	form.append(
-		element('h3', { text: definition.label }),
-		element('code', { text: `${definition.method} ${definition.path}` }),
-	);
-	const symbol = addField(form, 'Symbol', 'symbol', { placeholder: 'BTCUSDT', required: true });
-	const orderId = addField(form, 'Order ID', 'path-orderId', { type: 'number', min: 1, placeholder: 'Binance numeric order ID' });
-	const origClientOrderId = addField(form, 'origClientOrderId', 'path-origClientOrderId', {
-		placeholder: '1-36 safe characters (A-Z a-z 0-9 . _ : -)',
-		pattern: '^[A-Za-z0-9._:-]{1,36}$',
-		maxLength: 36,
-	});
-	const button = element('button', { text: definition.label });
-	button.type = 'submit';
-	const environmentBadge = element('p', { className: 'order-environment', text: 'Environment: —' });
-	const result = element('div');
-	const output = element('div', { className: 'response-block', text: 'No request sent.' });
-	const hint = element('p', { className: 'hint', text: 'Provide either orderId or origClientOrderId to query a single order.' });
-	form.append(button, environmentBadge, hint, result, output);
-
-	let lookupRequestVersion = 0;
-	const invalidateLookup = () => {
-		lookupRequestVersion += 1;
-		result.replaceChildren();
-		environmentBadge.replaceChildren(element('span', { text: 'Environment: —' }));
-		button.disabled = false;
-		output.className = 'response-block request-state';
-		output.textContent = 'Filters changed. Submit to load order.';
-	};
-	symbol.addEventListener('input', invalidateLookup);
-	orderId.addEventListener('input', invalidateLookup);
-	origClientOrderId.addEventListener('input', invalidateLookup);
-
-	form.addEventListener('submit', async (event) => {
-		event.preventDefault();
-		result.replaceChildren();
-		environmentBadge.replaceChildren(element('span', { text: 'Environment: —' }));
-		const requestVersion = ++lookupRequestVersion;
-		const symbolValue = trimFormValue(symbol.value).toUpperCase();
-		const orderIdValue = trimFormValue(orderId.value);
-		const origClientOrderIdValue = trimFormValue(origClientOrderId.value);
-		if (!ORDER_LIST_QUERY_VALIDATION.symbol(symbolValue)) {
-			showError(output, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
-			return;
-		}
-		if (!orderIdValue && !origClientOrderIdValue) {
-			showError(output, 'orderId or origClientOrderId is required for single-order lookup.');
-			return;
-		}
-		if (orderIdValue && origClientOrderIdValue) {
-			showError(output, 'Provide exactly one order identifier.');
-			return;
-		}
-		if (orderIdValue && !ORDER_LIST_QUERY_VALIDATION.orderId(orderIdValue)) {
-			showError(output, 'orderId must be a positive integer.');
-			return;
-		}
-		if (origClientOrderIdValue && !ORDER_LIST_QUERY_VALIDATION.origClientOrderId(origClientOrderIdValue)) {
-			showError(output, 'origClientOrderId must contain 1-36 safe characters (letters, numbers, ., _, :, -).');
-			return;
-		}
-		const query = { symbol: symbolValue };
-		if (orderIdValue) query.orderId = orderIdValue.replace(/^0+(?=\d)/, '');
-		else if (origClientOrderIdValue) query.origClientOrderId = origClientOrderIdValue;
-		const data = await sendRequest({
-			definition,
-			path: definition.path,
-			query,
-			button,
-			output,
-			isCurrent: () => requestVersion === lookupRequestVersion,
-			formatResponse: ({ summary, status: responseStatus, elapsed }) => (
-				`${summary}\nHTTP ${responseStatus} · ${elapsed} ms`
-			),
-		});
-		if (requestVersion === lookupRequestVersion && data && data.order) {
-			environmentBadge.replaceChildren(formatOrderEnvironment(data.environment));
-			result.replaceChildren(createOrderCard(data.order));
-		}
-	});
-
-	return form;
-};
 
 const formatJobValue = (value) => value === undefined || value === null || value === '' ? '—' : String(value);
 
@@ -8786,1119 +7999,39 @@ const createNewsMonitorView = () => {
 	});
 };
 
-// Realized P&L, ROI, fees, and open position metrics are served by the durable
-// trade ledger endpoints (/api/trading/pnl/summary and /api/trading/positions).
-const TRADING_LEDGER_PATH = '/api/trading/pnl/summary';
+const getTradingApi = () => (typeof window !== 'undefined' && window.CabrosAdminTrading) || null;
 
-const TRADING_REAL_METRICS = [
-	['Realized P&L', 'realizedPnl'],
-	['Unrealized P&L', 'unrealizedPnl'],
-	['ROI', 'roiPct'],
-	['Win rate', 'winRate'],
-	['Profit factor', 'profitFactor'],
-	['Fees', 'totalFees'],
-	['Avg hold', 'avgHoldMs'],
-	['Max drawdown', 'maxDrawdown'],
-	['Open positions', 'openPositionCount'],
-	['Closed trades', 'tradeCount'],
-	['Closed cost basis', 'costBasisClosed'],
-];
-
-const TRADING_REAL_METRIC_HINTS = {
-	realizedPnl: 'Closed round-trips only (quote)',
-	unrealizedPnl: 'Open positions at mark price (quote)',
-	roiPct: 'Realized P&L on closed cost basis',
-	winRate: 'Round-trips with positive P&L',
-	profitFactor: 'Gross win over gross loss',
-	totalFees: 'Exchange commission (quote)',
-	avgHoldMs: 'Per closed trade',
-	maxDrawdown: 'Peak-to-trough closed equity drop (quote)',
-	openPositionCount: 'Open FIFO symbols',
-	tradeCount: 'Closed FIFO round-trips',
-	costBasisClosed: 'Total quote cost of closed trades',
-};
-
-const TRADING_WINDOWS = ['1h', '4h', '1D', '1W'];
-
-const formatTradingPercent = (value, digits = 2) => {
-	const numeric = asFiniteNumber(value);
-	if (numeric === null) return '—';
-	return `${numeric > 0 ? '+' : ''}${numeric.toFixed(digits)}%`;
-};
-
-const formatTradingR = (value) => {
-	const numeric = asFiniteNumber(value);
-	if (numeric === null) return '—';
-	return `${numeric > 0 ? '+' : ''}${numeric.toFixed(2)}R`;
-};
-
-// The service reports every percentage at two decimals (parseFloat(toFixed(2))), so
-// a bare interpolation would print "59%" for a pooled average and "59.00%" for a
-// per-window one purely because the pooled value happened to be whole.
-const formatTradingHitRate = (value) => {
-	const numeric = asFiniteNumber(value);
-	return numeric === null ? '—' : `${numeric.toFixed(2)}%`;
-};
-
-const DECIMAL_STRING_PATTERN = /^[+-]?\d+(?:\.\d+)?$/;
-
-const parseTradingDecimalNumber = (value) => {
-	if (typeof value === 'number') return Number.isFinite(value) ? value : null;
-	if (typeof value === 'string') {
-		const trimmed = value.trim();
-		if (!trimmed || !DECIMAL_STRING_PATTERN.test(trimmed)) return null;
-		const parsed = Number(trimmed);
-		return Number.isFinite(parsed) ? parsed : null;
-	}
-	return null;
-};
-
-// Preserve exact decimal strings for quote-currency fields and ratios to avoid float drift.
-const formatTradingDecimal = (value) => {
-	if (value === null || value === undefined || value === '') return '—';
-	if (typeof value === 'string') {
-		const trimmed = value.trim();
-		return DECIMAL_STRING_PATTERN.test(trimmed) ? trimmed : '—';
-	}
-	if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '—';
-	return '—';
-};
-
-const formatTradingSignedPercent = (value, digits = 2) => {
-	const numeric = parseTradingDecimalNumber(value);
-	if (numeric === null) return '—';
-	const formatted = numeric.toFixed(digits);
-	if (Number(formatted) === 0) return `${(0).toFixed(digits)}%`;
-	return `${numeric > 0 ? '+' : ''}${formatted}%`;
-};
-
-const formatTradingRatioPercent = (value, digits = 2) => {
-	const numeric = parseTradingDecimalNumber(value);
-	if (numeric === null) return '—';
-	return `${(numeric * 100).toFixed(digits)}%`;
-};
-
-const formatTradingDurationMs = (value) => {
-	const ms = parseTradingDecimalNumber(value);
-	if (ms === null || ms < 0) return '—';
-	const totalSeconds = Math.round(ms / 1000);
-	if (totalSeconds < 60) return `${totalSeconds}s`;
-	const totalMinutes = Math.floor(totalSeconds / 60);
-	const seconds = totalSeconds % 60;
-	if (totalMinutes < 60) return seconds > 0 ? `${totalMinutes}m ${seconds}s` : `${totalMinutes}m`;
-	const totalHours = Math.floor(totalMinutes / 60);
-	const minutes = totalMinutes % 60;
-	if (totalHours < 24) return minutes > 0 ? `${totalHours}h ${minutes}m` : `${totalHours}h`;
-	const days = Math.floor(totalHours / 24);
-	const hours = totalHours % 24;
-	return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
-};
-
-const formatTradingInteger = (value) => {
-	const numeric = parseTradingDecimalNumber(value);
-	if (numeric === null) return '—';
-	return String(Math.trunc(numeric));
-};
-
-const formatRealTradingMetric = (key, value) => {
-	switch (key) {
-	case 'realizedPnl':
-	case 'unrealizedPnl':
-	case 'totalFees':
-	case 'maxDrawdown':
-	case 'costBasisClosed':
-	case 'profitFactor':
-		return formatTradingDecimal(value);
-	case 'roiPct':
-		return formatTradingSignedPercent(value, 2);
-	case 'winRate':
-		return formatTradingRatioPercent(value, 2);
-	case 'avgHoldMs':
-		return formatTradingDurationMs(value);
-	case 'openPositionCount':
-	case 'tradeCount':
-		return formatTradingInteger(value);
-	default:
-		return formatOrderValue(value);
-	}
-};
-
-const formatPositionUnrealizedRoi = (position) => {
-	const pnl = parseTradingDecimalNumber(position && position.unrealizedPnl);
-	const costBasis = parseTradingDecimalNumber(position && position.costBasis);
-	if (pnl === null || costBasis === null || costBasis <= 0) return '—';
-	return formatTradingSignedPercent((pnl / costBasis) * 100, 2);
-};
-
-const tradingUtcDay = (value) => {
-	if (typeof value !== 'string' || value.trim() === '') return null;
-	const parsed = Date.parse(value);
-	if (!Number.isFinite(parsed)) return null;
-	return new Date(parsed).toISOString().slice(0, 10);
-};
-
-const collectEvaluatedSignals = (records, windowKey) => {
-	const list = Array.isArray(records) ? records : [];
-	return list.reduce((acc, record) => {
-		const window = asObject(asObject(record && record.outcomes)[windowKey]);
-		const value = asFiniteNumber(window.return);
-		if (window.status !== 'evaluated' || value === null) return acc;
-		const day = tradingUtcDay(record && record.receivedAt);
-		acc.push({
-			day,
-			symbol: record && record.symbol ? String(record.symbol) : 'unknown',
-			setupType: record && record.setupType ? String(record.setupType) : 'unlabelled',
-			side: record && record.side ? String(record.side) : 'unknown',
-			value,
-		});
-		return acc;
-	}, []);
-};
-
-const summariseSignalsBy = (signals, key) => {
-	const buckets = new Map();
-	signals.forEach((signal) => {
-		const name = signal[key];
-		const bucket = buckets.get(name) || { name, count: 0, wins: 0, sum: 0 };
-		bucket.count += 1;
-		bucket.sum += signal.value;
-		if (signal.value > 0) bucket.wins += 1;
-		buckets.set(name, bucket);
-	});
-	return [...buckets.values()]
-		.map((bucket) => ({
-			...bucket,
-			meanReturn: bucket.sum / bucket.count,
-			hitRate: bucket.count ? (bucket.wins / bucket.count) * 100 : null,
-		}))
-		.sort((a, b) => a.meanReturn - b.meanReturn);
-};
-
-const buildDailyBuckets = (signals) => {
-	const byDay = new Map();
-	signals.forEach((signal) => {
-		const day = signal.day || 'undated';
-		const bucket = byDay.get(day) || { day, count: 0, sum: 0 };
-		bucket.count += 1;
-		bucket.sum += signal.value;
-		byDay.set(day, bucket);
-	});
-	return [...byDay.values()]
-		.map((bucket) => ({
-			day: bucket.day,
-			count: bucket.count,
-			sum: bucket.sum,
-			meanReturn: bucket.sum / bucket.count,
-		}))
-		.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
-};
-
-const firstEvaluatedWindowKey = (records) => {
-	const list = Array.isArray(records) ? records : [];
-	for (const key of TRADING_WINDOWS) {
-		if (list.some((record) => asObject(asObject(record && record.outcomes)[key]).status === 'evaluated')) return key;
-	}
-	return TRADING_WINDOWS[0];
-};
-
-// SignalOutcomeService.summarizeOutcomes() has no top-level winRatePercent,
-// averageReturnPercent, averageMfePercent or averageMaePercent. Those four live one
-// level down at summary.windows[<window>] (schema WindowStats), alongside
-// totalSignals. Reading the top-level names renders a permanent em dash even when
-// the backend computed the value, so the window block is always resolved first.
-const WINDOW_POOLED_METRICS = ['hitRatePercent', 'averageReturnPercent', 'averageMfePercent', 'averageMaePercent'];
-
-// Each WindowStats percentage is a mean over that window's evaluated
-// (signal, window) observations, and `totalSignals` is exactly that denominator.
-// Weighting by it therefore reproduces the pooled mean across windows rather than
-// an unweighted average of per-window percentages, which would let a window with
-// two observations count as much as one with two hundred.
-const poolWindowStats = (blocks) => {
-	const pooled = { totalSignals: 0 };
-	const sums = {};
-	WINDOW_POOLED_METRICS.forEach((metric) => { sums[metric] = 0; });
-	blocks.forEach((block) => {
-		const total = asFiniteNumber(block.totalSignals);
-		if (total === null || total <= 0) return;
-		pooled.totalSignals += total;
-		WINDOW_POOLED_METRICS.forEach((metric) => {
-			const value = asFiniteNumber(block[metric]);
-			if (value === null) return;
-			sums[metric] += value * total;
-		});
-	});
-	WINDOW_POOLED_METRICS.forEach((metric) => {
-		pooled[metric] = pooled.totalSignals > 0 ? sums[metric] / pooled.totalSignals : null;
-	});
-	return pooled;
-};
-
-// `windowKey` is the raw select value, so '' means "All windows" — and there is no
-// single window block to read then. Pooling keeps the strip informative instead of
-// blank, and `pooled` lets the copy say so rather than implying a one-window number.
-const resolveTradingWindowStats = (summary, windowKey) => {
-	const windows = asObject(summary && summary.windows);
-	const requested = typeof windowKey === 'string' ? windowKey.trim() : '';
-	if (requested) {
-		const stats = asObject(windows[requested]);
-		return { stats, scope: requested, pooled: false, available: Object.keys(stats).length > 0 };
-	}
-	const blocks = TRADING_WINDOWS
-		.map((key) => asObject(windows[key]))
-		.filter((block) => Object.keys(block).length > 0);
-	if (!blocks.length) return { stats: {}, scope: '', pooled: false, available: false };
-	return { stats: poolWindowStats(blocks), scope: 'all windows', pooled: true, available: true };
-};
-
-const describeTradingWindowScope = (resolved) => {
-	if (!resolved || !resolved.available) return '';
-	return resolved.pooled ? 'pooled across all windows' : `${resolved.scope} window`;
-};
-
-const createTradingKpiCard = (label, value, meta, badgeText, tone) => {
-	const card = createMetricCard(label, value, meta);
-	card.className = `${card.className} trading-kpi`;
-	card.append(element('span', {
-		className: `trading-kpi-badge status-badge ${tone || 'status-disabled'}`,
-		text: badgeText,
-	}));
-	return card;
-};
-
-const renderPaperKpiStrip = (summary, badgeText, resolved) => {
-	const grid = element('div', { className: 'metric-grid kpi-strip' });
-	const received = asFiniteNumber(summary.totalSignalsReceived);
-	const evaluated = asFiniteNumber(summary.totalSignalsEvaluated);
-	const coverage = received && received > 0 && evaluated !== null
-		? Math.round((evaluated / received) * 100)
-		: null;
-	const stats = asObject(resolved && resolved.stats);
-	const scope = describeTradingWindowScope(resolved);
-	const hitRate = asFiniteNumber(stats.hitRatePercent);
-	const mfe = asFiniteNumber(stats.averageMfePercent);
-	const mae = asFiniteNumber(stats.averageMaePercent);
-
-	grid.append(
-		createTradingKpiCard('Signals recorded', formatOrderValue(summary.totalSignalsReceived),
-			`${formatOrderValue(summary.totalSignalsEligible)} eligible · ${formatOrderValue(summary.totalSignalsPending)} pending`,
-			badgeText, 'status-disabled'),
-		createTradingKpiCard('Coverage', coverage === null ? '—' : `${coverage}%`,
-			`${formatOrderValue(summary.totalSignalsEvaluated)} evaluated of ${formatOrderValue(summary.totalSignalsReceived)}`,
-			badgeText, 'status-disabled'),
-		createTradingKpiCard('Hit rate', formatTradingHitRate(hitRate),
-			`Evaluated signals closing above entry${scope ? ` · ${scope}` : ''}`,
-			badgeText, 'status-disabled'),
-		createTradingKpiCard('Expectancy', formatTradingR(summary.expectancyR),
-			'Average R-multiple per evaluated window',
-			badgeText, 'status-disabled'),
-		createTradingKpiCard('Average return', formatTradingPercent(stats.averageReturnPercent),
-			`Paper, per evaluated window${scope ? ` · ${scope}` : ''}`,
-			badgeText, 'status-disabled'),
-		createTradingKpiCard('MFE / MAE',
-			mfe === null && mae === null ? '—' : `${mfe === null ? '—' : `${mfe.toFixed(2)}%`} / ${mae === null ? '—' : `${mae.toFixed(2)}%`}`,
-			`Excursion reached vs tolerated${scope ? ` · ${scope}` : ''}`,
-			badgeText, 'status-disabled'),
-	);
-	return grid;
-};
-
-// A disabled feature and an unavailable dependency get different copy: telling an
-// operator to go enable a feature that is already deployed sends them the wrong way.
-const classifyTradingFailure = (status, data) => {
-	if (status === 403 || (data && data.code === 'FEATURE_DISABLED')) {
-		return {
-			tone: 'status-misconfigured',
-			heading: 'Not available — trade ledger is disabled',
-			body: 'Realized P&L, ROI, fees and open positions require the durable trade ledger. Set ENABLE_TRADE_LEDGER=true and redeploy; this panel fills in automatically.',
-		};
-	}
-	if (status === 503) {
-		return {
-			tone: 'status-unknown',
-			heading: 'Trade ledger temporarily unavailable',
-			body: 'The backend answered but could not produce ledger data right now. This is a transient dependency state, not a disabled feature — retry from the refresh button.',
-		};
-	}
-	return { tone: 'status-danger', heading: 'Trade ledger request failed', body: '' };
-};
-
-// Same reasoning as classifyTradingFailure, applied to the paper summary. A 400 is
-// this console's own malformed request, so telling the operator to enable a flag
-// that is already correct sends them the wrong way; only FEATURE_DISABLED earns
-// that advice.
-const classifyPaperFailure = (status, data) => {
-	if (status === 403 || (data && data.code === 'FEATURE_DISABLED')) {
-		return { tone: 'status-misconfigured', heading: 'Signal outcome tracking is disabled', body: 'Set ENABLE_SIGNAL_OUTCOME_TRACKING=true and redeploy to record paper outcomes.' };
-	}
-	if (status === 503) {
-		return { tone: 'status-unknown', heading: 'Outcome storage temporarily unavailable', body: 'Signal outcome tracking is enabled but its storage could not be read. This is a dependency state, not a disabled feature — retry from the refresh button.' };
-	}
-	if (status === 400) {
-		return { tone: 'status-danger', heading: 'Console sent an invalid filter', body: 'The backend rejected the window filter this console sent. No environment change is needed — the request itself was malformed.' };
-	}
-	return { tone: 'status-danger', heading: 'Outcome summary request failed', body: '' };
-};
-
-const createTradingPanelShell = (className, title, note) => {
-	const panel = element('section', { className: `dashboard-section ${className}` });
-	panel.append(element('h3', { text: title }));
-	if (note) panel.append(element('p', { className: 'trading-panel-note', text: note }));
-	return panel;
-};
-
-const createUnmatchedSellNotice = (unmatchedSellQty) => {
-	const unmatchedEntries = Object.entries(asObject(unmatchedSellQty))
-		.filter(([, qty]) => qty !== null && qty !== undefined && String(qty) !== '' && String(qty) !== '0');
-	if (!unmatchedEntries.length) return null;
-	const unmatchedSummary = unmatchedEntries.map(([sym, qty]) => `${sym}: ${qty}`).join(', ');
-	return element('p', {
-		className: 'selftest-notice',
-		text: `Unmatched sell quantity detected (${unmatchedSummary}). Some sell fills had no prior buy lots in the scanned history.`,
-	});
-};
-
-const renderRealPnlPanel = (contract, definition, query, button, { isCurrent, onLoaded } = {}) => {
-	const panel = createTradingPanelShell('real-pnl-panel', 'Real trading P&L');
-	const metaRow = element('div', { className: 'badge-row' });
-	const warningNotice = element('div', { className: 'trading-pending-notice' });
-	const host = element('div', { className: 'trading-metric-list' });
-	const pendingNotice = element('div', { className: 'trading-pending-notice' });
-	const pending = element('div', { className: 'trading-metric-list' });
-	const localOutput = element('div', { className: 'response-block', text: '' });
-	panel.append(metaRow, warningNotice, host, pendingNotice, pending, localOutput);
-
-	const showPending = (classification) => {
-		metaRow.replaceChildren();
-		warningNotice.replaceChildren();
-		host.replaceChildren();
-		const notice = element('p', { className: 'empty-state' });
-		notice.append(
-			element('span', { className: `status-badge ${classification.tone}`, text: classification.heading }),
-			element('span', { text: ` ${classification.body}` }),
-		);
-		pendingNotice.replaceChildren(
-			notice,
-			element('p', { className: 'trading-panel-note', text: 'Metrics that will appear here once a ledger exists:' }),
-		);
-		pending.replaceChildren(...TRADING_REAL_METRICS.map(([label, key]) => {
-			const box = element('div', { className: 'trading-metric-pending' });
-			box.append(
-				element('p', { className: 'metric-label', text: label }),
-				element('strong', { className: 'metric-value', text: '—' }),
-				element('p', { className: 'metric-meta', text: TRADING_REAL_METRIC_HINTS[key] }),
-			);
-			return box;
-		}));
-		localOutput.textContent = '';
-	};
-
-	if (!contract || !contract.paths || !contract.paths[TRADING_LEDGER_PATH]) {
-		const missingContract = {
-			tone: 'status-disabled',
-			heading: 'Not available — trade ledger API not deployed',
-			body: `The API contract has no ${TRADING_LEDGER_PATH} operation, so there is no measured P&L to show. Nothing is fabricated here: these metrics appear automatically once the ledger ships.`,
-		};
-		showPending(missingContract);
-		if (typeof onLoaded === 'function') onLoaded({ ledger: null, failure: missingContract });
-		return Promise.resolve(panel);
-	}
-
-	let capturedStatus = 0;
-	const checkCurrent = typeof isCurrent === 'function' ? isCurrent : () => true;
-	return sendRequest({
-		definition,
-		path: TRADING_LEDGER_PATH,
-		query,
-		button,
-		output: localOutput,
-		isCurrent: checkCurrent,
-		captureResponseStatus: (status) => { capturedStatus = status; },
-		formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
-	}).then((data) => {
-		if (!checkCurrent()) return panel;
-		const payload = data && typeof data === 'object' && !Array.isArray(data) ? data : null;
-		if (payload && capturedStatus < 400) {
-			const summaryData = payload.summary && typeof payload.summary === 'object' && !Array.isArray(payload.summary)
-				? payload.summary
-				: payload;
-			const environment = payload.environment || summaryData.environment || '';
-			const scanTruncated = payload.scanTruncated === true;
-			const feesComplete = payload.feesComplete === false || summaryData.feesComplete === false ? false : true;
-			const unmatchedNotice = createUnmatchedSellNotice(payload.unmatchedSellQty || summaryData.unmatchedSellQty);
-
-			metaRow.replaceChildren();
-			if (environment) metaRow.append(formatOrderEnvironment(String(environment)));
-			if (scanTruncated) {
-				metaRow.append(element('span', { className: 'status-badge status-misconfigured', text: 'Partial scan' }));
-			}
-			if (!feesComplete) {
-				metaRow.append(element('span', { className: 'status-badge status-misconfigured', text: 'Incomplete fees' }));
-			}
-			if (unmatchedNotice) {
-				metaRow.append(element('span', { className: 'status-badge status-misconfigured', text: 'Unmatched sells' }));
-			}
-
-			warningNotice.replaceChildren();
-			if (scanTruncated) {
-				warningNotice.append(element('p', {
-					className: 'selftest-notice',
-					text: 'Partial scan: fill history exceeded the scan limit, so P&L metrics may be incomplete.',
-				}));
-			}
-			if (!feesComplete) {
-				warningNotice.append(element('p', {
-					className: 'selftest-notice',
-					text: 'Incomplete fee data: one or more fills are missing quote-currency fees, so net P&L and total fees are approximate.',
-				}));
-			}
-			if (unmatchedNotice) {
-				warningNotice.append(unmatchedNotice);
-			}
-
-			host.replaceChildren(...TRADING_REAL_METRICS.map(([label, key]) => createTradingKpiCard(
-				label,
-				formatRealTradingMetric(key, summaryData[key]),
-				TRADING_REAL_METRIC_HINTS[key],
-				'Measured',
-				'status-ready',
-			)));
-			pendingNotice.replaceChildren();
-			pending.replaceChildren();
-			if (typeof onLoaded === 'function') onLoaded({ ledger: summaryData, failure: null });
-			return panel;
-		}
-		const classification = classifyTradingFailure(capturedStatus, payload);
-		showPending(classification);
-		if (typeof onLoaded === 'function') onLoaded({ ledger: null, failure: classification });
-		return panel;
-	});
-};
-
-const renderChartPanel = (className, title, note, chartNode, emptyText) => {
-	const panel = createTradingPanelShell(className, title, note);
-	if (chartNode) panel.append(chartNode);
-	else panel.append(createEmptyState(emptyText));
-	return panel;
-};
-
-const renderAttributionPanel = (className, title, note, rows, dimensionLabel) => {
-	const panel = createTradingPanelShell(className, title, note);
-	if (!rows.length) {
-		panel.append(createEmptyState('No evaluated signals to attribute yet.'));
-		return panel;
-	}
-	panel.append(createResultTable(title, [
-		[dimensionLabel, (row) => row.name],
-		['Signals', (row) => String(row.count)],
-		['Wins', (row) => String(row.wins)],
-		['Hit rate', (row) => (row.hitRate === null ? '—' : `${row.hitRate.toFixed(1)}%`)],
-		['Avg return', (row) => formatTradingPercent(row.meanReturn)],
-		['Total return', (row) => formatTradingPercent(row.sum)],
-	], rows).scroll);
-	return panel;
-};
-
-const describeSignalShape = (signals) => {
-	if (!signals.length) return 'No evaluated signals in the selected window.';
-	const wins = signals.filter((signal) => signal.value > 0).length;
-	const sum = signals.reduce((total, signal) => total + signal.value, 0);
-	return `${signals.length} evaluated signals, ${wins} closed above entry, total return ${formatTradingPercent(sum)}.`;
-};
-
-const createLiveFeed = () => {
-	const panel = createTradingPanelShell('live-feed-panel', 'Live event feed');
-	const feed = element('div', { className: 'live-feed' });
-	feed.append(createEmptyState('No events yet — connect a key or sign in to stream.'));
-	panel.append(feed);
-	const MAX_ROWS = 40;
-	const unsubscribe = onSseEvent((type, data) => {
-		if (type === 'connected') return;
-		if (feed.firstChild && feed.firstChild.className === 'empty-state') feed.replaceChildren();
-		const row = element('div', { className: 'live-feed-row' });
-		row.append(
-			element('span', { className: 'live-feed-type', text: type }),
-			element('span', { text: data && data.symbol ? String(data.symbol) : '—' }),
-		);
-		['status', 'channel', 'name', 'error'].forEach((key) => {
-			if (!data || data[key] === undefined || data[key] === null || data[key] === '') return;
-			row.append(element('span', { className: 'status-badge status-disabled', text: `${key}: ${String(data[key])}` }));
-		});
-		row.append(createTimestamp(Date.now()));
-		feed.prepend(row);
-		while (feed.children.length > MAX_ROWS && feed.lastElementChild) feed.lastElementChild.remove();
-	});
-	return { panel, unsubscribe };
-};
-
-const createOrderAuditPanel = (button) => {
-	const panel = createTradingPanelShell('order-audit-panel', 'Recent order audit');
-	const list = element('div', { className: 'table-wrap' });
-	const output = element('div', { className: 'response-block', text: 'No request sent.' });
-	panel.append(button, list, output);
-	return { panel, list, output };
-};
-
-const renderOrderAudit = (list, data) => {
-	const records = Array.isArray(data && data.records) && data.records.length
-		? data.records
-		: (Array.isArray(data && data.audit) ? data.audit : []);
-	list.replaceChildren();
-	if (!records.length) {
-		list.append(createEmptyState('No order mutations recorded yet.'));
-		return;
-	}
-	// The rail column is narrow, so the table keeps a floor width and the wrapper scrolls
-	// instead of `width: 100%` wrapping headers into unreadable fragments.
-	const whenCell = (record) => (record && record.timestamp ? createTimestamp(record.timestamp) : '—');
-	list.replaceChildren(createResultTable('Recent order audit', [
-		['When', whenCell],
-		['Symbol', (record) => formatOrderValue(record && record.symbol)],
-		['Action', (record) => formatOrderValue(record && record.action)],
-		['Status', (record) => formatOrderValue(record && record.status)],
-		['Env', (record) => formatOrderValue(record && record.environment)],
-	], records.slice(0, 20), 'data-table data-table-scroll').scroll);
-};
-
-const createQuickControl = (label, definition, body) => {
-	const button = element('button', { className: 'quick-control', text: label });
-	button.type = 'button';
-	const output = element('p', { className: 'quick-control-output request-state' });
-	button.addEventListener('click', () => {
-		sendRequest({
-			definition,
-			path: definition.path,
-			body,
-			button,
-			output,
-			formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
-		});
-	});
-	return { button, output };
-};
+const createTradingDeps = () => ({
+	element,
+	addField,
+	sendRequest,
+	showError,
+	asObject,
+	asFiniteNumber,
+	createMetricCard,
+	createEmptyState,
+	createTimestamp,
+	createResultTable,
+	createTradeTicket,
+	formatOrderValue,
+	formatOrderEnvironment,
+	canPerformMutation,
+	onSseEvent,
+	registerFilterScope,
+	applyFilterParams,
+	readConsoleParams,
+	toIsoTimestamp,
+	onDetach: (fn) => { detachActiveViewPoll = fn; },
+	onStatusUpdate: updateTradingTelemetry,
+	charts: typeof window !== 'undefined' ? window.CabrosAdminCharts : undefined,
+});
 
 const createTradingView = (contract) => {
-	const summaryDefinition = { method: 'GET', path: '/api/outcomes/summary', label: 'Load signal performance' };
-	const outcomesDefinition = { method: 'GET', path: '/api/outcomes', label: 'Load signal records' };
-	const auditDefinition = { method: 'GET', path: '/api/trading/binance/orders/audit', label: 'Load order audit' };
-	const ledgerDefinition = { method: 'GET', path: TRADING_LEDGER_PATH, label: 'Load trade ledger' };
-	const positionsDefinition = { method: 'GET', path: '/api/trading/positions', label: 'Load open positions' };
-	const statusDefinition = { method: 'GET', path: '/api/status', label: 'Load trading environment' };
-
-	const wrap = element('section', { className: 'dashboard trading-view' });
-	const hero = element('div', { className: 'dashboard-hero' });
-	const heroCopy = element('div');
-	heroCopy.append(
-		element('p', { className: 'eyebrow', text: 'Trading' }),
-		element('h2', { text: 'Are the alerts making money?' }),
-		element('p', { text: 'Paper signal performance from recorded outcomes, beside the real order audit. The curve plots cumulative signal return, which is not account equity.' }),
-	);
-	const heroActions = element('div', { className: 'quick-controls' });
-	const environmentBadge = element('p', { className: 'order-environment', text: 'Environment: —' });
-	heroActions.append(environmentBadge);
-	hero.append(heroCopy, heroActions);
-	const environmentOutput = element('div', { className: 'response-block', text: '' });
-	wrap.append(hero, environmentOutput);
-
-	const filters = element('form', { className: 'operation-card' });
-	filters.append(element('h3', { text: 'Filters' }));
-	const windowField = addField(filters, 'Evaluation window', 'window', { tag: 'select' });
-	[['', 'All windows'], ...TRADING_WINDOWS.map((key) => [key, key])].forEach(([value, text]) => {
-		const option = element('option', { text });
-		option.value = value;
-		windowField.append(option);
-	});
-	const limit = addField(filters, 'Record limit', 'limit', { type: 'number', min: 1, max: 100, value: 100 });
-	const environmentField = addField(filters, 'Environment', 'environment', { tag: 'select' });
-	[
-		['', 'Active (default)'],
-		['testnet', 'testnet'],
-		['demo', 'demo'],
-		['live', 'live'],
-	].forEach(([value, text]) => {
-		const option = element('option', { text });
-		option.value = value;
-		environmentField.append(option);
-	});
-	const fromField = addField(filters, 'From', 'from', { type: 'datetime-local' });
-	const toField = addField(filters, 'To', 'to', { type: 'datetime-local' });
-	let environmentUserSelected = false;
-	const markEnvironmentSelected = () => { environmentUserSelected = true; };
-	environmentField.addEventListener('change', markEnvironmentSelected);
-	environmentField.addEventListener('input', markEnvironmentSelected);
-	registerFilterScope('trading', {
-		window: windowField,
-		limit,
-		environment: environmentField,
-		from: fromField,
-		to: toField,
-	}, () => {
-		if (environmentField.value) environmentUserSelected = true;
-	});
-	const refresh = element('button', { text: 'Refresh trading data' });
-	refresh.type = 'submit';
-	const filterNote = element('p', { className: 'trading-panel-note', text: '' });
-	filters.append(refresh, filterNote);
-
-	const layout = element('div', { className: 'trading-layout' });
-	const main = element('div', { className: 'trading-main' });
-	const rail = element('aside', {
-		className: 'ops-rail',
-		attributes: { 'aria-label': 'Operations rail' },
-	});
-	layout.append(main, rail);
-	wrap.append(filters, layout);
-
-	const paperPanel = createTradingPanelShell('paper-panel', 'Paper signal performance',
-		'Server-computed aggregates from recorded outcomes. These are paper results on evaluated signals, not realised account profit.');
-	const paperHost = element('div');
-	const paperOutput = element('div', { className: 'response-block', text: '' });
-	paperPanel.append(paperHost, paperOutput);
-
-	const realPanelHost = element('div');
-	const realOutput = element('div', { className: 'response-block', text: '' });
-	const positionsPanel = createTradingPanelShell('positions-panel', 'Open positions',
-		'Durable positions from recorded fills.');
-	const positionsHost = element('div', { className: 'positions-host' });
-	const positionsTicketHost = element('div', { className: 'positions-ticket-host' });
-	const positionsOutput = element('div', { className: 'response-block', text: '' });
-	positionsPanel.append(positionsHost, positionsTicketHost, positionsOutput);
-	const analyticsOutput = element('div', { className: 'response-block', text: '' });
-	main.append(paperPanel, realPanelHost, positionsPanel, realOutput);
-
-	const curveHost = element('div');
-	const barsHost = element('div');
-	const symbolHost = element('div');
-	const setupHost = element('div');
-	const compareHost = element('div');
-	main.append(curveHost, barsHost, symbolHost, setupHost, compareHost, analyticsOutput);
-
-	const { panel: feedPanel, unsubscribe: unsubscribeFeed } = createLiveFeed();
-	const auditButton = element('button', { className: 'quick-control', text: auditDefinition.label });
-	auditButton.type = 'submit';
-	const audit = createOrderAuditPanel(auditButton);
-	const quickPanel = createTradingPanelShell('quick-controls-panel', 'Quick controls');
-	const quickControls = element('div', { className: 'quick-controls' });
-	const quickOutput = element('p', { className: 'quick-control-output request-state' });
-	quickPanel.append(quickControls, quickOutput);
-	rail.append(feedPanel, audit.panel, quickPanel);
-
-	const mutationControls = [
-		createQuickControl('Pause news monitor', { method: 'POST', path: '/api/news-monitor/pause', label: 'Pause news monitor', confirm: 'Pause the news monitor? Scheduled sweeps stop until you resume them.' }, {}),
-		createQuickControl('Resume news monitor', { method: 'POST', path: '/api/news-monitor/resume', label: 'Resume news monitor', confirm: 'Resume the news monitor?' }, {}),
-		createQuickControl('Run self-test', { method: 'POST', path: '/api/selftest/run', label: 'Run self-test' }, {}),
-		createQuickControl('Send test alert', { method: 'POST', path: '/api/admin/test-alert', label: 'Send test alert', confirm: 'Send a test alert to every enabled channel?' }, {}),
-	];
-	if (canPerformMutation()) {
-		mutationControls.forEach((control) => quickControls.append(control.button));
-		mutationControls.forEach((control) => quickPanel.append(control.output));
-	} else {
-		quickPanel.append(createEmptyState('Mutation controls are hidden for the admin.viewer role.'));
+	const api = getTradingApi();
+	if (!api || typeof api.createTradingView !== 'function') {
+		return createEmptyState('Trading module unavailable.');
 	}
-
-	let generation = 0;
-	let activeEnvironment = '';
-	let latestPositionsData = null;
-	let latestPaperState = { summary: null, failure: null, resolved: null };
-	let latestLedgerState = { ledger: null, failure: null };
-
-	const applyEnvironment = (status) => {
-		const binance = asObject(asObject(asObject(status && status.dependencies).binanceTrading));
-		const environment = binance.environment ? String(binance.environment) : '';
-		activeEnvironment = environment;
-		environmentBadge.replaceChildren(environment
-			? formatOrderEnvironment(environment)
-			: element('span', { className: 'status-badge status-disabled', text: 'Environment: unknown' }));
-		if (!environmentUserSelected && !environmentField.value && ['testnet', 'demo', 'live'].includes(environment)) {
-			environmentField.value = environment;
-		}
-		if (!binance.maxNotionalConfigured) {
-			filterNote.textContent = 'BINANCE_TRADING_MAX_NOTIONAL is not configured; the console never receives its numeric value.';
-		}
-		if (latestPositionsData) {
-			renderPositions(latestPositionsData);
-		}
-	};
-
-	const loadEnvironment = (current) => sendRequest({
-		definition: statusDefinition,
-		path: statusDefinition.path,
-		button: refresh,
-		output: environmentOutput,
-		isCurrent: () => current === generation,
-		formatResponse: () => '',
-	}).then((status) => {
-		if (current === generation) applyEnvironment(status);
-	});
-
-	const loadPaper = (current) => sendRequest({
-		definition: summaryDefinition,
-		path: summaryDefinition.path,
-		query: Object.fromEntries(Object.entries({ window: windowField.value }).filter(([, value]) => value !== '')),
-		button: refresh,
-		output: paperOutput,
-		isCurrent: () => current === generation,
-		captureResponseData: (data, response) => renderPaper(data, response, current),
-		formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
-	});
-
-	const renderPaper = (data, response, current) => {
-		if (current !== generation) return;
-		if (response && response.ok === false) {
-			const classification = classifyPaperFailure(response.status, data);
-			const notice = element('p', { className: 'empty-state' });
-			notice.append(
-				element('span', { className: `status-badge ${classification.tone}`, text: classification.heading }),
-				element('span', { text: ` ${classification.body}` }),
-			);
-			paperHost.replaceChildren(notice);
-			latestPaperState = { summary: null, failure: classification, resolved: null };
-			renderCompare(latestPaperState.summary, latestLedgerState.ledger, latestPaperState.failure, latestPaperState.resolved, latestLedgerState.failure);
-			return;
-		}
-		const summary = asObject(data && data.summary);
-		if (!data || !data.summary) {
-			paperHost.replaceChildren(createEmptyState('No outcome summary block in the response.'));
-			latestPaperState = { summary: null, failure: null, resolved: null };
-			renderCompare(latestPaperState.summary, latestLedgerState.ledger, latestPaperState.failure, latestPaperState.resolved, latestLedgerState.failure);
-			return;
-		}
-		const resolved = resolveTradingWindowStats(summary, windowField.value);
-		paperHost.replaceChildren(renderPaperKpiStrip(summary, 'Paper · signals', resolved));
-		latestPaperState = { summary, failure: null, resolved };
-		renderCompare(latestPaperState.summary, latestLedgerState.ledger, latestPaperState.failure, latestPaperState.resolved, latestLedgerState.failure);
-	};
-
-	const renderCompare = (summary, ledger, failure, resolved, ledgerFailure) => {
-		compareHost.replaceChildren();
-		const panel = createTradingPanelShell('paper-vs-real-panel', 'Paper vs real win rate',
-			'Paper results come from evaluated signals; real results require a measured ledger. They are not interchangeable.');
-		const grid = element('div', { className: 'paper-vs-real' });
-
-		const paperColumn = element('div', { className: 'paper-vs-real-column' });
-		paperColumn.append(element('h4', { text: 'Paper (evaluated signals)' }));
-		const paperStats = asObject(resolved && resolved.stats);
-		const paperHitRate = summary ? asFiniteNumber(paperStats.hitRatePercent) : null;
-		const paperScope = describeTradingWindowScope(resolved);
-		paperColumn.append(
-			createTradingKpiCard('Hit rate', formatTradingHitRate(paperHitRate),
-				summary
-					? `From GET /api/outcomes/summary${paperScope ? ` · ${paperScope}` : ''}`
-					: (failure ? failure.heading : 'No paper summary available'),
-				'Paper · signals', 'status-disabled'),
-		);
-
-		const realColumn = element('div', { className: 'paper-vs-real-column' });
-		realColumn.append(element('h4', { text: 'Real (trade ledger)' }));
-		const realWinRate = ledger ? parseTradingDecimalNumber(ledger.winRate) : null;
-		if (ledger && realWinRate !== null) {
-			const closedTrades = parseTradingDecimalNumber(ledger.tradeCount);
-			const meta = closedTrades !== null
-				? `From GET /api/trading/pnl/summary · ${Math.trunc(closedTrades)} closed trades`
-				: 'From GET /api/trading/pnl/summary';
-			realColumn.append(createTradingKpiCard('Hit rate', formatTradingRatioPercent(realWinRate), meta, 'Measured', 'status-ready'));
-		} else if (ledger) {
-			realColumn.append(createTradingKpiCard('Hit rate', '—', 'From GET /api/trading/pnl/summary · no closed trades yet', 'Not measured', 'status-disabled'));
-		} else {
-			const reason = ledgerFailure ? ledgerFailure.heading : 'No trade ledger measurement available';
-			realColumn.append(createTradingKpiCard('Hit rate', '—', reason, 'Not measured', 'status-disabled'));
-		}
-
-		grid.append(paperColumn, realColumn);
-		panel.append(grid);
-		compareHost.append(panel);
-	};
-
-	const renderSignalAnalytics = (records, windowKey) => {
-		const signals = collectEvaluatedSignals(records, windowKey);
-		const emptyText = 'No evaluated signals for this window yet, so the curve and breakdown are empty.';
-		const scope = windowKey ? `${windowKey} window` : 'first available window per signal';
-
-		if (!signals.length) {
-			curveHost.replaceChildren(renderChartPanel('equity-panel', 'Cumulative signal return', 'Not account equity.', null, emptyText));
-			barsHost.replaceChildren(renderChartPanel('daily-panel', 'Average daily signal return', 'Mean return per signal day.', null, emptyText));
-			symbolHost.replaceChildren(renderAttributionPanel('attribution-symbols', 'P&L by symbol', 'Ranked worst to best.', [], 'Symbol'));
-			setupHost.replaceChildren(renderAttributionPanel('attribution-setups', 'P&L by setup type', 'Ranked worst to best.', [], 'Setup type'));
-			return;
-		}
-
-		const daily = buildDailyBuckets(signals);
-		let running = 0;
-		let runningCount = 0;
-		const cumulative = daily.map((bucket) => {
-			runningCount += bucket.count;
-			running += bucket.sum;
-			return { label: bucket.day, value: running / runningCount };
-		});
-
-		curveHost.replaceChildren(renderChartPanel(
-			'equity-panel',
-			'Cumulative signal return',
-			`Cumulative average return per signal across ${scope}. This is paper signal return, not account equity. ${describeSignalShape(signals)}`,
-			window.CabrosAdminCharts.lineChart(
-				[{ label: 'Cumulative average signal return (%)', points: cumulative }],
-				{ label: 'Cumulative average signal return', xKey: 'label', yKey: 'value', formatY: (value) => `${Number(value).toFixed(2)}%` },
-			),
-		));
-
-		barsHost.replaceChildren(renderChartPanel(
-			'daily-panel',
-			'Average daily signal return',
-			`Mean return per signal day across ${scope}. ${describeSignalShape(signals)}`,
-			window.CabrosAdminCharts.barChart(
-				daily.map((bucket) => ({ label: bucket.day, value: bucket.meanReturn })),
-				{ label: 'Average daily signal return', valueKey: 'value', formatValue: (value) => `${Number(value).toFixed(2)}%` },
-			),
-		));
-
-		symbolHost.replaceChildren(renderAttributionPanel(
-			'attribution-symbols', 'P&L by symbol',
-			`Derived from ${signals.length} evaluated signals in the ${scope}.`, summariseSignalsBy(signals, 'symbol'), 'Symbol',
-		));
-		setupHost.replaceChildren(renderAttributionPanel(
-			'attribution-setups', 'P&L by setup type',
-			`Derived from ${signals.length} evaluated signals in the ${scope}.`, summariseSignalsBy(signals, 'setupType'), 'Setup type',
-		));
-	};
-
-	const loadSignals = (current) => sendRequest({
-		definition: outcomesDefinition,
-		path: outcomesDefinition.path,
-		query: { limit: String(Number(trimFormValue(limit.value)) || 100) },
-		button: refresh,
-		output: analyticsOutput,
-		isCurrent: () => current === generation,
-		captureResponseData: (data) => {
-			const records = Array.isArray(data && data.outcomes) ? data.outcomes : [];
-			const windowKey = windowField.value || firstEvaluatedWindowKey(records);
-			renderSignalAnalytics(records, windowKey);
-		},
-		formatResponse: ({ summary, status, elapsed, data }) => `${summary}\nHTTP ${status} · ${elapsed} ms · `
-			+ `${data && Array.isArray(data.outcomes) ? `${data.outcomes.length} signal records` : 'no records returned'}`,
-	});
-
-	const loadAudit = (current) => sendRequest({
-		definition: auditDefinition,
-		path: auditDefinition.path,
-		query: { limit: '20' },
-		button: auditButton,
-		output: audit.output,
-		isCurrent: () => current === generation,
-		captureResponseData: (data) => {
-			audit.list.replaceChildren();
-			renderOrderAudit(audit.list, data);
-		},
-		formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
-	});
-
-	const renderPositions = (data) => {
-		const payload = Array.isArray(data) ? { positions: data } : asObject(data);
-		const positions = Array.isArray(payload.positions) ? payload.positions : [];
-		const payloadEnv = payload.environment ? String(payload.environment) : '';
-		const canClosePosition = Boolean(activeEnvironment && payloadEnv && payloadEnv === activeEnvironment);
-		positionsHost.replaceChildren();
-		positionsTicketHost.replaceChildren();
-
-		const metaRow = element('div', { className: 'badge-row' });
-		if (payloadEnv) metaRow.append(formatOrderEnvironment(payloadEnv));
-		if (payload.scanTruncated === true) {
-			metaRow.append(element('span', { className: 'status-badge status-misconfigured', text: 'Partial scan' }));
-		}
-		if (metaRow.children.length) positionsHost.append(metaRow);
-
-		if (payload.scanTruncated === true) {
-			positionsHost.append(element('p', {
-				className: 'selftest-notice',
-				text: 'Partial scan: fill scan limit reached, so open positions may be incomplete.',
-			}));
-		}
-
-		const unmatchedNotice = createUnmatchedSellNotice(payload.unmatchedSellQty);
-		if (unmatchedNotice) positionsHost.append(unmatchedNotice);
-
-		const openList = positions.filter((p) => p && Number(p.qty ?? p.quantity) > 0);
-		if (!openList.length) {
-			positionsHost.append(createEmptyState('No open positions recorded.'));
-			return;
-		}
-		const table = createResultTable('Open positions', [
-			['Symbol', (p) => formatOrderValue(p && p.symbol)],
-			['Qty', (p) => formatOrderValue(p && (p.qty ?? p.quantity))],
-			['Lots', (p) => formatTradingInteger(p && p.lotCount)],
-			['Avg entry', (p) => formatTradingDecimal(p && (p.avgEntryPrice ?? p.entryPrice))],
-			['Cost basis', (p) => formatTradingDecimal(p && p.costBasis)],
-			['Mark price', (p) => formatTradingDecimal(p && (p.markPrice ?? p.currentPrice))],
-			['Unrealized P&L', (p) => formatTradingDecimal(p && p.unrealizedPnl)],
-			['ROI', (p) => formatPositionUnrealizedRoi(p)],
-			['Fees', (p) => (p && p.feesComplete === false
-				? element('span', { className: 'status-badge status-misconfigured', text: 'Incomplete fees' })
-				: 'Complete')],
-			['Action', (p) => {
-				const closeBtn = element('button', { text: 'Close', className: 'position-close-btn' });
-				closeBtn.type = 'button';
-				if (!canClosePosition) {
-					closeBtn.disabled = true;
-					closeBtn.title = activeEnvironment
-						? `Close orders only execute on the active environment (${activeEnvironment}).`
-						: 'Close orders require the active trading environment from /api/status.';
-				}
-				closeBtn.addEventListener('click', async () => {
-					if (!canClosePosition) return;
-					const clickGeneration = generation;
-					closeBtn.disabled = true;
-					const resolvedQty = p.qty ?? p.quantity;
-					let sellQty = String(resolvedQty);
-					try {
-						const balanceData = await sendRequest({
-							definition: { method: 'GET', path: '/api/trading/binance/account/balances', label: 'Query balance' },
-							path: '/api/trading/binance/account/balances',
-							query: { symbol: p.symbol, refresh: 'true' },
-							button: closeBtn,
-							output: positionsOutput,
-							isCurrent: () => clickGeneration === generation,
-							formatResponse: () => '',
-						});
-						if (clickGeneration !== generation) return;
-						if (balanceData && Array.isArray(balanceData.balances)) {
-							const baseAsset = p.symbol.replace(/USDT$|BUSD$|USDC$/, '');
-							const match = balanceData.balances.find((b) => b.asset === baseAsset);
-							if (match && match.free && Number(match.free) < Number(sellQty)) {
-								sellQty = String(match.free);
-							}
-						}
-					} catch (err) {
-						if (clickGeneration !== generation) return;
-						console.warn('Could not query balance for position close:', err);
-					}
-					if (clickGeneration !== generation) return;
-					closeBtn.disabled = false;
-					const ticket = createTradeTicket({
-						position: { ...p, quantity: sellQty },
-						environment: activeEnvironment || payloadEnv || 'testnet',
-						defaultOrigin: 'manual',
-						onOrderSubmitted: () => loadAll(),
-					});
-					positionsTicketHost.replaceChildren(ticket);
-				});
-				return closeBtn;
-			}],
-		], openList, 'data-table data-table-scroll');
-		positionsHost.append(table.scroll);
-	};
-
-	const loadPositions = (current, query = {}) => {
-		if (!contract || !contract.paths || !contract.paths['/api/trading/positions']) {
-			positionsHost.replaceChildren(createEmptyState('Positions API not available in contract.'));
-			return Promise.resolve();
-		}
-		return sendRequest({
-			definition: positionsDefinition,
-			path: positionsDefinition.path,
-			query,
-			button: refresh,
-			output: positionsOutput,
-			isCurrent: () => current === generation,
-			captureResponseData: (data, response) => {
-				if (current !== generation) return;
-				if (response && response.ok === false) {
-					latestPositionsData = null;
-					const classification = classifyTradingFailure(response.status, data);
-					const notice = element('p', { className: 'empty-state' });
-					notice.append(
-						element('span', { className: `status-badge ${classification.tone}`, text: classification.heading }),
-						element('span', { text: ` ${classification.body}` }),
-					);
-					positionsHost.replaceChildren(notice);
-					positionsTicketHost.replaceChildren();
-					return;
-				}
-				latestPositionsData = data;
-				renderPositions(data);
-			},
-			formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
-		});
-	};
-
-	const loadAll = () => {
-		let fromIso;
-		let toIso;
-		try {
-			fromIso = toIsoTimestamp(trimFormValue(fromField.value), 'From');
-			toIso = toIsoTimestamp(trimFormValue(toField.value), 'To');
-			if (fromIso && toIso && Date.parse(fromIso) > Date.parse(toIso)) {
-				throw new Error('From date must be earlier than or equal to To date.');
-			}
-		} catch (error) {
-			showError(realOutput, error.message);
-			filterNote.textContent = error.message;
-			return Promise.resolve();
-		}
-		realOutput.className = 'response-block';
-		realOutput.textContent = '';
-		filterNote.textContent = '';
-		const selectedEnv = trimFormValue(environmentField.value);
-		const positionsQuery = selectedEnv ? { environment: selectedEnv } : {};
-		const ledgerQuery = Object.fromEntries(
-			Object.entries({ environment: selectedEnv, from: fromIso, to: toIso })
-				.filter(([, value]) => value !== undefined && value !== ''),
-		);
-
-		const current = ++generation;
-		latestPositionsData = null;
-		latestPaperState = { summary: null, failure: null, resolved: null };
-		latestLedgerState = { ledger: null, failure: null };
-		refresh.disabled = true;
-		return Promise.all([
-			loadEnvironment(current),
-			loadPaper(current),
-			loadSignals(current),
-			loadAudit(current),
-			loadPositions(current, positionsQuery),
-			renderRealPnlPanel(contract, ledgerDefinition, ledgerQuery, refresh, {
-				isCurrent: () => current === generation,
-				onLoaded: ({ ledger, failure }) => {
-					if (current !== generation) return;
-					latestLedgerState = { ledger, failure };
-					renderCompare(
-						latestPaperState.summary,
-						latestLedgerState.ledger,
-						latestPaperState.failure,
-						latestPaperState.resolved,
-						latestLedgerState.failure,
-					);
-				},
-			}).then((panel) => {
-				if (current === generation) realPanelHost.replaceChildren(panel);
-			}),
-		]).then(() => {
-			if (current === generation) refresh.disabled = false;
-		}).catch((error) => {
-			if (current === generation) {
-				refresh.disabled = false;
-				showError(environmentOutput, `Trading dashboard could not refresh: ${error.message}`);
-			}
-		});
-	};
-
-	filters.addEventListener('submit', (event) => {
-		event.preventDefault();
-		loadAll();
-	});
-	[windowField, limit, environmentField, fromField, toField].forEach((field) => {
-		const markChanged = () => { filterNote.textContent = 'Filters changed — refresh trading data to apply.'; };
-		field.addEventListener('input', markChanged);
-		field.addEventListener('change', markChanged);
-	});
-
-	auditButton.addEventListener('click', () => loadAudit(generation));
-
-	detachActiveViewPoll = () => {
-		generation += 1;
-		unsubscribeFeed();
-	};
-
-	applyFilterParams(readConsoleParams());
-	loadAll();
-	return wrap;
+	return api.createTradingView(contract, createTradingDeps());
 };
 
 const renderView = async (name) => {
@@ -9990,9 +8123,10 @@ const renderView = async (name) => {
 			return;
 		}
 		if (name === 'orders') {
-			view.append(createSpotBracketForm());
-			view.append(createOrderListForm());
-			view.append(createOrderLookupForm());
+			const ordersApi = getOrdersApi();
+			view.append(ordersApi && typeof ordersApi.createOrdersView === 'function'
+				? ordersApi.createOrdersView(createOrdersDeps())
+				: createEmptyState('Orders module unavailable.'));
 			return;
 		}
 		if (name === 'presets') {
@@ -10399,6 +8533,254 @@ const setupSidebarToggle = () => {
 	});
 };
 
+const THEME_STORAGE_KEY = 'cabros-admin-theme';
+const VALID_THEMES = new Set(['auto', 'light', 'dark']);
+let currentThemeMode = 'auto';
+
+const readStoredTheme = () => {
+	try {
+		const raw = typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.getItem === 'function'
+			? window.localStorage.getItem(THEME_STORAGE_KEY)
+			: null;
+		return VALID_THEMES.has(raw) ? raw : 'auto';
+	} catch (_) {
+		return 'auto';
+	}
+};
+
+const persistTheme = (mode) => {
+	try {
+		if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.setItem === 'function') {
+			window.localStorage.setItem(THEME_STORAGE_KEY, mode);
+		}
+	} catch (_) {
+		// Fail-open when storage is blocked or unavailable
+	}
+};
+
+const resolveThemeValue = (mode, mediaQueryList) => {
+	if (mode === 'light' || mode === 'dark') return mode;
+	return mediaQueryList && mediaQueryList.matches ? 'dark' : 'light';
+};
+
+const applyTheme = (mode, { persist = false, mediaQueryList } = {}) => {
+	const normalized = VALID_THEMES.has(mode) ? mode : 'auto';
+	currentThemeMode = normalized;
+	let resolvedMedia = mediaQueryList;
+	if (resolvedMedia === undefined && normalized === 'auto') {
+		try {
+			if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+				resolvedMedia = window.matchMedia('(prefers-color-scheme: dark)');
+			}
+		} catch (_) {
+			resolvedMedia = null;
+		}
+	}
+	const resolved = resolveThemeValue(normalized, resolvedMedia);
+	try {
+		if (typeof document !== 'undefined' && document && document.documentElement) {
+			document.documentElement.setAttribute('data-theme', resolved);
+			document.documentElement.setAttribute('data-theme-mode', normalized);
+		}
+	} catch (_) {
+		// Best-effort DOM attribute update
+	}
+	const themeSelect = getElement('admin-theme');
+	if (themeSelect) themeSelect.value = normalized;
+	if (persist) persistTheme(normalized);
+	return resolved;
+};
+
+const setupThemeSelector = () => {
+	let mediaQueryList = null;
+	try {
+		if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+			mediaQueryList = window.matchMedia('(prefers-color-scheme: dark)');
+		}
+	} catch (_) {
+		mediaQueryList = null;
+	}
+	const initialMode = readStoredTheme();
+	applyTheme(initialMode, { persist: false, mediaQueryList });
+	const themeSelect = getElement('admin-theme');
+	if (themeSelect) {
+		themeSelect.addEventListener('change', (event) => {
+			applyTheme(event.target.value, { persist: true, mediaQueryList });
+		});
+	}
+	if (mediaQueryList) {
+		const handleSchemeChange = (event) => {
+			if (currentThemeMode === 'auto') {
+				applyTheme('auto', { persist: false, mediaQueryList: event || mediaQueryList });
+			}
+		};
+		try {
+			if (typeof mediaQueryList.addEventListener === 'function') {
+				mediaQueryList.addEventListener('change', handleSchemeChange);
+			} else if (typeof mediaQueryList.addListener === 'function') {
+				mediaQueryList.addListener(handleSchemeChange);
+			}
+		} catch (_) {
+			// Ignore unsupported matchMedia listener registration
+		}
+	}
+};
+
+let tradingTelemetryState = null;
+
+const isTelemetryAuthenticated = () => {
+	if (authState.enabled) return Boolean(authState.user && authState.role);
+	return Boolean(String(getElement('api-key')?.value || '').trim());
+};
+
+const clearTradingTelemetry = () => {
+	tradingTelemetryState = null;
+	const host = getElement('trading-telemetry');
+	if (host) {
+		host.hidden = true;
+		host.replaceChildren();
+	}
+};
+
+const renderTradingTelemetry = () => {
+	const host = getElement('trading-telemetry');
+	if (!host) return;
+	if (!isTelemetryAuthenticated() || !tradingTelemetryState || tradingTelemetryState.enabled !== true) {
+		host.hidden = true;
+		host.replaceChildren();
+		return;
+	}
+	if (typeof host.setAttribute === 'function') {
+		host.setAttribute('aria-label', i18n.t('telemetry.label', { default: 'Trading telemetry' }));
+	}
+	const env = tradingTelemetryState.environment || 'unknown';
+	const envTone = env === 'live'
+		? 'status-danger'
+		: (env === 'demo' ? 'status-active' : (env === 'testnet' ? 'status-ready' : 'status-disabled'));
+	const envLabel = i18n.t('telemetry.env', { default: 'Env' });
+	const envPill = element('span', {
+		className: `status-badge telemetry-pill ${envTone}`,
+		text: `${envLabel}: ${env.toUpperCase()}`,
+	});
+
+	let killTone = 'status-danger';
+	let killText = i18n.t('telemetry.blocked', { default: 'BLOCKED' });
+	if (tradingTelemetryState.unavailable === true || (tradingTelemetryState.blocked === true && tradingTelemetryState.paused !== true)) {
+		killTone = 'status-danger';
+		killText = i18n.t('telemetry.blocked', { default: 'BLOCKED' });
+	} else if (tradingTelemetryState.paused === true) {
+		killTone = 'status-active';
+		killText = i18n.t('telemetry.paused', { default: 'PAUSED' });
+	} else if (tradingTelemetryState.confirmedOpen === true) {
+		killTone = 'status-ready';
+		killText = i18n.t('telemetry.active', { default: 'ACTIVE' });
+	}
+	const killPill = element('span', {
+		className: `status-badge telemetry-pill ${killTone}`,
+		text: killText,
+	});
+
+	const pills = [envPill, killPill];
+	if (tradingTelemetryState.ambiguousCount > 0) {
+		const ambigBtn = element('button', {
+			className: 'status-badge status-danger telemetry-pill telemetry-ambiguous',
+			text: i18n.t('telemetry.ambiguous', {
+				count: tradingTelemetryState.ambiguousCount,
+				default: `Ambiguous: ${tradingTelemetryState.ambiguousCount}`,
+			}),
+			attributes: { type: 'button' },
+		});
+		ambigBtn.addEventListener('click', () => navigateToView('orders'));
+		pills.push(ambigBtn);
+	}
+	host.replaceChildren(...pills);
+	host.hidden = false;
+};
+
+const updateTradingTelemetry = (statusOrBinance) => {
+	const rootObj = asObject(statusOrBinance);
+	const bt = rootObj.dependencies
+		? asObject(asObject(rootObj.dependencies).binanceTrading)
+		: (rootObj.binanceTrading ? asObject(rootObj.binanceTrading) : rootObj);
+	if (bt.enabled === undefined) return;
+	if (bt.enabled !== true) {
+		tradingTelemetryState = { enabled: false };
+		renderTradingTelemetry();
+		return;
+	}
+	const unavailable = bt.unavailable === true;
+	const paused = bt.paused === true;
+	const blocked = bt.blocked === true;
+	const confirmedOpen = !unavailable && !paused && !blocked && (bt.paused === false || bt.ready === true || bt.status === 'ready');
+	const rawAmbig = bt.ambiguousReservationsCount !== undefined ? bt.ambiguousReservationsCount : bt.ambiguousCount;
+	const hasAmbig = rawAmbig !== null && rawAmbig !== undefined && rawAmbig !== '';
+	const parsedAmbig = hasAmbig ? Number(rawAmbig) : NaN;
+	const ambiguousCount = Number.isFinite(parsedAmbig) && parsedAmbig > 0 ? Math.trunc(parsedAmbig) : 0;
+	tradingTelemetryState = {
+		enabled: true,
+		environment: bt.environment ? String(bt.environment).trim().toLowerCase() : 'unknown',
+		paused,
+		unavailable,
+		blocked,
+		confirmedOpen,
+		ambiguousCount,
+	};
+	renderTradingTelemetry();
+};
+
+const handleTelemetrySseEvent = (type, data) => {
+	if (!tradingTelemetryState || tradingTelemetryState.enabled !== true) return;
+	const payload = asObject(data);
+	if (type === 'trading-control-changed') {
+		const effective = typeof payload.effectiveState === 'string' ? payload.effectiveState.toLowerCase() : '';
+		const nextUnavailable = payload.unavailable === true
+			|| effective === 'unavailable'
+			|| effective === 'blocked'
+			|| effective === 'inactive';
+		const nextPaused = payload.paused === true || effective === 'paused';
+		const nextOpen = !nextUnavailable && !nextPaused && (effective ? effective === 'open' : payload.paused === false);
+		tradingTelemetryState = {
+			...tradingTelemetryState,
+			unavailable: nextUnavailable,
+			paused: nextPaused,
+			blocked: nextUnavailable || nextPaused,
+			confirmedOpen: nextOpen,
+		};
+		renderTradingTelemetry();
+	} else if (type === 'trading-auto-paused') {
+		tradingTelemetryState = {
+			...tradingTelemetryState,
+			environment: payload.environment ? String(payload.environment).trim().toLowerCase() : tradingTelemetryState.environment,
+			paused: true,
+			blocked: true,
+			unavailable: false,
+			confirmedOpen: false,
+		};
+		renderTradingTelemetry();
+	} else if (type === 'trading-reconciliation-updated') {
+		const rawCount = payload.ambiguousReservationsCount !== undefined ? payload.ambiguousReservationsCount : payload.ambiguousCount;
+		if (rawCount !== null && rawCount !== undefined && rawCount !== '') {
+			const parsedCount = Number(rawCount);
+			if (Number.isFinite(parsedCount) && parsedCount >= 0) {
+				tradingTelemetryState = {
+					...tradingTelemetryState,
+					ambiguousCount: Math.trunc(parsedCount),
+				};
+				renderTradingTelemetry();
+			}
+		}
+	}
+};
+
+if (typeof window !== 'undefined') {
+	window.CabrosAdminShell = {
+		updateTradingTelemetry,
+		clearTradingTelemetry,
+		applyTheme,
+		updateShellTranslations: () => updateShellTranslations(),
+	};
+}
+
 const updateShellTranslations = () => {
 	if (typeof document === 'undefined' || !document) return;
 	const query = (sel) => (typeof document.querySelector === 'function'
@@ -10421,6 +8803,27 @@ const updateShellTranslations = () => {
 		}
 	});
 
+	const navGroupLabels = typeof document.querySelectorAll === 'function' ? document.querySelectorAll('.nav-group-label[data-i18n]') : [];
+	const translatedGroupLabels = new Set();
+	navGroupLabels.forEach((label) => {
+		const key = (typeof label.getAttribute === 'function' ? label.getAttribute('data-i18n') : null) || label.dataset?.i18n;
+		if (!key) return;
+		const translated = i18n.t(key);
+		if (translated && translated !== key) label.textContent = translated;
+		if (label.id) translatedGroupLabels.add(label.id);
+	});
+	[
+		['nav-group-trading', 'navGroup.tradingDesk'],
+		['nav-group-signals', 'navGroup.signals'],
+		['nav-group-operations', 'navGroup.operations'],
+	].forEach(([id, key]) => {
+		if (translatedGroupLabels.has(id)) return;
+		const node = getElement(id);
+		if (!node) return;
+		const translated = i18n.t(key);
+		if (translated && translated !== key) node.textContent = translated;
+	});
+
 	const navLabel = query('.console-nav .nav-label');
 	if (navLabel) navLabel.textContent = i18n.t('shell.workspace');
 	const sidebarNote = query('.sidebar-note');
@@ -10430,6 +8833,23 @@ const updateShellTranslations = () => {
 	if (topbarEyebrow) topbarEyebrow.textContent = i18n.t('shell.operatorWorkspace');
 	const topbarTitle = query('.topbar .topbar-title');
 	if (topbarTitle) topbarTitle.textContent = i18n.t('shell.topbarTitle');
+
+	const themeSelect = getElement('admin-theme');
+	if (themeSelect) {
+		if (typeof themeSelect.setAttribute === 'function') {
+			themeSelect.setAttribute('aria-label', i18n.t('theme.label', { default: 'Theme' }));
+		}
+		const options = typeof themeSelect.querySelectorAll === 'function'
+			? themeSelect.querySelectorAll('option')
+			: (Array.isArray(themeSelect.children) ? themeSelect.children : []);
+		options.forEach((opt) => {
+			const key = (typeof opt.getAttribute === 'function' ? opt.getAttribute('data-i18n') : null)
+				|| (opt.value ? `theme.${opt.value}` : '');
+			if (!key) return;
+			const translated = i18n.t(key);
+			if (translated && translated !== key) opt.textContent = translated;
+		});
+	}
 
 	const clearKey = getElement('clear-key');
 	if (clearKey) clearKey.textContent = i18n.t('shell.clearKey');
@@ -10466,6 +8886,8 @@ const updateShellTranslations = () => {
 	const langSelect = getElement('admin-lang');
 	if (langSelect) langSelect.value = i18n.getLocale();
 
+	renderTradingTelemetry();
+
 	if (typeof currentConsoleView === 'string') {
 		setViewTitle(currentConsoleView);
 	}
@@ -10478,6 +8900,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 		document.documentElement.lang = initialLocale;
 		document.documentElement.setAttribute('lang', initialLocale);
 	}
+
+	setupThemeSelector();
 
 	const langSelect = getElement('admin-lang');
 	if (langSelect) {
@@ -10501,6 +8925,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 	if (view) view.replaceChildren(createLoadingState('Checking authentication…'));
 	document.querySelectorAll('[data-view]').forEach((button) => button.addEventListener('click', () => navigateToView(button.dataset.view)));
 	setupSidebarToggle();
+	onSseEvent(handleTelemetrySseEvent);
 	if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
 		window.addEventListener('popstate', handleConsolePopState);
 		window.addEventListener('hashchange', handleConsolePopState);
@@ -10516,6 +8941,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 	getElement('connection-form')?.addEventListener('submit', handleLegacyKeySubmit);
 	getElement('clear-key')?.addEventListener('click', () => {
 		disconnectSse();
+		clearTradingTelemetry();
 	});
 
 	initializeEnvironmentBanner();
