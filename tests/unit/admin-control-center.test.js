@@ -219,10 +219,25 @@ describe('control center view', () => {
 		const { deps, listeners, request } = setup();
 		await settle();
 		const before = request.mock.calls.length;
+		const beforeDecisions = request.mock.calls.filter(([args]) => args.path === '/api/trading/auto-trade/decisions').length;
 		[...listeners][0]('trading-control-changed', {});
 		await settle();
 		expect(request.mock.calls.length).toBeGreaterThan(before);
+		expect(request.mock.calls.filter(([args]) => args.path === '/api/trading/auto-trade/decisions')).toHaveLength(beforeDecisions + 1);
 		deps.onDetach.mock.calls[0][0]();
 		expect(listeners.size).toBe(0);
+	});
+	test('refreshes recent decisions explicitly without an auto-trade outcome event', async () => {
+		const { view, request } = setup();
+		await settle();
+		request.mockImplementation(async ({ path }) => path === '/api/trading/auto-trade/decisions'
+			? { decisions: [{ signalId: 'sig-2', verdict: 'blocked', reason: 'SYMBOL_NOT_ALLOWED', state: 'blocked', symbol: 'ETHUSDT', side: 'BUY' }] }
+			: undefined);
+		const button = flatten(view).find((node) => node.tagName === 'button' && node.textContent === 'Refresh decisions');
+		expect(button).toBeDefined();
+		await button.listeners.click();
+		const content = flatten(view).map((node) => node.textContent).join(' ');
+		expect(content).toContain('sig-2');
+		expect(content).toContain('SYMBOL_NOT_ALLOWED');
 	});
 });

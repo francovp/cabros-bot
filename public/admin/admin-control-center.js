@@ -80,8 +80,8 @@
 	// subscription. Optional routes are read only when present in the contract.
 	const createView = ({ document, contract, request, role, confirm, onSseEvent, onDetach, locale, getBackendParam }) => {
 		const strings = {
-			en: { title: 'Automated Trading Control Center', kill: 'Spot kill switch', unavailable: 'Unavailable — trading blocked', open: 'Open', paused: 'Paused', inactive: 'Inactive', reason: 'Reason', pausedBy: 'Paused by', pausedAt: 'Paused at', pausedReason: 'Pause reason', free: 'Free', locked: 'Locked', pause: 'Pause', resume: 'Resume', risk: 'Portfolio risk guardrails', positions: 'Open positions', exposure: 'Total exposure (quote)', loss: 'Daily realized loss (UTC)', consecutive: 'Consecutive losses', triggered: 'Last triggered guard', autoPaused: 'Auto-paused at', gate: 'Auto-trade policy gate', autoEnabled: 'Auto-trade enabled (ENABLE_AUTO_TRADE)', policyGateConfig: 'Policy gate configuration', enabled: 'Enabled', dryRun: 'Dry run', decisions: 'Recent decisions', inspector: 'Signal ID inspector', inspect: 'Inspect', balances: 'Spot account balances', refresh: 'Refresh', sandbox: 'Futures sandbox (read-only)', stream: 'Live outcomes', noData: 'Unavailable or no data', forbidden: 'Access denied (403)', upstream: 'Exchange unavailable (502)', invalid: 'Invalid signal ID', confirm: 'Confirm change to Spot trading control?', noDecisions: 'No decisions available', enabledYes: 'Yes', enabledNo: 'No', unknown: 'Unknown', deferred: 'Deferred checks', sizing: 'Sizing basis', policy: 'Policy version', reconciliation: 'Inspect unknown outcome', reconciliationQueue: 'Open reconciliation queue', reconcileLoad: 'Load reconciliation', reservation: 'Reservation ID', verdict: 'Verdict', state: 'State', symbol: 'Symbol', side: 'Side', updated: 'Updated', ready: 'Ready', statusLabel: 'Status', avgPrice: 'Average price', quoteSpent: 'Quote spent', invalidReservation: 'Invalid reservation ID', signalId: 'Signal ID', maxNotional: 'Maximum notional', plannedNotional: 'Planned notional', basis: 'Basis', createdAt: 'Created at', updatedAt: 'Updated at', filled: 'Filled', resting: 'Resting', failed: 'Failed', wouldSubmit: 'Would submit', blocked: 'Blocked' },
-			es: { title: 'Centro de control de trading automático', kill: 'Interruptor de Spot', unavailable: 'No disponible — trading bloqueado', open: 'Abierto', paused: 'Pausado', inactive: 'Inactivo', reason: 'Motivo', pausedBy: 'Pausado por', pausedAt: 'Pausado el', pausedReason: 'Motivo de pausa', free: 'Disponible', locked: 'Bloqueado', pause: 'Pausar', resume: 'Reanudar', risk: 'Límites de riesgo de cartera', positions: 'Posiciones abiertas', exposure: 'Exposición total (cotización)', loss: 'Pérdida realizada diaria (UTC)', consecutive: 'Pérdidas consecutivas', triggered: 'Último límite activado', autoPaused: 'Pausa automática', gate: 'Política de trading automático', autoEnabled: 'Trading automático habilitado (ENABLE_AUTO_TRADE)', policyGateConfig: 'Configuración de la política', enabled: 'Habilitado', dryRun: 'Simulación', decisions: 'Decisiones recientes', inspector: 'Consultar ID de señal', inspect: 'Consultar', balances: 'Saldos de cuenta Spot', refresh: 'Actualizar', sandbox: 'Sandbox de futuros (solo lectura)', stream: 'Resultados en vivo', noData: 'No disponible o sin datos', forbidden: 'Acceso denegado (403)', upstream: 'Exchange no disponible (502)', invalid: 'ID de señal inválido', confirm: '¿Confirmar cambio del control de trading Spot?', noDecisions: 'No hay decisiones disponibles', enabledYes: 'Sí', enabledNo: 'No', unknown: 'Desconocido', deferred: 'Comprobaciones pendientes', sizing: 'Base de tamaño', policy: 'Versión de política', reconciliation: 'Consultar resultado desconocido', reconciliationQueue: 'Abrir cola de reconciliación', reconcileLoad: 'Cargar reconciliación', reservation: 'ID de reserva', verdict: 'Veredicto', state: 'Estado', symbol: 'Símbolo', side: 'Lado', updated: 'Actualizado', ready: 'Listo', statusLabel: 'Estado', avgPrice: 'Precio promedio', quoteSpent: 'Cotización gastada', invalidReservation: 'ID de reserva inválido', signalId: 'ID de señal', maxNotional: 'Importe nocional máximo', plannedNotional: 'Importe nocional previsto', basis: 'Base', createdAt: 'Creado el', updatedAt: 'Actualizado el', filled: 'Ejecutada', resting: 'Pendiente', failed: 'Fallida', wouldSubmit: 'Se enviaría', blocked: 'Bloqueada' },
+			en: { title: 'Automated Trading Control Center', kill: 'Spot kill switch', unavailable: 'Unavailable — trading blocked', open: 'Open', paused: 'Paused', inactive: 'Inactive', reason: 'Reason', pausedBy: 'Paused by', pausedAt: 'Paused at', pausedReason: 'Pause reason', free: 'Free', locked: 'Locked', pause: 'Pause', resume: 'Resume', risk: 'Portfolio risk guardrails', positions: 'Open positions', exposure: 'Total exposure (quote)', loss: 'Daily realized loss (UTC)', consecutive: 'Consecutive losses', triggered: 'Last triggered guard', autoPaused: 'Auto-paused at', gate: 'Auto-trade policy gate', autoEnabled: 'Auto-trade enabled (ENABLE_AUTO_TRADE)', policyGateConfig: 'Policy gate configuration', enabled: 'Enabled', dryRun: 'Dry run', decisions: 'Recent decisions', refreshDecisions: 'Refresh decisions', inspector: 'Signal ID inspector', inspect: 'Inspect', balances: 'Spot account balances', refresh: 'Refresh', sandbox: 'Futures sandbox (read-only)', stream: 'Live outcomes', noData: 'Unavailable or no data', forbidden: 'Access denied (403)', upstream: 'Exchange unavailable (502)', invalid: 'Invalid signal ID', confirm: 'Confirm change to Spot trading control?', noDecisions: 'No decisions available', enabledYes: 'Yes', enabledNo: 'No', unknown: 'Unknown', deferred: 'Deferred checks', sizing: 'Sizing basis', policy: 'Policy version', reconciliation: 'Inspect unknown outcome', reconciliationQueue: 'Open reconciliation queue', reconcileLoad: 'Load reconciliation', reservation: 'Reservation ID', verdict: 'Verdict', state: 'State', symbol: 'Symbol', side: 'Side', updated: 'Updated', ready: 'Ready', statusLabel: 'Status', avgPrice: 'Average price', quoteSpent: 'Quote spent', invalidReservation: 'Invalid reservation ID', signalId: 'Signal ID', maxNotional: 'Maximum notional', plannedNotional: 'Planned notional', basis: 'Basis', createdAt: 'Created at', updatedAt: 'Updated at', filled: 'Filled', resting: 'Resting', failed: 'Failed', wouldSubmit: 'Would submit', blocked: 'Blocked' },
+			es: { title: 'Centro de control de trading automático', kill: 'Interruptor de Spot', unavailable: 'No disponible — trading bloqueado', open: 'Abierto', paused: 'Pausado', inactive: 'Inactivo', reason: 'Motivo', pausedBy: 'Pausado por', pausedAt: 'Pausado el', pausedReason: 'Motivo de pausa', free: 'Disponible', locked: 'Bloqueado', pause: 'Pausar', resume: 'Reanudar', risk: 'Límites de riesgo de cartera', positions: 'Posiciones abiertas', exposure: 'Exposición total (cotización)', loss: 'Pérdida realizada diaria (UTC)', consecutive: 'Pérdidas consecutivas', triggered: 'Último límite activado', autoPaused: 'Pausa automática', gate: 'Política de trading automático', autoEnabled: 'Trading automático habilitado (ENABLE_AUTO_TRADE)', policyGateConfig: 'Configuración de la política', enabled: 'Habilitado', dryRun: 'Simulación', decisions: 'Decisiones recientes', refreshDecisions: 'Actualizar decisiones', inspector: 'Consultar ID de señal', inspect: 'Consultar', balances: 'Saldos de cuenta Spot', refresh: 'Actualizar', sandbox: 'Sandbox de futuros (solo lectura)', stream: 'Resultados en vivo', noData: 'No disponible o sin datos', forbidden: 'Acceso denegado (403)', upstream: 'Exchange no disponible (502)', invalid: 'ID de señal inválido', confirm: '¿Confirmar cambio del control de trading Spot?', noDecisions: 'No hay decisiones disponibles', enabledYes: 'Sí', enabledNo: 'No', unknown: 'Desconocido', deferred: 'Comprobaciones pendientes', sizing: 'Base de tamaño', policy: 'Versión de política', reconciliation: 'Consultar resultado desconocido', reconciliationQueue: 'Abrir cola de reconciliación', reconcileLoad: 'Cargar reconciliación', reservation: 'ID de reserva', verdict: 'Veredicto', state: 'Estado', symbol: 'Símbolo', side: 'Lado', updated: 'Actualizado', ready: 'Listo', statusLabel: 'Estado', avgPrice: 'Precio promedio', quoteSpent: 'Cotización gastada', invalidReservation: 'ID de reserva inválido', signalId: 'ID de señal', maxNotional: 'Importe nocional máximo', plannedNotional: 'Importe nocional previsto', basis: 'Base', createdAt: 'Creado el', updatedAt: 'Actualizado el', filled: 'Ejecutada', resting: 'Pendiente', failed: 'Fallida', wouldSubmit: 'Se enviaría', blocked: 'Bloqueada' },
 		};
 		const t = strings[locale === 'es' ? 'es' : 'en'];
 		let active = true;
@@ -237,39 +237,41 @@
 				decisionsBody.replaceChildren(el('p', t.noData));
 				return;
 			}
-			if (has('/api/trading/auto-trade/decisions')) {
-				const current = ++decisionsGeneration;
-				const { data } = await load('/api/trading/auto-trade/decisions');
-				if (!active || current !== decisionsGeneration) return;
-				const host = el('div'); host.append(el('h4', t.decisions));
-				const decisions = Array.isArray(data?.decisions) ? data.decisions : [];
-				if (!data) {
-					host.append(el('p', t.noData));
-				} else if (!decisions.length) {
-					host.append(el('p', t.noDecisions));
-				} else {
-					const table = el('table');
-					const head = el('thead');
-					const heading = el('tr');
-					[t.signalId, t.symbol, t.side, t.verdict, t.reason, t.state, t.updated].forEach((label) => {
-						const cell = el('th', label);
-						cell.setAttribute('scope', 'col');
-						heading.append(cell);
-					});
-					head.append(heading);
-					const body = el('tbody');
-					decisions.slice(0, 50).forEach((item) => {
-						const safe = gateDecision({ status: item });
-						const line = el('tr');
-						[item.signalId, item.symbol, item.side, safe.verdict, safe.reason, item.state, item.updatedAt].forEach((value) => line.append(el('td', show(value))));
-						body.append(line);
-					});
-					table.append(head, body);
-					host.append(table);
-				}
-				decisionsBody.replaceChildren(host);
+			const current = ++decisionsGeneration;
+			const { data } = await load('/api/trading/auto-trade/decisions');
+			if (!active || current !== decisionsGeneration) return;
+			const host = el('div'); host.append(el('h4', t.decisions));
+			const decisions = Array.isArray(data?.decisions) ? data.decisions : [];
+			if (!data) {
+				host.append(el('p', t.noData));
+			} else if (!decisions.length) {
+				host.append(el('p', t.noDecisions));
+			} else {
+				const table = el('table');
+				const head = el('thead');
+				const heading = el('tr');
+				[t.signalId, t.symbol, t.side, t.verdict, t.reason, t.state, t.updated].forEach((label) => {
+					const cell = el('th', label);
+					cell.setAttribute('scope', 'col');
+					heading.append(cell);
+				});
+				head.append(heading);
+				const body = el('tbody');
+				decisions.slice(0, 50).forEach((item) => {
+					const safe = gateDecision({ status: item });
+					const line = el('tr');
+					[item.signalId, item.symbol, item.side, safe.verdict, safe.reason, item.state, item.updatedAt].forEach((value) => line.append(el('td', show(value))));
+					body.append(line);
+				});
+				table.append(head, body);
+				host.append(table);
 			}
+			decisionsBody.replaceChildren(host);
 		};
+		const decisionsRefresh = el('button', t.refreshDecisions);
+		decisionsRefresh.type = 'button';
+		decisionsRefresh.addEventListener('click', loadDecisions);
+		if (has('/api/trading/auto-trade/decisions')) gate.append(decisionsRefresh);
 		const loadOptional = async () => {
 			loadDecisions();
 			if (has('/api/trading/futures-sandbox/status')) {
@@ -349,6 +351,7 @@
 			if (type === 'trading-control-changed' || type === 'trading-auto-paused') {
 				loadPause();
 				loadStatus();
+				loadDecisions();
 			}
 			if (type === 'auto-trade-outcome') {
 				loadDecisions();
