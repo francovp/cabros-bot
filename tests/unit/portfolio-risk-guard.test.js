@@ -259,6 +259,24 @@ describe('PortfolioRiskGuardService (#1497)', () => {
 		expect(broadcast).toHaveBeenCalledTimes(1);
 	});
 
+	test('does not announce a successful pause when persistence rejects', async () => {
+		process.env.AUTO_TRADE_MAX_DAILY_LOSS = '25';
+		const broadcast = jest.fn();
+		const notifyOperator = jest.fn();
+		const service = createPortfolioRiskGuardService({
+			tradeLedger: { isEnabled: () => true, isConfigured: () => true, listFills: async () => ({ fills: [
+				makeFill({ side: 'BUY', qty: '1', price: '100', quoteQty: '100', filledAt: '2026-12-09T01:00:00Z' }),
+				makeFill({ side: 'SELL', qty: '1', price: '70', quoteQty: '70', filledAt: '2026-12-09T02:00:00Z', tradeId: '2', binanceOrderId: '2' }),
+			] }) },
+			tradingControl: { getPauseState: async () => ({ paused: false }), pause: async () => { throw new Error('write denied'); } },
+			notifyOperator, sseService: { broadcast }, log: { warn: () => {} },
+		});
+		const result = await service.evaluateBuyGuardrails({ environment: 'testnet', orderNotional: 50, dryRun: false, now: '2026-12-09T03:00:00Z' });
+		expect(result.allowed).toBe(false);
+		expect(broadcast).not.toHaveBeenCalled();
+		expect(notifyOperator).not.toHaveBeenCalled();
+	});
+
 	test('fails open when sseService.broadcast throws synchronously during auto-pause', async () => {
 		process.env.AUTO_TRADE_MAX_DAILY_LOSS = '25';
 		process.env.ENABLE_TRADE_LEDGER = 'true';

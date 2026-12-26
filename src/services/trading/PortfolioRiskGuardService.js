@@ -159,6 +159,7 @@ function createPortfolioRiskGuardService({
 			state.autoPausedAt = new Date().toISOString();
 		} catch (error) {
 			log.warn?.('[PortfolioRiskGuardService] tradingControl.pause failed (fail-open):', error?.message || error);
+			return;
 		}
 
 		if (!alreadyPaused) {
