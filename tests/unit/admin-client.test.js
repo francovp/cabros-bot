@@ -12747,6 +12747,8 @@ describe('Automated Trading Control Center entry point', () => {
 		await selectView(browser, 'trading');
 		await flush();
 		expect(browser.elementsById.view.textContent).toContain('Automated Trading Control Center');
+		const trading = find(browser.elementsById.view, (node) => String(node.className).includes('trading-view'));
+		expect(trading.children[0].className).toContain('control-center');
 		expect(browser.elementsById.view.textContent).toContain('read_timeout');
 		expect(browser.elementsById.view.textContent).toContain('12345678901234567890.00000001');
 	});

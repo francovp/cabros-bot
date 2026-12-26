@@ -8045,7 +8045,7 @@ const createTradingView = (contract) => {
 	const controlCenter = window.CabrosAdminControlCenter;
 	if (controlCenter && typeof controlCenter.createView === 'function') {
 		const detachTrading = detachActiveViewPoll;
-		view.append(controlCenter.createView({
+		view.prepend(controlCenter.createView({
 			document, contract, request: sendRequest,
 			role: canPerformMutation() ? 'admin.operator' : 'admin.viewer',
 			confirm: (message) => window.confirm(message), onSseEvent,
