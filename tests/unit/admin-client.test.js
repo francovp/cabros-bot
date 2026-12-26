@@ -9320,11 +9320,11 @@ describe('structured analysis forms', () => {
 			outcomeRecord({ id: 'o3', symbol: 'ETHUSDT', setupType: 'trend_continuation', receivedAt: '2026-10-02T09:00:00.000Z', win: 2 }),
 		];
 
-		// Stands in for the trade-ledger contract (#1275) so the panel's pending and populated
-		// states can both be exercised without that API shipping first.
-		const contractWithLedger = {
+		const contractWithoutLedger = {
 			...contract,
-			paths: { ...contract.paths, '/api/trading/ledger/summary': { get: { operationId: 'getTradeLedger', responses: {} } } },
+			paths: Object.fromEntries(
+				Object.entries(contract.paths).filter(([routePath]) => routePath !== '/api/trading/pnl/summary'),
+			),
 		};
 
 		const createTradingBrowser = ({
@@ -9334,6 +9334,7 @@ describe('structured analysis forms', () => {
 			audit = { success: true, records: [], audit: [], pagination: { hasMore: false, limit: 20, nextBefore: null } },
 			status = statusPayload(),
 			ledger,
+			positions,
 			firebase,
 			authEnabled = false,
 			contract: apiContract = contract,
@@ -9361,6 +9362,18 @@ describe('structured analysis forms', () => {
 				if (url.startsWith('/api/outcomes')) return response(outcomeList(outcomes));
 				if (url.startsWith('/api/trading/binance/orders/audit')) return response(audit);
 				if (url.startsWith('/api/status')) return response(status);
+				if (url.startsWith('/api/trading/positions')) {
+					if (positions) return positions(url);
+					return response({
+						success: true,
+						environment: 'testnet',
+						positions: [],
+						count: 0,
+						unmatchedSellQty: {},
+						scanTruncated: false,
+					});
+				}
+				if (url.startsWith('/api/trading/pnl/summary') && ledger) return ledger(url);
 				if (ledger) return ledger(url);
 				return response({});
 			},
@@ -9371,7 +9384,10 @@ describe('structured analysis forms', () => {
 		const hasClass = (node, name) => String(node.className || '').split(/\s+/).includes(name);
 		const quickControlButtons = (root) => findAll(root, (node) => node.tagName === 'BUTTON' && hasClass(node, 'quick-control'));
 		const kpiText = (root, label) => {
-			const card = kpiCards(root).find((node) => node.textContent.includes(label));
+			const card = kpiCards(root).find((node) => {
+				const labelNode = findAll(node, (child) => hasClass(child, 'metric-label'))[0];
+				return labelNode ? labelNode.textContent === label : node.textContent.includes(label);
+			});
 			return card ? card.textContent : null;
 		};
 
@@ -9545,9 +9561,20 @@ describe('structured analysis forms', () => {
 			});
 		});
 
+		it('renders the pending state when /api/trading/pnl/summary is absent from the contract', async () => {
+			const browser = createTradingBrowser({ contract: contractWithoutLedger });
+			await flush();
+			await selectView(browser, 'trading');
+			const panel = findAll(tradingView(browser), (node) => node.className.includes('real-pnl-panel'))[0];
+
+			expect(panel.textContent).toMatch(/not available/i);
+			['Realized P&L', 'Unrealized P&L', 'ROI', 'Win rate', 'Profit factor', 'Fees', 'Avg hold', 'Max drawdown', 'Open positions', 'Closed trades'].forEach((label) => {
+				expect(panel.textContent).toContain(label);
+			});
+		});
+
 		it('renders the unavailable state for a 503 without raising an error', async () => {
 			const browser = createTradingBrowser({
-				contract: contractWithLedger,
 				ledger: async () => response({ success: false, error: 'Storage unavailable', code: 'STORAGE_UNAVAILABLE' }, 503),
 			});
 			await flush();
@@ -9558,27 +9585,381 @@ describe('structured analysis forms', () => {
 			expect(panel.className).not.toContain('response-error');
 		});
 
-		it('fills the real-money panel from a ledger response once the contract ships it', async () => {
+		it('fills the real-money panel from /api/trading/pnl/summary with exact decimal strings and formatted ratios', async () => {
+			const requestedUrls = [];
+			const summaryPayload = {
+				tradeCount: 16,
+				realizedPnl: '412.55000001',
+				costBasisClosed: '5575.00',
+				roiPct: '7.4',
+				winRate: 0.625,
+				totalFees: '9.81',
+				unrealizedPnl: '-18.2',
+				profitFactor: '1.92',
+				avgHoldMs: 5760000,
+				maxDrawdown: '25.5',
+				feesComplete: true,
+				openPositionCount: 2,
+				equitySeries: [],
+			};
 			const browser = createTradingBrowser({
-				contract: contractWithLedger,
+				ledger: async (url) => {
+					requestedUrls.push(url);
+					return response({
+						success: true,
+						environment: 'testnet',
+						...summaryPayload,
+						summary: summaryPayload,
+						unmatchedSellQty: {},
+						scanTruncated: false,
+						maxScan: 1000,
+					});
+				},
+			});
+			await flush();
+			await selectView(browser, 'trading');
+			const view = tradingView(browser);
+			const panel = findAll(view, (node) => hasClass(node, 'real-pnl-panel'))[0];
+
+			expect(requestedUrls.some((u) => u.startsWith('/api/trading/pnl/summary'))).toBe(true);
+			expect(kpiText(panel, 'Realized P&L')).toContain('412.55000001');
+			expect(kpiText(panel, 'Realized P&L')).not.toContain('%');
+			expect(kpiText(panel, 'Unrealized P&L')).toContain('-18.2');
+			expect(kpiText(panel, 'Unrealized P&L')).not.toContain('%');
+			expect(kpiText(panel, 'ROI')).toContain('+7.40%');
+			expect(kpiText(panel, 'Win rate')).toContain('62.50%');
+			expect(kpiText(panel, 'Profit factor')).toContain('1.92');
+			expect(kpiText(panel, 'Fees')).toContain('9.81');
+			expect(kpiText(panel, 'Avg hold')).toContain('1h 36m');
+			expect(kpiText(panel, 'Max drawdown')).toContain('25.5');
+			expect(kpiText(panel, 'Open positions')).toContain('2');
+			expect(kpiText(panel, 'Closed trades')).toContain('16');
+			expect(kpiText(panel, 'Closed cost basis')).toContain('5575.00');
+			expect(panel.textContent).toContain('Environment: testnet');
+			expect(panel.textContent).not.toMatch(/not deployed/i);
+			expect(panel.textContent).not.toMatch(/NaN|undefined/);
+		});
+
+		it('reads nested payload.summary, formats edge durations, preserves null metrics as em dash, normalizes -0.00%, and surfaces truncation/fee/unmatched-sell warnings', async () => {
+			const browser = createTradingBrowser({
 				ledger: async () => response({
 					success: true,
-					realizedPnl: 412.55,
-					unrealizedPnl: -18.2,
-					roiPercent: 7.4,
-					profitFactor: 1.92,
-					feesPaid: 9.81,
-					averageHoldMinutes: 96,
-					openExposure: 250,
+					environment: 'demo',
+					scanTruncated: true,
+					feesComplete: false,
+					unmatchedSellQty: { ETHUSDT: '0.25' },
+					summary: {
+						tradeCount: 3,
+						realizedPnl: '0.00000001',
+						costBasisClosed: '100',
+						roiPct: '-0.0001',
+						winRate: null,
+						totalFees: '0',
+						unrealizedPnl: null,
+						profitFactor: null,
+						avgHoldMs: 183600000,
+						maxDrawdown: '0',
+						feesComplete: false,
+						openPositionCount: 1,
+					},
 				}),
 			});
 			await flush();
 			await selectView(browser, 'trading');
 			const panel = findAll(tradingView(browser), (node) => hasClass(node, 'real-pnl-panel'))[0];
 
-			expect(panel.textContent).toContain('412.55');
-			expect(panel.textContent).toContain('7.4');
-			expect(panel.textContent).not.toMatch(/not deployed/);
+			expect(kpiText(panel, 'Realized P&L')).toContain('0.00000001');
+			expect(kpiText(panel, 'Unrealized P&L')).toContain('—');
+			expect(kpiText(panel, 'ROI')).toContain('0.00%');
+			expect(kpiText(panel, 'ROI')).not.toContain('-0.00%');
+			expect(kpiText(panel, 'Win rate')).toContain('—');
+			expect(kpiText(panel, 'Profit factor')).toContain('—');
+			expect(kpiText(panel, 'Avg hold')).toContain('2d 3h');
+			expect(panel.textContent).toContain('Environment: demo');
+			expect(panel.textContent).toMatch(/partial scan|truncated/i);
+			expect(panel.textContent).toMatch(/incomplete fee/i);
+			expect(panel.textContent).toMatch(/unmatched sell/i);
+			expect(panel.textContent).toContain('ETHUSDT: 0.25');
+		});
+
+		it('wires measured real win rate into the Paper vs real win rate comparison panel', async () => {
+			const browser = createTradingBrowser({
+				ledger: async () => response({
+					success: true,
+					environment: 'testnet',
+					summary: {
+						tradeCount: 8,
+						winRate: 0.625,
+						realizedPnl: '120.5',
+						costBasisClosed: '1000',
+						totalFees: '2.5',
+						maxDrawdown: '15',
+						openPositionCount: 0,
+						feesComplete: true,
+					},
+				}),
+			});
+			await flush();
+			await selectView(browser, 'trading');
+			const compare = findAll(tradingView(browser), (node) => hasClass(node, 'paper-vs-real-panel'))[0];
+
+			expect(compare).toBeTruthy();
+			expect(compare.textContent).toContain('59.00%');
+			expect(compare.textContent).toContain('62.50%');
+			expect(compare.textContent).toContain('Measured');
+		});
+
+		it('does not leak paper outcome failures into the Real (trade ledger) column', async () => {
+			const browser = createTradingBrowser({
+				summary: { error: 'Signal outcome tracking is disabled', code: 'FEATURE_DISABLED' },
+				summaryStatus: 403,
+				ledger: async () => response({
+					success: true,
+					environment: 'testnet',
+					summary: { tradeCount: 0, winRate: null },
+				}),
+			});
+			await flush();
+			await selectView(browser, 'trading');
+			const compare = findAll(tradingView(browser), (node) => hasClass(node, 'paper-vs-real-panel'))[0];
+			const columns = findAll(compare, (node) => hasClass(node, 'paper-vs-real-column'));
+			expect(columns).toHaveLength(2);
+			expect(columns[0].textContent).toMatch(/signal outcome tracking is disabled/i);
+			expect(columns[1].textContent).not.toMatch(/signal outcome/i);
+
+			let releasePendingLedger;
+			const pendingLedger = new Promise((resolve) => { releasePendingLedger = resolve; });
+			const browserNoLedger = createTradingBrowser({
+				summary: { error: 'Storage unavailable', code: 'STORAGE_UNAVAILABLE' },
+				summaryStatus: 503,
+				ledger: async () => {
+					await pendingLedger;
+					return response({ success: false, error: 'Trade ledger disabled', code: 'FEATURE_DISABLED' }, 403);
+				},
+			});
+			await flush();
+			const selectPromise = selectView(browserNoLedger, 'trading');
+			await flush();
+			const compareNoLedger = findAll(tradingView(browserNoLedger), (node) => hasClass(node, 'paper-vs-real-panel'))[0];
+			const columnsNoLedger = findAll(compareNoLedger, (node) => hasClass(node, 'paper-vs-real-column'));
+			expect(columnsNoLedger[0].textContent).toMatch(/outcome storage temporarily unavailable/i);
+			expect(columnsNoLedger[1].textContent).toContain('No trade ledger measurement available');
+			expect(columnsNoLedger[1].textContent).not.toMatch(/outcome storage/i);
+			releasePendingLedger();
+			await selectPromise;
+		});
+
+		it('defaults environment filter from /api/status without overwriting manual choice and forwards environment, from, and to filters', async () => {
+			const pnlRequests = [];
+			const positionRequests = [];
+			const browser = createTradingBrowser({
+				status: statusPayload({ environment: 'demo' }),
+				ledger: async (url) => {
+					pnlRequests.push(url);
+					return response({
+						success: true,
+						environment: new URL(url, 'https://console.test').searchParams.get('environment') || 'demo',
+						summary: {
+							tradeCount: 2,
+							realizedPnl: '10',
+							costBasisClosed: '100',
+							roiPct: '10',
+							winRate: 0.5,
+							totalFees: '0.2',
+							unrealizedPnl: '0',
+							profitFactor: null,
+							avgHoldMs: 45000,
+							maxDrawdown: '0',
+							openPositionCount: 0,
+							feesComplete: true,
+						},
+					});
+				},
+				positions: async (url) => {
+					positionRequests.push(url);
+					return response({
+						success: true,
+						environment: new URL(url, 'https://console.test').searchParams.get('environment') || 'demo',
+						positions: [],
+						unmatchedSellQty: {},
+						scanTruncated: false,
+					});
+				},
+			});
+			await flush();
+			await selectView(browser, 'trading');
+			const view = tradingView(browser);
+
+			const envSelect = findAll(view, (node) => node.name === 'environment')[0];
+			const fromInput = findAll(view, (node) => node.name === 'from')[0];
+			const toInput = findAll(view, (node) => node.name === 'to')[0];
+			expect(envSelect).toBeTruthy();
+			expect(fromInput).toBeTruthy();
+			expect(toInput).toBeTruthy();
+			expect(envSelect.value).toBe('demo');
+
+			// User manually overrides environment and sets from/to
+			envSelect.value = 'live';
+			await envSelect.dispatch('change');
+			fromInput.value = '2026-10-01T00:00';
+			toInput.value = '2026-10-15T23:59';
+			await findAll(view, (node) => node.tagName === 'FORM')[0].dispatch('submit');
+			await flush();
+
+			// Status returned 'demo' again, but manual 'live' must not be overwritten
+			expect(envSelect.value).toBe('live');
+
+			const lastPnl = new URL(pnlRequests.at(-1), 'https://console.test').searchParams;
+			const lastPos = new URL(positionRequests.at(-1), 'https://console.test').searchParams;
+			expect(lastPnl.get('environment')).toBe('live');
+			expect(lastPos.get('environment')).toBe('live');
+			expect(lastPnl.get('from')).toBeTruthy();
+			expect(lastPnl.get('to')).toBeTruthy();
+			expect(lastPos.has('from')).toBe(false);
+			expect(lastPos.has('to')).toBe(false);
+		});
+
+		it('validates that from date is not after to date before querying /api/trading/pnl/summary and clears the error on valid resubmit', async () => {
+			const pnlRequests = [];
+			const browser = createTradingBrowser({
+				ledger: async (url) => {
+					pnlRequests.push(url);
+					return response({
+						success: true,
+						environment: 'testnet',
+						summary: { tradeCount: 2, realizedPnl: '15.00', winRate: 0.5 },
+					});
+				},
+			});
+			await flush();
+			await selectView(browser, 'trading');
+			const initialCount = pnlRequests.length;
+
+			const view = tradingView(browser);
+			const fromInput = findAll(view, (node) => node.name === 'from')[0];
+			const toInput = findAll(view, (node) => node.name === 'to')[0];
+			fromInput.value = '2026-10-20T00:00';
+			toInput.value = '2026-10-01T00:00';
+			await findAll(view, (node) => node.tagName === 'FORM')[0].dispatch('submit');
+			await flush();
+
+			expect(pnlRequests.length).toBe(initialCount);
+			expect(view.textContent).toMatch(/earlier than or equal|from.*to/i);
+
+			// Fix the date range and resubmit: error banner must clear and request must fire
+			fromInput.value = '2026-10-01T00:00';
+			toInput.value = '2026-10-20T00:00';
+			await findAll(view, (node) => node.tagName === 'FORM')[0].dispatch('submit');
+			await flush();
+
+			expect(pnlRequests.length).toBe(initialCount + 1);
+			expect(view.textContent).not.toMatch(/earlier than or equal/i);
+			expect(findAll(view, (node) => hasClass(node, 'response-error'))).toHaveLength(0);
+		});
+
+		it('applies URL-restored trading.* filters before the very first fetch requests on mount', async () => {
+			const pnlRequests = [];
+			const posRequests = [];
+			const browser = createBrowser({
+				location: {
+					search: '?view=trading&trading.environment=live&trading.from=2026-10-01T00:00&trading.to=2026-10-10T00:00',
+				},
+				fetchImpl: async (url) => {
+					if (url === '/openapi.json') return response(contract);
+					if (url.startsWith('/api/status')) return response(statusPayload({ environment: 'testnet' }));
+					if (url.startsWith('/api/outcomes/summary')) return response(outcomeSummary());
+					if (url.startsWith('/api/outcomes')) return response(outcomeList(defaultOutcomes));
+					if (url.startsWith('/api/trading/binance/orders/audit')) return response({ success: true, records: [], audit: [] });
+					if (url.startsWith('/api/trading/positions')) {
+						posRequests.push(url);
+						return response({ success: true, environment: 'live', positions: [], unmatchedSellQty: {}, scanTruncated: false });
+					}
+					if (url.startsWith('/api/trading/pnl/summary')) {
+						pnlRequests.push(url);
+						return response({ success: true, environment: 'live', summary: { tradeCount: 1, realizedPnl: '5.00', winRate: 1 } });
+					}
+					return response({});
+				},
+			});
+			await flush();
+
+			expect(pnlRequests).toHaveLength(1);
+			expect(posRequests).toHaveLength(1);
+			const firstPnl = new URL(pnlRequests[0], 'https://console.test').searchParams;
+			const firstPos = new URL(posRequests[0], 'https://console.test').searchParams;
+			expect(firstPnl.get('environment')).toBe('live');
+			expect(firstPos.get('environment')).toBe('live');
+			expect(firstPnl.get('from')).toBeTruthy();
+			expect(firstPnl.get('to')).toBeTruthy();
+
+			const envSelect = findAll(tradingView(browser), (node) => node.name === 'environment')[0];
+			expect(envSelect.value).toBe('live');
+		});
+
+		it('does not overwrite explicit Active (default) choice when /api/status resolves and ignores stale overlapping ledger responses', async () => {
+			let resolveFirstLedger;
+			const firstLedgerPromise = new Promise((resolve) => { resolveFirstLedger = resolve; });
+			let ledgerCall = 0;
+			const pnlRequests = [];
+			const browser = createTradingBrowser({
+				status: statusPayload({ environment: 'demo' }),
+				ledger: async (url) => {
+					pnlRequests.push(url);
+					ledgerCall += 1;
+					if (ledgerCall === 1) {
+						await firstLedgerPromise;
+						return response({
+							success: true,
+							environment: 'demo',
+							summary: {
+								tradeCount: 1,
+								realizedPnl: '999.99',
+								winRate: 0.99,
+								costBasisClosed: '100',
+								totalFees: '0',
+								maxDrawdown: '0',
+								openPositionCount: 0,
+							},
+						});
+					}
+					return response({
+						success: true,
+						environment: 'testnet',
+						summary: {
+							tradeCount: 4,
+							realizedPnl: '42.00',
+							winRate: null,
+							costBasisClosed: '500',
+							totalFees: '1',
+							maxDrawdown: '5',
+							openPositionCount: 0,
+						},
+					});
+				},
+			});
+			await flush();
+			await selectView(browser, 'trading');
+			const view = tradingView(browser);
+
+			const envSelect = findAll(view, (node) => node.name === 'environment')[0];
+			envSelect.value = '';
+			await envSelect.dispatch('change');
+			await findAll(view, (node) => node.tagName === 'FORM')[0].dispatch('submit');
+			await flush();
+
+			// Resolve the stale first request after the second request already painted
+			resolveFirstLedger();
+			await flush();
+
+			expect(envSelect.value).toBe('');
+			expect(new URL(pnlRequests.at(-1), 'https://console.test').searchParams.has('environment')).toBe(false);
+			const panel = findAll(view, (node) => hasClass(node, 'real-pnl-panel'))[0];
+			expect(panel.textContent).toContain('42.00');
+			expect(panel.textContent).not.toContain('999.99');
+
+			const compare = findAll(view, (node) => hasClass(node, 'paper-vs-real-panel'))[0];
+			expect(compare.textContent).toContain('Not measured');
+			expect(compare.textContent).not.toContain('99.00%');
 		});
 
 		it('gives every chart an accessible text alternative and a data table', async () => {
@@ -10340,7 +10721,7 @@ describe('structured analysis forms', () => {
 			expect(submitBtn.title).toContain('Live trading is disabled');
 		});
 
-		it('renders open positions in trading view and Close button prefills sell order with sellable quantity', async () => {
+		it('renders open positions in trading view using buildPositions fields and Close button prefills sell order with sellable quantity', async () => {
 			const queried = [];
 			const browser = createBrowser({
 				fetchImpl: async (url) => {
@@ -10357,9 +10738,23 @@ describe('structured analysis forms', () => {
 					if (url.startsWith('/api/trading/positions')) {
 						return response({
 							success: true,
+							environment: 'testnet',
 							positions: [
-								{ symbol: 'BTCUSDT', quantity: '0.05', entryPrice: '50000', markPrice: '55000', unrealizedPnl: 250 },
+								{
+									symbol: 'BTCUSDT',
+									qty: '0.05',
+									lotCount: 2,
+									costBasis: '2500',
+									avgEntryPrice: '50000',
+									markPrice: '55000',
+									unrealizedPnl: '250',
+									feesComplete: true,
+									alertIds: ['alert-1'],
+								},
 							],
+							count: 1,
+							unmatchedSellQty: {},
+							scanTruncated: false,
 						});
 					}
 					if (url.startsWith('/api/trading/binance/account/balances')) {
@@ -10383,6 +10778,13 @@ describe('structured analysis forms', () => {
 			expect(positionsPanel).toBeDefined();
 			expect(positionsPanel.textContent).toContain('BTCUSDT');
 			expect(positionsPanel.textContent).toContain('0.05');
+			expect(positionsPanel.textContent).toContain('50000');
+			expect(positionsPanel.textContent).toContain('2500');
+			expect(positionsPanel.textContent).toContain('55000');
+			expect(positionsPanel.textContent).toContain('250');
+			expect(positionsPanel.textContent).not.toContain('250.00%');
+			expect(positionsPanel.textContent).toContain('+10.00%');
+			expect(positionsPanel.textContent).toContain('Environment: testnet');
 
 			const closeBtn = find(positionsPanel, (n) => n.className && n.className.includes('position-close-btn'));
 			expect(closeBtn).toBeDefined();
@@ -10404,6 +10806,198 @@ describe('structured analysis forms', () => {
 			const qtyInput = find(ticket, (n) => n.name === 'ticket-quantity');
 			// Clamped to free balance of 0.04 from 0.05 position
 			expect(qtyInput.value).toBe('0.04');
+		});
+
+		it('surfaces scanTruncated, feesComplete, unmatchedSellQty warnings and 403/503 notices on open positions', async () => {
+			const browser = createBrowser({
+				fetchImpl: async (url) => {
+					if (url === '/openapi.json') return response(contract);
+					if (url.startsWith('/api/status')) {
+						return response({
+							dependencies: { binanceTrading: { environment: 'demo', maxNotionalConfigured: true } },
+						});
+					}
+					if (url.startsWith('/api/outcomes/summary')) return response({ summary: {} });
+					if (url.startsWith('/api/outcomes')) return response({ outcomes: [] });
+					if (url.startsWith('/api/trading/binance/orders/audit')) return response({ audit: [] });
+					if (url.startsWith('/api/trading/positions')) {
+						return response({
+							success: true,
+							environment: 'demo',
+							positions: [
+								{
+									symbol: 'ETHUSDT',
+									qty: '1.5',
+									lotCount: 1,
+									costBasis: '3000',
+									avgEntryPrice: '2000',
+									markPrice: null,
+									unrealizedPnl: null,
+									feesComplete: false,
+								},
+							],
+							unmatchedSellQty: { BTCUSDT: '0.02' },
+							scanTruncated: true,
+						});
+					}
+					return response({});
+				},
+			});
+			await flush();
+			await selectView(browser, 'trading');
+			await flush();
+
+			const positionsPanel = find(browser.elementsById.view, (n) => n.className && n.className.includes('positions-panel'));
+			expect(positionsPanel.textContent).toContain('Environment: demo');
+			expect(positionsPanel.textContent).toContain('ETHUSDT');
+			expect(positionsPanel.textContent).toMatch(/incomplete fees/i);
+			expect(positionsPanel.textContent).toMatch(/partial scan|truncated/i);
+			expect(positionsPanel.textContent).toMatch(/unmatched sell/i);
+			expect(positionsPanel.textContent).toContain('BTCUSDT');
+			expect(positionsPanel.textContent).toContain('0.02');
+			expect(positionsPanel.textContent).not.toMatch(/NaN|undefined/);
+
+			const browser403 = createBrowser({
+				fetchImpl: async (url) => {
+					if (url === '/openapi.json') return response(contract);
+					if (url.startsWith('/api/status')) return response({ dependencies: { binanceTrading: { environment: 'testnet' } } });
+					if (url.startsWith('/api/outcomes/summary')) return response({ summary: {} });
+					if (url.startsWith('/api/outcomes')) return response({ outcomes: [] });
+					if (url.startsWith('/api/trading/binance/orders/audit')) return response({ audit: [] });
+					if (url.startsWith('/api/trading/positions')) {
+						return response({ success: false, error: 'Trade ledger is disabled', code: 'FEATURE_DISABLED' }, 403);
+					}
+					return response({});
+				},
+			});
+			await flush();
+			await selectView(browser403, 'trading');
+			await flush();
+			const panel403 = find(browser403.elementsById.view, (n) => n.className && n.className.includes('positions-panel'));
+			expect(panel403.textContent).toMatch(/not available|disabled/i);
+			expect(panel403.textContent).not.toContain('No open positions recorded.');
+
+			const browser503 = createBrowser({
+				fetchImpl: async (url) => {
+					if (url === '/openapi.json') return response(contract);
+					if (url.startsWith('/api/status')) return response({ dependencies: { binanceTrading: { environment: 'testnet' } } });
+					if (url.startsWith('/api/outcomes/summary')) return response({ summary: {} });
+					if (url.startsWith('/api/outcomes')) return response({ outcomes: [] });
+					if (url.startsWith('/api/trading/binance/orders/audit')) return response({ audit: [] });
+					if (url.startsWith('/api/trading/positions')) {
+						return response({ success: false, error: 'Storage unavailable', code: 'STORAGE_UNAVAILABLE' }, 503);
+					}
+					return response({});
+				},
+			});
+			await flush();
+			await selectView(browser503, 'trading');
+			await flush();
+			const panel503 = find(browser503.elementsById.view, (n) => n.className && n.className.includes('positions-panel'));
+			expect(panel503.textContent).toMatch(/temporarily unavailable/i);
+			expect(panel503.textContent).not.toContain('No open positions recorded.');
+		});
+
+		it('disables Close on non-active environments, ignores stale balance clicks across refreshes, and sets active demo environment on Close ticket', async () => {
+			// 1. Cross-environment Close disabled (active=testnet, viewing=demo)
+			const balanceCalls = [];
+			const browserCrossEnv = createBrowser({
+				fetchImpl: async (url) => {
+					if (url === '/openapi.json') return response(contract);
+					if (url.startsWith('/api/status')) {
+						return response({ dependencies: { binanceTrading: { environment: 'testnet', maxNotionalConfigured: true } } });
+					}
+					if (url.startsWith('/api/outcomes/summary')) return response({ summary: {} });
+					if (url.startsWith('/api/outcomes')) return response({ outcomes: [] });
+					if (url.startsWith('/api/trading/binance/orders/audit')) return response({ audit: [] });
+					if (url.startsWith('/api/trading/positions')) {
+						return response({
+							success: true,
+							environment: 'demo',
+							positions: [
+								{ symbol: 'BTCUSDT', qty: '0.1', lotCount: 1, costBasis: '5000', avgEntryPrice: '50000', markPrice: '51000', unrealizedPnl: '100', feesComplete: true },
+							],
+						});
+					}
+					if (url.startsWith('/api/trading/binance/account/balances')) {
+						balanceCalls.push(url);
+						return response({ success: true, balances: [] });
+					}
+					return response({});
+				},
+			});
+			await flush();
+			await selectView(browserCrossEnv, 'trading');
+			await flush();
+			const crossPanel = find(browserCrossEnv.elementsById.view, (n) => n.className && n.className.includes('positions-panel'));
+			const crossCloseBtn = find(crossPanel, (n) => n.className && n.className.includes('position-close-btn'));
+			expect(crossCloseBtn.disabled).toBe(true);
+			expect(crossCloseBtn.title).toContain('active environment (testnet)');
+			await crossCloseBtn.dispatch('click');
+			await flush();
+			expect(balanceCalls).toHaveLength(0);
+
+			// 2. Active demo environment populates Environment: demo on Close ticket & stale balance response after refresh is ignored
+			let resolveFirstBalance;
+			const firstBalancePending = new Promise((resolve) => { resolveFirstBalance = resolve; });
+			let balanceCallCount = 0;
+			const browserDemo = createBrowser({
+				fetchImpl: async (url) => {
+					if (url === '/openapi.json') return response(contract);
+					if (url.startsWith('/api/status')) {
+						return response({ dependencies: { binanceTrading: { environment: 'demo', maxNotionalConfigured: true } } });
+					}
+					if (url.startsWith('/api/outcomes/summary')) return response({ summary: {} });
+					if (url.startsWith('/api/outcomes')) return response({ outcomes: [] });
+					if (url.startsWith('/api/trading/binance/orders/audit')) return response({ audit: [] });
+					if (url.startsWith('/api/trading/positions')) {
+						return response({
+							success: true,
+							environment: 'demo',
+							positions: [
+								{ symbol: 'ETHUSDT', qty: '2', lotCount: 1, costBasis: '4000', avgEntryPrice: '2000', markPrice: '2100', unrealizedPnl: '200', feesComplete: true },
+							],
+						});
+					}
+					if (url.startsWith('/api/trading/binance/account/balances')) {
+						balanceCallCount += 1;
+						if (balanceCallCount === 1) {
+							await firstBalancePending;
+							return response({ success: true, balances: [{ asset: 'ETH', free: '1.5', locked: '0' }] });
+						}
+						return response({ success: true, balances: [{ asset: 'ETH', free: '2', locked: '0' }] });
+					}
+					return response({});
+				},
+			});
+			await flush();
+			await selectView(browserDemo, 'trading');
+			await flush();
+
+			const demoPanel = find(browserDemo.elementsById.view, (n) => n.className && n.className.includes('positions-panel'));
+			const demoCloseBtn = find(demoPanel, (n) => n.className && n.className.includes('position-close-btn'));
+			expect(demoCloseBtn.disabled).toBe(false);
+
+			// Click Close (first balance query stays pending), then trigger a dashboard refresh
+			const clickPromise = demoCloseBtn.dispatch('click');
+			const form = find(browserDemo.elementsById.view, (n) => n.tagName === 'FORM');
+			await form.dispatch('submit');
+			await flush();
+
+			// Resolve the stale first request; it must NOT inject a ticket into positionsTicketHost
+			resolveFirstBalance();
+			await clickPromise;
+			await flush();
+			expect(find(demoPanel, (n) => n.className && n.className.includes('trade-ticket'))).toBeUndefined();
+
+			// Click Close cleanly on the current generation -> ticket shows Environment: demo
+			const freshCloseBtn = find(demoPanel, (n) => n.className && n.className.includes('position-close-btn'));
+			await freshCloseBtn.dispatch('click');
+			await flush();
+			const demoTicket = find(demoPanel, (n) => n.className && n.className.includes('trade-ticket'));
+			expect(demoTicket).toBeDefined();
+			expect(demoTicket.textContent).toContain('Environment: demo');
+			expect(demoTicket.textContent).not.toContain('Environment: testnet');
 		});
 	});
 
