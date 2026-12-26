@@ -1164,6 +1164,7 @@
 			const locale = deps.locale
 				|| (typeof window !== 'undefined' && window.i18n && typeof window.i18n.getLocale === 'function' ? window.i18n.getLocale() : 'en');
 			const measuredOutput = element('div', { className: 'response-block', text: '' });
+			const mountGeneration = generation;
 			const getJson = (url) => {
 				const parsed = new URL(url, 'http://localhost');
 				const query = Object.fromEntries(parsed.searchParams.entries());
@@ -1172,7 +1173,7 @@
 					path: parsed.pathname,
 					query,
 					output: measuredOutput,
-					isCurrent: () => true,
+					isCurrent: () => mountGeneration === generation,
 					formatResponse: () => '',
 				});
 			};

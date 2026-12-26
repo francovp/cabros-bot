@@ -66,6 +66,8 @@ describe('measured P&L adapter', () => {
 		expect(get).toHaveBeenCalledTimes(4);
 		const count = onChange.mock.calls.length;
 		adapter.dispose();
+		handler({ environment: 'testnet' });
+		await adapter.refresh();
 		resolve({ environment: 'testnet' });
 		await Promise.resolve();
 		jest.advanceTimersByTime(30000);

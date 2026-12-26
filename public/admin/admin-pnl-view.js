@@ -152,11 +152,15 @@
 		return [...rows].sort((a, b) => compareValues(a && a[sort.key], b && b[sort.key], compareDecimal) * direction);
 	}
 
+	const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+	const toDateInputValue = (value) => (value ? String(value).slice(0, 10) : '');
+	const normalizeToBoundary = (value) => (DATE_ONLY_RE.test(value) ? `${value}T23:59:59.999Z` : value);
+
 	function computeDatePreset(days, now = new Date()) {
 		if (!days) return { from: '', to: '' };
-		const to = now.toISOString().slice(0, 10);
-		const start = new Date(now.getTime() - days * 86400000).toISOString().slice(0, 10);
-		return { from: start, to };
+		const to = now.toISOString();
+		const from = new Date(now.getTime() - days * 86400000).toISOString();
+		return { from, to };
 	}
 
 	function defaultDownload(filename, content, mimeType) {
@@ -406,8 +410,8 @@
 		DATE_PRESETS.forEach(([, labelKey, days]) => {
 			button(t[labelKey], () => {
 				const range = computeDatePreset(days);
-				from.value = range.from;
-				to.value = range.to;
+				from.value = toDateInputValue(range.from);
+				to.value = toDateInputValue(range.to);
 				data.configure({ environment: environment.value, from: range.from, to: range.to, symbol: symbol.value.trim().toUpperCase(), groupBy: group.value });
 			});
 		});
@@ -465,7 +469,13 @@
 				status.textContent = text('From must not be later than To.', 'Desde no puede ser posterior a Hasta.');
 				return;
 			}
-			data.configure({ environment: environment.value, from: from.value, to: to.value, symbol: symbol.value.trim().toUpperCase(), groupBy: group.value });
+			data.configure({
+				environment: environment.value,
+				from: from.value,
+				to: normalizeToBoundary(to.value),
+				symbol: symbol.value.trim().toUpperCase(),
+				groupBy: group.value,
+			});
 		});
 		if (typeof onDetach === 'function') onDetach(() => data.dispose());
 		data.refresh();

@@ -89,6 +89,7 @@
 			return params.toString();
 		};
 		async function refresh() {
+			if (stopped) return;
 			const request = ++generation;
 			const environment = state.environment;
 			state = { ...state, status: 'loading', error: null };
@@ -136,6 +137,7 @@
 			interval = seconds ? timers.setInterval(refresh, seconds * 1000) : null;
 		}
 		function onEvent(event) {
+			if (stopped) return;
 			if (event?.environment && event.environment !== state.environment) return;
 			if (throttle !== null) return;
 			throttle = timers.setTimeout(() => {

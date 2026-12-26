@@ -119,10 +119,44 @@ test('sorts decimal strings exactly without float drift', () => {
 	expect(sorted.map((r) => r.symbol)).toEqual(['B', 'A', 'C']);
 });
 
-test('computes date presets cleanly', () => {
-	const now = new Date('2026-12-26T12:00:00Z');
-	expect(view.computeDatePreset(7, now)).toEqual({ from: '2026-12-19', to: '2026-12-26' });
+test('computes date presets cleanly with full rolling timestamps', () => {
+	const now = new Date('2026-12-26T12:00:00.000Z');
+	expect(view.computeDatePreset(1, now)).toEqual({ from: '2026-12-25T12:00:00.000Z', to: '2026-12-26T12:00:00.000Z' });
+	expect(view.computeDatePreset(7, now)).toEqual({ from: '2026-12-19T12:00:00.000Z', to: '2026-12-26T12:00:00.000Z' });
+	expect(view.computeDatePreset(30, now)).toEqual({ from: '2026-11-26T12:00:00.000Z', to: '2026-12-26T12:00:00.000Z' });
+	expect(view.computeDatePreset(90, now)).toEqual({ from: '2026-09-27T12:00:00.000Z', to: '2026-12-26T12:00:00.000Z' });
 	expect(view.computeDatePreset(0, now)).toEqual({ from: '', to: '' });
+});
+
+test('rolling preset button keeps date-only values in inputs while sending full ISO timestamps to configure', () => {
+	const document = { createElement: (tag) => new Node(tag) };
+	const data = { refresh: jest.fn(), configure: jest.fn(), setPolling: jest.fn(), next: jest.fn(), previous: jest.fn(), dispose: jest.fn() };
+	const mounted = view.createMeasuredDashboard({ document, charts: {}, createData: () => data, get: jest.fn() });
+	const dateInputs = mounted.children[0].children.filter((child) => child.tag === 'input' && child.type === 'date');
+	expect(dateInputs).toHaveLength(2);
+	const preset24h = mounted.children[0].children.find((child) => child.textContent === '24h');
+	preset24h.listeners.click();
+	expect(dateInputs[0].value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+	expect(dateInputs[1].value).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+	const configured = data.configure.mock.calls[0][0];
+	expect(configured.from).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+	expect(configured.to).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+	expect(Date.parse(configured.to) - Date.parse(configured.from)).toBe(86400000);
+});
+
+test('manual form submit expands date-only to boundary to end-of-day UTC so today is included', () => {
+	const document = { createElement: (tag) => new Node(tag) };
+	const data = { refresh: jest.fn(), configure: jest.fn(), setPolling: jest.fn(), next: jest.fn(), previous: jest.fn(), dispose: jest.fn() };
+	const mounted = view.createMeasuredDashboard({ document, charts: {}, createData: () => data, get: jest.fn() });
+	const toolbar = mounted.children[0];
+	const dateInputs = toolbar.children.filter((child) => child.tag === 'input' && child.type === 'date');
+	dateInputs[0].value = '2026-12-19';
+	dateInputs[1].value = '2026-12-26';
+	toolbar.listeners.submit({ preventDefault: jest.fn() });
+	expect(data.configure).toHaveBeenCalledWith(expect.objectContaining({
+		from: '2026-12-19',
+		to: '2026-12-26T23:59:59.999Z',
+	}));
 });
 
 test('dashboard mounts with bounded refresh controls, date presets, and disposes through shell lifecycle', () => {
@@ -167,7 +201,15 @@ test('exports loaded rows through the CSV encoder without fetching new trades', 
 	expect(download).toHaveBeenCalledWith('trades.csv', 'safe csv', 'text/csv');
 });
 
-test('admin-trading mounts measured dashboard when ledger contract is present and disposes on detach', () => {
+test('admin-trading mounts measured dashboard when ledger contract is present, supports strict sendRequest, and invalidates in-flight requests on detach', async () => {
+	const fs = require('fs');
+	const path = require('path');
+	const adminSource = fs.readFileSync(path.join(__dirname, '../../src/admin/admin.js'), 'utf8');
+	const sendRequestStart = adminSource.indexOf('const sendRequest = async');
+	const sendRequestEnd = adminSource.indexOf('const createAlertPreviewForm', sendRequestStart);
+	const sendRequestSource = adminSource.slice(sendRequestStart, sendRequestEnd);
+	const requiresUncheckedButtonDisable = /^\s*button\.disabled\s*=/m.test(sendRequestSource);
+
 	const document = { createElement: (tag) => new Node(tag) };
 	const element = (tag, opts = {}) => {
 		const el = new Node(tag);
@@ -181,8 +223,10 @@ test('admin-trading mounts measured dashboard when ledger contract is present an
 		return field;
 	};
 	const dispose = jest.fn();
+	let capturedGet;
 	const pnlView = {
-		createMeasuredDashboard: jest.fn(({ onDetach }) => {
+		createMeasuredDashboard: jest.fn(({ get, onDetach }) => {
+			capturedGet = get;
 			onDetach(dispose);
 			return new Node('section');
 		}),
@@ -192,6 +236,19 @@ test('admin-trading mounts measured dashboard when ledger contract is present an
 		tradesCsv: jest.fn(),
 		compareDecimal: jest.fn(),
 	};
+	const sendRequest = jest.fn(async (args) => {
+		if (requiresUncheckedButtonDisable) {
+			args.button.disabled = true;
+		} else if (args.button) {
+			args.button.disabled = true;
+		}
+		if (requiresUncheckedButtonDisable) {
+			if (args.isCurrent()) args.button.disabled = false;
+		} else if (args.button && args.isCurrent()) {
+			args.button.disabled = false;
+		}
+		return { success: true, environment: args.query.environment };
+	});
 	let detach;
 	trading.createTradingView(
 		{ paths: { '/api/trading/pnl/summary': {}, '/api/trading/positions': {} } },
@@ -199,7 +256,7 @@ test('admin-trading mounts measured dashboard when ledger contract is present an
 			document,
 			element,
 			addField,
-			sendRequest: jest.fn(() => Promise.resolve({})),
+			sendRequest,
 			showError: jest.fn(),
 			createEmptyState: () => new Node('p'),
 			createMetricCard: () => new Node('div'),
@@ -219,6 +276,13 @@ test('admin-trading mounts measured dashboard when ledger contract is present an
 		},
 	);
 	expect(pnlView.createMeasuredDashboard).toHaveBeenCalledTimes(1);
+	await expect(capturedGet('/api/trading/pnl/summary?environment=testnet')).resolves.toEqual({
+		success: true,
+		environment: 'testnet',
+	});
+	const capturedArgs = sendRequest.mock.calls[0][0];
+	expect(capturedArgs.isCurrent()).toBe(true);
 	detach();
+	expect(capturedArgs.isCurrent()).toBe(false);
 	expect(dispose).toHaveBeenCalledTimes(1);
 });
