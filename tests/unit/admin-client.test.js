@@ -12628,4 +12628,107 @@ describe('admin shell modernization (issue #1685)', () => {
 		expect(legacyTelemetry.hidden).toBe(true);
 		expect(legacyTelemetry.children).toHaveLength(0);
 	});
+
+	it('prevents late /api/status responses from overwriting newer SSE telemetry state', async () => {
+		const stream = createControllableStream();
+		let holdNextStatus = false;
+		let lateStatusStarted = false;
+		let releaseLateStatus;
+		const lateStatusPromise = new Promise((resolve) => { releaseLateStatus = resolve; });
+
+		const browser = createBrowser({
+			storedKey: 'session-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/admin/events') return stream.response();
+				if (url === '/api/status') {
+					if (holdNextStatus) {
+						holdNextStatus = false;
+						lateStatusStarted = true;
+						return lateStatusPromise;
+					}
+					return response({
+						service: { name: 'cabros-bot' },
+						dependencies: {
+							binanceTrading: {
+								enabled: true,
+								environment: 'testnet',
+								paused: false,
+								unavailable: false,
+								blocked: false,
+								ambiguousReservationsCount: 3,
+							},
+						},
+					});
+				}
+				return response({});
+			},
+		});
+
+		await flush();
+		await selectView(browser, 'status');
+		const telemetry = browser.elementsById['trading-telemetry'];
+		expect(telemetry.hidden).toBe(false);
+		expect(telemetry.textContent).toContain('ACTIVE');
+		expect(telemetry.textContent).toContain('Ambiguous: 3');
+
+		// Start an in-flight /api/status request via the trading view (hits both sendRequest and onStatusUpdate)
+		holdNextStatus = true;
+		await selectView(browser, 'trading');
+		expect(lateStatusStarted).toBe(true);
+
+		// Newer SSE events arrive while the trading view's /api/status request is in flight
+		stream.emit('trading-control-changed', { action: 'pause', paused: true, effectiveState: 'paused' });
+		stream.emit('trading-reconciliation-updated', { action: 'resolved', ambiguousReservationsCount: 0 });
+		await flush();
+		expect(telemetry.textContent).toContain('PAUSED');
+		expect(telemetry.textContent).not.toContain('ACTIVE');
+		expect(telemetry.textContent).not.toContain('Ambiguous');
+
+		// Resolving the stale pre-event /api/status must NOT revert pause state or ambiguous count
+		releaseLateStatus(response({
+			service: { name: 'cabros-bot' },
+			dependencies: {
+				binanceTrading: {
+					enabled: true,
+					environment: 'testnet',
+					paused: false,
+					unavailable: false,
+					blocked: false,
+					ambiguousReservationsCount: 3,
+				},
+			},
+		}));
+		await flush();
+		expect(telemetry.textContent).toContain('PAUSED');
+		expect(telemetry.textContent).not.toContain('ACTIVE');
+		expect(telemetry.textContent).not.toContain('Ambiguous');
+	});
+
+	it('only auto-selects the default backend origin for exact or subdomain Firebase hosting hosts', async () => {
+		const requestedUrls = [];
+		const makeHostBrowser = async (hostname) => {
+			requestedUrls.length = 0;
+			const b = createBrowser({
+				storedKey: 'session-key',
+				location: { href: `https://${hostname}/`, origin: `https://${hostname}`, hostname, pathname: '/', search: '' },
+				fetchImpl: async (url) => {
+					requestedUrls.push(String(url));
+					if (String(url).endsWith('/openapi.json')) return response(contract);
+					return response({});
+				},
+			});
+			await flush();
+			return { b, urls: [...requestedUrls] };
+		};
+
+		const validSub = await makeHostBrowser('cabros-bot.firebaseapp.com');
+		expect(validSub.urls.some((u) => u.startsWith('https://openclaw.tail5e4271.ts.net/'))).toBe(true);
+
+		const spoofHost = await makeHostBrowser('evilfirebaseapp.com');
+		expect(spoofHost.urls.some((u) => u.startsWith('https://openclaw.tail5e4271.ts.net/'))).toBe(false);
+
+		const spoofWebApp = await makeHostBrowser('evilweb.app');
+		expect(spoofWebApp.urls.some((u) => u.startsWith('https://openclaw.tail5e4271.ts.net/'))).toBe(false);
+	});
 });

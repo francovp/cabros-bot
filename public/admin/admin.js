@@ -209,7 +209,15 @@ const getApiBaseUrl = () => {
 		const param = urlParams && urlParams.get('backend');
 		const paramOrigin = getAllowedBackendOrigin(param);
 		if (paramOrigin) return paramOrigin;
-		if (typeof window !== 'undefined' && window.location && (window.location.hostname.endsWith('web.app') || window.location.hostname.endsWith('firebaseapp.com'))) {
+		const hostname = typeof window !== 'undefined' && window.location && typeof window.location.hostname === 'string'
+			? window.location.hostname.toLowerCase()
+			: '';
+		if (
+			hostname === 'web.app'
+			|| hostname.endsWith('.web.app')
+			|| hostname === 'firebaseapp.com'
+			|| hostname.endsWith('.firebaseapp.com')
+		) {
 			return DEFAULT_BACKEND_ORIGIN;
 		}
 		const pathname = typeof window !== 'undefined' && window.location && window.location.pathname;
@@ -3338,6 +3346,7 @@ const sendRequest = async ({
 		createLoadingState('Request in progress…'),
 	);
 	const started = performance.now();
+	const telemetryRevisionAtStart = tradingTelemetryRevision;
 	try {
 		const result = await fetchWithTimeout(request.url, request.options, getApiRequestTimeout(definition, request.options), async (response) => {
 			if (typeof captureResponseStatus === 'function') captureResponseStatus(response.status);
@@ -3358,7 +3367,7 @@ const sendRequest = async ({
 			}
 			if (typeof captureResponseData === 'function') captureResponseData(data, response);
 			if (requestIsCurrent() && isTelemetryAuthenticated() && response.ok && definition.path === '/api/status' && data && typeof data === 'object') {
-				updateTradingTelemetry(data);
+				updateTradingTelemetry(data, { expectedRevision: telemetryRevisionAtStart });
 			}
 			return { response, data, formatted, elapsed };
 		});
@@ -8023,6 +8032,7 @@ const createTradingDeps = () => ({
 	toIsoTimestamp,
 	onDetach: (fn) => { detachActiveViewPoll = fn; },
 	onStatusUpdate: updateTradingTelemetry,
+	getTelemetryRevision: () => tradingTelemetryRevision,
 	charts: typeof window !== 'undefined' ? window.CabrosAdminCharts : undefined,
 });
 
@@ -8627,6 +8637,7 @@ const setupThemeSelector = () => {
 };
 
 let tradingTelemetryState = null;
+let tradingTelemetryRevision = 0;
 
 const isTelemetryAuthenticated = () => {
 	if (authState.enabled) return Boolean(authState.user && authState.role);
@@ -8634,6 +8645,7 @@ const isTelemetryAuthenticated = () => {
 };
 
 const clearTradingTelemetry = () => {
+	tradingTelemetryRevision += 1;
 	tradingTelemetryState = null;
 	const host = getElement('trading-telemetry');
 	if (host) {
@@ -8697,16 +8709,20 @@ const renderTradingTelemetry = () => {
 	host.hidden = false;
 };
 
-const updateTradingTelemetry = (statusOrBinance) => {
+const updateTradingTelemetry = (statusOrBinance, options = {}) => {
+	if (options && typeof options.expectedRevision === 'number' && options.expectedRevision !== tradingTelemetryRevision) {
+		return false;
+	}
 	const rootObj = asObject(statusOrBinance);
 	const bt = rootObj.dependencies
 		? asObject(asObject(rootObj.dependencies).binanceTrading)
 		: (rootObj.binanceTrading ? asObject(rootObj.binanceTrading) : rootObj);
-	if (bt.enabled === undefined) return;
+	if (bt.enabled === undefined) return false;
 	if (bt.enabled !== true) {
+		tradingTelemetryRevision += 1;
 		tradingTelemetryState = { enabled: false };
 		renderTradingTelemetry();
-		return;
+		return true;
 	}
 	const unavailable = bt.unavailable === true;
 	const paused = bt.paused === true;
@@ -8716,6 +8732,7 @@ const updateTradingTelemetry = (statusOrBinance) => {
 	const hasAmbig = rawAmbig !== null && rawAmbig !== undefined && rawAmbig !== '';
 	const parsedAmbig = hasAmbig ? Number(rawAmbig) : NaN;
 	const ambiguousCount = Number.isFinite(parsedAmbig) && parsedAmbig > 0 ? Math.trunc(parsedAmbig) : 0;
+	tradingTelemetryRevision += 1;
 	tradingTelemetryState = {
 		enabled: true,
 		environment: bt.environment ? String(bt.environment).trim().toLowerCase() : 'unknown',
@@ -8726,6 +8743,7 @@ const updateTradingTelemetry = (statusOrBinance) => {
 		ambiguousCount,
 	};
 	renderTradingTelemetry();
+	return true;
 };
 
 const handleTelemetrySseEvent = (type, data) => {
@@ -8739,6 +8757,7 @@ const handleTelemetrySseEvent = (type, data) => {
 			|| effective === 'inactive';
 		const nextPaused = payload.paused === true || effective === 'paused';
 		const nextOpen = !nextUnavailable && !nextPaused && (effective ? effective === 'open' : payload.paused === false);
+		tradingTelemetryRevision += 1;
 		tradingTelemetryState = {
 			...tradingTelemetryState,
 			unavailable: nextUnavailable,
@@ -8748,6 +8767,7 @@ const handleTelemetrySseEvent = (type, data) => {
 		};
 		renderTradingTelemetry();
 	} else if (type === 'trading-auto-paused') {
+		tradingTelemetryRevision += 1;
 		tradingTelemetryState = {
 			...tradingTelemetryState,
 			environment: payload.environment ? String(payload.environment).trim().toLowerCase() : tradingTelemetryState.environment,
@@ -8762,6 +8782,7 @@ const handleTelemetrySseEvent = (type, data) => {
 		if (rawCount !== null && rawCount !== undefined && rawCount !== '') {
 			const parsedCount = Number(rawCount);
 			if (Number.isFinite(parsedCount) && parsedCount >= 0) {
+				tradingTelemetryRevision += 1;
 				tradingTelemetryState = {
 					...tradingTelemetryState,
 					ambiguousCount: Math.trunc(parsedCount),

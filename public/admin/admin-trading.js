@@ -616,6 +616,7 @@
 			toIsoTimestamp,
 			onDetach,
 			onStatusUpdate,
+			getTelemetryRevision,
 			charts,
 		} = deps;
 
@@ -896,19 +897,28 @@
 			}
 		};
 
-		const loadEnvironment = (current) => sendRequest({
-			definition: statusDefinition,
-			path: statusDefinition.path,
-			button: refresh,
-			output: environmentOutput,
-			isCurrent: () => current === generation,
-			formatResponse: () => '',
-		}).then((status) => {
-			if (current === generation) {
-				applyEnvironment(status);
-				if (typeof onStatusUpdate === 'function' && status) onStatusUpdate(status);
-			}
-		});
+		const loadEnvironment = (current) => {
+			const statusRevision = typeof getTelemetryRevision === 'function' ? getTelemetryRevision() : undefined;
+			return sendRequest({
+				definition: statusDefinition,
+				path: statusDefinition.path,
+				button: refresh,
+				output: environmentOutput,
+				isCurrent: () => current === generation,
+				formatResponse: () => '',
+			}).then((status) => {
+				if (current === generation) {
+					applyEnvironment(status);
+					if (typeof onStatusUpdate === 'function' && status) {
+						if (typeof statusRevision === 'number') {
+							onStatusUpdate(status, { expectedRevision: statusRevision });
+						} else {
+							onStatusUpdate(status);
+						}
+					}
+				}
+			});
+		};
 
 		const renderPaper = (data, response, current) => {
 			if (current !== generation) return;
