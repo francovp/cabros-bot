@@ -12777,6 +12777,33 @@ describe('Automated Trading Control Center entry point', () => {
 		expect(browser.elementsById.view.textContent).toContain('Automated Trading Control Center');
 		expect(browser.elementsById.view.textContent).toContain('Measured trading P&L');
 	});
+	it('opens the Orders reconciliation tab from a direct link after Firebase sign-in', async () => {
+		let authChanged;
+		const user = { getIdToken: jest.fn().mockResolvedValue('mock-token'), getIdTokenResult: jest.fn().mockResolvedValue({ claims: { roles: ['admin.viewer'] } }) };
+		const auth = {
+			setPersistence: jest.fn().mockResolvedValue(undefined),
+			onAuthStateChanged: (listener) => {
+				authChanged = listener;
+				listener(null);
+				return jest.fn();
+			},
+			signInWithEmailAndPassword: async () => {
+				await authChanged(user);
+				return { user };
+			},
+		};
+		const browser = createBrowser({ location: { search: '?view=orders&tab=reconciliation' }, firebase: { initializeApp: jest.fn(), auth: () => auth }, fetchImpl: async (url) => {
+			if (url === '/admin/auth-config') return response({ enabled: true, configured: true, config: { apiKey: 'mock', authDomain: 'mock.test', projectId: 'mock' } });
+			return response(url === '/openapi.json' ? contract : {});
+		} });
+		await flush();
+		browser.elementsById['auth-email'].value = 'viewer@example.com';
+		browser.elementsById['auth-password'].value = 'mock';
+		await browser.elementsById['auth-form'].dispatch('submit');
+		await flush();
+		const tab = find(browser.elementsById.view, (node) => node.tagName === 'BUTTON' && node.textContent.includes('Reconciliation Queue'));
+		expect(tab.getAttribute('aria-selected')).toBe('true');
+	});
 	it('requires confirmation before an operator mutation through the real entry point', async () => {
 		const calls = [];
 		const browser = createBrowser({ storedKey: 'test-key', confirm: () => false, fetchImpl: async (url, options) => {

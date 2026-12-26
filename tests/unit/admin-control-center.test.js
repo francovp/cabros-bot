@@ -168,6 +168,7 @@ describe('control center view', () => {
 		expect(request.mock.calls.filter(([args]) => args.path === '/api/status')).toHaveLength(initialStatusCalls + 1);
 		const link = flatten(view).find((node) => node.tagName === 'a' && node.href === '#control-reconciliation');
 		expect(link).toBeDefined();
+		expect(flatten(view).some((node) => node.tagName === 'a' && node.href === '?view=orders&tab=reconciliation')).toBe(true);
 		link.listeners.click({ preventDefault: jest.fn() });
 		expect(request.mock.calls.some(([args]) => args.path.includes('/reconciliation/'))).toBe(false);
 		request.mockImplementation(async ({ path }) => path.endsWith('/res-1') ? { reservation: { status: 'ambiguous', signalContext: { symbol: 'BTCUSDT', side: 'BUY' } } } : undefined);
