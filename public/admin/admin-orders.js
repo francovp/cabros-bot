@@ -1732,10 +1732,14 @@
 		const loadAllowedSymbols = async () => {
 			if (statusLoaded) return;
 			statusLoaded = true;
+			const statusButton = element('button', { type: 'button', text: 'Load allowed symbols', hidden: true });
+			const statusOutput = element('div', { className: 'response-block', hidden: true });
 			try {
 				const statusData = await sendRequest({
 					definition: { method: 'GET', path: '/api/status', label: 'Load allowed symbols', requiredRole: 'admin.viewer' },
 					path: '/api/status',
+					button: statusButton,
+					output: statusOutput,
 					silent: true,
 				});
 				const symbols = statusData
@@ -1783,11 +1787,18 @@
 				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 			});
 			if (!data) return;
-			const rows = Array.isArray(data.entries)
-				? data.entries
-				: (Array.isArray(data.audits) ? data.audits : (Array.isArray(data.items) ? data.items : []));
+			const rows = Array.isArray(data.records)
+				? data.records
+				: (Array.isArray(data.audit)
+					? data.audit
+					: (Array.isArray(data.entries)
+						? data.entries
+						: (Array.isArray(data.audits) ? data.audits : (Array.isArray(data.items) ? data.items : []))));
 			loadedEntries = append ? loadedEntries.concat(rows) : rows;
-			nextCursor = data.nextCursor || data.nextBefore || (data.pagination && data.pagination.nextCursor) || null;
+			nextCursor = (data.pagination && (data.pagination.nextBefore || data.pagination.nextCursor))
+				|| data.nextBefore
+				|| data.nextCursor
+				|| null;
 			loadMoreBtn.disabled = !nextCursor;
 			renderAuditEntries();
 		};
@@ -1833,11 +1844,13 @@
 
 		let requestVersion = 0;
 
-		const inspectReservation = async (reservationId) => {
+		const inspectReservation = async (reservationId, triggerButton) => {
 			const encoded = encodeURIComponent(String(reservationId));
+			const button = triggerButton || element('button', { type: 'button', text: 'Inspect', hidden: true });
 			const data = await sendRequest({
 				definition: { method: 'GET', path: '/api/trading/binance/reconciliation/{reservationId}', label: 'Inspect reservation', requiredRole: 'admin.viewer' },
 				path: `/api/trading/binance/reconciliation/${encoded}`,
+				button,
 				output,
 				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 			});
@@ -1992,7 +2005,7 @@
 				}
 				const inspectBtn = element('button', { text: t('orders.action.inspect', { default: 'Inspect' }) });
 				inspectBtn.type = 'button';
-				inspectBtn.addEventListener('click', () => inspectReservation(res && res.id));
+				inspectBtn.addEventListener('click', () => inspectReservation(res && res.id, inspectBtn));
 				card.append(inspectBtn);
 				listHost.append(card);
 			});
@@ -2021,8 +2034,11 @@
 	function resolveInitialTab(deps = {}) {
 		if (deps.initialTab && DESK_TABS.includes(deps.initialTab)) return deps.initialTab;
 		if (typeof deps.readConsoleParams === 'function') {
-			const params = defaultAsObject(deps.readConsoleParams());
-			const tab = trimFormValue(params.tab).toLowerCase();
+			const params = deps.readConsoleParams();
+			const rawTab = params && typeof params.get === 'function'
+				? params.get('tab')
+				: defaultAsObject(params).tab;
+			const tab = trimFormValue(rawTab).toLowerCase();
 			if (DESK_TABS.includes(tab)) return tab;
 		}
 		return 'open';

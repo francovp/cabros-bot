@@ -117,6 +117,8 @@ const createMockDeps = ({ isOperator = false, responses = {}, initialTab, readCo
 	};
 	const sendRequest = async (req) => {
 		requests.push(req);
+		if (!req.button) throw new TypeError('sendRequest requires button');
+		if (!req.output) throw new TypeError('sendRequest requires output');
 		const method = (req.definition && req.definition.method) || 'GET';
 		const key = `${method} ${req.path}`;
 		const handler = responses[key] || responses[req.path];
@@ -252,7 +254,7 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 		it('renders all 5 tabs and respects readConsoleParams initial tab', async () => {
 			const { deps, requests } = createMockDeps({
 				isOperator: false,
-				readConsoleParams: () => ({ tab: 'brackets' }),
+				readConsoleParams: () => new URLSearchParams('?view=orders&tab=brackets'),
 				responses: {
 					'GET /api/trading/binance/brackets': {
 						success: true,
@@ -396,14 +398,21 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 					},
 					'GET /api/trading/binance/orders/audit': (req) => ({
 						success: true,
-						entries: [{
+						records: [{
 							symbol: 'BTCUSDT',
 							status: 'FILLED',
 							environment: 'testnet',
 							apiSecret: 'should-redact',
 							cursor: req.query.before ? 'page2' : 'page1',
 						}],
-						nextCursor: req.query.before ? null : 'cur-2',
+						audit: [{
+							symbol: 'BTCUSDT',
+							status: 'FILLED',
+							environment: 'testnet',
+							apiSecret: 'should-redact',
+							cursor: req.query.before ? 'page2' : 'page1',
+						}],
+						pagination: { nextBefore: req.query.before ? null : 'cur-2' },
 					}),
 				},
 			});
