@@ -334,7 +334,7 @@ describe('Trading controller SSE lifecycle events (#1683)', () => {
 
 			const pauseRes = createMockRes();
 			await postBinancePause({
-				body: { reason: 'volatility spike' },
+				body: { reason: 'operator@example.com token-secret-123' },
 				adminUser: { email: 'operator@example.com', uid: 'uid-secret-123' },
 				headers: { 'x-api-key': 'secret-api-key' },
 			}, pauseRes);
@@ -345,7 +345,7 @@ describe('Trading controller SSE lifecycle events (#1683)', () => {
 				action: 'pause',
 				paused: true,
 				effectiveState: 'paused',
-				reason: 'volatility spike',
+				reason: null,
 				timestamp: expect.any(String),
 			});
 			const pausePayload = mockBroadcast.mock.calls[0][1];
@@ -377,7 +377,7 @@ describe('Trading controller SSE lifecycle events (#1683)', () => {
 				action: 'resume',
 				paused: false,
 				effectiveState: 'open',
-				reason: 'resolved',
+				reason: null,
 				timestamp: expect.any(String),
 			});
 			assertNoForbiddenKeys(mockBroadcast.mock.calls[1][1]);

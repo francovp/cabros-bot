@@ -11,7 +11,7 @@ const {
 const { auditLog, AUDIT_CATEGORIES } = require('../../lib/auditLogger');
 const { adminSseService } = require('../../services/sse/AdminSseService');
 
-function emitTradingControlChangedSse({ action, snapshot, reason }) {
+function emitTradingControlChangedSse({ action, snapshot }) {
 	try {
 		const effectiveState = typeof snapshot?.toJSON === 'function'
 			? snapshot.toJSON().effectiveState
@@ -20,7 +20,7 @@ function emitTradingControlChangedSse({ action, snapshot, reason }) {
 			action,
 			paused: Boolean(snapshot?.paused),
 			effectiveState,
-			reason: reason ?? null,
+			reason: null,
 			timestamp: new Date().toISOString(),
 		});
 	} catch {
@@ -104,7 +104,7 @@ async function postBinancePause(req, res) {
 			'success',
 			req,
 		);
-		emitTradingControlChangedSse({ action: 'pause', snapshot, reason });
+		emitTradingControlChangedSse({ action: 'pause', snapshot });
 		return res.status(200).json({
 			success: true,
 			action: 'pause',
@@ -131,7 +131,7 @@ async function postBinanceResume(req, res) {
 			'success',
 			req,
 		);
-		emitTradingControlChangedSse({ action: 'resume', snapshot, reason });
+		emitTradingControlChangedSse({ action: 'resume', snapshot });
 		return res.status(200).json({
 			success: true,
 			action: 'resume',
