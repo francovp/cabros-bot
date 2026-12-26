@@ -744,6 +744,29 @@ describe('admin chart primitives', () => {
 	});
 
 	describe('equityChart', () => {
+		it('bounds long equity and drawdown labels without losing table values', () => {
+			const label = 'very-long-bucket-'.repeat(20);
+			for (const render of [charts.equityChart, charts.drawdownChart]) {
+				const chart = render([{ date: label, value: 10 }]);
+				const { width } = viewBoxOf(chart);
+				for (const item of textBoxes(chart)) {
+					const size = item.text.length * item.fontSize * 0.6;
+					const left = item.anchor === 'end' ? item.x - size : item.anchor === 'middle' ? item.x - size / 2 : item.x;
+					const right = item.anchor === 'end' ? item.x : item.anchor === 'middle' ? item.x + size / 2 : item.x + size;
+					expect(left).toBeGreaterThanOrEqual(0);
+					expect(right).toBeLessThanOrEqual(width);
+				}
+				expect(tableRows(chart)[0][0]).toBe(label);
+			}
+		});
+
+		it('reserves enough space for wide glyphs in axis labels', () => {
+			const chart = charts.equityChart([{ date: 'W'.repeat(400), value: 10 }]);
+			const label = textBoxes(chart).find((item) => item.text.startsWith('WWW'));
+			const estimatedWidth = label.text.length * label.fontSize * 1.2;
+			expect(label.x - estimatedWidth / 2).toBeGreaterThanOrEqual(0);
+			expect(label.x + estimatedWidth / 2).toBeLessThanOrEqual(viewBoxOf(chart).width);
+		});
 		const byClass = (root, cls) => {
 			const matches = [];
 			walk(root, (node) => {
@@ -1190,6 +1213,10 @@ describe('admin chart primitives', () => {
 			expect(nextScroller.scrollLeft).toBe(140);
 			// Previous active index 2 clamps to last index 1 (D2)
 			expect(byClass(live.element, 'chart-tooltip')[0].textContent).toContain('D2');
+			byClass(live.element, 'chart-hit-target')[0].dispatchEvent('pointerenter');
+			expect(byClass(live.element, 'chart-tooltip')[0].textContent).toContain('D2');
+			byClass(live.element, 'chart-hit-target')[0].dispatchEvent('pointermove');
+			expect(byClass(live.element, 'chart-tooltip')[0].textContent).toContain('D1');
 			expect(byClass(live.element, 'chart-crosshair')[0].getAttribute('hidden')).toBeNull();
 
 			live.update([]);

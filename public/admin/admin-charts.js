@@ -292,6 +292,13 @@
 
 	const textWidth = (text, fontSize) => String(text).length * fontSize * GLYPH_ADVANCE;
 	const widestText = (texts, fontSize) => texts.reduce((widest, text) => Math.max(widest, textWidth(text, fontSize)), 0);
+	const boundedAxisLabel = (value, x, width, anchor) => {
+		const available = anchor === 'start' ? width - x : anchor === 'end' ? x : 2 * Math.min(x, width - x);
+		// Use a conservative glyph width here: axis text can contain wide letters such as W.
+		const maxChars = Math.max(1, Math.floor(available / (AXIS_FONT_SIZE * 1.2)));
+		const label = displayText(value);
+		return label.length > maxChars ? `${label.slice(0, maxChars - 1)}…` : label;
+	};
 	const ellipsise = (text) => (text.length > MAX_CATEGORY_CHARS ? `${text.slice(0, MAX_CATEGORY_CHARS - 1)}…` : text);
 
 	const sparkline = (values, options = {}) => {
@@ -668,7 +675,8 @@
 
 		INTERACTIVE_STATE.set(fig, {
 			getActiveIndex: () => activeIndex,
-			setActiveIndex: activate,
+			getKeyboardSelection: () => keyboardSelection,
+			setActiveIndex: (index, fromKeyboard) => { keyboardSelection = fromKeyboard; activate(index); },
 			reset: deactivate,
 			getCount: () => items.length,
 			destroy: () => unsubs.forEach((fn) => fn()),
@@ -1065,7 +1073,7 @@
 			let anchor = 'middle';
 			if (all.length > 1 && idx === 0) anchor = 'start';
 			if (all.length > 1 && idx === all.length - 1) anchor = 'end';
-			svg.append(svgText(displayText(point.x), {
+			svg.append(svgText(boundedAxisLabel(point.x, round(x(position)), width, anchor), {
 				x: round(x(position)),
 				y: pad.top + plotHeight + 18,
 				'text-anchor': anchor,
@@ -1231,7 +1239,7 @@
 			let anchor = 'middle';
 			if (all.length > 1 && idx === 0) anchor = 'start';
 			if (all.length > 1 && idx === all.length - 1) anchor = 'end';
-			svg.append(svgText(displayText(row.x), {
+			svg.append(svgText(boundedAxisLabel(row.x, round(x(position)), width, anchor), {
 				x: round(x(position)),
 				y: pad.top + plotHeight + 18,
 				'text-anchor': anchor,
@@ -1382,11 +1390,7 @@
 			if (!row) return;
 			const centerX = pad.left + slotWidth * (position + 0.5);
 			const anchor = rows.length > 1 && position === 0 ? 'start' : (rows.length > 1 && position === rows.length - 1 ? 'end' : 'middle');
-			const available = anchor === 'start' ? width - centerX : anchor === 'end' ? centerX : 2 * Math.min(centerX, width - centerX);
-			const maxChars = Math.max(1, Math.floor(available / (AXIS_FONT_SIZE * GLYPH_ADVANCE)));
-			const fullLabel = displayText(row.x);
-			const visibleLabel = fullLabel.length > maxChars ? `${fullLabel.slice(0, maxChars - 1)}…` : fullLabel;
-			svg.append(svgText(visibleLabel, {
+			svg.append(svgText(boundedAxisLabel(row.x, round(centerX), width, anchor), {
 				x: round(centerX),
 				y: pad.top + plotHeight + 18,
 				'text-anchor': anchor,
@@ -1462,6 +1466,7 @@
 			);
 			const prevState = prevChild ? INTERACTIVE_STATE.get(prevChild) : null;
 			const savedActiveIndex = prevState ? prevState.getActiveIndex() : -1;
+			const savedKeyboardSelection = prevState ? prevState.getKeyboardSelection() : false;
 
 			if (prevState && typeof prevState.destroy === 'function') prevState.destroy();
 
@@ -1491,7 +1496,7 @@
 			}
 			const nextState = INTERACTIVE_STATE.get(nextNode);
 			if (nextState && savedActiveIndex >= 0 && nextState.getCount() > 0) {
-				nextState.setActiveIndex(Math.min(savedActiveIndex, nextState.getCount() - 1));
+				nextState.setActiveIndex(Math.min(savedActiveIndex, nextState.getCount() - 1), savedKeyboardSelection);
 			}
 		};
 
