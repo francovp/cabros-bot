@@ -31108,7 +31108,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "Why no order was placed. `HTF_TREND_MISALIGNED` is emitted for non-Daily `BUY` entries when `AUTO_TRADE_REQUIRE_HTF_ALIGNMENT=true` and either the durable Firestore `autoTradeHtfState` Daily (`1D`) signal (ordered by `observedAtMs`, bounded read timeout) is `SELL` or, when no explicit `1D` signal exists and `AUTO_TRADE_HTF_NATIVE_FALLBACK=true` (environment-only, excluded from Remote Config), native `1D` candle analysis returns `SELL`/`STRONG_SELL` (5s timeout, 15m LRU cache, fail-open). Protective `SELL` exits are never blocked.",
+            "description": "Why no order was placed. `HTF_TREND_MISALIGNED` is emitted for non-Daily `BUY` entries when `AUTO_TRADE_REQUIRE_HTF_ALIGNMENT=true` and either the durable Firestore `autoTradeHtfState` Daily (`1D`) signal (ordered by `observedAtMs`, bounded read timeout) is `SELL` or, when no explicit `1D` signal exists and `AUTO_TRADE_HTF_NATIVE_FALLBACK=true` (environment-only, excluded from Remote Config), native `1D` candle analysis returns `SELL`/`STRONG_SELL` (5s timeout, 15m LRU cache, fail-open). `CONFIDENCE_BELOW_THRESHOLD` is emitted for `BUY` entries when `AUTO_TRADE_MIN_CONFIDENCE > 0` (environment-only, excluded from Remote Config) and `enriched.confidence` is missing, non-finite, out of `[0, 1]`, or below threshold. Protective `SELL` exits are never blocked.",
             "enum": [
               "AUTO_TRADE_DISABLED",
               "BINANCE_TRADING_NOT_CONFIGURED",
@@ -31116,6 +31116,7 @@
               "NO_SYMBOL",
               "NO_PARSED_SIDE",
               "SENTIMENT_BELOW_THRESHOLD",
+              "CONFIDENCE_BELOW_THRESHOLD",
               "NO_POSITION_TO_SELL",
               "SELL_BELOW_MIN_NOTIONAL",
               "BALANCE_UNAVAILABLE",
@@ -31239,6 +31240,17 @@
               "estimatedRoundTripCostAtTargetQuote": {
                 "type": "number",
                 "description": "Estimated entry fee and take-profit fee in quote currency for the sized quantity."
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Enrichment confidence score in [0, 1] observed on the alert when present."
+              },
+              "effectiveRiskPerTradeQuote": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Effective per-trade quote risk budget after <=1.0x confidence scaling when AUTO_TRADE_RISK_SCALE_BY_CONFIDENCE=true (bounded strictly in (0, AUTO_TRADE_RISK_PER_TRADE_QUOTE] using a 0.25x conservative floor)."
               }
             }
           },
