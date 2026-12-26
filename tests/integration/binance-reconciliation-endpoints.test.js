@@ -337,4 +337,74 @@ describe('Binance Reconciliation Endpoints (#1466)', () => {
 		expect(res.status).toBe(503);
 		expect(res.body.code).toBe('STORAGE_UNAVAILABLE');
 	});
+
+	it('emits trading-reconciliation-updated on non-idempotent resolve, skips on idempotent repeat, and fails open on SSE error', async () => {
+		const { adminSseService } = require('../../src/services/sse/AdminSseService');
+		const broadcastSpy = jest.spyOn(adminSseService, 'broadcast').mockImplementation(() => {});
+		try {
+			const reservation = await autoTradeReservationService.reserveAutoTrade('sig-recon-sse', 'fp-sse', {
+				cooldownKey: 'autotrade|BINANCE|BTCUSDT|1h|BUY',
+				cooldownMs: 3600000,
+				context: { symbol: 'BTCUSDT', side: 'BUY' },
+			});
+			await autoTradeReservationService.finishAutoTrade(reservation, 'unknown', {
+				errorCode: 'BINANCE_ORDER_STATUS_UNKNOWN',
+			});
+			broadcastSpy.mockClear();
+
+			const firstRes = await request(app)
+				.post(`/api/trading/binance/reconciliation/${reservation.id}`)
+				.set('x-api-key', 'test-admin-key')
+				.send({ resolvedAs: 'placed', orderId: 112233 });
+			expect(firstRes.status).toBe(200);
+			expect(firstRes.body.idempotent).toBe(false);
+			expect(broadcastSpy).toHaveBeenCalledTimes(1);
+			expect(broadcastSpy).toHaveBeenCalledWith('trading-reconciliation-updated', {
+				action: 'resolved',
+				reservationId: reservation.id,
+				symbol: 'BTCUSDT',
+				resolvedAs: 'placed',
+				ambiguousCount: 0,
+				timestamp: expect.any(String),
+			});
+			const payload = broadcastSpy.mock.calls[0][1];
+			expect(Object.keys(payload).sort()).toEqual([
+				'action', 'ambiguousCount', 'reservationId', 'resolvedAs', 'symbol', 'timestamp',
+			]);
+			for (const forbidden of ['actor', 'email', 'pausedBy', 'apiKey', 'rawText', 'chatId']) {
+				expect(payload).not.toHaveProperty(forbidden);
+			}
+
+			// Idempotent repeat must NOT emit duplicate SSE event
+			const secondRes = await request(app)
+				.post(`/api/trading/binance/reconciliation/${reservation.id}`)
+				.set('x-api-key', 'test-admin-key')
+				.send({ resolvedAs: 'placed', orderId: 112233 });
+			expect(secondRes.status).toBe(200);
+			expect(secondRes.body.idempotent).toBe(true);
+			expect(broadcastSpy).toHaveBeenCalledTimes(1);
+
+			// Fail-open when broadcast throws synchronously
+			const res2 = await autoTradeReservationService.reserveAutoTrade('sig-recon-sse-2', 'fp-sse-2', {
+				cooldownKey: 'autotrade|BINANCE|ETHUSDT|1h|BUY',
+				cooldownMs: 3600000,
+				context: { symbol: 'ETHUSDT', side: 'BUY' },
+			});
+			await autoTradeReservationService.finishAutoTrade(res2, 'unknown', {
+				errorCode: 'BINANCE_ORDER_STATUS_UNKNOWN',
+			});
+			broadcastSpy.mockImplementation(() => {
+				throw new Error('SSE down');
+			});
+
+			const failOpenRes = await request(app)
+				.post(`/api/trading/binance/reconciliation/${res2.id}`)
+				.set('x-api-key', 'test-admin-key')
+				.send({ resolvedAs: 'not_placed' });
+			expect(failOpenRes.status).toBe(200);
+			expect(failOpenRes.body.success).toBe(true);
+		} finally {
+			broadcastSpy.mockRestore();
+		}
+	});
 });

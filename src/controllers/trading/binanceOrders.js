@@ -14,6 +14,28 @@ const { tradeLedgerService } = require('../../services/trading/TradeLedgerServic
 const { trackBackgroundTask } = require('../../lib/backgroundTaskTracker');
 const autoTradeReservationService = require('../../services/trading/AutoTradeReservationService');
 const { auditLog, AUDIT_CATEGORIES } = require('../../lib/auditLogger');
+const { adminSseService } = require('../../services/sse/AdminSseService');
+
+function emitOrderUpdatedSse(payload) {
+	try {
+		adminSseService?.broadcast?.('trading-order-updated', payload);
+	} catch {
+		// Fail-open: never let SSE errors affect order endpoints
+	}
+}
+
+function normalizeOrderListId(value) {
+	if (typeof value === 'number') {
+		return Number.isSafeInteger(value) && value >= 0 ? value : null;
+	}
+	if (typeof value === 'string') {
+		const trimmed = value.trim();
+		if (!/^\d+$/.test(trimmed)) return null;
+		const parsed = Number(trimmed);
+		return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+	}
+	return null;
+}
 
 function resolveDryRun(body) {
 	if (body && body.dryRun !== undefined) {
@@ -132,6 +154,24 @@ async function postBinanceOrder(req, res) {
 					}),
 				);
 			}
+		}
+
+		if (!result.dryRun) {
+			const entryReport = Array.isArray(resultOrderList?.orderReports)
+				? (resultOrderList.orderReports.find((r) => String(r?.type || '').toUpperCase() === 'LIMIT') || null)
+				: null;
+			emitOrderUpdatedSse({
+				environment: result.environment ?? null,
+				symbol: resultOrder?.symbol || resultOrderList?.symbol || req.body?.symbol || null,
+				side: resultOrder?.side || req.body?.side || entryReport?.side || null,
+				type: resultOrder?.type || (resultOrderList ? (req.body?.type || 'BRACKET_LIMIT') : null) || req.body?.type || null,
+				action: 'PLACE',
+				status: resultOrder?.status || resultOrderList?.listOrderStatus || resultOrderList?.listStatusType || 'SUBMITTED',
+				orderId: resultOrder?.orderId ?? null,
+				orderListId: normalizeOrderListId(resultOrderList?.orderListId) ?? normalizeOrderListId(resultOrder?.orderListId),
+				origin: result.origin ?? req.body?.origin ?? 'manual',
+				timestamp: new Date().toISOString(),
+			});
 		}
 
 		return res.status(result.dryRun ? 200 : 201).json(result);
@@ -430,6 +470,19 @@ async function deleteBinanceOrder(req, res) {
 			processingMs,
 		}).catch((err) => {
 			console.warn('[BinanceOrdersController] audit logging failed:', err?.message || err);
+		});
+
+		emitOrderUpdatedSse({
+			environment: result.environment ?? null,
+			symbol: result.order?.symbol || req.body?.symbol || null,
+			side: result.order?.side || null,
+			type: result.order?.type || null,
+			action: 'CANCEL',
+			status: result.order?.status || 'CANCELED',
+			orderId: result.order?.orderId ?? req.body?.orderId ?? null,
+			orderListId: normalizeOrderListId(result.order?.orderListId),
+			origin: null,
+			timestamp: new Date().toISOString(),
 		});
 
 		return res.status(200).json(result);

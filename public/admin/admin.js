@@ -5187,7 +5187,7 @@ function parseAlertTradeCandidate(alert) {
 	};
 }
 
-function createTradeTicket({ alert, position, defaultOrigin = 'manual', onOrderSubmitted } = {}) {
+function createTradeTicket({ alert, position, environment, defaultOrigin = 'manual', onOrderSubmitted } = {}) {
 	const panel = element('article', { className: 'operation-card trade-ticket' });
 	const candidate = alert ? parseAlertTradeCandidate(alert) : {
 		symbol: position && position.symbol ? String(position.symbol).trim().toUpperCase() : '',
@@ -5198,13 +5198,16 @@ function createTradeTicket({ alert, position, defaultOrigin = 'manual', onOrderS
 
 	let initialQuantity = '';
 	let initialQuoteOrderQty = '50';
-	if (position && position.quantity) {
-		initialQuantity = String(position.quantity);
+	const resolvedPositionQty = position && (position.quantity ?? position.qty);
+	if (resolvedPositionQty) {
+		initialQuantity = String(resolvedPositionQty);
 		initialQuoteOrderQty = '';
 	}
 
+	const initialEnv = environment ? String(environment).trim().toLowerCase() : 'testnet';
 	const heading = element('h4', { text: alert ? 'Trade this alert' : (position ? `Close position (${position.symbol})` : 'Trade ticket') });
-	const environmentBadge = element('p', { className: 'order-environment', text: 'Environment: testnet' });
+	const environmentBadge = element('p', { className: 'order-environment' });
+	environmentBadge.append(formatOrderEnvironment(initialEnv));
 	panel.append(heading, environmentBadge);
 
 	if (alert && alert.id) {
@@ -5291,7 +5294,7 @@ function createTradeTicket({ alert, position, defaultOrigin = 'manual', onOrderS
 	form.append(actions, validationNotice, output);
 	panel.append(form);
 
-	let currentEnv = 'testnet';
+	let currentEnv = initialEnv;
 	let dryRunSuccessful = false;
 
 	const updateEnvironmentBadge = (env) => {
@@ -8783,30 +8786,36 @@ const createNewsMonitorView = () => {
 	});
 };
 
-// Realized P&L, ROI, fees and open exposure need a durable trade ledger that is not
-// deployed yet. Each real-money panel looks its path up in the loaded contract and
-// renders a named pending state when it is absent, so this path pointing at an
-// operation the contract does not yet carry is intentional, not a typo.
-const TRADING_LEDGER_PATH = '/api/trading/ledger/summary';
+// Realized P&L, ROI, fees, and open position metrics are served by the durable
+// trade ledger endpoints (/api/trading/pnl/summary and /api/trading/positions).
+const TRADING_LEDGER_PATH = '/api/trading/pnl/summary';
 
 const TRADING_REAL_METRICS = [
 	['Realized P&L', 'realizedPnl'],
 	['Unrealized P&L', 'unrealizedPnl'],
-	['ROI', 'roiPercent'],
+	['ROI', 'roiPct'],
+	['Win rate', 'winRate'],
 	['Profit factor', 'profitFactor'],
-	['Fees', 'feesPaid'],
-	['Avg hold', 'averageHoldMinutes'],
-	['Open exposure', 'openExposure'],
+	['Fees', 'totalFees'],
+	['Avg hold', 'avgHoldMs'],
+	['Max drawdown', 'maxDrawdown'],
+	['Open positions', 'openPositionCount'],
+	['Closed trades', 'tradeCount'],
+	['Closed cost basis', 'costBasisClosed'],
 ];
 
 const TRADING_REAL_METRIC_HINTS = {
-	realizedPnl: 'Closed trades only',
-	unrealizedPnl: 'Mark to last evaluated price',
-	roiPercent: 'On deployed capital',
+	realizedPnl: 'Closed round-trips only (quote)',
+	unrealizedPnl: 'Open positions at mark price (quote)',
+	roiPct: 'Realized P&L on closed cost basis',
+	winRate: 'Round-trips with positive P&L',
 	profitFactor: 'Gross win over gross loss',
-	feesPaid: 'Exchange commission',
-	averageHoldMinutes: 'Per closed trade',
-	openExposure: 'Against BINANCE_TRADING_MAX_NOTIONAL',
+	totalFees: 'Exchange commission (quote)',
+	avgHoldMs: 'Per closed trade',
+	maxDrawdown: 'Peak-to-trough closed equity drop (quote)',
+	openPositionCount: 'Open FIFO symbols',
+	tradeCount: 'Closed FIFO round-trips',
+	costBasisClosed: 'Total quote cost of closed trades',
 };
 
 const TRADING_WINDOWS = ['1h', '4h', '1D', '1W'];
@@ -8829,6 +8838,96 @@ const formatTradingR = (value) => {
 const formatTradingHitRate = (value) => {
 	const numeric = asFiniteNumber(value);
 	return numeric === null ? '—' : `${numeric.toFixed(2)}%`;
+};
+
+const DECIMAL_STRING_PATTERN = /^[+-]?\d+(?:\.\d+)?$/;
+
+const parseTradingDecimalNumber = (value) => {
+	if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+	if (typeof value === 'string') {
+		const trimmed = value.trim();
+		if (!trimmed || !DECIMAL_STRING_PATTERN.test(trimmed)) return null;
+		const parsed = Number(trimmed);
+		return Number.isFinite(parsed) ? parsed : null;
+	}
+	return null;
+};
+
+// Preserve exact decimal strings for quote-currency fields and ratios to avoid float drift.
+const formatTradingDecimal = (value) => {
+	if (value === null || value === undefined || value === '') return '—';
+	if (typeof value === 'string') {
+		const trimmed = value.trim();
+		return DECIMAL_STRING_PATTERN.test(trimmed) ? trimmed : '—';
+	}
+	if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '—';
+	return '—';
+};
+
+const formatTradingSignedPercent = (value, digits = 2) => {
+	const numeric = parseTradingDecimalNumber(value);
+	if (numeric === null) return '—';
+	const formatted = numeric.toFixed(digits);
+	if (Number(formatted) === 0) return `${(0).toFixed(digits)}%`;
+	return `${numeric > 0 ? '+' : ''}${formatted}%`;
+};
+
+const formatTradingRatioPercent = (value, digits = 2) => {
+	const numeric = parseTradingDecimalNumber(value);
+	if (numeric === null) return '—';
+	return `${(numeric * 100).toFixed(digits)}%`;
+};
+
+const formatTradingDurationMs = (value) => {
+	const ms = parseTradingDecimalNumber(value);
+	if (ms === null || ms < 0) return '—';
+	const totalSeconds = Math.round(ms / 1000);
+	if (totalSeconds < 60) return `${totalSeconds}s`;
+	const totalMinutes = Math.floor(totalSeconds / 60);
+	const seconds = totalSeconds % 60;
+	if (totalMinutes < 60) return seconds > 0 ? `${totalMinutes}m ${seconds}s` : `${totalMinutes}m`;
+	const totalHours = Math.floor(totalMinutes / 60);
+	const minutes = totalMinutes % 60;
+	if (totalHours < 24) return minutes > 0 ? `${totalHours}h ${minutes}m` : `${totalHours}h`;
+	const days = Math.floor(totalHours / 24);
+	const hours = totalHours % 24;
+	return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+};
+
+const formatTradingInteger = (value) => {
+	const numeric = parseTradingDecimalNumber(value);
+	if (numeric === null) return '—';
+	return String(Math.trunc(numeric));
+};
+
+const formatRealTradingMetric = (key, value) => {
+	switch (key) {
+	case 'realizedPnl':
+	case 'unrealizedPnl':
+	case 'totalFees':
+	case 'maxDrawdown':
+	case 'costBasisClosed':
+	case 'profitFactor':
+		return formatTradingDecimal(value);
+	case 'roiPct':
+		return formatTradingSignedPercent(value, 2);
+	case 'winRate':
+		return formatTradingRatioPercent(value, 2);
+	case 'avgHoldMs':
+		return formatTradingDurationMs(value);
+	case 'openPositionCount':
+	case 'tradeCount':
+		return formatTradingInteger(value);
+	default:
+		return formatOrderValue(value);
+	}
+};
+
+const formatPositionUnrealizedRoi = (position) => {
+	const pnl = parseTradingDecimalNumber(position && position.unrealizedPnl);
+	const costBasis = parseTradingDecimalNumber(position && position.costBasis);
+	if (pnl === null || costBasis === null || costBasis <= 0) return '—';
+	return formatTradingSignedPercent((pnl / costBasis) * 100, 2);
 };
 
 const tradingUtcDay = (value) => {
@@ -9007,10 +9106,18 @@ const renderPaperKpiStrip = (summary, badgeText, resolved) => {
 // operator to go enable a feature that is already deployed sends them the wrong way.
 const classifyTradingFailure = (status, data) => {
 	if (status === 403 || (data && data.code === 'FEATURE_DISABLED')) {
-		return { tone: 'status-misconfigured', heading: 'Not available — trade ledger API not deployed', body: 'Realized P&L, ROI, fees and open exposure need the durable trade ledger. Set the trading feature flags and redeploy once that API ships; this panel fills in automatically.' };
+		return {
+			tone: 'status-misconfigured',
+			heading: 'Not available — trade ledger is disabled',
+			body: 'Realized P&L, ROI, fees and open positions require the durable trade ledger. Set ENABLE_TRADE_LEDGER=true and redeploy; this panel fills in automatically.',
+		};
 	}
 	if (status === 503) {
-		return { tone: 'status-unknown', heading: 'Trade ledger temporarily unavailable', body: 'The backend answered but could not produce ledger data right now. This is a transient dependency state, not a disabled feature — retry from the refresh button.' };
+		return {
+			tone: 'status-unknown',
+			heading: 'Trade ledger temporarily unavailable',
+			body: 'The backend answered but could not produce ledger data right now. This is a transient dependency state, not a disabled feature — retry from the refresh button.',
+		};
 	}
 	return { tone: 'status-danger', heading: 'Trade ledger request failed', body: '' };
 };
@@ -9039,15 +9146,30 @@ const createTradingPanelShell = (className, title, note) => {
 	return panel;
 };
 
-const renderRealPnlPanel = (contract, definition, query, button) => {
+const createUnmatchedSellNotice = (unmatchedSellQty) => {
+	const unmatchedEntries = Object.entries(asObject(unmatchedSellQty))
+		.filter(([, qty]) => qty !== null && qty !== undefined && String(qty) !== '' && String(qty) !== '0');
+	if (!unmatchedEntries.length) return null;
+	const unmatchedSummary = unmatchedEntries.map(([sym, qty]) => `${sym}: ${qty}`).join(', ');
+	return element('p', {
+		className: 'selftest-notice',
+		text: `Unmatched sell quantity detected (${unmatchedSummary}). Some sell fills had no prior buy lots in the scanned history.`,
+	});
+};
+
+const renderRealPnlPanel = (contract, definition, query, button, { isCurrent, onLoaded } = {}) => {
 	const panel = createTradingPanelShell('real-pnl-panel', 'Real trading P&L');
+	const metaRow = element('div', { className: 'badge-row' });
+	const warningNotice = element('div', { className: 'trading-pending-notice' });
 	const host = element('div', { className: 'trading-metric-list' });
 	const pendingNotice = element('div', { className: 'trading-pending-notice' });
 	const pending = element('div', { className: 'trading-metric-list' });
 	const localOutput = element('div', { className: 'response-block', text: '' });
-	panel.append(host, pendingNotice, pending, localOutput);
+	panel.append(metaRow, warningNotice, host, pendingNotice, pending, localOutput);
 
 	const showPending = (classification) => {
+		metaRow.replaceChildren();
+		warningNotice.replaceChildren();
 		host.replaceChildren();
 		const notice = element('p', { className: 'empty-state' });
 		notice.append(
@@ -9071,39 +9193,83 @@ const renderRealPnlPanel = (contract, definition, query, button) => {
 	};
 
 	if (!contract || !contract.paths || !contract.paths[TRADING_LEDGER_PATH]) {
-		showPending({
+		const missingContract = {
 			tone: 'status-disabled',
 			heading: 'Not available — trade ledger API not deployed',
 			body: `The API contract has no ${TRADING_LEDGER_PATH} operation, so there is no measured P&L to show. Nothing is fabricated here: these metrics appear automatically once the ledger ships.`,
-		});
+		};
+		showPending(missingContract);
+		if (typeof onLoaded === 'function') onLoaded({ ledger: null, failure: missingContract });
 		return Promise.resolve(panel);
 	}
 
 	let capturedStatus = 0;
+	const checkCurrent = typeof isCurrent === 'function' ? isCurrent : () => true;
 	return sendRequest({
 		definition,
 		path: TRADING_LEDGER_PATH,
 		query,
 		button,
 		output: localOutput,
-		isCurrent: () => true,
+		isCurrent: checkCurrent,
 		captureResponseStatus: (status) => { capturedStatus = status; },
 		formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 	}).then((data) => {
+		if (!checkCurrent()) return panel;
 		const payload = data && typeof data === 'object' && !Array.isArray(data) ? data : null;
 		if (payload && capturedStatus < 400) {
+			const summaryData = payload.summary && typeof payload.summary === 'object' && !Array.isArray(payload.summary)
+				? payload.summary
+				: payload;
+			const environment = payload.environment || summaryData.environment || '';
+			const scanTruncated = payload.scanTruncated === true;
+			const feesComplete = payload.feesComplete === false || summaryData.feesComplete === false ? false : true;
+			const unmatchedNotice = createUnmatchedSellNotice(payload.unmatchedSellQty || summaryData.unmatchedSellQty);
+
+			metaRow.replaceChildren();
+			if (environment) metaRow.append(formatOrderEnvironment(String(environment)));
+			if (scanTruncated) {
+				metaRow.append(element('span', { className: 'status-badge status-misconfigured', text: 'Partial scan' }));
+			}
+			if (!feesComplete) {
+				metaRow.append(element('span', { className: 'status-badge status-misconfigured', text: 'Incomplete fees' }));
+			}
+			if (unmatchedNotice) {
+				metaRow.append(element('span', { className: 'status-badge status-misconfigured', text: 'Unmatched sells' }));
+			}
+
+			warningNotice.replaceChildren();
+			if (scanTruncated) {
+				warningNotice.append(element('p', {
+					className: 'selftest-notice',
+					text: 'Partial scan: fill history exceeded the scan limit, so P&L metrics may be incomplete.',
+				}));
+			}
+			if (!feesComplete) {
+				warningNotice.append(element('p', {
+					className: 'selftest-notice',
+					text: 'Incomplete fee data: one or more fills are missing quote-currency fees, so net P&L and total fees are approximate.',
+				}));
+			}
+			if (unmatchedNotice) {
+				warningNotice.append(unmatchedNotice);
+			}
+
 			host.replaceChildren(...TRADING_REAL_METRICS.map(([label, key]) => createTradingKpiCard(
 				label,
-				formatOrderValue(payload[key]),
+				formatRealTradingMetric(key, summaryData[key]),
 				TRADING_REAL_METRIC_HINTS[key],
 				'Measured',
 				'status-ready',
 			)));
 			pendingNotice.replaceChildren();
 			pending.replaceChildren();
+			if (typeof onLoaded === 'function') onLoaded({ ledger: summaryData, failure: null });
 			return panel;
 		}
-		showPending(classifyTradingFailure(capturedStatus, payload));
+		const classification = classifyTradingFailure(capturedStatus, payload);
+		showPending(classification);
+		if (typeof onLoaded === 'function') onLoaded({ ledger: null, failure: classification });
 		return panel;
 	});
 };
@@ -9242,7 +9408,32 @@ const createTradingView = (contract) => {
 		windowField.append(option);
 	});
 	const limit = addField(filters, 'Record limit', 'limit', { type: 'number', min: 1, max: 100, value: 100 });
-	registerFilterScope('trading', { window: windowField, limit });
+	const environmentField = addField(filters, 'Environment', 'environment', { tag: 'select' });
+	[
+		['', 'Active (default)'],
+		['testnet', 'testnet'],
+		['demo', 'demo'],
+		['live', 'live'],
+	].forEach(([value, text]) => {
+		const option = element('option', { text });
+		option.value = value;
+		environmentField.append(option);
+	});
+	const fromField = addField(filters, 'From', 'from', { type: 'datetime-local' });
+	const toField = addField(filters, 'To', 'to', { type: 'datetime-local' });
+	let environmentUserSelected = false;
+	const markEnvironmentSelected = () => { environmentUserSelected = true; };
+	environmentField.addEventListener('change', markEnvironmentSelected);
+	environmentField.addEventListener('input', markEnvironmentSelected);
+	registerFilterScope('trading', {
+		window: windowField,
+		limit,
+		environment: environmentField,
+		from: fromField,
+		to: toField,
+	}, () => {
+		if (environmentField.value) environmentUserSelected = true;
+	});
 	const refresh = element('button', { text: 'Refresh trading data' });
 	refresh.type = 'submit';
 	const filterNote = element('p', { className: 'trading-panel-note', text: '' });
@@ -9305,15 +9496,26 @@ const createTradingView = (contract) => {
 	}
 
 	let generation = 0;
+	let activeEnvironment = '';
+	let latestPositionsData = null;
+	let latestPaperState = { summary: null, failure: null, resolved: null };
+	let latestLedgerState = { ledger: null, failure: null };
 
 	const applyEnvironment = (status) => {
 		const binance = asObject(asObject(asObject(status && status.dependencies).binanceTrading));
 		const environment = binance.environment ? String(binance.environment) : '';
+		activeEnvironment = environment;
 		environmentBadge.replaceChildren(environment
 			? formatOrderEnvironment(environment)
 			: element('span', { className: 'status-badge status-disabled', text: 'Environment: unknown' }));
+		if (!environmentUserSelected && !environmentField.value && ['testnet', 'demo', 'live'].includes(environment)) {
+			environmentField.value = environment;
+		}
 		if (!binance.maxNotionalConfigured) {
 			filterNote.textContent = 'BINANCE_TRADING_MAX_NOTIONAL is not configured; the console never receives its numeric value.';
+		}
+		if (latestPositionsData) {
+			renderPositions(latestPositionsData);
 		}
 	};
 
@@ -9324,7 +9526,9 @@ const createTradingView = (contract) => {
 		output: environmentOutput,
 		isCurrent: () => current === generation,
 		formatResponse: () => '',
-	}).then((status) => applyEnvironment(status));
+	}).then((status) => {
+		if (current === generation) applyEnvironment(status);
+	});
 
 	const loadPaper = (current) => sendRequest({
 		definition: summaryDefinition,
@@ -9333,11 +9537,12 @@ const createTradingView = (contract) => {
 		button: refresh,
 		output: paperOutput,
 		isCurrent: () => current === generation,
-		captureResponseData: (data, response) => renderPaper(data, response),
+		captureResponseData: (data, response) => renderPaper(data, response, current),
 		formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 	});
 
-	const renderPaper = (data, response) => {
+	const renderPaper = (data, response, current) => {
+		if (current !== generation) return;
 		if (response && response.ok === false) {
 			const classification = classifyPaperFailure(response.status, data);
 			const notice = element('p', { className: 'empty-state' });
@@ -9346,21 +9551,24 @@ const createTradingView = (contract) => {
 				element('span', { text: ` ${classification.body}` }),
 			);
 			paperHost.replaceChildren(notice);
-			renderCompare(null, null, classification);
+			latestPaperState = { summary: null, failure: classification, resolved: null };
+			renderCompare(latestPaperState.summary, latestLedgerState.ledger, latestPaperState.failure, latestPaperState.resolved, latestLedgerState.failure);
 			return;
 		}
 		const summary = asObject(data && data.summary);
 		if (!data || !data.summary) {
 			paperHost.replaceChildren(createEmptyState('No outcome summary block in the response.'));
-			renderCompare(null, null, null);
+			latestPaperState = { summary: null, failure: null, resolved: null };
+			renderCompare(latestPaperState.summary, latestLedgerState.ledger, latestPaperState.failure, latestPaperState.resolved, latestLedgerState.failure);
 			return;
 		}
 		const resolved = resolveTradingWindowStats(summary, windowField.value);
 		paperHost.replaceChildren(renderPaperKpiStrip(summary, 'Paper · signals', resolved));
-		renderCompare(summary, null, null, resolved);
+		latestPaperState = { summary, failure: null, resolved };
+		renderCompare(latestPaperState.summary, latestLedgerState.ledger, latestPaperState.failure, latestPaperState.resolved, latestLedgerState.failure);
 	};
 
-	const renderCompare = (summary, ledger, failure, resolved) => {
+	const renderCompare = (summary, ledger, failure, resolved, ledgerFailure) => {
 		compareHost.replaceChildren();
 		const panel = createTradingPanelShell('paper-vs-real-panel', 'Paper vs real win rate',
 			'Paper results come from evaluated signals; real results require a measured ledger. They are not interchangeable.');
@@ -9381,11 +9589,18 @@ const createTradingView = (contract) => {
 
 		const realColumn = element('div', { className: 'paper-vs-real-column' });
 		realColumn.append(element('h4', { text: 'Real (trade ledger)' }));
-		if (ledger) {
-			realColumn.append(createTradingKpiCard('Hit rate', formatOrderValue(ledger.winRatePercent), 'From the trade ledger', 'Measured', 'status-ready'));
+		const realWinRate = ledger ? parseTradingDecimalNumber(ledger.winRate) : null;
+		if (ledger && realWinRate !== null) {
+			const closedTrades = parseTradingDecimalNumber(ledger.tradeCount);
+			const meta = closedTrades !== null
+				? `From GET /api/trading/pnl/summary · ${Math.trunc(closedTrades)} closed trades`
+				: 'From GET /api/trading/pnl/summary';
+			realColumn.append(createTradingKpiCard('Hit rate', formatTradingRatioPercent(realWinRate), meta, 'Measured', 'status-ready'));
+		} else if (ledger) {
+			realColumn.append(createTradingKpiCard('Hit rate', '—', 'From GET /api/trading/pnl/summary · no closed trades yet', 'Not measured', 'status-disabled'));
 		} else {
-			realColumn.append(createTradingKpiCard('Hit rate', '—',
-				failure ? failure.heading : 'No trade ledger measurement available', 'Not measured', 'status-disabled'));
+			const reason = ledgerFailure ? ledgerFailure.heading : 'No trade ledger measurement available';
+			realColumn.append(createTradingKpiCard('Hit rate', '—', reason, 'Not measured', 'status-disabled'));
 		}
 
 		grid.append(paperColumn, realColumn);
@@ -9475,26 +9690,63 @@ const createTradingView = (contract) => {
 		formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 	});
 
-	const renderPositions = (positions) => {
+	const renderPositions = (data) => {
+		const payload = Array.isArray(data) ? { positions: data } : asObject(data);
+		const positions = Array.isArray(payload.positions) ? payload.positions : [];
+		const payloadEnv = payload.environment ? String(payload.environment) : '';
+		const canClosePosition = Boolean(activeEnvironment && payloadEnv && payloadEnv === activeEnvironment);
 		positionsHost.replaceChildren();
 		positionsTicketHost.replaceChildren();
-		const openList = positions.filter((p) => p && Number(p.quantity) > 0);
+
+		const metaRow = element('div', { className: 'badge-row' });
+		if (payloadEnv) metaRow.append(formatOrderEnvironment(payloadEnv));
+		if (payload.scanTruncated === true) {
+			metaRow.append(element('span', { className: 'status-badge status-misconfigured', text: 'Partial scan' }));
+		}
+		if (metaRow.children.length) positionsHost.append(metaRow);
+
+		if (payload.scanTruncated === true) {
+			positionsHost.append(element('p', {
+				className: 'selftest-notice',
+				text: 'Partial scan: fill scan limit reached, so open positions may be incomplete.',
+			}));
+		}
+
+		const unmatchedNotice = createUnmatchedSellNotice(payload.unmatchedSellQty);
+		if (unmatchedNotice) positionsHost.append(unmatchedNotice);
+
+		const openList = positions.filter((p) => p && Number(p.qty ?? p.quantity) > 0);
 		if (!openList.length) {
 			positionsHost.append(createEmptyState('No open positions recorded.'));
 			return;
 		}
 		const table = createResultTable('Open positions', [
 			['Symbol', (p) => formatOrderValue(p && p.symbol)],
-			['Quantity', (p) => formatOrderValue(p && p.quantity)],
-			['Entry price', (p) => formatOrderValue(p && p.entryPrice)],
-			['Mark price', (p) => formatOrderValue(p && (p.currentPrice || p.markPrice))],
-			['Unrealized P&L', (p) => formatTradingPercent(p && p.unrealizedPnl)],
+			['Qty', (p) => formatOrderValue(p && (p.qty ?? p.quantity))],
+			['Lots', (p) => formatTradingInteger(p && p.lotCount)],
+			['Avg entry', (p) => formatTradingDecimal(p && (p.avgEntryPrice ?? p.entryPrice))],
+			['Cost basis', (p) => formatTradingDecimal(p && p.costBasis)],
+			['Mark price', (p) => formatTradingDecimal(p && (p.markPrice ?? p.currentPrice))],
+			['Unrealized P&L', (p) => formatTradingDecimal(p && p.unrealizedPnl)],
+			['ROI', (p) => formatPositionUnrealizedRoi(p)],
+			['Fees', (p) => (p && p.feesComplete === false
+				? element('span', { className: 'status-badge status-misconfigured', text: 'Incomplete fees' })
+				: 'Complete')],
 			['Action', (p) => {
 				const closeBtn = element('button', { text: 'Close', className: 'position-close-btn' });
 				closeBtn.type = 'button';
-				closeBtn.addEventListener('click', async () => {
+				if (!canClosePosition) {
 					closeBtn.disabled = true;
-					let sellQty = String(p.quantity);
+					closeBtn.title = activeEnvironment
+						? `Close orders only execute on the active environment (${activeEnvironment}).`
+						: 'Close orders require the active trading environment from /api/status.';
+				}
+				closeBtn.addEventListener('click', async () => {
+					if (!canClosePosition) return;
+					const clickGeneration = generation;
+					closeBtn.disabled = true;
+					const resolvedQty = p.qty ?? p.quantity;
+					let sellQty = String(resolvedQty);
 					try {
 						const balanceData = await sendRequest({
 							definition: { method: 'GET', path: '/api/trading/binance/account/balances', label: 'Query balance' },
@@ -9502,8 +9754,10 @@ const createTradingView = (contract) => {
 							query: { symbol: p.symbol, refresh: 'true' },
 							button: closeBtn,
 							output: positionsOutput,
+							isCurrent: () => clickGeneration === generation,
 							formatResponse: () => '',
 						});
+						if (clickGeneration !== generation) return;
 						if (balanceData && Array.isArray(balanceData.balances)) {
 							const baseAsset = p.symbol.replace(/USDT$|BUSD$|USDC$/, '');
 							const match = balanceData.balances.find((b) => b.asset === baseAsset);
@@ -9512,11 +9766,14 @@ const createTradingView = (contract) => {
 							}
 						}
 					} catch (err) {
+						if (clickGeneration !== generation) return;
 						console.warn('Could not query balance for position close:', err);
 					}
+					if (clickGeneration !== generation) return;
 					closeBtn.disabled = false;
 					const ticket = createTradeTicket({
 						position: { ...p, quantity: sellQty },
+						environment: activeEnvironment || payloadEnv || 'testnet',
 						defaultOrigin: 'manual',
 						onOrderSubmitted: () => loadAll(),
 					});
@@ -9528,7 +9785,7 @@ const createTradingView = (contract) => {
 		positionsHost.append(table.scroll);
 	};
 
-	const loadPositions = (current) => {
+	const loadPositions = (current, query = {}) => {
 		if (!contract || !contract.paths || !contract.paths['/api/trading/positions']) {
 			positionsHost.replaceChildren(createEmptyState('Positions API not available in contract.'));
 			return Promise.resolve();
@@ -9536,27 +9793,82 @@ const createTradingView = (contract) => {
 		return sendRequest({
 			definition: positionsDefinition,
 			path: positionsDefinition.path,
+			query,
 			button: refresh,
 			output: positionsOutput,
 			isCurrent: () => current === generation,
-			captureResponseData: (data) => {
-				renderPositions(Array.isArray(data && data.positions) ? data.positions : []);
+			captureResponseData: (data, response) => {
+				if (current !== generation) return;
+				if (response && response.ok === false) {
+					latestPositionsData = null;
+					const classification = classifyTradingFailure(response.status, data);
+					const notice = element('p', { className: 'empty-state' });
+					notice.append(
+						element('span', { className: `status-badge ${classification.tone}`, text: classification.heading }),
+						element('span', { text: ` ${classification.body}` }),
+					);
+					positionsHost.replaceChildren(notice);
+					positionsTicketHost.replaceChildren();
+					return;
+				}
+				latestPositionsData = data;
+				renderPositions(data);
 			},
 			formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 		});
 	};
 
 	const loadAll = () => {
+		let fromIso;
+		let toIso;
+		try {
+			fromIso = toIsoTimestamp(trimFormValue(fromField.value), 'From');
+			toIso = toIsoTimestamp(trimFormValue(toField.value), 'To');
+			if (fromIso && toIso && Date.parse(fromIso) > Date.parse(toIso)) {
+				throw new Error('From date must be earlier than or equal to To date.');
+			}
+		} catch (error) {
+			showError(realOutput, error.message);
+			filterNote.textContent = error.message;
+			return Promise.resolve();
+		}
+		realOutput.className = 'response-block';
+		realOutput.textContent = '';
+		filterNote.textContent = '';
+		const selectedEnv = trimFormValue(environmentField.value);
+		const positionsQuery = selectedEnv ? { environment: selectedEnv } : {};
+		const ledgerQuery = Object.fromEntries(
+			Object.entries({ environment: selectedEnv, from: fromIso, to: toIso })
+				.filter(([, value]) => value !== undefined && value !== ''),
+		);
+
 		const current = ++generation;
+		latestPositionsData = null;
+		latestPaperState = { summary: null, failure: null, resolved: null };
+		latestLedgerState = { ledger: null, failure: null };
 		refresh.disabled = true;
 		return Promise.all([
 			loadEnvironment(current),
 			loadPaper(current),
 			loadSignals(current),
 			loadAudit(current),
-			loadPositions(current),
-			renderRealPnlPanel(contract, ledgerDefinition, {}, refresh)
-				.then((panel) => realPanelHost.replaceChildren(panel)),
+			loadPositions(current, positionsQuery),
+			renderRealPnlPanel(contract, ledgerDefinition, ledgerQuery, refresh, {
+				isCurrent: () => current === generation,
+				onLoaded: ({ ledger, failure }) => {
+					if (current !== generation) return;
+					latestLedgerState = { ledger, failure };
+					renderCompare(
+						latestPaperState.summary,
+						latestLedgerState.ledger,
+						latestPaperState.failure,
+						latestPaperState.resolved,
+						latestLedgerState.failure,
+					);
+				},
+			}).then((panel) => {
+				if (current === generation) realPanelHost.replaceChildren(panel);
+			}),
 		]).then(() => {
 			if (current === generation) refresh.disabled = false;
 		}).catch((error) => {
@@ -9571,8 +9883,10 @@ const createTradingView = (contract) => {
 		event.preventDefault();
 		loadAll();
 	});
-	[windowField, limit].forEach((field) => {
-		field.addEventListener('input', () => { filterNote.textContent = 'Filters changed — refresh trading data to apply.'; });
+	[windowField, limit, environmentField, fromField, toField].forEach((field) => {
+		const markChanged = () => { filterNote.textContent = 'Filters changed — refresh trading data to apply.'; };
+		field.addEventListener('input', markChanged);
+		field.addEventListener('change', markChanged);
 	});
 
 	auditButton.addEventListener('click', () => loadAudit(generation));
@@ -9582,6 +9896,7 @@ const createTradingView = (contract) => {
 		unsubscribeFeed();
 	};
 
+	applyFilterParams(readConsoleParams());
 	loadAll();
 	return wrap;
 };

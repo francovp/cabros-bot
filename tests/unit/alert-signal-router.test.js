@@ -8,6 +8,8 @@ const mockGetAveragePrice = jest.fn();
 const mockCancelOpenProtectiveOrders = jest.fn();
 const mockReserveAutoTrade = jest.fn();
 const mockFinishAutoTrade = jest.fn();
+const mockGetDurableHtfState = jest.fn();
+const mockAnalyzeSymbol = jest.fn();
 const mockGetPauseState = jest.fn();
 
 jest.mock('../../src/services/trading/TradingControlService', () => ({
@@ -17,6 +19,13 @@ jest.mock('../../src/services/trading/TradingControlService', () => ({
 jest.mock('../../src/services/trading/AutoTradeReservationService', () => ({
 	reserveAutoTrade: (...args) => mockReserveAutoTrade(...args),
 	finishAutoTrade: (...args) => mockFinishAutoTrade(...args),
+	getDurableHtfState: (...args) => mockGetDurableHtfState(...args),
+}));
+
+jest.mock('../../src/services/marketData/NativeMarketAnalysisService', () => ({
+	nativeMarketAnalysisService: {
+		analyzeSymbol: (...args) => mockAnalyzeSymbol(...args),
+	},
 }));
 
 jest.mock('../../src/services/trading/BinanceOrderService', () => {
@@ -68,12 +77,14 @@ const TRADING_ENV_KEYS = [
 	'AUTO_TRADE_COOLDOWN_BARS',
 	'AUTO_TRADE_FLIP_COOLDOWN_BARS',
 	'AUTO_TRADE_REQUIRE_HTF_ALIGNMENT',
+	'AUTO_TRADE_HTF_NATIVE_FALLBACK',
 	'AUTO_TRADE_RISK_PER_TRADE_QUOTE',
 	'AUTO_TRADE_MIN_RISK_REWARD',
 	'AUTO_TRADE_FEE_BPS_PER_LEG',
 	'AUTO_TRADE_STOP_SLIPPAGE_BPS',
 	'AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT',
 	'AUTO_TRADE_STOP_LIMIT_OFFSET_BPS',
+	'AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS',
 	'ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION',
 	'ENABLE_AUTO_TRADE_POLICY_GATE',
 	'AUTO_TRADE_POLICY_JSON',
@@ -107,6 +118,10 @@ beforeEach(() => {
 	mockCancelOpenProtectiveOrders.mockReset();
 	mockReserveAutoTrade.mockReset();
 	mockFinishAutoTrade.mockReset();
+	mockGetDurableHtfState.mockReset();
+	mockGetDurableHtfState.mockResolvedValue({ found: false, unavailable: false });
+	mockAnalyzeSymbol.mockReset();
+	mockAnalyzeSymbol.mockResolvedValue({ supported: true, status: 'ok', recommendation: 'NEUTRAL' });
 	mockGetPauseState.mockReset();
 	mockGetPauseState.mockResolvedValue({ paused: false, unavailable: false });
 	mockRecordOutcome.mockReset();
@@ -1586,6 +1601,222 @@ describe('routeAlertToOrder', () => {
 		});
 	});
 
+	describe('AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS (#1678)', () => {
+		const bracketConfig = {
+			dryRun: true,
+			maxNotional: 1000,
+			minAbsSentiment: 0.3,
+			riskPerTradeQuote: 10,
+			minRiskReward: 1.5,
+			requireProtectiveExit: true,
+			feeBpsPerLeg: 0,
+			stopSlippageBps: 0,
+			stopLimitOffsetBps: 0,
+		};
+
+		const bracketAlert = (overrides = {}) => ({
+			enriched: {
+				sentiment_score: 0.8,
+				current_price: 100,
+				invalidation_level: 95,
+				target_level: 115,
+				...overrides,
+			},
+		});
+
+		const buyParsed = { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' };
+		const filters = { tickSize: '0.01', stepSize: '0.01', minQty: '0.01', minNotional: '10' };
+
+		it('defaults AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS to 0 and omits referenceEntryPrice', () => {
+			delete process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS;
+			const cfg = getAutoTradeConfig();
+			expect(cfg.entryLimitOffsetBps).toBe(0);
+
+			const intent = deriveOrderIntent({
+				alert: bracketAlert(),
+				parsed: buyParsed,
+				config: { ...bracketConfig, entryLimitOffsetBps: cfg.entryLimitOffsetBps },
+				symbolFilters: filters,
+			});
+			expect(intent.skip).toBeUndefined();
+			expect(intent.order.price).toBe('100');
+			expect(intent.order.quantity).toBe('2');
+			expect(intent.plan.entryPrice).toBe('100');
+			expect(intent.plan.entryLimitOffsetBps).toBe(0);
+			expect(intent.plan.referenceEntryPrice).toBeUndefined();
+			expect(intent.plan.riskRewardRatio).toBe(3);
+			expect(intent.plan.netRiskRewardRatio).toBe(3);
+		});
+
+		it('applies positive bps offset tick-rounded down and recomputes net R:R and quantity', () => {
+			process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS = '15';
+			const cfg = getAutoTradeConfig();
+			expect(cfg.entryLimitOffsetBps).toBe(15);
+
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100.01 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, feeBpsPerLeg: 10, stopSlippageBps: 5, entryLimitOffsetBps: cfg.entryLimitOffsetBps },
+				symbolFilters: filters,
+			});
+			// 100.01 * 1.0015 = 100.160015 -> rounded down to tickSize 0.01 => 100.16
+			expect(intent.skip).toBeUndefined();
+			expect(intent.order.price).toBe('100.16');
+			expect(intent.plan.entryPrice).toBe('100.16');
+			expect(intent.plan.referenceEntryPrice).toBe('100.01');
+			expect(intent.plan.entryLimitOffsetBps).toBe(15);
+
+			const expectedNetReward = (115 - 100.16) - (100.16 * 0.001 + 115 * 0.001);
+			const expectedNetRisk = (100.16 - 95) + (100.16 * 0.001 + 95 * 0.001 + 95 * 0.0005);
+			const expectedRr = Number((expectedNetReward / expectedNetRisk).toFixed(4));
+			const expectedQty = (Math.floor((10 / expectedNetRisk) * 100) / 100).toString();
+			expect(intent.plan.netRiskRewardRatio).toBe(expectedRr);
+			expect(intent.plan.grossRiskRewardRatio).toBe(Number(((115 - 100.16) / (100.16 - 95)).toFixed(4)));
+			expect(intent.order.quantity).toBe(expectedQty);
+		});
+
+		it('applies negative bps offset tick-rounded down for pullback entry', () => {
+			process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS = '-25';
+			const cfg = getAutoTradeConfig();
+			expect(cfg.entryLimitOffsetBps).toBe(-25);
+
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, entryLimitOffsetBps: cfg.entryLimitOffsetBps },
+				symbolFilters: filters,
+			});
+			// 100 * (1 - 25 / 10000) = 99.75
+			expect(intent.skip).toBeUndefined();
+			expect(intent.order.price).toBe('99.75');
+			expect(intent.plan.entryPrice).toBe('99.75');
+			expect(intent.plan.referenceEntryPrice).toBe('100');
+			expect(intent.plan.entryLimitOffsetBps).toBe(-25);
+			// reward = 15.25, risk = 4.75 -> R:R = 3.2105, rawQty = 10 / 4.75 = 2.1052 -> 2.1
+			expect(intent.plan.netRiskRewardRatio).toBe(Number((15.25 / 4.75).toFixed(4)));
+			expect(intent.order.quantity).toBe('2.1');
+		});
+
+		it('rejects order when offset pushes entryPrice below or equal to stopPrice', () => {
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 99.6, target_level: 110 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, entryLimitOffsetBps: -50 },
+				symbolFilters: filters,
+			});
+			// 100 * 0.995 = 99.5 <= 99.6 stopPrice
+			expect(intent.skip).toBe('PROTECTIVE_EXIT_UNAVAILABLE');
+		});
+
+		it('rejects order when offset pushes entryPrice above or equal to takeProfitPrice', () => {
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 90, target_level: 100.4 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, entryLimitOffsetBps: 50 },
+				symbolFilters: filters,
+			});
+			// 100 * 1.005 = 100.5 >= 100.4 takeProfitPrice
+			expect(intent.skip).toBe('PROTECTIVE_EXIT_UNAVAILABLE');
+		});
+
+		it('rejects order when positive offset drops net R:R below AUTO_TRADE_MIN_RISK_REWARD', () => {
+			const baseIntent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 98, target_level: 103.1 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, entryLimitOffsetBps: 0 },
+				symbolFilters: filters,
+			});
+			// At 100: reward 3.1 / risk 2.0 = 1.55 >= 1.5
+			expect(baseIntent.skip).toBeUndefined();
+
+			const offsetIntent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 98, target_level: 103.1 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, entryLimitOffsetBps: 25 },
+				symbolFilters: filters,
+			});
+			// At 100.25: reward 2.85 / risk 2.25 = 1.2667 < 1.5
+			expect(offsetIntent.skip).toBe('RISK_REWARD_BELOW_THRESHOLD');
+		});
+
+		it('clamps out-of-range values to [-50, 50] and falls back to 0 on invalid input', () => {
+			process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS = '-120';
+			expect(getAutoTradeConfig().entryLimitOffsetBps).toBe(-50);
+
+			process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS = '120';
+			expect(getAutoTradeConfig().entryLimitOffsetBps).toBe(50);
+
+			process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS = 'not-a-number';
+			expect(getAutoTradeConfig().entryLimitOffsetBps).toBe(0);
+
+			process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS = '-0';
+			expect(Object.is(getAutoTradeConfig().entryLimitOffsetBps, 0)).toBe(true);
+		});
+
+		it('keeps AUTO_TRADE_MAX_NOTIONAL enforced and leaves SELL and MARKET paths unchanged', () => {
+			const buyIntent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 95, target_level: 115 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, maxNotional: 115, entryLimitOffsetBps: 50 },
+				symbolFilters: { tickSize: '0.01', stepSize: '0.01', minQty: '0.01', minNotional: '10' },
+			});
+			expect(buyIntent.skip).toBeUndefined();
+			// maxQtyByNotional = 115 / max(100.5, 115) = 1
+			expect(buyIntent.order.quantity).toBe('1');
+			expect(buyIntent.plan.notionalQuote).toBe(100.5);
+
+			const marketIntent = deriveOrderIntent({
+				alert: { enriched: { sentiment_score: 0.8, current_price: 100 } },
+				parsed: buyParsed,
+				config: { ...bracketConfig, requireProtectiveExit: false, entryLimitOffsetBps: 50 },
+				symbolFilters: filters,
+			});
+			expect(marketIntent.order).toMatchObject({ type: 'MARKET', quoteOrderQty: 1000 });
+			expect(marketIntent.order.price).toBeUndefined();
+
+			const sellIntent = deriveOrderIntent({
+				alert: { enriched: { sentiment_score: -0.8, current_price: 100 } },
+				parsed: { ...buyParsed, side: 'SELL' },
+				config: { ...bracketConfig, entryLimitOffsetBps: 50 },
+				symbolFilters: filters,
+			});
+			expect(sellIntent.order).toMatchObject({ side: 'SELL', type: 'MARKET' });
+			expect(sellIntent.order.price).toBeUndefined();
+		});
+
+		it('models BTCUSDT breakout replay eligibility with/without offset while preserving maxPriceDriftPct check', () => {
+			const breakoutAlert = bracketAlert({
+				current_price: 90000,
+				invalidation_level: 88500,
+				target_level: 94500,
+			});
+			const btcFilters = { tickSize: '0.01', stepSize: '0.00001', minQty: '0.00001', minNotional: '10' };
+
+			const baseline = deriveOrderIntent({
+				alert: breakoutAlert,
+				parsed: buyParsed,
+				config: { ...bracketConfig, maxNotional: 1000, entryLimitOffsetBps: 0 },
+				symbolFilters: btcFilters,
+			});
+			const offset = deriveOrderIntent({
+				alert: breakoutAlert,
+				parsed: buyParsed,
+				config: { ...bracketConfig, maxNotional: 1000, entryLimitOffsetBps: 10 },
+				symbolFilters: btcFilters,
+			});
+
+			// Simulated live ask moved +0.08% above enrichment price (90072 vs 90000)
+			const simulatedLiveAsk = 90072;
+			expect(Number(baseline.order.price)).toBe(90000);
+			expect(simulatedLiveAsk <= Number(baseline.order.price)).toBe(false);
+			expect(Number(offset.order.price)).toBe(90090);
+			expect(simulatedLiveAsk <= Number(offset.order.price)).toBe(true);
+			expect(offset.plan.referenceEntryPrice).toBe('90000');
+			expect(offset.plan.entryLimitOffsetBps).toBe(10);
+			expect(offset.plan.notionalQuote).toBeLessThanOrEqual(1000);
+		});
+	});
+
 	describe('AUTO_TRADE_SELL_REQUIRE_SENTIMENT (#1648)', () => {
 		const sellParsed = { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'SELL' };
 		const buyParsed = { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' };
@@ -1721,6 +1952,7 @@ describe('routeAlertToOrder', () => {
 				stopPrice: '95',
 				stopLimitPrice: '95',
 				stopLimitOffsetBps: 0,
+				entryLimitOffsetBps: 0,
 				takeProfitPrice: '115',
 				quantity: '2',
 				riskQuote: 10,
@@ -1752,6 +1984,7 @@ describe('routeAlertToOrder', () => {
 				stopPrice: '95',
 				stopLimitPrice: '95',
 				stopLimitOffsetBps: 0,
+				entryLimitOffsetBps: 0,
 				takeProfitPrice: '115',
 				quantity: '1.92',
 				riskQuote: 9.9744,
@@ -3004,5 +3237,303 @@ describe('cross-side flip cooldown and HTF trend alignment (#1642)', () => {
 		expect(baselineBuys).toBe(3);
 		expect(cooldownBuys).toBeLessThan(baselineBuys);
 		expect(htfBuys).toBe(0);
+	});
+});
+
+describe('durable HTF alignment and opt-in native 1D fallback', () => {
+	function fourHourParsed(overrides = {}) {
+		return buyParsed({ rawTimeframe: '240', timeframe: '4h', ...overrides });
+	}
+
+	function dailyParsed(overrides = {}) {
+		return buyParsed({ rawTimeframe: 'D', timeframe: '1D', ...overrides });
+	}
+
+	function sellAlertFor(overrides = {}) {
+		return buyAlert({ enriched: { sentiment: 'BEARISH', sentiment_score: -0.8, ...(overrides.enriched || {}) } });
+	}
+
+	it('defaults htfNativeFallback to false, parses true case-insensitively, and rejects non-boolean values', () => {
+		expect(getAutoTradeConfig().htfNativeFallback).toBe(false);
+
+		process.env.AUTO_TRADE_HTF_NATIVE_FALLBACK = 'true';
+		expect(getAutoTradeConfig().htfNativeFallback).toBe(true);
+
+		process.env.AUTO_TRADE_HTF_NATIVE_FALLBACK = 'TRUE';
+		expect(getAutoTradeConfig().htfNativeFallback).toBe(true);
+
+		process.env.AUTO_TRADE_HTF_NATIVE_FALLBACK = 'yes';
+		expect(getAutoTradeConfig().htfNativeFallback).toBe(false);
+	});
+
+	it('does not read durable HTF or call native analysis when AUTO_TRADE_REQUIRE_HTF_ALIGNMENT is false', async () => {
+		enableLiveAutoTrade();
+		process.env.AUTO_TRADE_HTF_NATIVE_FALLBACK = 'true';
+
+		await routeAlertToOrder({ alert: sellAlertFor(), parsed: dailyParsed({ side: 'SELL' }), signalId: 'd-off-1', requestId: 'r1' });
+		expect(mockReserveAutoTrade).toHaveBeenCalledWith('d-off-1', expect.any(String), {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|1d|SELL',
+			cooldownMs: expect.any(Number),
+		});
+
+		await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), signalId: 'h4-off-1', requestId: 'r2' });
+		expect(mockGetDurableHtfState).not.toHaveBeenCalled();
+		expect(mockAnalyzeSymbol).not.toHaveBeenCalled();
+		await waitForBackgroundTasks();
+	});
+
+	it('persists live 1D signal via htfRecord (with observedAtMs) and blocks 4h BUY after simulated restart', async () => {
+		enableLiveAutoTrade();
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+
+		mockReserveAutoTrade.mockResolvedValueOnce({ state: 'reserved' });
+		const observedAt = '2026-12-25T12:00:00.000Z';
+		const dSell = await routeAlertToOrder({
+			alert: sellAlertFor(),
+			parsed: dailyParsed({ side: 'SELL' }),
+			signalId: 'd-sell-live-1',
+			observedAt,
+			requestId: 'r-d1',
+		});
+		expect(dSell.reason).toBe('ORDER_PENDING');
+		expect(mockReserveAutoTrade).toHaveBeenCalledWith('d-sell-live-1', expect.any(String), {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|1d|SELL',
+			cooldownMs: 24 * 60 * 60 * 1000,
+			htfRecord: {
+				htfKey: 'BINANCE|BTCUSDT',
+				exchange: 'BINANCE',
+				symbol: 'BTCUSDT',
+				side: 'SELL',
+				observedAtMs: Date.parse(observedAt),
+			},
+		});
+		await waitForBackgroundTasks();
+
+		// Simulate process restart clearing process-local map.
+		__resetForTesting();
+		mockReserveAutoTrade.mockClear();
+		mockPlaceOrder.mockClear();
+		mockGetDurableHtfState.mockResolvedValueOnce({ found: true, unavailable: false, side: 'SELL' });
+
+		const blocked = await routeAlertToOrder({
+			alert: buyAlert(),
+			parsed: fourHourParsed({ side: 'BUY' }),
+			signalId: 'h4-buy-after-restart',
+			requestId: 'r-h4-1',
+		});
+		expect(blocked).toMatchObject({ executed: false, reason: 'HTF_TREND_MISALIGNED', symbol: 'BTCUSDT', side: 'BUY' });
+		expect(mockGetDurableHtfState).toHaveBeenCalledWith('BINANCE|BTCUSDT');
+		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it('passes htfCheckKey on live non-Daily BUY and maps concurrent htf_misaligned reservation rejection', async () => {
+		enableLiveAutoTrade();
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+
+		mockGetDurableHtfState.mockResolvedValueOnce({ found: false, unavailable: false });
+		mockReserveAutoTrade.mockResolvedValueOnce({ state: 'htf_misaligned', htfSide: 'SELL' });
+
+		const blocked = await routeAlertToOrder({
+			alert: buyAlert(),
+			parsed: fourHourParsed({ side: 'BUY' }),
+			signalId: 'h4-buy-race',
+			requestId: 'r-race',
+		});
+		expect(mockReserveAutoTrade).toHaveBeenCalledWith('h4-buy-race', expect.any(String), {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|4h|BUY',
+			cooldownMs: 4 * 60 * 60 * 1000,
+			htfCheckKey: 'BINANCE|BTCUSDT',
+		});
+		expect(blocked).toMatchObject({ executed: false, reason: 'HTF_TREND_MISALIGNED', symbol: 'BTCUSDT', side: 'BUY' });
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it('prefers durable BUY state over stale local SELL and native SELL across replicas', async () => {
+		enableLiveAutoTrade();
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+		process.env.AUTO_TRADE_HTF_NATIVE_FALLBACK = 'true';
+
+		// Seed stale local SELL in this replica.
+		mockReserveAutoTrade.mockResolvedValueOnce({ state: 'reserved' });
+		await routeAlertToOrder({
+			alert: sellAlertFor(),
+			parsed: dailyParsed({ side: 'SELL' }),
+			signalId: 'd-sell-stale',
+			requestId: 'r-stale',
+		});
+		await waitForBackgroundTasks();
+
+		// Another replica flipped durable state to BUY.
+		mockGetDurableHtfState.mockResolvedValueOnce({ found: true, unavailable: false, side: 'BUY' });
+		mockAnalyzeSymbol.mockResolvedValue({ supported: true, status: 'ok', recommendation: 'SELL' });
+		mockReserveAutoTrade.mockResolvedValueOnce({ state: 'reserved' });
+		const allowed = await routeAlertToOrder({
+			alert: buyAlert(),
+			parsed: fourHourParsed({ side: 'BUY' }),
+			signalId: 'h4-buy-fresh',
+			requestId: 'r-fresh',
+		});
+		expect(allowed.reason).toBe('ORDER_PENDING');
+		expect(mockAnalyzeSymbol).not.toHaveBeenCalled();
+		await waitForBackgroundTasks();
+	});
+
+	it('skips native 1D HTTP fallback during live Firestore read outage when local state is empty', async () => {
+		enableLiveAutoTrade();
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+		process.env.AUTO_TRADE_HTF_NATIVE_FALLBACK = 'true';
+
+		mockGetDurableHtfState.mockResolvedValueOnce({ found: false, unavailable: true });
+		mockReserveAutoTrade.mockResolvedValueOnce({ state: 'unavailable' });
+
+		const res = await routeAlertToOrder({
+			alert: buyAlert(),
+			parsed: fourHourParsed({ side: 'BUY' }),
+			signalId: 'h4-fs-down',
+			requestId: 'r-fs-down',
+		});
+		expect(res.reason).toBe('DURABLE_RESERVATION_UNAVAILABLE');
+		expect(mockAnalyzeSymbol).not.toHaveBeenCalled();
+	});
+
+	it('never reads durable HTF or passes htfCheckKey for live protective SELL exits', async () => {
+		enableLiveAutoTrade();
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+		process.env.AUTO_TRADE_HTF_NATIVE_FALLBACK = 'true';
+
+		mockGetDurableHtfState.mockResolvedValue({ found: true, unavailable: false, side: 'SELL' });
+		mockReserveAutoTrade.mockResolvedValueOnce({ state: 'reserved' });
+		const sellRes = await routeAlertToOrder({
+			alert: sellAlertFor(),
+			parsed: fourHourParsed({ side: 'SELL' }),
+			signalId: 'h4-sell-exit',
+			requestId: 'r-sell',
+		});
+		expect(sellRes.reason).toBe('ORDER_PENDING');
+		expect(mockGetDurableHtfState).not.toHaveBeenCalled();
+		expect(mockAnalyzeSymbol).not.toHaveBeenCalled();
+		expect(mockReserveAutoTrade).toHaveBeenCalledWith('h4-sell-exit', expect.any(String), {
+			cooldownKey: 'autotrade|BINANCE|BTCUSDT|4h|SELL',
+			cooldownMs: 4 * 60 * 60 * 1000,
+		});
+		await waitForBackgroundTasks();
+	});
+
+	it('uses opt-in native 1D fallback when no 1D signal is recorded and blocks SELL/STRONG_SELL', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+		process.env.AUTO_TRADE_HTF_NATIVE_FALLBACK = 'true';
+
+		mockAnalyzeSymbol.mockResolvedValueOnce({ supported: true, status: 'ok', recommendation: 'STRONG_SELL' });
+		const blocked = await routeAlertToOrder({
+			alert: buyAlert(),
+			parsed: fourHourParsed({ side: 'BUY' }),
+			requestId: 'r-nat-1',
+		});
+		expect(blocked).toMatchObject({ executed: false, reason: 'HTF_TREND_MISALIGNED', symbol: 'BTCUSDT', side: 'BUY' });
+		expect(mockAnalyzeSymbol).toHaveBeenCalledWith(expect.objectContaining({
+			symbol: 'BTCUSDT',
+			exchange: 'BINANCE',
+			timeframe: '1D',
+			signal: expect.any(AbortSignal),
+		}));
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
+	it.each(['BUY', 'STRONG_BUY', 'NEUTRAL'])('allows 4h BUY when native 1D fallback recommends %s', async (recommendation) => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+		process.env.AUTO_TRADE_HTF_NATIVE_FALLBACK = 'true';
+		mockAnalyzeSymbol.mockResolvedValueOnce({ supported: true, status: 'ok', recommendation });
+
+		const res = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: `r-nat-${recommendation}` });
+		expect(res.executed).toBe(true);
+	});
+
+	it('fails open without caching when native 1D fallback rejects, returns non-ok status, or unknown recommendation', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+		process.env.AUTO_TRADE_HTF_NATIVE_FALLBACK = 'true';
+
+		mockAnalyzeSymbol.mockRejectedValueOnce(new Error('timeout'));
+		const first = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'r-err-1' });
+		expect(first.executed).toBe(true);
+
+		mockAnalyzeSymbol.mockResolvedValueOnce({ supported: false, status: 'unsupported' });
+		const second = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ symbol: 'ETHUSDT', side: 'BUY' }), requestId: 'r-err-2' });
+		expect(second.executed).toBe(true);
+
+		mockAnalyzeSymbol.mockResolvedValueOnce({ supported: true, status: 'ok', recommendation: 'UNKNOWN' });
+		const third = await routeAlertToOrder({ alert: buyAlert(), parsed: buyParsed({ rawTimeframe: '60', timeframe: '1h', side: 'BUY' }), requestId: 'r-err-3' });
+		expect(third.executed).toBe(true);
+
+		// Retry for BTCUSDT must invoke analyzeSymbol again because errors/unknown recs are not cached.
+		mockAnalyzeSymbol.mockResolvedValueOnce({ supported: true, status: 'ok', recommendation: 'SELL' });
+		const fourth = await routeAlertToOrder({ alert: buyAlert(), parsed: buyParsed({ rawTimeframe: '15', timeframe: '15m', side: 'BUY' }), requestId: 'r-err-4' });
+		expect(fourth).toMatchObject({ executed: false, reason: 'HTF_TREND_MISALIGNED' });
+		expect(mockAnalyzeSymbol).toHaveBeenCalledTimes(4);
+	});
+
+	it('caches successful native 1D fallback (including NEUTRAL) for 15 minutes', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+		process.env.AUTO_TRADE_HTF_NATIVE_FALLBACK = 'true';
+		let now = 1_700_000_000_000;
+		const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+		try {
+			mockAnalyzeSymbol.mockResolvedValueOnce({ supported: true, status: 'ok', recommendation: 'SELL' });
+			const first = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'r-cache-1' });
+			expect(first.reason).toBe('HTF_TREND_MISALIGNED');
+
+			now += 10 * 60 * 1000; // 10m < 15m TTL
+			const second = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'r-cache-2' });
+			expect(second.reason).toBe('HTF_TREND_MISALIGNED');
+			expect(mockAnalyzeSymbol).toHaveBeenCalledTimes(1);
+
+			now += 6 * 60 * 1000; // 16m > 15m TTL
+			mockAnalyzeSymbol.mockResolvedValueOnce({ supported: true, status: 'ok', recommendation: 'NEUTRAL' });
+			const third = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'r-cache-3' });
+			expect(third.executed).toBe(true);
+
+			// Subsequent check within TTL reuses cached NEUTRAL.
+			now += 5 * 60 * 1000;
+			const fourth = await routeAlertToOrder({ alert: buyAlert(), parsed: buyParsed({ rawTimeframe: '60', timeframe: '1h', side: 'BUY' }), requestId: 'r-cache-4' });
+			expect(fourth.executed).toBe(true);
+			expect(mockAnalyzeSymbol).toHaveBeenCalledTimes(2);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it('gives explicit 1D signal precedence over native 1D fallback and skips native when flag is false', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+		// Native fallback flag is false by default.
+		await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'r-no-nat' });
+		expect(mockAnalyzeSymbol).not.toHaveBeenCalled();
+
+		__resetForTesting();
+		process.env.AUTO_TRADE_HTF_NATIVE_FALLBACK = 'true';
+		await routeAlertToOrder({ alert: buyAlert(), parsed: dailyParsed({ side: 'BUY' }), requestId: 'r-d-buy' });
+		mockAnalyzeSymbol.mockResolvedValue({ supported: true, status: 'ok', recommendation: 'SELL' });
+		const res = await routeAlertToOrder({ alert: buyAlert(), parsed: fourHourParsed({ side: 'BUY' }), requestId: 'r-prec' });
+		expect(res.executed).toBe(true);
+		expect(mockAnalyzeSymbol).not.toHaveBeenCalled();
+	});
+
+	it('hydrates dry-run HTF state read-only from Firestore when local memory is empty', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.AUTO_TRADE_REQUIRE_HTF_ALIGNMENT = 'true';
+		mockGetDurableHtfState.mockResolvedValueOnce({ found: true, unavailable: false, side: 'SELL' });
+
+		const blocked = await routeAlertToOrder({
+			alert: buyAlert(),
+			parsed: fourHourParsed({ side: 'BUY' }),
+			requestId: 'r-dry-hydrate',
+		});
+		expect(blocked).toMatchObject({ executed: false, reason: 'HTF_TREND_MISALIGNED', symbol: 'BTCUSDT', side: 'BUY' });
+		expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
 	});
 });

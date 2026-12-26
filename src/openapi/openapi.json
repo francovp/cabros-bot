@@ -31835,7 +31835,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "Why no order was placed.",
+            "description": "Why no order was placed. `HTF_TREND_MISALIGNED` is emitted for non-Daily `BUY` entries when `AUTO_TRADE_REQUIRE_HTF_ALIGNMENT=true` and either the durable Firestore `autoTradeHtfState` Daily (`1D`) signal (ordered by `observedAtMs`, bounded read timeout) is `SELL` or, when no explicit `1D` signal exists and `AUTO_TRADE_HTF_NATIVE_FALLBACK=true` (environment-only, excluded from Remote Config), native `1D` candle analysis returns `SELL`/`STRONG_SELL` (5s timeout, 15m LRU cache, fail-open). Protective `SELL` exits are never blocked.",
             "enum": [
               "AUTO_TRADE_DISABLED",
               "BINANCE_TRADING_NOT_CONFIGURED",

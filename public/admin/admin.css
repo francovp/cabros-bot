@@ -36,6 +36,11 @@
   --chart-series-4: #a0204a;
   --chart-series-5: #4a6b1f;
   --chart-series-6: #7a3f9d;
+  --chart-positive: #156b49;
+  --chart-negative: #b42d42;
+  --chart-tooltip-bg: #f7f9fb;
+  --chart-tooltip-border: #cbd3db;
+  --chart-tooltip-text: #202833;
 }
 * { box-sizing: border-box; }
 body { min-height: 100vh; margin: 0; background: var(--page); }
@@ -292,7 +297,7 @@ body { line-height: 1.5; font-size: .9rem; }
 input, select, textarea, button { min-height: 2.65rem; }
 input[type="checkbox"] { min-height: auto; width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
 input:user-invalid, select:user-invalid, textarea:user-invalid { border-color: var(--danger); }
-summary:focus-visible, .table-scroll:focus-visible, .alert-card:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+summary:focus-visible, .table-scroll:focus-visible, .chart-scroll:focus-visible, .alert-card:focus-visible, a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .skip-link { position: fixed; top: -5rem; left: 1rem; z-index: 10; padding: 1rem; background: var(--panel); color: var(--accent); }
 .skip-link:focus { top: 1rem; }
 .topbar { background: transparent; border: 0; box-shadow: none; padding-inline: 0; }
@@ -426,6 +431,24 @@ cabros-fields, cabros-result { display: block; min-width: 0; }
 .chart-data-table tr:last-child td { border-bottom: none; }
 .chart-data-table td { font-family: var(--font-mono); }
 .chart-data-table td:first-child { font-family: inherit; }
+.chart-column-svg { min-width: 36rem; max-width: none; }
+.chart-zero-line { stroke: var(--chart-axis); stroke-width: 1; stroke-dasharray: 4 3; shape-rendering: crispEdges; }
+.chart-crosshair { stroke: var(--chart-axis); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
+.chart-point-active { fill: var(--chart-surface); stroke: var(--chart-series-color, var(--chart-series-1)); stroke-width: 2.5; pointer-events: none; }
+.chart-hit-target { fill: transparent; stroke: none; pointer-events: all; cursor: crosshair; }
+.chart-tooltip { margin: 0; padding: .4rem .65rem; border: 1px solid var(--chart-tooltip-border); border-radius: var(--radius-sm); background: var(--chart-tooltip-bg); color: var(--chart-tooltip-text); font-size: .78rem; font-family: var(--font-mono); line-height: 1.4; min-height: 1.85rem; }
+.chart-area-positive { fill: var(--chart-positive); fill-opacity: .18; stroke: none; }
+.chart-area-negative { fill: var(--chart-negative); fill-opacity: .18; stroke: none; }
+.chart-equity-line { fill: none; stroke: var(--chart-series-1); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.chart-equity-point { fill: var(--chart-series-1); }
+.chart-drawdown-area { fill: var(--chart-negative); fill-opacity: .2; stroke: none; }
+.chart-drawdown-line { fill: none; stroke: var(--chart-negative); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.chart-drawdown-point { fill: var(--chart-negative); }
+.chart-drawdown-svg .chart-point-active { stroke: var(--chart-negative); }
+.chart-column-positive { fill: var(--chart-positive); }
+.chart-column-negative { fill: var(--chart-negative); }
+.chart-column-active { stroke: var(--chart-axis); stroke-width: 1.5; }
+.chart-live-host { min-width: 0; display: grid; gap: .5rem; }
 
 .trading-layout { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 1rem; }
 .trading-main { grid-column: 1 / -1; min-width: 0; display: grid; gap: 1rem; }

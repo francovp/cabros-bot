@@ -23,6 +23,7 @@ const { getRuntimeConfig } = require('../remoteConfig/RemoteConfigService');
 const { firestoreWriteMetricsService } = require('../storage/FirestoreWriteMetricsService');
 const { deriveSymbolAssets } = require('./BinanceOrderService');
 const { toUnits, fromUnits } = require('./tradePnl');
+const { adminSseService } = require('../sse/AdminSseService');
 
 const COLLECTION_NAME = 'tradeFills';
 const METRICS_DOMAIN = 'trades';
@@ -143,6 +144,7 @@ class TradeLedgerService {
 		this.firestore = options.firestore || null;
 		this.metrics = options.metrics || firestoreWriteMetricsService;
 		this.fetchImpl = options.fetchImpl || ((...args) => fetch(...args));
+		this.sseService = options.sseService !== undefined ? options.sseService : adminSseService;
 		this.durability = {
 			writesAttempted: 0,
 			writesSucceeded: 0,
@@ -312,6 +314,23 @@ class TradeLedgerService {
 				}
 			}
 			this.durability.consecutiveFailures = this.durability.consecutiveWriteFailures + this.durability.consecutiveReadFailures;
+
+			if (batchWritten > 0) {
+				const sse = params.sseService !== undefined ? params.sseService : this.sseService;
+				const firstData = records[0].data;
+				try {
+					sse?.broadcast?.('trading-fill-recorded', {
+						environment: firstData.environment,
+						symbol: firstData.symbol,
+						side: firstData.side,
+						fillCount: batchWritten,
+						origin: firstData.origin,
+						timestamp: new Date().toISOString(),
+					});
+				} catch {
+					// Fail-open: never let SSE errors affect ledger writes
+				}
+			}
 		} catch (error) {
 			console.warn('[TradeLedgerService] recordOrderFills failed:', error?.message || error);
 		}
