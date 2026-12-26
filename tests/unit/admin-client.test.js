@@ -284,7 +284,7 @@ const createControllableStream = () => {
 	};
 };
 
-function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', firebase, location = {}, environmentBanner = null, localStorage: initialLocalStorage = {}, matchMedia } = {}) {
+function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', firebase, location = {}, environmentBanner = null, localStorage: initialLocalStorage = {}, matchMedia, withPnl = false } = {}) {
 	const body = new FakeElement('body');
 	const documentElement = new FakeElement('html');
 	documentElement.lang = 'en';
@@ -460,6 +460,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		},
 	};
 	context.window.fetch = context.fetch;
+	if (withPnl) context.window.document = document;
 	// admin-charts.js, admin-diagnostics.js, admin-orders.js, admin-trading.js, etc. are
 	// evaluated in the browser context, not require()d into Node: they build nodes through
 	// the ambient `document`, which only exists inside this vm, and they publish their APIs
@@ -475,7 +476,9 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		'admin-release-notes.js',
 		'admin-symbolanalysis.js',
 		'admin-orders.js',
+		...(withPnl ? ['admin-pnl-adapter.js', 'admin-pnl-view.js'] : []),
 		'admin-trading.js',
+		'admin-control-center.js',
 		'admin.js',
 	].forEach((relative) => {
 		vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/admin', relative), 'utf8'), context);
@@ -10120,6 +10123,7 @@ describe('structured analysis forms', () => {
 			const controls = quickControlButtons(view);
 			expect(controls.map((control) => control.textContent)).toEqual(['Load order audit']);
 			expect(view.textContent).not.toMatch(/Pause news monitor|Resume news monitor|Run self-test|Send test alert|Retry job/);
+			expect(findAll(view, (node) => node.tagName === 'BUTTON' && ['Pause', 'Resume'].includes(node.textContent))).toHaveLength(0);
 		});
 
 		it('exposes quick controls to an operator and keeps destructive confirmations', async () => {
@@ -10981,7 +10985,7 @@ describe('structured analysis forms', () => {
 						});
 					}
 					if (url.startsWith('/api/trading/binance/account/balances')) {
-						balanceCalls.push(url);
+						if (url.includes('?symbol=')) balanceCalls.push(url);
 						return response({ success: true, balances: [] });
 					}
 					return response({});
@@ -11021,6 +11025,7 @@ describe('structured analysis forms', () => {
 						});
 					}
 					if (url.startsWith('/api/trading/binance/account/balances')) {
+						if (!url.includes('?symbol=')) return response({ success: true, balances: [] });
 						balanceCallCount += 1;
 						if (balanceCallCount === 1) {
 							await firstBalancePending;
@@ -12746,4 +12751,117 @@ describe('admin shell modernization (issue #1685)', () => {
 		const spoofWebApp = await makeHostBrowser('evilweb.app');
 		expect(spoofWebApp.urls.some((u) => u.startsWith('https://openclaw.tail5e4271.ts.net/'))).toBe(false);
 	});
+});
+
+describe('Automated Trading Control Center entry point', () => {
+	it('mounts the control center in Trading with mocked fail-closed status and exact balances', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			if (url === '/api/trading/binance/pause') return response({ state: { effectiveState: 'unavailable', blocked: true, unavailableReason: 'read_timeout' } });
+			if (url === '/api/trading/binance/account/balances') return response({ balances: [{ asset: 'BTC', free: '12345678901234567890.00000001', locked: '0.00000000' }] });
+			return response({});
+		} });
+		await selectView(browser, 'trading');
+		await flush();
+		expect(browser.elementsById.view.textContent).toContain('Automated Trading Control Center');
+		const trading = find(browser.elementsById.view, (node) => String(node.className).includes('trading-view'));
+		expect(trading.children[0].className).toContain('control-center');
+		expect(browser.elementsById.view.textContent).toContain('read_timeout');
+		expect(browser.elementsById.view.textContent).toContain('12345678901234567890.00000001');
+	});
+	it('mounts alongside the merged P&L module through the same entry point', async () => {
+		const browser = createBrowser({ withPnl: true, storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		await selectView(browser, 'trading');
+		await flush();
+		expect(browser.context.window.CabrosPnlView).toBeDefined();
+		expect(browser.elementsById.view.textContent).toContain('Automated Trading Control Center');
+		expect(browser.elementsById.view.textContent).toContain('Measured trading P&L');
+	});
+	it('opens the Orders reconciliation tab from a direct link after Firebase sign-in', async () => {
+		let authChanged;
+		const user = { getIdToken: jest.fn().mockResolvedValue('mock-token'), getIdTokenResult: jest.fn().mockResolvedValue({ claims: { roles: ['admin.viewer'] } }) };
+		const auth = {
+			setPersistence: jest.fn().mockResolvedValue(undefined),
+			onAuthStateChanged: (listener) => {
+				authChanged = listener;
+				listener(null);
+				return jest.fn();
+			},
+			signInWithEmailAndPassword: async () => {
+				await authChanged(user);
+				return { user };
+			},
+		};
+		const browser = createBrowser({ location: { search: '?view=orders&tab=reconciliation&reservationId=res-abc' }, firebase: { initializeApp: jest.fn(), auth: () => auth }, fetchImpl: async (url) => {
+			if (url === '/admin/auth-config') return response({ enabled: true, configured: true, config: { apiKey: 'mock', authDomain: 'mock.test', projectId: 'mock' } });
+			return response(url === '/openapi.json' ? contract : {});
+		} });
+		await flush();
+		browser.elementsById['auth-email'].value = 'viewer@example.com';
+		browser.elementsById['auth-password'].value = 'mock';
+		await browser.elementsById['auth-form'].dispatch('submit');
+		await flush();
+		const tab = find(browser.elementsById.view, (node) => node.tagName === 'BUTTON' && node.textContent.includes('Reconciliation Queue'));
+		expect(tab.getAttribute('aria-selected')).toBe('true');
+		const target = find(browser.elementsById.view, (node) => node.name === 'reconcile-reservation-id');
+		expect(target.value).toBe('res-abc');
+	});
+	it('keeps the selected backend on an outcome reconciliation link', async () => {
+		const origin = 'https://cabros-bot-production.up.railway.app';
+		const browser = createBrowser({ storedKey: 'test-key', location: { hostname: 'cabros-bot.web.app', search: `?backend=${encodeURIComponent(origin)}` }, fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		await selectView(browser, 'trading');
+		vm.runInNewContext('dispatchSseEvent(\'auto-trade-outcome\', { status: \'unknown\', reservationId: \'res-1\' })', browser.context);
+		const link = find(browser.elementsById.view, (node) => node.tagName === 'A' && node.textContent === 'Open reconciliation queue');
+		const params = new URLSearchParams(link.href.split('?')[1]);
+		expect(params.get('backend')).toBe(origin);
+		expect(params.get('reservationId')).toBe('res-1');
+		const destinationCalls = [];
+		const destination = createBrowser({ storedKey: 'test-key', location: { hostname: 'cabros-bot.web.app', search: link.href }, fetchImpl: async (url) => {
+			destinationCalls.push(url);
+			return response(url === '/openapi.json' ? contract : {});
+		} });
+		await flush();
+		const tab = find(destination.elementsById.view, (node) => node.tagName === 'BUTTON' && node.textContent.includes('Reconciliation Queue'));
+		expect(tab.getAttribute('aria-selected')).toBe('true');
+		expect(destinationCalls.some((url) => url.startsWith(`${origin}/api/trading/binance/reconciliation`))).toBe(true);
+	});
+	it('requires confirmation before an operator mutation through the real entry point', async () => {
+		const calls = [];
+		const browser = createBrowser({ storedKey: 'test-key', confirm: () => false, fetchImpl: async (url, options) => {
+			calls.push({ url, method: options?.method });
+			if (url === '/openapi.json') return response(contract);
+			if (url === '/api/trading/binance/pause') return response({ state: { effectiveState: 'open', blocked: false } });
+			return response({});
+		} });
+		await selectView(browser, 'trading');
+		await flush();
+		const center = find(browser.elementsById.view, (node) => String(node.className).includes('control-center'));
+		const pause = find(center, (node) => node.tagName === 'BUTTON' && node.textContent === 'Pause');
+		await pause.dispatch('click');
+		expect(calls.some((call) => call.url === '/api/trading/binance/pause' && call.method === 'POST')).toBe(false);
+	});
+	it('updates from SSE and unsubscribes after leaving Trading', async () => {
+		const pauseCalls = [];
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			if (url === '/api/trading/binance/pause') {
+				pauseCalls.push(url);
+				return response({ state: { effectiveState: 'open', blocked: false } });
+			}
+			return response({});
+		} });
+		await selectView(browser, 'trading');
+		vm.runInNewContext('dispatchSseEvent(\'auto-trade-outcome\', { status: \'submitted\', orderStatus: \'FILLED\', symbol: \'BTCUSDT\' })', browser.context);
+		expect(browser.elementsById.view.textContent).toContain('Filled');
+		vm.runInNewContext('dispatchSseEvent(\'trading-auto-paused\', {})', browser.context);
+		await flush();
+		expect(pauseCalls.length).toBeGreaterThan(1);
+		const oldView = find(browser.elementsById.view, (node) => String(node.className).includes('control-center'));
+		await selectView(browser, 'status');
+		const before = oldView.textContent;
+		vm.runInNewContext('dispatchSseEvent(\'auto-trade-outcome\', { status: \'failed\', symbol: \'DETACHED\' })', browser.context);
+		await flush();
+		expect(oldView.textContent).toBe(before);
+	});
+
 });
