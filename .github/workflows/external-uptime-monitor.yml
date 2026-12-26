@@ -13,6 +13,10 @@ name: External Uptime Monitor
 #                               (default: https://cabros-crypto-bot-telegram.onrender.com)
 #   UPTIME_MONITOR_CHECK_DOCS   also probe the public /docs contract (default: true)
 #   UPTIME_MONITOR_TIMEOUT_MS   per-request deadline in ms (default: 10000)
+#   UPTIME_MONITOR_TARGET_ROLE      active or standby (default: active)
+#   UPTIME_MONITOR_STANDBY_STATE    enabled or suspended when standby (default: enabled)
+#   UPTIME_MONITOR_RUNNER_VANTAGE   github-hosted, openclaw-tailnet, or self-hosted
+#   UPTIME_MONITOR_READINESS_PATH   optional separate readiness probe path (e.g. /readyz)
 #
 # Configuration — repository secrets (both optional):
 #   TELEGRAM_BOT_TOKEN                    admin-notifications bot token
@@ -96,6 +100,10 @@ jobs:
           UPTIME_MONITOR_BASE_URL: ${{ inputs.base_url || vars.UPTIME_MONITOR_BASE_URL || 'https://cabros-crypto-bot-telegram.onrender.com' }}
           UPTIME_MONITOR_CHECK_DOCS: ${{ vars.UPTIME_MONITOR_CHECK_DOCS || 'true' }}
           UPTIME_MONITOR_TIMEOUT_MS: ${{ vars.UPTIME_MONITOR_TIMEOUT_MS || '10000' }}
+          UPTIME_MONITOR_TARGET_ROLE: ${{ vars.UPTIME_MONITOR_TARGET_ROLE || 'active' }}
+          UPTIME_MONITOR_STANDBY_STATE: ${{ vars.UPTIME_MONITOR_STANDBY_STATE || 'enabled' }}
+          UPTIME_MONITOR_RUNNER_VANTAGE: ${{ vars.UPTIME_MONITOR_RUNNER_VANTAGE || 'github-hosted' }}
+          UPTIME_MONITOR_READINESS_PATH: ${{ vars.UPTIME_MONITOR_READINESS_PATH || '' }}
           UPTIME_MONITOR_PREVIOUS_CONCLUSION: ${{ steps.prev.outputs.conclusion }}
           # A manual workflow_dispatch defaults to no paging so an operator test
           # run cannot page the admin chat; `force_page` opts back in. Scheduled

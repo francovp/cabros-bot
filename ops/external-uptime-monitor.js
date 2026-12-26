@@ -56,10 +56,16 @@ const fs = require('fs');
 
 const DEFAULT_BASE_URL = 'https://cabros-crypto-bot-telegram.onrender.com';
 const DEFAULT_HEALTHCHECK_PATH = '/healthcheck';
+const DEFAULT_READINESS_PATH = '/readyz';
 const DEFAULT_DOCS_PATH = '/docs';
 const DEFAULT_TIMEOUT_MS = 10000;
 const DEFAULT_PAGING_TIMEOUT_MS = 8000;
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
+
+const TARGET_ROLES = new Set(['active', 'standby']);
+const STANDBY_STATES = new Set(['enabled', 'suspended']);
+const RUNNER_VANTAGES = new Set(['github-hosted', 'openclaw-tailnet', 'self-hosted']);
+const PRIVATE_VANTAGES = new Set(['openclaw-tailnet']);
 
 const EXIT_CODES = {
 	UP: 0,
@@ -165,9 +171,15 @@ function parseArgs(argv = [], env = {}) {
 		timeoutMs: env.UPTIME_MONITOR_TIMEOUT_MS,
 		checkDocs: env.UPTIME_MONITOR_CHECK_DOCS,
 		healthcheckPath: env.UPTIME_MONITOR_HEALTHCHECK_PATH,
+		readinessPath: env.UPTIME_MONITOR_READINESS_PATH,
 		docsPath: env.UPTIME_MONITOR_DOCS_PATH,
 		previousConclusion: env.UPTIME_MONITOR_PREVIOUS_CONCLUSION,
 		pagingDisabled: env.UPTIME_MONITOR_DISABLE_PAGE,
+		targetRole: env.UPTIME_MONITOR_TARGET_ROLE,
+		standbyState: env.UPTIME_MONITOR_STANDBY_STATE,
+		runnerVantage: env.UPTIME_MONITOR_RUNNER_VANTAGE,
+		lastSuccessAt: env.UPTIME_MONITOR_LAST_SUCCESS_AT,
+		targetsJson: env.UPTIME_MONITOR_TARGETS_JSON,
 	};
 	const flags = new Set();
 
@@ -199,11 +211,29 @@ function parseArgs(argv = [], env = {}) {
 		case 'healthcheck-path':
 			raw.healthcheckPath = normalizeFlagValue('--healthcheck-path', value);
 			break;
+		case 'readiness-path':
+			raw.readinessPath = normalizeFlagValue('--readiness-path', value);
+			break;
 		case 'docs-path':
 			raw.docsPath = normalizeFlagValue('--docs-path', value);
 			break;
 		case 'previous-conclusion':
 			raw.previousConclusion = normalizeFlagValue('--previous-conclusion', value);
+			break;
+		case 'target-role':
+			raw.targetRole = normalizeFlagValue('--target-role', value);
+			break;
+		case 'standby-state':
+			raw.standbyState = normalizeFlagValue('--standby-state', value);
+			break;
+		case 'runner-vantage':
+			raw.runnerVantage = normalizeFlagValue('--runner-vantage', value);
+			break;
+		case 'last-success-at':
+			raw.lastSuccessAt = normalizeFlagValue('--last-success-at', value);
+			break;
+		case 'targets-file':
+			raw.targetsJson = fs.readFileSync(normalizeFlagValue('--targets-file', value), 'utf8');
 			break;
 		case 'no-page':
 			raw.pagingDisabled = true;
@@ -214,7 +244,7 @@ function parseArgs(argv = [], env = {}) {
 		flags.add(name);
 	}
 
-	return resolveOptions({ ...raw, pagingDisabled: parseBoolean(raw.pagingDisabled, false) || flags.has('no-page') });
+	return resolveOptions({ ...raw, pagingDisabled: parseBoolean(raw.pagingDisabled, false) || flags.has('no-page') }, env);
 }
 
 /**
@@ -229,23 +259,191 @@ function resolveOptions(input = {}, env = {}) {
 		timeoutMs: input.timeoutMs !== undefined ? input.timeoutMs : env.UPTIME_MONITOR_TIMEOUT_MS,
 		checkDocs: input.checkDocs !== undefined ? input.checkDocs : env.UPTIME_MONITOR_CHECK_DOCS,
 		healthcheckPath: input.healthcheckPath !== undefined ? input.healthcheckPath : env.UPTIME_MONITOR_HEALTHCHECK_PATH,
+		readinessPath: input.readinessPath !== undefined ? input.readinessPath : env.UPTIME_MONITOR_READINESS_PATH,
 		docsPath: input.docsPath !== undefined ? input.docsPath : env.UPTIME_MONITOR_DOCS_PATH,
 		previousConclusion: input.previousConclusion !== undefined
 			? input.previousConclusion
 			: env.UPTIME_MONITOR_PREVIOUS_CONCLUSION,
 		pagingDisabled: input.pagingDisabled !== undefined ? input.pagingDisabled : env.UPTIME_MONITOR_DISABLE_PAGE,
+		targetRole: input.targetRole !== undefined ? input.targetRole : env.UPTIME_MONITOR_TARGET_ROLE,
+		standbyState: input.standbyState !== undefined ? input.standbyState : env.UPTIME_MONITOR_STANDBY_STATE,
+		runnerVantage: input.runnerVantage !== undefined ? input.runnerVantage : env.UPTIME_MONITOR_RUNNER_VANTAGE,
+		lastSuccessAt: input.lastSuccessAt !== undefined ? input.lastSuccessAt : env.UPTIME_MONITOR_LAST_SUCCESS_AT,
+		targetsJson: input.targetsJson !== undefined ? input.targetsJson : env.UPTIME_MONITOR_TARGETS_JSON,
 	};
+	const targetRole = String(raw.targetRole ?? '').trim().toLowerCase() || 'active';
+	const standbyStateRaw = String(raw.standbyState ?? '').trim().toLowerCase();
+	const runnerVantage = String(raw.runnerVantage ?? '').trim().toLowerCase() || 'github-hosted';
+	const readinessPathRaw = typeof raw.readinessPath === 'string' ? raw.readinessPath.trim() : '';
+	const lastSuccessRaw = typeof raw.lastSuccessAt === 'string' ? raw.lastSuccessAt.trim() : '';
 	return {
 		baseUrl: raw.baseUrl === undefined || String(raw.baseUrl).trim() === '' ? DEFAULT_BASE_URL : String(raw.baseUrl).trim(),
 		timeoutMs: parsePositiveInteger(raw.timeoutMs, DEFAULT_TIMEOUT_MS),
 		checkDocs: parseBoolean(raw.checkDocs, true),
 		healthcheckPath: normalizePath(raw.healthcheckPath, DEFAULT_HEALTHCHECK_PATH),
+		readinessPath: readinessPathRaw ? normalizePath(readinessPathRaw, DEFAULT_READINESS_PATH) : '',
 		docsPath: normalizePath(raw.docsPath, DEFAULT_DOCS_PATH),
 		previousConclusion: raw.previousConclusion === undefined || String(raw.previousConclusion).trim() === ''
 			? 'none'
 			: normalizeConclusion(raw.previousConclusion),
 		pagingDisabled: parseBoolean(raw.pagingDisabled, false),
+		targetRole,
+		standbyState: targetRole === 'standby' ? (standbyStateRaw || 'enabled') : (standbyStateRaw || null),
+		runnerVantage,
+		lastSuccessAt: lastSuccessRaw || null,
+		targetsJson: typeof raw.targetsJson === 'string' && raw.targetsJson.trim() !== '' ? raw.targetsJson.trim() : '',
 	};
+}
+
+function normalizeIsoTimestamp(value) {
+	if (!value || typeof value !== 'string') {
+		return null;
+	}
+	const ms = Date.parse(value);
+	return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
+
+/**
+ * Validates and normalizes explicit multi-target monitoring configuration.
+ * Refuses ambiguous definitions (empty list, zero active targets, duplicate IDs,
+ * duplicate origins, active/standby collision, invalid role/state/vantage, or
+ * credential-bearing URLs) with an actionable error instead of falling back to
+ * a stale hardcoded host.
+ */
+function parseTargetConfig(rawInput) {
+	let parsed = rawInput;
+	if (typeof rawInput === 'string') {
+		try {
+			parsed = JSON.parse(rawInput);
+		} catch (error) {
+			return { error: 'UPTIME_MONITOR_TARGETS_JSON is not valid JSON' };
+		}
+	}
+	if (!Array.isArray(parsed) || parsed.length === 0) {
+		return { error: 'target configuration must be a non-empty array' };
+	}
+
+	const targets = [];
+	const seenIds = new Set();
+	const seenOrigins = new Map();
+	let activeCount = 0;
+
+	for (let index = 0; index < parsed.length; index += 1) {
+		const entry = parsed[index];
+		if (!isPlainObject(entry)) {
+			return { error: `target[${index}] must be an object` };
+		}
+		const id = String(entry.id || '').trim();
+		if (!id) {
+			return { error: `target[${index}] is missing required field "id"` };
+		}
+		if (seenIds.has(id)) {
+			return { error: `duplicate target id "${id}"` };
+		}
+		seenIds.add(id);
+
+		const role = String(entry.role || '').trim().toLowerCase();
+		if (!TARGET_ROLES.has(role)) {
+			return { error: `target "${id}" has invalid role "${role}" (expected "active" or "standby")` };
+		}
+
+		const resolved = resolveBaseUrl(entry.baseUrl);
+		if (resolved.error) {
+			return { error: `target "${id}" has invalid baseUrl: ${resolved.error}` };
+		}
+
+		const priorRole = seenOrigins.get(resolved.origin);
+		if (priorRole !== undefined) {
+			return {
+				error: `ambiguous target origin "${resolved.origin}" configured more than once (${priorRole} and ${role})`,
+			};
+		}
+		seenOrigins.set(resolved.origin, role);
+
+		const expectedStateRaw = entry.expectedState !== undefined ? String(entry.expectedState).trim().toLowerCase() : '';
+		let expectedState = null;
+		if (role === 'standby') {
+			expectedState = expectedStateRaw || 'enabled';
+			if (!STANDBY_STATES.has(expectedState)) {
+				return { error: `target "${id}" has invalid expectedState "${expectedState}" (expected "enabled" or "suspended")` };
+			}
+		} else if (expectedStateRaw && expectedStateRaw !== 'enabled') {
+			return { error: `active target "${id}" cannot have expectedState "${expectedStateRaw}"` };
+		} else {
+			expectedState = 'enabled';
+		}
+
+		const requiredVantage = entry.requiredVantage !== undefined
+			? String(entry.requiredVantage).trim().toLowerCase()
+			: 'github-hosted';
+		if (!RUNNER_VANTAGES.has(requiredVantage)) {
+			return { error: `target "${id}" has invalid requiredVantage "${requiredVantage}"` };
+		}
+
+		if (role === 'active') {
+			activeCount += 1;
+		}
+
+		targets.push({
+			id,
+			role,
+			origin: resolved.origin,
+			baseUrl: resolved.origin,
+			expectedState,
+			requiredVantage,
+			checkDocs: parseBoolean(entry.checkDocs, true),
+			healthcheckPath: normalizePath(entry.healthcheckPath, DEFAULT_HEALTHCHECK_PATH),
+			readinessPath: entry.readinessPath ? normalizePath(entry.readinessPath, DEFAULT_READINESS_PATH) : '',
+			lastSuccessAt: normalizeIsoTimestamp(entry.lastSuccessAt),
+		});
+	}
+
+	if (activeCount === 0) {
+		return { error: 'target configuration must declare at least one "active" target' };
+	}
+
+	return { targets };
+}
+
+/**
+ * Checks whether the current runner vantage can validly reach a target.
+ * A private tailnet target evaluated from a public GitHub-hosted runner
+ * yields `COVERAGE_UNKNOWN` rather than a false UP or DOWN claim.
+ */
+function isVantageCompatible(requiredVantage, currentVantage) {
+	const req = String(requiredVantage || 'github-hosted').trim().toLowerCase();
+	const cur = String(currentVantage || 'github-hosted').trim().toLowerCase();
+	if (PRIVATE_VANTAGES.has(req) && cur !== req) {
+		return false;
+	}
+	return true;
+}
+
+/**
+ * Probes an optional readiness endpoint (e.g. /readyz) separately from
+ * liveness (/healthcheck) so process health and dependency readiness are
+ * reported independently.
+ */
+function probeReadiness(baseUrl, options, fetchImpl) {
+	return fetchEndpoint(`${baseUrl}${options.readinessPath}`, { timeoutMs: options.timeoutMs, fetchImpl })
+		.then((outcome) => {
+			const check = buildCheck(options.readinessPath, outcome);
+			if (outcome.reason) {
+				return { ok: false, check };
+			}
+			if (outcome.httpStatus !== 200) {
+				check.reason = `http_${outcome.httpStatus}`;
+				return { ok: false, check };
+			}
+			const payload = parseJsonSafe(outcome.body);
+			if (isPlainObject(payload) && payload.ready === false) {
+				check.reason = 'not_ready';
+				return { ok: false, check };
+			}
+			check.ok = true;
+			check.reason = 'ok';
+			return { ok: true, check };
+		});
 }
 
 /**
@@ -479,6 +677,199 @@ async function run(options = {}, deps = {}) {
 }
 
 /**
+ * Evaluates a single role-aware target (active or standby) and reports liveness
+ * and readiness separately, along with actual probed origin, last successful
+ * observation timestamp, and runner coverage.
+ */
+async function evaluateSingleTarget(target, options = {}, deps = {}) {
+	const fetchImpl = deps.fetchImpl || global.fetch;
+	const now = deps.now || Date.now;
+	const currentVantage = options.runnerVantage || 'github-hosted';
+	const startedAt = now();
+
+	if (!isVantageCompatible(target.requiredVantage, currentVantage)) {
+		const finishedAt = now();
+		return {
+			id: target.id,
+			role: target.role,
+			origin: target.origin,
+			baseUrl: target.origin,
+			expectedState: target.expectedState,
+			requiredVantage: target.requiredVantage,
+			runnerVantage: currentVantage,
+			coverage: 'unknown',
+			intentional: false,
+			status: 'unknown',
+			reason: 'COVERAGE_UNKNOWN',
+			exitCode: EXIT_CODES.HEALTHCHECK_UNREACHABLE,
+			checkedAt: new Date(finishedAt).toISOString(),
+			lastSuccessAt: normalizeIsoTimestamp(target.lastSuccessAt),
+			durationMs: Math.max(0, finishedAt - startedAt),
+			liveness: { path: target.healthcheckPath, httpStatus: null, ok: false, reason: 'vantage_unreachable' },
+			readiness: target.readinessPath
+				? { path: target.readinessPath, httpStatus: null, ok: false, reason: 'vantage_unreachable' }
+				: null,
+			docs: null,
+			checks: [{ path: target.healthcheckPath, httpStatus: null, ok: false, reason: 'vantage_unreachable' }],
+		};
+	}
+
+	const probeOpts = {
+		timeoutMs: options.timeoutMs || DEFAULT_TIMEOUT_MS,
+		healthcheckPath: target.healthcheckPath || DEFAULT_HEALTHCHECK_PATH,
+		readinessPath: target.readinessPath || '',
+		docsPath: options.docsPath || DEFAULT_DOCS_PATH,
+		checkDocs: target.checkDocs !== false,
+	};
+
+	const health = await probeHealthcheck(target.origin, probeOpts, fetchImpl);
+	const checks = [health.check];
+	let readiness = null;
+	let docs = null;
+	let verdict = health.verdict;
+
+	if (probeOpts.readinessPath) {
+		const readinessOutcome = await probeReadiness(target.origin, probeOpts, fetchImpl);
+		readiness = readinessOutcome.check;
+		checks.push(readinessOutcome.check);
+	}
+
+	if (probeOpts.checkDocs) {
+		const docsOutcome = await probeDocs(target.origin, probeOpts, fetchImpl);
+		docs = docsOutcome.check;
+		checks.push(docsOutcome.check);
+		if (verdict === EXIT_CODES.UP) {
+			verdict = docsOutcome.verdict;
+		}
+	}
+
+	const finishedAt = now();
+	const checkedAt = new Date(finishedAt).toISOString();
+	const ok = verdict === EXIT_CODES.UP && (readiness === null || readiness.ok === true);
+	const isSuspendedStandby = target.role === 'standby' && target.expectedState === 'suspended' && !health.check.ok;
+
+	let status;
+	let reason;
+	let intentional = false;
+	if (isSuspendedStandby) {
+		status = 'suspended_standby';
+		reason = 'STANDBY_SUSPENDED';
+		intentional = true;
+	} else if (target.role === 'standby' && !ok) {
+		status = 'standby_down';
+		reason = health.check.ok && readiness && !readiness.ok ? 'READINESS_NOT_READY' : reasonNameForExitCode(verdict);
+	} else if (ok) {
+		status = 'up';
+		reason = 'UP';
+	} else if (health.check.ok && readiness && !readiness.ok) {
+		status = 'degraded';
+		reason = 'READINESS_NOT_READY';
+	} else {
+		status = 'down';
+		reason = reasonNameForExitCode(verdict);
+	}
+
+	return {
+		id: target.id,
+		role: target.role,
+		origin: target.origin,
+		baseUrl: target.origin,
+		expectedState: target.expectedState,
+		requiredVantage: target.requiredVantage,
+		runnerVantage: currentVantage,
+		coverage: 'observed',
+		intentional,
+		status,
+		reason,
+		exitCode: isSuspendedStandby ? EXIT_CODES.UP : (ok ? EXIT_CODES.UP : verdict),
+		checkedAt,
+		lastSuccessAt: ok ? checkedAt : normalizeIsoTimestamp(target.lastSuccessAt),
+		durationMs: Math.max(0, finishedAt - startedAt),
+		liveness: health.check,
+		readiness,
+		docs,
+		checks,
+	};
+}
+
+/**
+ * Evaluates a list of role-aware targets without allowing standby outages or
+ * intentional standby suspension to label the active production service down.
+ */
+async function evaluateTargets(rawTargets, options = {}, deps = {}) {
+	const parsed = parseTargetConfig(rawTargets);
+	if (parsed.error) {
+		const invalid = buildInvalidBaseUrlResult(parsed.error);
+		return { ...invalid, targets: [], activeStatus: 'unknown', standbyStatus: 'none' };
+	}
+
+	const results = [];
+	for (const target of parsed.targets) {
+		results.push(await evaluateSingleTarget(target, options, deps));
+	}
+
+	const activeResults = results.filter((entry) => entry.role === 'active');
+	const standbyResults = results.filter((entry) => entry.role === 'standby');
+
+	const activeDown = activeResults.find((entry) => entry.status === 'down' || entry.status === 'degraded');
+	const activeUnknown = activeResults.find((entry) => entry.status === 'unknown');
+	const activeUp = activeResults.every((entry) => entry.status === 'up');
+
+	let activeStatus = 'up';
+	let overallStatus = 'up';
+	let overallReason = 'UP';
+	let overallExitCode = EXIT_CODES.UP;
+
+	if (activeDown) {
+		activeStatus = activeDown.status;
+		overallStatus = activeDown.status;
+		overallReason = activeDown.reason;
+		overallExitCode = activeDown.exitCode || EXIT_CODES.HEALTHCHECK_UNREACHABLE;
+	} else if (activeUnknown) {
+		activeStatus = 'unknown';
+		overallStatus = 'unknown';
+		overallReason = 'COVERAGE_UNKNOWN';
+		overallExitCode = EXIT_CODES.HEALTHCHECK_UNREACHABLE;
+	} else if (!activeUp) {
+		activeStatus = 'down';
+		overallStatus = 'down';
+		overallReason = 'HEALTHCHECK_UNREACHABLE';
+		overallExitCode = EXIT_CODES.HEALTHCHECK_UNREACHABLE;
+	}
+
+	let standbyStatus = 'none';
+	if (standbyResults.length > 0) {
+		if (standbyResults.every((entry) => entry.status === 'up')) {
+			standbyStatus = 'up';
+		} else if (standbyResults.some((entry) => entry.status === 'standby_down')) {
+			standbyStatus = 'standby_down';
+		} else if (standbyResults.some((entry) => entry.status === 'suspended_standby')) {
+			standbyStatus = 'suspended_standby';
+		} else {
+			standbyStatus = 'unknown';
+		}
+	}
+
+	const primary = activeResults[0];
+	return {
+		status: overallStatus,
+		reason: overallReason,
+		exitCode: overallExitCode,
+		baseUrl: primary.origin,
+		origin: primary.origin,
+		role: primary.role,
+		coverage: primary.coverage,
+		checkedAt: primary.checkedAt,
+		durationMs: results.reduce((sum, item) => sum + item.durationMs, 0),
+		activeStatus,
+		standbyStatus,
+		targets: results,
+		checks: primary.checks,
+		paging: { attempted: false, delivered: false, reason: 'not_evaluated' },
+	};
+}
+
+/**
  * Pure state-transition decision for operator paging.
  *
  * Returns `'down'` on the first failing run after a passing/absent one,
@@ -494,6 +885,38 @@ function shouldPage({ ok, previousConclusion }) {
 		return wasFailing ? 'recovered' : null;
 	}
 	return wasFailing ? null : 'down';
+}
+
+/**
+ * Role-aware paging transition decision. Intentional standby suspension never
+ * pages as an active outage, and standby outages do not trigger active-down
+ * paging. Duplicate transitions remain suppressed.
+ */
+function shouldPageTarget({ role = 'active', status, intentional = false, previousState = 'none' }) {
+	if (role === 'standby') {
+		if (intentional || status === 'suspended_standby') {
+			return null;
+		}
+		if (status === 'standby_down') {
+			return previousState === 'standby_down' ? null : 'standby_down';
+		}
+		if (status === 'up' && previousState === 'standby_down') {
+			return 'standby_recovered';
+		}
+		return null;
+	}
+	if (status === 'unknown') {
+		return previousState === 'unknown' ? null : 'coverage_unknown';
+	}
+	if (status === 'up') {
+		return (previousState === 'down' || previousState === 'degraded' || previousState === 'unknown')
+			? 'recovered'
+			: null;
+	}
+	if (status === 'down' || status === 'degraded') {
+		return (previousState === 'down' || previousState === 'degraded') ? null : 'down';
+	}
+	return null;
 }
 
 function buildTelegramMessage(result, transition) {
@@ -639,7 +1062,11 @@ async function main(deps = {}) {
 	let result;
 	try {
 		options = parseArgs(argv, env);
-		result = await run(options, { fetchImpl, env, now: deps.now });
+		if (options.targetsJson) {
+			result = await evaluateTargets(options.targetsJson, options, { fetchImpl, env, now: deps.now });
+		} else {
+			result = await run(options, { fetchImpl, env, now: deps.now });
+		}
 	} catch (error) {
 		console.warn('[uptime-monitor] failed to evaluate monitor:', error && error.message);
 		// A monitor that cannot even parse its own arguments is still an outage
@@ -670,22 +1097,32 @@ async function main(deps = {}) {
 module.exports = {
 	CREDENTIAL_QUERY_MARKERS,
 	DEFAULT_BASE_URL,
+	DEFAULT_READINESS_PATH,
 	DEFAULT_TIMEOUT_MS,
 	EXIT_CODES,
 	FAILURE_CONCLUSIONS,
+	RUNNER_VANTAGES,
+	STANDBY_STATES,
+	TARGET_ROLES,
 	appendStepSummary,
 	buildTelegramMessage,
+	evaluateSingleTarget,
+	evaluateTargets,
 	fetchEndpoint,
 	formatSummary,
+	isVantageCompatible,
 	main,
 	parseArgs,
+	parseTargetConfig,
 	probeDocs,
+	probeReadiness,
 	resolveOptions,
 	probeHealthcheck,
 	resolveBaseUrl,
 	run,
 	sendTelegramPage,
 	shouldPage,
+	shouldPageTarget,
 };
 
 if (require.main === module) {

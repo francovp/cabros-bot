@@ -20,6 +20,9 @@ name: External Uptime Watchdog
 # Configuration — repository variables (both optional):
 #   UPTIME_WATCHDOG_MAX_AGE_MINUTES  how stale the last monitor run may be
 #                                   (default: 30; the monitor runs every 5)
+#   UPTIME_WATCHDOG_TARGETS_JSON    optional JSON array of additional active target
+#                                   workflows to check independently for freshness
+#                                   (see docs/monitoring.md)
 
 on:
   schedule:
