@@ -608,3 +608,35 @@ cabros-fields, cabros-result { display: block; min-width: 0; }
 .chart-data-table td {
   font-variant-numeric: tabular-nums;
 }
+
+/* Orders & Execution Desk (#1688) */
+.orders-desk { display: grid; gap: 1rem; }
+.orders-desk-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: .75rem; }
+.orders-desk-header h2 { margin: 0; font-size: 1.2rem; }
+.orders-desk-subtitle { margin: .25rem 0 0; color: var(--muted); font-size: .85rem; }
+.orders-desk-status { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.orders-tabs { display: flex; flex-wrap: wrap; gap: .4rem; border-bottom: 1px solid var(--border); padding-bottom: .5rem; }
+.orders-tab { border: 1px solid var(--border-bright); border-radius: var(--radius-sm); background: var(--panel-soft); color: inherit; padding: .42rem .75rem; font-size: .82rem; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; }
+.orders-tab[aria-selected="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.orders-tab-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 1.25rem; height: 1.25rem; padding: 0 .35rem; border-radius: 999px; background: var(--panel); border: 1px solid var(--border-bright); font-size: .7rem; font-family: var(--font-mono); }
+.orders-tab-badge-warn { background: var(--danger-soft, rgba(220, 38, 38, .15)); border-color: var(--danger, #dc2626); color: var(--danger, #dc2626); }
+.orders-panel { display: grid; gap: .85rem; }
+.orders-panel[hidden] { display: none; }
+.orders-toolbar { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-end; }
+.orders-partial-errors { border: 1px solid var(--danger, #dc2626); border-radius: var(--radius-sm); padding: .6rem .8rem; background: var(--danger-soft, rgba(220, 38, 38, .08)); }
+.orders-fill-bar { width: 100%; height: .45rem; border-radius: 999px; background: var(--border); overflow: hidden; margin-top: .25rem; }
+.orders-fill-bar-inner { height: 100%; background: var(--accent); transition: width .2s ease; }
+.orders-bracket-levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; padding: .55rem .7rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel-soft); }
+.orders-level-item { display: grid; gap: .15rem; }
+.orders-level-label { font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
+.orders-level-value { font-family: var(--font-mono); font-size: .88rem; font-weight: 700; }
+.orders-confirm-panel { border: 1px solid var(--danger, #dc2626); border-radius: var(--radius-sm); padding: .65rem .8rem; background: var(--panel-soft); display: grid; gap: .5rem; }
+.orders-confirm-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.orders-observation-panel { border: 1px solid var(--border-bright); border-radius: var(--radius-sm); padding: .65rem .8rem; background: var(--panel-soft); display: grid; gap: .4rem; }
+.orders-preview-panel { border: 1px dashed var(--border-bright); border-radius: var(--radius-sm); padding: .65rem .8rem; background: var(--panel-soft); display: grid; gap: .4rem; margin-top: .5rem; }
+.orders-payload-details summary { cursor: pointer; font-size: .8rem; color: var(--muted); font-weight: 700; }
+.orders-payload-pre { margin: .4rem 0 0; padding: .55rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--panel); font-family: var(--font-mono); font-size: .74rem; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.orders-row-actions { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; margin-top: .45rem; }
+.orders-ticket-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1rem; align-items: start; }
+.orders-audit-item { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .65rem .8rem; background: var(--panel-soft); display: grid; gap: .35rem; }
+.orders-reconcile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 1rem; align-items: start; }
