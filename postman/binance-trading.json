@@ -7223,6 +7223,63 @@
 					}
 				},
 				"response": []
+			},
+			{
+				"name": "GET Auto-Trade Gate Decisions (invalid limit - 400)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test(\"status is 400\", function () {",
+								"    pm.response.to.have.status(400);",
+								"});",
+								"pm.test(\"returns INVALID_REQUEST\", function () {",
+								"    var json = pm.response.json();",
+								"    pm.expect(json.success).to.eql(false);",
+								"    pm.expect(json.code).to.eql(\"INVALID_REQUEST\");",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						}
+					],
+					"url": {
+						"raw": "{{baseUrl}}/api/trading/auto-trade/decisions?limit=200",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"trading",
+							"auto-trade",
+							"decisions"
+						],
+						"query": [
+							{
+								"key": "limit",
+								"value": "200"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "Invalid query parameter",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"limit must be an integer between 1 and 100\",\n  \"code\": \"INVALID_REQUEST\",\n  \"retryable\": false\n}"
+					}
+				]
 			}
 		]
 	},
