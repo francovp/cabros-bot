@@ -107,6 +107,7 @@ describe('control center view', () => {
 		expect(content).toContain('read_timeout');
 		expect(content).toContain('12345678901234567890.00000001');
 		expect(content).toContain('80%');
+		expect(nodes.some((node) => node.role === 'status' && node['aria-live'] === 'polite')).toBe(true);
 		expect(nodes.filter((node) => node.tagName === 'button').map((node) => node.textContent)).not.toContain('Resume');
 	});
 	test('operator mutation requires confirmation and uses the mocked transport only', async () => {

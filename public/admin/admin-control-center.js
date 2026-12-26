@@ -103,6 +103,8 @@
 		root.append(el('h2', t.title));
 		const kill = section(t.kill);
 		const killBody = el('div');
+		killBody.setAttribute('role', 'status');
+		killBody.setAttribute('aria-live', 'polite');
 		kill.append(killBody);
 		root.append(kill);
 		const risk = section(t.risk);
@@ -124,6 +126,8 @@
 		root.append(sandbox);
 		const stream = section(t.stream);
 		const streamBody = el('div');
+		streamBody.setAttribute('role', 'log');
+		streamBody.setAttribute('aria-live', 'polite');
 		stream.append(streamBody);
 		root.append(stream);
 
