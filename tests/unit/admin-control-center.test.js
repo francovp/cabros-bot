@@ -107,6 +107,8 @@ describe('control center view', () => {
 		expect(content).toContain('read_timeout');
 		expect(content).toContain('12345678901234567890.00000001');
 		expect(content).toContain('80%');
+		expect(content).toContain('Auto-trade enabled (ENABLE_AUTO_TRADE): Yes');
+		expect(content).toContain('Policy gate configuration: Unknown');
 		expect(nodes.some((node) => node.role === 'status' && node['aria-live'] === 'polite')).toBe(true);
 		expect(nodes.filter((node) => node.tagName === 'button').map((node) => node.textContent)).not.toContain('Resume');
 	});
@@ -152,7 +154,7 @@ describe('control center view', () => {
 			captureResponseStatus(403);
 			return undefined;
 		});
-		const button = flatten(view).find((node) => node.textContent === 'Refresh');
+		const button = flatten(view).filter((node) => node.textContent === 'Refresh')[1];
 		await button.listeners.click();
 		expect(flatten(view).map((node) => node.textContent).join(' ')).toContain('Access denied (403)');
 	});
@@ -160,15 +162,19 @@ describe('control center view', () => {
 		const { view, listeners, request } = setup();
 		await settle();
 		expect(flatten(view).some((node) => node.tagName === 'table')).toBe(true);
+		const initialStatusCalls = request.mock.calls.filter(([args]) => args.path === '/api/status').length;
 		[...listeners][0]('auto-trade-outcome', { status: 'unknown', reservationId: 'res-1', symbol: 'BTCUSDT' });
+		await settle();
+		expect(request.mock.calls.filter(([args]) => args.path === '/api/status')).toHaveLength(initialStatusCalls + 1);
 		const link = flatten(view).find((node) => node.tagName === 'a' && node.href === '#control-reconciliation');
 		expect(link).toBeDefined();
 		link.listeners.click({ preventDefault: jest.fn() });
 		expect(request.mock.calls.some(([args]) => args.path.includes('/reconciliation/'))).toBe(false);
-		request.mockImplementation(async ({ path }) => path.endsWith('/res-1') ? { reservation: { state: 'ambiguous' } } : undefined);
+		request.mockImplementation(async ({ path }) => path.endsWith('/res-1') ? { reservation: { status: 'ambiguous', signalContext: { symbol: 'BTCUSDT', side: 'BUY' } } } : undefined);
 		const button = flatten(view).find((node) => node.textContent === 'Load reconciliation');
 		await button.listeners.click();
 		expect(request).toHaveBeenCalledWith(expect.objectContaining({ path: '/api/trading/binance/reconciliation/res-1', definition: expect.objectContaining({ method: 'GET' }) }));
+		expect(flatten(view).map((node) => node.textContent).join(' ')).toContain('Symbol: BTCUSDT');
 	});
 	test('refreshes on control events and detaches the listener', async () => {
 		const { deps, listeners, request } = setup();
