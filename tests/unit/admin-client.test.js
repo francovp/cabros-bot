@@ -5987,13 +5987,15 @@ describe('admin browser client', () => {
 		});
 		await flush();
 		await selectView(browser, 'orders');
+		await flush();
 
 		const form = findForm(browser.elementsById.view, 'Place Spot bracket');
 		form.elements['bracket-symbol'].value = 'BTCUSDT';
 		await findButton(form, 'Load latest alert levels').dispatch('click');
 		await flush();
 
-		expect(requests[0][0]).toBe('/api/alerts?symbol=BTCUSDT&limit=1');
+		const alertReq = requests.find((r) => r[0] === '/api/alerts?symbol=BTCUSDT&limit=1');
+		expect(alertReq).toBeDefined();
 		expect(form.elements['bracket-side'].value).toBe('BUY');
 		expect(form.elements['bracket-entry-price'].value).toBe('60000');
 		expect(form.elements['bracket-stop-price'].value).toBe('58000');
@@ -6034,6 +6036,7 @@ describe('admin browser client', () => {
 		});
 		await flush();
 		await selectView(browser, 'orders');
+		await flush();
 
 		const form = findForm(browser.elementsById.view, 'Place Spot bracket');
 		form.elements['bracket-symbol'].value = 'BTCUSDT';
@@ -6073,6 +6076,7 @@ describe('admin browser client', () => {
 		});
 		await flush();
 		await selectView(browser, 'orders');
+		await flush();
 
 		const form = findForm(browser.elementsById.view, 'Place Spot bracket');
 		form.elements['bracket-symbol'].value = 'BTCUSDT';
@@ -6115,6 +6119,7 @@ describe('admin browser client', () => {
 		});
 		await flush();
 		await selectView(browser, 'orders');
+		await flush();
 
 		const form = findForm(browser.elementsById.view, 'Place Spot bracket');
 		form.elements['bracket-symbol'].value = 'BTCUSDT';
@@ -6253,6 +6258,8 @@ describe('admin browser client', () => {
 		});
 		await flush();
 		await selectView(browser, 'orders');
+		await flush();
+		requests.length = 0;
 
 		const detailForm = findForm(browser.elementsById.view, 'Get single order');
 		detailForm.elements.symbol.value = 'BTCUSDT';
@@ -6278,6 +6285,8 @@ describe('admin browser client', () => {
 		});
 		await flush();
 		await selectView(browser, 'orders');
+		await flush();
+		requests.length = 0;
 
 		const detailForm = findForm(browser.elementsById.view, 'Get single order');
 		detailForm.elements.symbol.value = 'BTCUSDT';
@@ -6315,6 +6324,8 @@ describe('admin browser client', () => {
 		});
 		await flush();
 		await selectView(browser, 'orders');
+		await flush();
+		requests.length = 0;
 
 		const detailForm = findForm(browser.elementsById.view, 'Get single order');
 		detailForm.elements.symbol.value = 'ETHUSDT';
@@ -6336,6 +6347,8 @@ describe('admin browser client', () => {
 		});
 		await flush();
 		await selectView(browser, 'orders');
+		await flush();
+		requests.length = 0;
 
 		const detailForm = findForm(browser.elementsById.view, 'Get single order');
 		detailForm.elements.symbol.value = 'ETHUSDT';
@@ -6365,6 +6378,8 @@ describe('admin browser client', () => {
 		});
 		await flush();
 		await selectView(browser, 'orders');
+		await flush();
+		requests.length = 0;
 
 		const detailForm = findForm(browser.elementsById.view, 'Get single order');
 		detailForm.elements.symbol.value = 'BTCUSDT';

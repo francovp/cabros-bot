@@ -3339,7 +3339,7 @@ const sendRequest = async ({
 		recordOutcome(REQUEST_OUTCOMES.SUPERSEDED);
 		return;
 	}
-	button.disabled = true;
+	if (button) button.disabled = true;
 	output.className = 'response-block';
 	output.replaceChildren(
 		element('span', { className: 'response-summary', text: summary }),
@@ -3389,7 +3389,7 @@ const sendRequest = async ({
 		if (!requestIsCurrent()) return;
 		showError(output, `${summary}\nNetwork error · ${elapsed} ms\n\n${window.CabrosAdminRequest.redactSecret(error.message, apiKey)}`);
 	} finally {
-		if (requestIsCurrent()) button.disabled = false;
+		if (button && requestIsCurrent()) button.disabled = false;
 	}
 };
 
@@ -5034,6 +5034,9 @@ const createOrdersDeps = () => ({
 	createResultTable,
 	canPerformMutation,
 	onSseEvent,
+	readConsoleParams,
+	onDetach: (fn) => { detachActiveViewPoll = fn; },
+	t: (typeof window !== 'undefined' && window.CabrosAdminI18n && window.CabrosAdminI18n.t) || undefined,
 });
 
 const formatOrderValue = (value) => {

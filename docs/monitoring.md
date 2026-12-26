@@ -280,6 +280,31 @@ A migration is exactly how the last monitor was lost: the new host was never reg
 - [ ] Watch one `external-uptime-watchdog.yml` run pass, so the monitor is known to be scheduled.
 - [ ] Confirm the previous platform's domain is intentionally released, not merely abandoned.
 
+#### Role-aware production monitoring (OpenClaw active vs Render standby, issue #1701)
+
+When OpenClaw production (`https://openclaw.tail5e4271.ts.net`) is active alongside an optional or suspended Render standby, monitoring MUST distinguish **role**, **runner vantage**, **liveness vs readiness**, and **stale/unknown vs DOWN** so a Render 503 never labels OpenClaw down and an unreachable private host never reads as healthy:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `UPTIME_MONITOR_TARGET_ROLE` | `active` | Declares whether the probed target is `active` or `standby`. |
+| `UPTIME_MONITOR_STANDBY_STATE` | `enabled` | Set to `suspended` for an intentionally suspended standby so 503/unreachable reports `STANDBY_SUSPENDED` (`intentional: true`) instead of paging as an outage. |
+| `UPTIME_MONITOR_RUNNER_VANTAGE` | `github-hosted` | Current runner vantage (`github-hosted`, `openclaw-tailnet`, or `self-hosted`). Private tailnet targets probed from `github-hosted` report `COVERAGE_UNKNOWN` instead of a false UP/DOWN verdict. |
+| `UPTIME_MONITOR_READINESS_PATH` | empty | Optional separate readiness probe path (e.g. `/readyz`), reported independently from liveness (`/healthcheck`). |
+| `UPTIME_MONITOR_TARGETS_JSON` | empty | Optional explicit JSON array of `{ id, role, baseUrl, expectedState, requiredVantage, checkDocs, readinessPath, lastSuccessAt }` targets. Rejects empty arrays, missing `active` targets, duplicate IDs/origins, and active/standby origin collisions. |
+| `UPTIME_WATCHDOG_TARGETS_JSON` | empty | Documented target schema for offline/external multi-target freshness checks via `node ops/external-uptime-watchdog.js --fixture=<path>`. The hosted `external-uptime-watchdog.yml` workflow intentionally keeps its checkout-free single-workflow check so it survives broken repository contents. |
+
+**Runner reachability and activation checklist (before switching production vars):**
+
+1. Confirm OpenClaw is probed from an authorized vantage (`openclaw-tailnet` self-hosted runner or external relay on the tailnet); never expose secrets on untrusted runners or assume GitHub-hosted runners can reach private tailnet hosts.
+2. Keep Render standby cost/bandwidth constraints and preview isolation intact — monitor production origins only, and set `expectedState: "suspended"` when Render standby is intentionally suspended.
+3. Verify offline before enabling:
+   ```bash
+   node ops/external-uptime-monitor.js --targets-file=/path/to/targets.json --runner-vantage=openclaw-tailnet --no-page
+   node ops/external-uptime-watchdog.js --fixture=/path/to/watchdog-fixture.json
+   ```
+4. Confirm each active target emits a completed run within `UPTIME_WATCHDOG_MAX_AGE_MINUTES` (30 minutes by default; e.g. a 182-minute gap fails with status `stale`).
+5. Review notification policy: active `down`, `unknown`, and `standby_down` transitions deduplicate per state; `suspended_standby` never pages as an accidental outage.
+
 ### Logs
 
 The application logs to stdout:
