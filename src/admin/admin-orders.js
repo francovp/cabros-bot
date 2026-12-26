@@ -942,6 +942,7 @@
 		};
 
 		previewButton.addEventListener('click', async () => {
+			const requestedVersion = formVersion;
 			const sym = trimFormValue(symbol.value).toUpperCase();
 			if (!ORDER_LIST_QUERY_VALIDATION.symbol(sym)) {
 				showError(output, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
@@ -961,8 +962,10 @@
 				body: previewBody,
 				button: previewButton,
 				output,
+				isCurrent: () => requestedVersion === formVersion,
 				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 			});
+			if (requestedVersion !== formVersion) return;
 			if (data && data.environment) updateEnvironment(data.environment);
 			renderPreviewResult(previewHost, data, deps);
 		});
@@ -1913,18 +1916,29 @@
 			detailBody.append(pre);
 
 			const obsHost = element('div');
+			const obsControls = element('div', { className: 'orders-toolbar' });
 			const ctx = defaultAsObject(reservation.signalContext);
 			const lastAttempt = defaultAsObject(reservation.lastAttempt);
 			const obsSymbol = ctx.symbol || lastAttempt.symbol;
-			const obsClientOrderId = lastAttempt.clientOrderId || lastAttempt.origClientOrderId;
-			const obsOrderId = reservation.orderId || lastAttempt.orderId;
+			const defaultObsOrderId = reservation.orderId || lastAttempt.orderId || '';
+			const defaultObsClientOrderId = lastAttempt.clientOrderId || lastAttempt.origClientOrderId || '';
+			const obsOrderIdField = addField(obsControls, 'Order ID (optional)', 'obs-order-id', {
+				placeholder: 'e.g. 123456',
+				value: defaultObsOrderId ? String(defaultObsOrderId) : '',
+			});
+			const obsClientIdField = addField(obsControls, 'origClientOrderId (optional)', 'obs-client-order-id', {
+				placeholder: 'Client order ID if not persisted',
+				value: defaultObsOrderId ? '' : String(defaultObsClientOrderId),
+			});
 			const obsBtn = element('button', { text: t('orders.action.observe', { default: 'Inspect (observation)' }) });
 			obsBtn.type = 'button';
 			obsBtn.addEventListener('click', async () => {
+				const enteredOrderId = trimFormValue(obsOrderIdField.value);
+				const enteredClientId = trimFormValue(obsClientIdField.value);
 				const built = buildObservationQuery({
 					symbol: obsSymbol,
-					orderId: obsOrderId,
-					origClientOrderId: obsOrderId ? undefined : obsClientOrderId,
+					orderId: enteredOrderId || undefined,
+					origClientOrderId: enteredOrderId ? undefined : (enteredClientId || undefined),
 				});
 				if (!built.ok) {
 					showError(output, built.error);
@@ -1940,7 +1954,8 @@
 				});
 				renderObservationResult(obsHost, obsData, deps);
 			});
-			detailBody.append(obsBtn, obsHost);
+			obsControls.append(obsBtn);
+			detailBody.append(obsControls, obsHost);
 
 			if (isOperatorRole(deps)) {
 				const resolveForm = element('form', { className: 'ticket-form' });

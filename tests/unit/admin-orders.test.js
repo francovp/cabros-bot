@@ -546,6 +546,40 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			expect(resolveReq.body).toEqual({ resolvedAs: 'placed', orderId: 888 });
 		});
 
+		it('supports operator-entered observation identifier when reservation lacks clientOrderId', async () => {
+			const reservation = {
+				id: 'res-no-cid',
+				status: 'unknown',
+				ambiguous: true,
+				ambiguousReason: 'TIMEOUT',
+				signalContext: { symbol: 'BTCUSDT' },
+				lastAttempt: { symbol: 'BTCUSDT', clientOrderId: null },
+			};
+			const { deps, requests } = createMockDeps({
+				isOperator: false,
+				initialTab: 'reconciliation',
+				responses: {
+					'GET /api/trading/binance/reconciliation': { success: true, reservations: [reservation], count: 1, ambiguousCount: 1 },
+					'GET /api/trading/binance/reconciliation/res-no-cid': { success: true, reservation },
+					'GET /api/trading/binance/orders': { success: true, mode: 'observation', reconciled: false, persisted: false, order: { orderId: 77 } },
+				},
+			});
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+			await findOne(view, (n) => n.tagName === 'BUTTON' && n.textContent === 'Inspect').emit('click');
+			await flush();
+
+			const obsOrderIdInput = findOne(view, (n) => n.attributes.name === 'obs-order-id');
+			obsOrderIdInput.value = '77';
+			const obsBtn = findOne(view, (n) => n.tagName === 'BUTTON' && n.textContent === 'Inspect (observation)');
+			await obsBtn.emit('click');
+			await flush();
+
+			const obsReq = requests.find((r) => r.path === '/api/trading/binance/orders');
+			expect(obsReq.query).toEqual({ symbol: 'BTCUSDT', mode: 'observation', orderId: '77' });
+			expect(getAllText(view)).toContain('reconciled: false · persisted: false');
+		});
+
 		it('previews slippage & cost in Order and Bracket Ticket without submitting an order', async () => {
 			const { deps, requests } = createMockDeps({
 				isOperator: false,
