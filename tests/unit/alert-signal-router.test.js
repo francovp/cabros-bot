@@ -86,6 +86,7 @@ const TRADING_ENV_KEYS = [
 	'AUTO_TRADE_STOP_SLIPPAGE_BPS',
 	'AUTO_TRADE_REQUIRE_PROTECTIVE_EXIT',
 	'AUTO_TRADE_STOP_LIMIT_OFFSET_BPS',
+	'AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS',
 	'ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION',
 	'ENABLE_AUTO_TRADE_POLICY_GATE',
 	'AUTO_TRADE_POLICY_JSON',
@@ -1602,6 +1603,222 @@ describe('routeAlertToOrder', () => {
 		});
 	});
 
+	describe('AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS (#1678)', () => {
+		const bracketConfig = {
+			dryRun: true,
+			maxNotional: 1000,
+			minAbsSentiment: 0.3,
+			riskPerTradeQuote: 10,
+			minRiskReward: 1.5,
+			requireProtectiveExit: true,
+			feeBpsPerLeg: 0,
+			stopSlippageBps: 0,
+			stopLimitOffsetBps: 0,
+		};
+
+		const bracketAlert = (overrides = {}) => ({
+			enriched: {
+				sentiment_score: 0.8,
+				current_price: 100,
+				invalidation_level: 95,
+				target_level: 115,
+				...overrides,
+			},
+		});
+
+		const buyParsed = { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' };
+		const filters = { tickSize: '0.01', stepSize: '0.01', minQty: '0.01', minNotional: '10' };
+
+		it('defaults AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS to 0 and omits referenceEntryPrice', () => {
+			delete process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS;
+			const cfg = getAutoTradeConfig();
+			expect(cfg.entryLimitOffsetBps).toBe(0);
+
+			const intent = deriveOrderIntent({
+				alert: bracketAlert(),
+				parsed: buyParsed,
+				config: { ...bracketConfig, entryLimitOffsetBps: cfg.entryLimitOffsetBps },
+				symbolFilters: filters,
+			});
+			expect(intent.skip).toBeUndefined();
+			expect(intent.order.price).toBe('100');
+			expect(intent.order.quantity).toBe('2');
+			expect(intent.plan.entryPrice).toBe('100');
+			expect(intent.plan.entryLimitOffsetBps).toBe(0);
+			expect(intent.plan.referenceEntryPrice).toBeUndefined();
+			expect(intent.plan.riskRewardRatio).toBe(3);
+			expect(intent.plan.netRiskRewardRatio).toBe(3);
+		});
+
+		it('applies positive bps offset tick-rounded down and recomputes net R:R and quantity', () => {
+			process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS = '15';
+			const cfg = getAutoTradeConfig();
+			expect(cfg.entryLimitOffsetBps).toBe(15);
+
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100.01 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, feeBpsPerLeg: 10, stopSlippageBps: 5, entryLimitOffsetBps: cfg.entryLimitOffsetBps },
+				symbolFilters: filters,
+			});
+			// 100.01 * 1.0015 = 100.160015 -> rounded down to tickSize 0.01 => 100.16
+			expect(intent.skip).toBeUndefined();
+			expect(intent.order.price).toBe('100.16');
+			expect(intent.plan.entryPrice).toBe('100.16');
+			expect(intent.plan.referenceEntryPrice).toBe('100.01');
+			expect(intent.plan.entryLimitOffsetBps).toBe(15);
+
+			const expectedNetReward = (115 - 100.16) - (100.16 * 0.001 + 115 * 0.001);
+			const expectedNetRisk = (100.16 - 95) + (100.16 * 0.001 + 95 * 0.001 + 95 * 0.0005);
+			const expectedRr = Number((expectedNetReward / expectedNetRisk).toFixed(4));
+			const expectedQty = (Math.floor((10 / expectedNetRisk) * 100) / 100).toString();
+			expect(intent.plan.netRiskRewardRatio).toBe(expectedRr);
+			expect(intent.plan.grossRiskRewardRatio).toBe(Number(((115 - 100.16) / (100.16 - 95)).toFixed(4)));
+			expect(intent.order.quantity).toBe(expectedQty);
+		});
+
+		it('applies negative bps offset tick-rounded down for pullback entry', () => {
+			process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS = '-25';
+			const cfg = getAutoTradeConfig();
+			expect(cfg.entryLimitOffsetBps).toBe(-25);
+
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, entryLimitOffsetBps: cfg.entryLimitOffsetBps },
+				symbolFilters: filters,
+			});
+			// 100 * (1 - 25 / 10000) = 99.75
+			expect(intent.skip).toBeUndefined();
+			expect(intent.order.price).toBe('99.75');
+			expect(intent.plan.entryPrice).toBe('99.75');
+			expect(intent.plan.referenceEntryPrice).toBe('100');
+			expect(intent.plan.entryLimitOffsetBps).toBe(-25);
+			// reward = 15.25, risk = 4.75 -> R:R = 3.2105, rawQty = 10 / 4.75 = 2.1052 -> 2.1
+			expect(intent.plan.netRiskRewardRatio).toBe(Number((15.25 / 4.75).toFixed(4)));
+			expect(intent.order.quantity).toBe('2.1');
+		});
+
+		it('rejects order when offset pushes entryPrice below or equal to stopPrice', () => {
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 99.6, target_level: 110 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, entryLimitOffsetBps: -50 },
+				symbolFilters: filters,
+			});
+			// 100 * 0.995 = 99.5 <= 99.6 stopPrice
+			expect(intent.skip).toBe('PROTECTIVE_EXIT_UNAVAILABLE');
+		});
+
+		it('rejects order when offset pushes entryPrice above or equal to takeProfitPrice', () => {
+			const intent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 90, target_level: 100.4 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, entryLimitOffsetBps: 50 },
+				symbolFilters: filters,
+			});
+			// 100 * 1.005 = 100.5 >= 100.4 takeProfitPrice
+			expect(intent.skip).toBe('PROTECTIVE_EXIT_UNAVAILABLE');
+		});
+
+		it('rejects order when positive offset drops net R:R below AUTO_TRADE_MIN_RISK_REWARD', () => {
+			const baseIntent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 98, target_level: 103.1 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, entryLimitOffsetBps: 0 },
+				symbolFilters: filters,
+			});
+			// At 100: reward 3.1 / risk 2.0 = 1.55 >= 1.5
+			expect(baseIntent.skip).toBeUndefined();
+
+			const offsetIntent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 98, target_level: 103.1 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, entryLimitOffsetBps: 25 },
+				symbolFilters: filters,
+			});
+			// At 100.25: reward 2.85 / risk 2.25 = 1.2667 < 1.5
+			expect(offsetIntent.skip).toBe('RISK_REWARD_BELOW_THRESHOLD');
+		});
+
+		it('clamps out-of-range values to [-50, 50] and falls back to 0 on invalid input', () => {
+			process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS = '-120';
+			expect(getAutoTradeConfig().entryLimitOffsetBps).toBe(-50);
+
+			process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS = '120';
+			expect(getAutoTradeConfig().entryLimitOffsetBps).toBe(50);
+
+			process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS = 'not-a-number';
+			expect(getAutoTradeConfig().entryLimitOffsetBps).toBe(0);
+
+			process.env.AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS = '-0';
+			expect(Object.is(getAutoTradeConfig().entryLimitOffsetBps, 0)).toBe(true);
+		});
+
+		it('keeps AUTO_TRADE_MAX_NOTIONAL enforced and leaves SELL and MARKET paths unchanged', () => {
+			const buyIntent = deriveOrderIntent({
+				alert: bracketAlert({ current_price: 100, invalidation_level: 95, target_level: 115 }),
+				parsed: buyParsed,
+				config: { ...bracketConfig, maxNotional: 115, entryLimitOffsetBps: 50 },
+				symbolFilters: { tickSize: '0.01', stepSize: '0.01', minQty: '0.01', minNotional: '10' },
+			});
+			expect(buyIntent.skip).toBeUndefined();
+			// maxQtyByNotional = 115 / max(100.5, 115) = 1
+			expect(buyIntent.order.quantity).toBe('1');
+			expect(buyIntent.plan.notionalQuote).toBe(100.5);
+
+			const marketIntent = deriveOrderIntent({
+				alert: { enriched: { sentiment_score: 0.8, current_price: 100 } },
+				parsed: buyParsed,
+				config: { ...bracketConfig, requireProtectiveExit: false, entryLimitOffsetBps: 50 },
+				symbolFilters: filters,
+			});
+			expect(marketIntent.order).toMatchObject({ type: 'MARKET', quoteOrderQty: 1000 });
+			expect(marketIntent.order.price).toBeUndefined();
+
+			const sellIntent = deriveOrderIntent({
+				alert: { enriched: { sentiment_score: -0.8, current_price: 100 } },
+				parsed: { ...buyParsed, side: 'SELL' },
+				config: { ...bracketConfig, entryLimitOffsetBps: 50 },
+				symbolFilters: filters,
+			});
+			expect(sellIntent.order).toMatchObject({ side: 'SELL', type: 'MARKET' });
+			expect(sellIntent.order.price).toBeUndefined();
+		});
+
+		it('models BTCUSDT breakout replay eligibility with/without offset while preserving maxPriceDriftPct check', () => {
+			const breakoutAlert = bracketAlert({
+				current_price: 90000,
+				invalidation_level: 88500,
+				target_level: 94500,
+			});
+			const btcFilters = { tickSize: '0.01', stepSize: '0.00001', minQty: '0.00001', minNotional: '10' };
+
+			const baseline = deriveOrderIntent({
+				alert: breakoutAlert,
+				parsed: buyParsed,
+				config: { ...bracketConfig, maxNotional: 1000, entryLimitOffsetBps: 0 },
+				symbolFilters: btcFilters,
+			});
+			const offset = deriveOrderIntent({
+				alert: breakoutAlert,
+				parsed: buyParsed,
+				config: { ...bracketConfig, maxNotional: 1000, entryLimitOffsetBps: 10 },
+				symbolFilters: btcFilters,
+			});
+
+			// Simulated live ask moved +0.08% above enrichment price (90072 vs 90000)
+			const simulatedLiveAsk = 90072;
+			expect(Number(baseline.order.price)).toBe(90000);
+			expect(simulatedLiveAsk <= Number(baseline.order.price)).toBe(false);
+			expect(Number(offset.order.price)).toBe(90090);
+			expect(simulatedLiveAsk <= Number(offset.order.price)).toBe(true);
+			expect(offset.plan.referenceEntryPrice).toBe('90000');
+			expect(offset.plan.entryLimitOffsetBps).toBe(10);
+			expect(offset.plan.notionalQuote).toBeLessThanOrEqual(1000);
+		});
+	});
+
 	describe('AUTO_TRADE_SELL_REQUIRE_SENTIMENT (#1648)', () => {
 		const sellParsed = { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'SELL' };
 		const buyParsed = { exchange: 'BINANCE', symbol: 'BTCUSDT', timeframe: '1h', rawTimeframe: '1h', side: 'BUY' };
@@ -1737,6 +1954,7 @@ describe('routeAlertToOrder', () => {
 				stopPrice: '95',
 				stopLimitPrice: '95',
 				stopLimitOffsetBps: 0,
+				entryLimitOffsetBps: 0,
 				takeProfitPrice: '115',
 				quantity: '2',
 				riskQuote: 10,
@@ -1768,6 +1986,7 @@ describe('routeAlertToOrder', () => {
 				stopPrice: '95',
 				stopLimitPrice: '95',
 				stopLimitOffsetBps: 0,
+				entryLimitOffsetBps: 0,
 				takeProfitPrice: '115',
 				quantity: '1.92',
 				riskQuote: 9.9744,
