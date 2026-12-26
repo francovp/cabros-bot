@@ -58,3 +58,103 @@ test('gate inspector keeps only known verdicts and reasons', () => {
 	expect(control.gateDecision({ status: { verdict: 'would-submit', reason: 'ELIGIBLE', policyVersion: 'v1', decision: { sizingBasis: { symbol: 'BTCUSDT', side: 'BUY', notional: '12.00' }, deferredChecks: ['filters'] } } })).toMatchObject({ verdict: 'would-submit', reason: 'ELIGIBLE', policyVersion: 'v1', deferredChecks: ['filters'] });
 	expect(control.gateDecision({ status: { verdict: 'approved', reason: 'unexpected' } })).toMatchObject({ verdict: 'unknown', reason: 'UNKNOWN' });
 });
+
+describe('control center view', () => {
+	class Node {
+		constructor(tag) {
+			this.tagName = tag;
+			this.children = [];
+			this.listeners = {};
+			this.textContent = '';
+			this.value = '';
+		}
+		append(...nodes) { this.children.push(...nodes); }
+		replaceChildren(...nodes) { this.children = nodes; }
+		addEventListener(type, callback) { this.listeners[type] = callback; }
+		setAttribute(name, value) { this[name] = value; }
+	}
+	const flatten = (node) => [node, ...node.children.flatMap(flatten)];
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+	const setup = (role = 'admin.viewer', options = {}) => {
+		const listeners = new Set();
+		const payloads = {
+			'/api/trading/binance/pause': { state: { effectiveState: 'unavailable', blocked: true, unavailableReason: 'read_timeout' } },
+			'/api/status': { trading: { autoTrade: { enabled: true, dryRun: true, riskGuards: { limits: { maxOpenPositions: 10 }, utilization: { openPositions: 8 } } } } },
+			'/api/trading/binance/account/balances': { balances: [{ asset: 'BTC', free: '12345678901234567890.00000001', locked: '0.00000000' }] },
+			'/api/trading/auto-trade/decisions': { decisions: [] },
+			'/api/trading/futures-sandbox/status': { enabled: true, ready: false, status: 'blocked' },
+		};
+		const request = jest.fn(async ({ path }) => payloads[path]);
+		const deps = { document: { createElement: (tag) => new Node(tag) }, role, request, confirm: jest.fn(() => true),
+			onSseEvent: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, onDetach: jest.fn(), locale: options.locale || 'en',
+			contract: { paths: Object.fromEntries(Object.keys(payloads).filter((key) => !options.withoutOptional || !key.includes('decisions') && !key.includes('futures-sandbox')).map((key) => [key, { get: {} }])) } };
+		const view = control.createView(deps);
+		return { view, deps, listeners, request };
+	};
+	test('renders fail-closed status and exact balances without viewer mutation controls', async () => {
+		const { view } = setup();
+		await settle();
+		const nodes = flatten(view);
+		const content = nodes.map((node) => node.textContent).join(' ');
+		expect(content).toContain('read_timeout');
+		expect(content).toContain('12345678901234567890.00000001');
+		expect(content).toContain('80%');
+		expect(nodes.filter((node) => node.tagName === 'button').map((node) => node.textContent)).not.toContain('Resume');
+	});
+	test('operator mutation requires confirmation and uses the mocked transport only', async () => {
+		const { view, deps, request } = setup('admin.operator');
+		await settle();
+		let nodes = flatten(view);
+		const button = nodes.find((node) => node.tagName === 'button' && node.textContent === 'Pause');
+		deps.confirm.mockReturnValue(false);
+		await button.listeners.click();
+		expect(request.mock.calls.some(([args]) => args.definition.method === 'POST')).toBe(false);
+		deps.confirm.mockReturnValue(true);
+		nodes = flatten(view);
+		nodes.find((node) => node.placeholder === 'Reason').value = 'incident';
+		await button.listeners.click();
+		expect(request).toHaveBeenCalledWith(expect.objectContaining({ path: '/api/trading/binance/pause', body: { reason: 'incident' }, definition: expect.objectContaining({ requiredRole: 'admin.operator' }) }));
+	});
+	test('shows Spanish labels and skips optional paths missing from the contract', async () => {
+		const { view, request } = setup('admin.viewer', { locale: 'es', withoutOptional: true });
+		await settle();
+		expect(flatten(view).map((node) => node.textContent).join(' ')).toContain('Sandbox de futuros (solo lectura)');
+		expect(request.mock.calls.some(([args]) => args.path === '/api/trading/futures-sandbox/status')).toBe(false);
+		expect(request.mock.calls.some(([args]) => args.path === '/api/trading/auto-trade/decisions')).toBe(false);
+	});
+	test('inspector rejects invalid IDs and renders the sanitized gate decision', async () => {
+		const { view, request } = setup();
+		await settle();
+		request.mockImplementation(async ({ path }) => path.includes('/status/') ? { status: { verdict: 'blocked', reason: 'PAUSED', policyVersion: 'v1', decision: { deferredChecks: ['pause'], sizingBasis: { symbol: 'BTCUSDT' } } } } : undefined);
+		const nodes = flatten(view);
+		const signal = nodes.find((node) => node['aria-label'] === 'Signal ID inspector');
+		const button = nodes.find((node) => node.textContent === 'Inspect');
+		signal.value = '../unsafe';
+		await button.listeners.click();
+		expect(request.mock.calls.some(([args]) => args.path.includes('/status/'))).toBe(false);
+		signal.value = 'signal-1';
+		await button.listeners.click();
+		expect(flatten(view).map((node) => node.textContent).join(' ')).toContain('PAUSED');
+	});
+	test('renders access denial on balance refresh', async () => {
+		const { view, request } = setup();
+		await settle();
+		request.mockImplementation(async ({ captureResponseStatus }) => {
+			captureResponseStatus(403);
+			return undefined;
+		});
+		const button = flatten(view).find((node) => node.textContent === 'Refresh');
+		await button.listeners.click();
+		expect(flatten(view).map((node) => node.textContent).join(' ')).toContain('Access denied (403)');
+	});
+	test('refreshes on control events and detaches the listener', async () => {
+		const { deps, listeners, request } = setup();
+		await settle();
+		const before = request.mock.calls.length;
+		[...listeners][0]('trading-control-changed', {});
+		await settle();
+		expect(request.mock.calls.length).toBeGreaterThan(before);
+		deps.onDetach.mock.calls[0][0]();
+		expect(listeners.size).toBe(0);
+	});
+});
