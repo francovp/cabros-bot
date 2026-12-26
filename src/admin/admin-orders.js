@@ -320,10 +320,13 @@
 			element('dd', { text: `${formatOrderValue(fee.estimatedFeeQuote)} (${formatOrderValue(fee.appliedFeeBps)} bps · ${formatOrderValue(fee.label)})` }),
 		);
 		if (data.slippage) {
+			const exceedsText = typeof data.slippage.wouldExceedBudget === 'boolean'
+				? String(data.slippage.wouldExceedBudget)
+				: 'not evaluated';
 			dl.append(
 				element('dt', { text: t('orders.preview.slippage', { default: 'Slippage' }) }),
 				element('dd', {
-					text: `budget ${formatOrderValue(data.slippage.slippageBudgetBps)} bps · exceeds: ${String(Boolean(data.slippage.wouldExceedBudget))}`,
+					text: `budget ${formatOrderValue(data.slippage.slippageBudgetBps)} bps · exceeds: ${exceedsText}`,
 				}),
 			);
 		}

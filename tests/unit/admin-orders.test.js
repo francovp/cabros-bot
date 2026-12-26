@@ -559,7 +559,7 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 						effectivePriceEstimate: '60000.00',
 						priceSource: 'limitPrice',
 						feeEstimate: { takerFeeBps: 10, makerFeeBps: 10, appliedFeeBps: 10, estimatedFeeQuote: '0.60', label: 'taker' },
-						slippage: { slippageBudgetBps: 25, wouldExceedBudget: false },
+						slippage: { slippageBudgetBps: 25, wouldExceedBudget: null },
 						flags: { lotSizeOk: true, priceFilterOk: true, minNotionalOk: true, maxNotionalOk: true },
 						expiresAt: '2026-12-26T12:00:05Z',
 						previewFingerprint: 'fp-1234',
@@ -585,6 +585,7 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			expect(previewReq.body.type).toBe('LIMIT');
 			expect(getAllText(bracketForm)).toContain('fp-1234');
 			expect(getAllText(bracketForm)).toContain('0.60');
+			expect(getAllText(bracketForm)).toContain('exceeds: not evaluated');
 		});
 
 		it('refreshes on SSE events and unsubscribes on detach/destroy', async () => {
