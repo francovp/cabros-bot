@@ -548,3 +548,15 @@ Behavior:
 - Position reporting separates realized P&L (closed trades) from mark-to-market unrealized P&L and reports fees, funding, funding rate and liquidation price/risk where available. Raw account payloads and credentials are never returned.
 - Emergency pause: set `ENABLE_BINANCE_FUTURES_SANDBOX=false` and redeploy. Rollback is removing that flag (and optionally the dedicated credentials) — no Spot behavior depends on it.
 
+### Trading SSE Event Catalog (`GET /api/admin/events`)
+
+Authenticated admin SSE subscribers on `GET /api/admin/events` receive real-time trading lifecycle events. Every emitter is strictly allow-listed (no API keys, tokens, credentials, raw alert text, operator emails/UIDs, `actor`/`pausedBy`/`resumedBy` identifiers, or chat IDs) and fail-open (SSE broadcast errors never affect HTTP responses, order mutations, ledger writes, reconciliation, or background sweeps):
+
+| Event | Trigger | Allow-listed Payload Fields |
+| :--- | :--- | :--- |
+| `auto-trade-outcome` | Live auto-trade execution outcome recorded (`autoTradeOutcomeRecorder`) | `status`, `symbol`, `side`, `environment`, `orderId`, `executedQty`, `quoteSpent`, `avgPrice`, `errorCode`, `reservationId`, `expectancySnapshot` (when present), `timestamp` |
+| `trading-auto-paused` | Portfolio risk guardrail auto-pauses trading (`PortfolioRiskGuardService`) | `reason`, `pauseReason`, `environment`, `metrics` (`openPositions`, `openSymbols`, `totalExposureQuote`, `dailyRealizedLossQuote`, `consecutiveLosses`, `utcDay`), `timestamp` |
+| `trading-order-updated` | Live order `PLACE` (`dryRun !== true`), `CANCEL`, or bracket `RECONCILE` status transition / new fills | `environment`, `symbol`, `side`, `type`, `action` (`PLACE` \| `CANCEL` \| `RECONCILE`), `status`, `orderId`, `orderListId`, `origin`, `timestamp` |
+| `trading-fill-recorded` | `TradeLedgerService.recordOrderFills` persists at least 1 new fill (`written > 0`) | `environment`, `symbol`, `side`, `fillCount`, `origin`, `timestamp` |
+| `trading-control-changed` | Operator pauses or resumes Binance trading (`POST /api/trading/binance/pause` or `/resume`) | `action` (`pause` \| `resume`), `paused`, `effectiveState`, `reason` (always `null`; operator text is not broadcast), `timestamp` |
+| `trading-reconciliation-updated` | Reservation marked `ambiguous` (`action: "created"`) or resolved non-idempotently (`action: "resolved"`) | `action` (`created` \| `resolved`), `reservationId`, `symbol`, `resolvedAs`, `ambiguousCount`, `timestamp` |

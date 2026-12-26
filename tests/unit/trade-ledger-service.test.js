@@ -422,4 +422,71 @@ describe('TradeLedgerService', () => {
 		process.env.TRADE_LEDGER_MAX_SCAN = '999999';
 		expect(new TradeLedgerService().getMaxScan()).toBe(5000);
 	});
+
+	describe('trading-fill-recorded SSE events (#1683)', () => {
+		it('broadcasts trading-fill-recorded only when recorded > 0 and skips duplicate-only writes', async () => {
+			process.env.ENABLE_TRADE_LEDGER = 'true';
+			const mock = createFirestoreMock();
+			const sseService = { broadcast: jest.fn() };
+			const service = new TradeLedgerService({ firestore: mock.firestore, sseService });
+
+			const first = await service.recordOrderFills({
+				environment: 'testnet',
+				order: ORDER,
+				origin: 'auto_trade',
+			});
+			expect(first).toEqual({ written: 3, duplicates: 0, failed: 0 });
+			expect(sseService.broadcast).toHaveBeenCalledTimes(1);
+			expect(sseService.broadcast).toHaveBeenCalledWith('trading-fill-recorded', {
+				environment: 'testnet',
+				symbol: 'BTCUSDT',
+				side: 'BUY',
+				fillCount: 3,
+				origin: 'auto_trade',
+				timestamp: expect.any(String),
+			});
+			const payload = sseService.broadcast.mock.calls[0][1];
+			expect(Object.keys(payload).sort()).toEqual([
+				'environment', 'fillCount', 'origin', 'side', 'symbol', 'timestamp',
+			]);
+			for (const forbidden of ['actor', 'email', 'pausedBy', 'apiKey', 'rawText', 'chatId']) {
+				expect(payload).not.toHaveProperty(forbidden);
+			}
+
+			// Replay of identical fills (written === 0) must NOT emit trading-fill-recorded
+			const second = await service.recordOrderFills({
+				environment: 'testnet',
+				order: ORDER,
+				origin: 'auto_trade',
+			});
+			expect(second).toEqual({ written: 0, duplicates: 3, failed: 0 });
+			expect(sseService.broadcast).toHaveBeenCalledTimes(1);
+		});
+
+		it('supports per-call sseService injection and fails open when broadcast throws synchronously', async () => {
+			process.env.ENABLE_TRADE_LEDGER = 'true';
+			const mock = createFirestoreMock();
+			const service = new TradeLedgerService({ firestore: mock.firestore });
+			const throwingSse = {
+				broadcast: jest.fn(() => {
+					throw new Error('SSE pipe closed');
+				}),
+			};
+
+			const result = await service.recordOrderFills({
+				environment: 'live',
+				order: ORDER,
+				origin: 'manual',
+				sseService: throwingSse,
+			});
+
+			expect(result).toEqual({ written: 3, duplicates: 0, failed: 0 });
+			expect(throwingSse.broadcast).toHaveBeenCalledTimes(1);
+			expect(service.getStatus()).toMatchObject({
+				status: 'ready',
+				writesSucceeded: 3,
+				writesFailed: 0,
+			});
+		});
+	});
 });

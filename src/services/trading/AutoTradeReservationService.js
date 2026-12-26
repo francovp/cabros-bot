@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { getFirestore } = require('../storage/AlertStorageService');
 const ambiguousReservationNotifier = require('../notification/ambiguousReservationNotifier');
+const { adminSseService } = require('../sse/AdminSseService');
 
 const COLLECTION = 'autoTradeReservations';
 const COOLDOWN_COLLECTION = 'autoTradeCooldowns';
@@ -341,7 +342,10 @@ async function reserveAutoTrade(signalId, intentFingerprint, options = {}) {
 					updatedAt: now,
 				}, { merge: true });
 			}
-			return { state: 'reserved' };
+			return {
+				state: 'reserved',
+				...(document.signalContext ? { signalContext: document.signalContext } : {}),
+			};
 		});
 		return outcome.state === 'reserved'
 			? { ...outcome, docRef, id: docId, signalId: String(signalId), cooldownKey, capacityRef }
@@ -400,6 +404,18 @@ async function finishAutoTrade(reservation, status, details = {}) {
 		if (isIndeterminate) {
 			const reservationId = reservation.id || reservation.docRef.id;
 			trackAmbiguous(reservationId);
+			try {
+				adminSseService?.broadcast?.('trading-reconciliation-updated', {
+					action: 'created',
+					reservationId,
+					symbol: reservation.symbol || reservation.signalContext?.symbol || reservation.intent?.symbol || details.symbol || null,
+					resolvedAs: null,
+					ambiguousCount: getAmbiguousCount(),
+					timestamp: new Date().toISOString(),
+				});
+			} catch {
+				// Fail-open: never let SSE errors affect reservation updates
+			}
 			notifyAdminOfAmbiguousReservation({
 				reservationId,
 				signalId: reservation.signalId,

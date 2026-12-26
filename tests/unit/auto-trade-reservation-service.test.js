@@ -501,6 +501,55 @@ describe('cross-side flip cooldown persistence (#1642)', () => {
 	});
 });
 
+describe('trading-reconciliation-updated SSE events (#1683)', () => {
+	it('emits trading-reconciliation-updated when finishAutoTrade marks a reservation ambiguous and fails open on SSE error', async () => {
+		const { adminSseService } = require('../../src/services/sse/AdminSseService');
+		const broadcastSpy = jest.spyOn(adminSseService, 'broadcast').mockImplementation(() => {});
+		try {
+			const reservation = await reserveAutoTrade('bar-sse-amb-1', 'intent-sse-1', {
+				...windowOptions,
+				cooldownKey: 'cd-sse-1',
+				context: { symbol: 'ETHUSDT', side: 'BUY', timeframe: '1h' },
+			});
+			expect(reservation.state).toBe('reserved');
+
+			const finished = await finishAutoTrade(reservation, 'unknown', {
+				errorCode: 'BINANCE_ORDER_STATUS_UNKNOWN',
+			});
+			expect(finished).toBe(true);
+			expect(broadcastSpy).toHaveBeenCalledTimes(1);
+			expect(broadcastSpy).toHaveBeenCalledWith('trading-reconciliation-updated', {
+				action: 'created',
+				reservationId: reservation.id,
+				symbol: 'ETHUSDT',
+				resolvedAs: null,
+				ambiguousCount: 1,
+				timestamp: expect.any(String),
+			});
+			const payload = broadcastSpy.mock.calls[0][1];
+			expect(Object.keys(payload).sort()).toEqual([
+				'action', 'ambiguousCount', 'reservationId', 'resolvedAs', 'symbol', 'timestamp',
+			]);
+			for (const forbidden of ['actor', 'email', 'pausedBy', 'apiKey', 'rawText', 'chatId']) {
+				expect(payload).not.toHaveProperty(forbidden);
+			}
+
+			// Fail-open when broadcast throws synchronously
+			broadcastSpy.mockImplementation(() => {
+				throw new Error('SSE unavailable');
+			});
+			const res2 = await reserveAutoTrade('bar-sse-amb-2', 'intent-sse-2', {
+				...windowOptions,
+				cooldownKey: 'cd-sse-2',
+				context: { symbol: 'BTCUSDT', side: 'BUY' },
+			});
+			await expect(finishAutoTrade(res2, 'unknown', { errorCode: 'BINANCE_ORDER_STATUS_UNKNOWN' })).resolves.toBe(true);
+		} finally {
+			broadcastSpy.mockRestore();
+		}
+	});
+});
+
 describe('durable autoTradeHtfState persistence and atomic check', () => {
 	const htfKey = 'BINANCE|BTCUSDT';
 	const fourHoursMs = 4 * 60 * 60 * 1000;

@@ -26,6 +26,7 @@ const { toUnits } = require('./tradePnl');
 const { TIMEFRAME_BAR_MS } = require('../alerts/signalRepeatCooldown');
 const { resolveStartupJitterMs, applyStartupJitter } = require('../../lib/startupJitter');
 const { isPreviewEnvironment } = require('../../lib/deploymentEnvironment');
+const { adminSseService } = require('../sse/AdminSseService');
 
 const STALE_ENTRY_TTL_CANCEL_REASON = 'STALE_ENTRY_TTL_EXPIRED';
 const DEFAULT_ENTRY_TTL_BARS = 0;
@@ -265,6 +266,7 @@ function createBracketOrderReconciler({
 	portfolioRiskGuard = defaultPortfolioRiskGuardService,
 	getBinanceConfig = defaultGetBinanceConfig,
 	onStaleEntryCancelled = null,
+	sseService = adminSseService,
 	now = Date.now,
 	log = console,
 } = {}) {
@@ -414,6 +416,7 @@ function createBracketOrderReconciler({
 				const symbol = String(record?.symbol || record?.orderList?.symbol || '').toUpperCase();
 				const listClientOrderId = record?.listClientOrderId || record?.orderList?.listClientOrderId || undefined;
 				const orderListId = record?.orderListId ?? record?.orderList?.orderListId ?? undefined;
+				const previousStatus = String(record?.status || record?.orderList?.listOrderStatus || record?.orderList?.listStatusType || '').toUpperCase() || null;
 				attemptedCount += 1;
 				lastAttemptedRecord = record;
 				if (!symbol || (listClientOrderId === undefined && orderListId === undefined)) {
@@ -608,6 +611,7 @@ function createBracketOrderReconciler({
 					}
 
 					let orderFillFailed = 0;
+					let orderFillsWritten = 0;
 					let ledgerError = false;
 					if (ledgerEnabled && ledgerConfigured && Array.isArray(orderList.orderReports)) {
 						const origin = ledgerOrigin;
@@ -643,6 +647,7 @@ function createBracketOrderReconciler({
 								stats.fillsFailed += failed;
 								orderFillFailed += failed;
 								if (written > 0) {
+									orderFillsWritten += written;
 									shouldRefreshRiskGuard = true;
 								}
 							} catch (fillError) {
@@ -656,6 +661,31 @@ function createBracketOrderReconciler({
 								stats.fillsFailed += 1;
 								log.warn?.('[BracketOrderReconciler] fill recording threw (will retry):', fillError?.message || fillError);
 							}
+						}
+					}
+
+					const updatedStatus = String(orderList.listOrderStatus || orderList.listStatusType || '').toUpperCase() || null;
+					const statusTransitioned = Boolean(updatedStatus && (previousStatus ? previousStatus !== updatedStatus : terminal));
+					if (statusTransitioned || orderFillsWritten > 0) {
+						const entryReport = Array.isArray(orderList.orderReports)
+							? (orderList.orderReports.find((r) => String(r?.type || '').toUpperCase() === 'LIMIT') || null)
+							: null;
+						const side = record?.request?.side || entryReport?.side || null;
+						try {
+							sseService?.broadcast?.('trading-order-updated', {
+								environment: config.environment,
+								symbol,
+								side,
+								type: 'BRACKET_LIMIT',
+								action: 'RECONCILE',
+								status: updatedStatus || 'UNKNOWN',
+								orderId: null,
+								orderListId: orderList.orderListId ?? orderListId ?? null,
+								origin: explicitOrigin || null,
+								timestamp: new Date().toISOString(),
+							});
+						} catch {
+							// Fail-open: never let SSE errors affect reconciliation sweeps
 						}
 					}
 
