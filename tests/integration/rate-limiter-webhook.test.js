@@ -22,6 +22,8 @@ describe('Webhook rate-limit integration', () => {
 		app.post('/api/webhook/volume-confirmation', (req, res) => res.sendStatus(204));
 		app.post('/api/webhook/symbol-analysis', (req, res) => res.sendStatus(204));
 		app.post('/api/news-monitor', (req, res) => res.sendStatus(204));
+		app.get('/api/trading/binance/orders/open', (req, res) => res.sendStatus(204));
+		app.get('/api/trading/binance/brackets', (req, res) => res.sendStatus(204));
 		app.post('/api/trading/binance/orders/preview', (req, res) => res.sendStatus(204));
 		app.route('/api/trading/binance/orders')
 			.get((req, res) => res.sendStatus(204))
@@ -49,9 +51,15 @@ describe('Webhook rate-limit integration', () => {
 		['/api/webhook/volume-confirmation', 30],
 		['/api/news-monitor', 5],
 		['/api/trading/binance/orders', 10],
+		['/api/trading/binance/orders/open', 10],
 		['/api/trading/binance/orders/preview', 10],
+		['/api/trading/binance/brackets', 10],
 	])('enforces the endpoint tier for %s', async (endpoint, maxRequests) => {
-		const method = endpoint === '/api/trading/binance/orders' ? 'get' : 'post';
+		const method = endpoint === '/api/trading/binance/orders'
+			|| endpoint === '/api/trading/binance/orders/open'
+			|| endpoint === '/api/trading/binance/brackets'
+			? 'get'
+			: 'post';
 		for (let i = 0; i < maxRequests; i++) {
 			const response = await request(server)[method](endpoint);
 			expect(response.status).toBe(204);

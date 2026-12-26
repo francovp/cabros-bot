@@ -586,7 +586,9 @@ describe('Rate Limiter Middleware', () => {
 		['/api/webhook/symbol-analysis', 'HEAVY', 5],
 		['/api/news-monitor', 'HEAVY', 5],
 		['/api/trading/binance/orders', 'TRADING', 10],
+		['/api/trading/binance/orders/open', 'TRADING', 10],
 		['/api/trading/binance/orders/preview', 'TRADING', 10],
+		['/api/trading/binance/brackets', 'TRADING', 10],
 		['/api/webhook/volume-confirmation', 'STANDARD', 30],
 		['/api/status', 'LIGHT', 100],
 		['/api/capabilities', 'LIGHT', 100],
@@ -597,6 +599,45 @@ describe('Rate Limiter Middleware', () => {
 		req.originalUrl = url;
 		rateLimiter(req, res, next);
 		expect(res.getHeader('X-RateLimit-Limit')).toBe(String(defaultLimit));
+	});
+
+	test('applies independent trading-tier buckets to orders, orders/open, and brackets', () => {
+		process.env.RATE_LIMIT_MAX = '1';
+		process.env.RATE_LIMIT_TIER_TRADING_MAX = '1';
+
+		const hit = (url) => {
+			const request = httpMocks.createRequest({
+				method: 'GET',
+				url,
+				originalUrl: url,
+				ip: '10.0.0.5',
+				headers: { 'x-api-key': 'trading-key' },
+			});
+			const response = httpMocks.createResponse();
+			const continuation = jest.fn();
+			rateLimiter(request, response, continuation);
+			return { response, continuation };
+		};
+
+		for (const url of [
+			'/api/trading/binance/orders',
+			'/api/trading/binance/orders/open',
+			'/api/trading/binance/brackets',
+		]) {
+			const first = hit(url);
+			expect(first.continuation).toHaveBeenCalled();
+			expect(first.response.getHeader('X-RateLimit-Limit')).toBe('1');
+			expect(first.response.getHeader('X-RateLimit-Remaining')).toBe('0');
+
+			const second = hit(`${url}?symbol=BTCUSDT`);
+			expect(second.continuation).not.toHaveBeenCalled();
+			expect(second.response.statusCode).toBe(429);
+		}
+
+		// Fallback bucket remains untouched.
+		const fallback = hit('/api/test');
+		expect(fallback.continuation).toHaveBeenCalled();
+		expect(fallback.response.getHeader('X-RateLimit-Limit')).toBe('1');
 	});
 
 	test('expires tiered endpoint buckets after 60 seconds', () => {
