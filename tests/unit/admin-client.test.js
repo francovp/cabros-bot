@@ -12806,6 +12806,25 @@ describe('Automated Trading Control Center entry point', () => {
 		const target = find(browser.elementsById.view, (node) => node.name === 'reconcile-reservation-id');
 		expect(target.value).toBe('res-abc');
 	});
+	it('keeps the selected backend on an outcome reconciliation link', async () => {
+		const origin = 'https://cabros-bot-production.up.railway.app';
+		const browser = createBrowser({ storedKey: 'test-key', location: { hostname: 'cabros-bot.web.app', search: `?backend=${encodeURIComponent(origin)}` }, fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		await selectView(browser, 'trading');
+		vm.runInNewContext('dispatchSseEvent(\'auto-trade-outcome\', { status: \'unknown\', reservationId: \'res-1\' })', browser.context);
+		const link = find(browser.elementsById.view, (node) => node.tagName === 'A' && node.textContent === 'Open reconciliation queue');
+		const params = new URLSearchParams(link.href.split('?')[1]);
+		expect(params.get('backend')).toBe(origin);
+		expect(params.get('reservationId')).toBe('res-1');
+		const destinationCalls = [];
+		const destination = createBrowser({ storedKey: 'test-key', location: { hostname: 'cabros-bot.web.app', search: link.href }, fetchImpl: async (url) => {
+			destinationCalls.push(url);
+			return response(url === '/openapi.json' ? contract : {});
+		} });
+		await flush();
+		const tab = find(destination.elementsById.view, (node) => node.tagName === 'BUTTON' && node.textContent.includes('Reconciliation Queue'));
+		expect(tab.getAttribute('aria-selected')).toBe('true');
+		expect(destinationCalls.some((url) => url.startsWith(`${origin}/api/trading/binance/reconciliation`))).toBe(true);
+	});
 	it('requires confirmation before an operator mutation through the real entry point', async () => {
 		const calls = [];
 		const browser = createBrowser({ storedKey: 'test-key', confirm: () => false, fetchImpl: async (url, options) => {

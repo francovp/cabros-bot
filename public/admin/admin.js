@@ -8052,6 +8052,7 @@ const createTradingView = (contract) => {
 			document, contract, request: sendRequest,
 			role: canPerformMutation() ? 'admin.operator' : 'admin.viewer',
 			confirm: (message) => window.confirm(message), onSseEvent,
+			getBackendParam: () => getAllowedBackendOrigin(readConsoleParams().get('backend')),
 			locale: window.CabrosAdminI18n.getLocale(),
 			onDetach: (detachControlCenter) => {
 				detachActiveViewPoll = () => {

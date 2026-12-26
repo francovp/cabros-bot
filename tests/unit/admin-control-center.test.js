@@ -94,7 +94,7 @@ describe('control center view', () => {
 		};
 		const request = jest.fn(async ({ path }) => payloads[path]);
 		const deps = { document: { createElement: (tag) => new Node(tag) }, role, request, confirm: jest.fn(() => true),
-			onSseEvent: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, onDetach: jest.fn(), locale: options.locale || 'en',
+			onSseEvent: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, onDetach: jest.fn(), locale: options.locale || 'en', getBackendParam: () => options.backend || '',
 			contract: { paths: Object.fromEntries(Object.keys(payloads).filter((key) => !options.withoutOptional || !key.includes('decisions') && !key.includes('futures-sandbox')).map((key) => [key, { get: {} }])) } };
 		const view = control.createView(deps);
 		return { view, deps, listeners, request };
@@ -146,6 +146,44 @@ describe('control center view', () => {
 		signal.value = 'signal-1';
 		await button.listeners.click();
 		expect(flatten(view).map((node) => node.textContent).join(' ')).toContain('PAUSED');
+	});
+	test('ignores an older response after a newer inspection or invalid input', async () => {
+		const { view, request } = setup();
+		await settle();
+		const pending = {};
+		request.mockImplementation(({ path }) => new Promise((resolve) => { pending[path] = resolve; }));
+		const nodes = flatten(view);
+		const signal = nodes.find((node) => node['aria-label'] === 'Signal ID inspector');
+		const button = nodes.find((node) => node.textContent === 'Inspect');
+		signal.value = 'first';
+		const first = button.listeners.click();
+		signal.value = 'second';
+		const second = button.listeners.click();
+		pending['/api/trading/auto-trade/status/second']({ status: { verdict: 'blocked', reason: 'PAUSED' } });
+		await second;
+		pending['/api/trading/auto-trade/status/first']({ status: { verdict: 'would-submit', reason: 'ELIGIBLE' } });
+		await first;
+		let content = flatten(view).map((node) => node.textContent).join(' ');
+		expect(content).toContain('PAUSED');
+		expect(content).not.toContain('ELIGIBLE');
+		signal.value = 'third';
+		const third = button.listeners.click();
+		signal.value = '../invalid';
+		await button.listeners.click();
+		pending['/api/trading/auto-trade/status/third']({ status: { verdict: 'would-submit', reason: 'ELIGIBLE' } });
+		await third;
+		content = flatten(view).map((node) => node.textContent).join(' ');
+		expect(content).toContain('Invalid signal ID');
+		expect(content).not.toContain('ELIGIBLE');
+	});
+	test('preserves the selected backend in reconciliation links', async () => {
+		const { view, listeners } = setup('admin.viewer', { backend: 'https://cabros-bot-production.up.railway.app' });
+		await settle();
+		[...listeners][0]('auto-trade-outcome', { status: 'unknown', reservationId: 'res-1' });
+		const link = flatten(view).find((node) => node.tagName === 'a' && node.textContent === 'Open reconciliation queue');
+		const params = new URLSearchParams(link.href.split('?')[1]);
+		expect(params.get('backend')).toBe('https://cabros-bot-production.up.railway.app');
+		expect(params.get('reservationId')).toBe('res-1');
 	});
 	test('renders access denial on balance refresh', async () => {
 		const { view, request } = setup();
