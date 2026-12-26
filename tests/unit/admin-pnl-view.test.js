@@ -276,13 +276,179 @@ test('admin-trading mounts measured dashboard when ledger contract is present, s
 		},
 	);
 	expect(pnlView.createMeasuredDashboard).toHaveBeenCalledTimes(1);
+	sendRequest.mockClear();
 	await expect(capturedGet('/api/trading/pnl/summary?environment=testnet')).resolves.toEqual({
 		success: true,
 		environment: 'testnet',
 	});
-	const capturedArgs = sendRequest.mock.calls[0][0];
+	const capturedArgs = sendRequest.mock.calls.find(([args]) => args.path === '/api/trading/pnl/summary')[0];
 	expect(capturedArgs.isCurrent()).toBe(true);
 	detach();
 	expect(capturedArgs.isCurrent()).toBe(false);
 	expect(dispose).toHaveBeenCalledTimes(1);
+});
+
+test('measured P&L dashboard continues refreshing after legacy Trading loadAll and filter submits, and stops on detach', async () => {
+	const document = { createElement: (tag) => new Node(tag) };
+	const element = (tag, opts = {}) => {
+		const el = new Node(tag);
+		if (opts.className) el.className = opts.className;
+		if (opts.text !== undefined) el.textContent = opts.text;
+		return el;
+	};
+	const addField = (parent) => {
+		const field = new Node('input');
+		parent.append(field);
+		return field;
+	};
+	const measuredGets = [];
+	const deferred = [];
+	const unsubscribeSse = jest.fn();
+	let sseHandler;
+	const sendRequest = jest.fn((args) => {
+		if (typeof args.isCurrent === 'function' && !args.isCurrent()) {
+			return Promise.resolve(undefined);
+		}
+		if (args.path.startsWith('/api/trading/pnl/')
+			|| args.path === '/api/trading/positions'
+			|| args.path === '/api/trading/trades') {
+			return new Promise((resolve) => {
+				measuredGets.push(args);
+				deferred.push({ args, resolve });
+			});
+		}
+		return Promise.resolve({ success: true });
+	});
+	const flushAll = async () => {
+		for (let i = 0; i < 6; i += 1) await Promise.resolve();
+	};
+	const makePayload = (args, pnlValue, nextCursor = null) => {
+		const env = (args.query && args.query.environment) || 'testnet';
+		if (args.path === '/api/trading/trades') {
+			return { success: true, environment: env, trades: [], pagination: { nextCursor } };
+		}
+		if (args.path === '/api/trading/positions') {
+			return { success: true, environment: env, positions: [] };
+		}
+		return {
+			success: true,
+			environment: env,
+			summary: {
+				realizedPnl: pnlValue,
+				unrealizedPnl: '0',
+				feesComplete: true,
+				equitySeries: [],
+			},
+			groups: [],
+		};
+	};
+	let detach;
+	const mounted = trading.createTradingView(
+		{ paths: { '/api/trading/pnl/summary': {}, '/api/trading/positions': {} } },
+		{
+			document,
+			element,
+			addField,
+			sendRequest,
+			showError: jest.fn(),
+			createEmptyState: () => new Node('p'),
+			createMetricCard: () => new Node('div'),
+			createResultTable: () => ({ scroll: new Node('div') }),
+			createTimestamp: () => new Node('span'),
+			createTradeTicket: () => new Node('div'),
+			formatOrderEnvironment: () => new Node('span'),
+			canPerformMutation: () => false,
+			onSseEvent: (cb) => { sseHandler = cb; return unsubscribeSse; },
+			registerFilterScope: jest.fn(),
+			applyFilterParams: jest.fn(),
+			readConsoleParams: () => ({}),
+			toIsoTimestamp: (v) => v,
+			onDetach: (fn) => { detach = fn; },
+			pnlAdapter: adapter,
+			pnlView: view,
+		},
+	);
+
+	// Wait for initial microtasks; legacy loadAll already incremented generation.
+	await flushAll();
+	// Only check measured dashboard calls (skip legacy panel's /api/trading/pnl/summary call).
+	const findMeasuredRoot = (node) => (node.className && node.className.includes('measured-pnl-dashboard')
+		? node
+		: node.children.map(findMeasuredRoot).find(Boolean));
+	const dashboardRoot = findMeasuredRoot(mounted);
+	expect(dashboardRoot).toBeDefined();
+	const measuredToolbar = dashboardRoot.children[0];
+	const initialMeasured = deferred.filter((item) => item.args.isCurrent());
+	expect(initialMeasured.length).toBeGreaterThanOrEqual(4);
+	// Resolve initial measured batch
+	while (deferred.length) {
+		const item = deferred.shift();
+		item.resolve(makePayload(item.args, '10.00', 'cursor-2'));
+	}
+	await flushAll();
+	expect(contents(dashboardRoot)).toContain('10.00');
+
+	// Trigger legacy filter submit (increments outer generation again)
+	const legacyFilters = findAll(mounted, 'form').find((f) => f !== measuredToolbar);
+	legacyFilters.listeners.submit({ preventDefault: jest.fn() });
+	await flushAll();
+	while (deferred.length) {
+		const item = deferred.shift();
+		item.resolve(makePayload(item.args, '10.00', 'cursor-2'));
+	}
+	await flushAll();
+
+	// Measured Refresh must still reach sendRequest and update the rendered value
+	const countBeforeRefresh = measuredGets.length;
+	measuredToolbar.listeners.submit({ preventDefault: jest.fn() });
+	await flushAll();
+	expect(measuredGets.length).toBeGreaterThan(countBeforeRefresh);
+	const refreshBatch = deferred.splice(0);
+	refreshBatch.forEach((item) => item.resolve(makePayload(item.args, '25.50', 'cursor-2')));
+	await flushAll();
+	expect(contents(dashboardRoot)).toContain('25.50');
+
+	// Out-of-order responses: start request A, then request B; resolve B first, then A
+	const envSelect = measuredToolbar.children.find((child) => child.tag === 'select');
+	envSelect.value = 'demo';
+	measuredToolbar.listeners.submit({ preventDefault: jest.fn() });
+	await flushAll();
+	const batchA = deferred.splice(0);
+	measuredToolbar.listeners.submit({ preventDefault: jest.fn() });
+	await flushAll();
+	const batchB = deferred.splice(0);
+	batchB.forEach((item) => item.resolve(makePayload(item.args, '99.99')));
+	await flushAll();
+	expect(contents(dashboardRoot)).toContain('99.99');
+	batchA.forEach((item) => item.resolve(makePayload(item.args, '1.11')));
+	await flushAll();
+	expect(contents(dashboardRoot)).toContain('99.99');
+	expect(contents(dashboardRoot)).not.toContain('1.11');
+
+	// Trigger matching SSE invalidation and verify it refreshes
+	jest.useFakeTimers();
+	const countBeforeSse = measuredGets.length;
+	if (sseHandler) sseHandler('trading-fill-recorded', { environment: 'demo' });
+	jest.advanceTimersByTime(1000);
+	await flushAll();
+	expect(measuredGets.length).toBeGreaterThan(countBeforeSse);
+	const sseBatch = deferred.splice(0);
+	expect(sseBatch.length).toBeGreaterThanOrEqual(4);
+
+	// Detach while SSE batch is still pending: pending results must not repaint, and guards turn false
+	const snapshotBeforeDetach = contents(dashboardRoot);
+	detach();
+	expect(sseBatch.every((item) => item.args.isCurrent() === false)).toBe(true);
+	sseBatch.forEach((item) => item.resolve(makePayload(item.args, '777.77')));
+	await flushAll();
+	expect(contents(dashboardRoot)).toBe(snapshotBeforeDetach);
+	expect(contents(dashboardRoot)).not.toContain('777.77');
+
+	const countAfterDetach = measuredGets.length;
+	measuredToolbar.listeners.submit({ preventDefault: jest.fn() });
+	if (sseHandler) sseHandler('trading-fill-recorded', { environment: 'demo' });
+	jest.advanceTimersByTime(30000);
+	await flushAll();
+	expect(measuredGets.length).toBe(countAfterDetach);
+	jest.useRealTimers();
 });
