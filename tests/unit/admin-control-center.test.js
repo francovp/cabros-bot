@@ -1,0 +1,160 @@
+'use strict';
+
+const control = require('../../src/admin/admin-control-center');
+
+describe('control center safety projections', () => {
+	test('never describes a blocked or unavailable snapshot as open', () => {
+		expect(control.pauseState({ effectiveState: 'open', blocked: true, unavailableReason: 'read_timeout' })).toEqual({ state: 'unavailable', reason: 'read_timeout' });
+		expect(control.pauseState({ effectiveState: 'open', unavailable: true })).toEqual({ state: 'unavailable', reason: null });
+		expect(control.pauseState({ effectiveState: 'open', blocked: false })).toEqual({ state: 'open', reason: null });
+		expect(control.pauseState({})).toEqual({ state: 'unavailable', reason: null });
+	});
+
+	test('risk meters handle missing limits and threshold boundaries', () => {
+		expect(control.riskMeter(8, 10)).toEqual({ percent: 80, tone: 'warning' });
+		expect(control.riskMeter(11, 10)).toEqual({ percent: 100, tone: 'tripped' });
+		expect(control.riskMeter(null, 10)).toEqual({ percent: null, tone: 'unknown' });
+		expect(control.riskMeter(0, 0)).toEqual({ percent: null, tone: 'unknown' });
+	});
+
+	test('preserves exact balance strings and rejects malformed fields', () => {
+		expect(control.balances({ balances: [{ asset: 'BTC', free: '12345678901234567890.00000001', locked: '0.00000000' }, { asset: 'ETH', free: 0.1, locked: '0' }] })).toEqual([{ asset: 'BTC', free: '12345678901234567890.00000001', locked: '0.00000000' }]);
+	});
+});
+
+describe('control center interactions', () => {
+	test('requires operator role and explicit confirmation before mutation', async () => {
+		const request = jest.fn().mockResolvedValue({ success: true });
+		const confirm = jest.fn().mockReturnValue(false);
+		expect(await control.mutatePause({ role: 'admin.viewer', action: 'pause', reason: 'incident', confirm, request })).toBe(false);
+		expect(confirm).not.toHaveBeenCalled();
+		expect(await control.mutatePause({ role: 'admin.operator', action: 'pause', reason: 'incident', confirm, request })).toBe(false);
+		expect(request).not.toHaveBeenCalled();
+		confirm.mockReturnValue(true);
+		expect(await control.mutatePause({ role: 'admin.operator', action: 'pause', reason: 'incident', confirm, request })).toBe(true);
+		expect(request).toHaveBeenCalledWith('/api/trading/binance/pause', { reason: 'incident' });
+	});
+
+	test('event subscriptions refresh control state and detach cleanly', () => {
+		const listeners = new Map();
+		const subscribe = jest.fn((type, callback) => {
+			listeners.set(type, callback);
+			return () => listeners.delete(type);
+		});
+		const refresh = jest.fn();
+		const outcome = jest.fn();
+		const detach = control.subscribeEvents(subscribe, refresh, outcome);
+		listeners.get('trading-control-changed')({});
+		listeners.get('trading-auto-paused')({});
+		listeners.get('auto-trade-outcome')({ status: 'unknown' });
+		expect(refresh).toHaveBeenCalledTimes(2);
+		expect(outcome).toHaveBeenCalledWith({ status: 'unknown' });
+		detach();
+		expect(listeners.size).toBe(0);
+	});
+});
+
+test('gate inspector keeps only known verdicts and reasons', () => {
+	expect(control.gateDecision({ status: { verdict: 'would-submit', reason: 'ELIGIBLE', policyVersion: 'v1', decision: { sizingBasis: { symbol: 'BTCUSDT', side: 'BUY', notional: '12.00' }, deferredChecks: ['filters'] } } })).toMatchObject({ verdict: 'would-submit', reason: 'ELIGIBLE', policyVersion: 'v1', deferredChecks: ['filters'] });
+	expect(control.gateDecision({ status: { verdict: 'approved', reason: 'unexpected' } })).toMatchObject({ verdict: 'unknown', reason: 'UNKNOWN' });
+});
+
+describe('control center view', () => {
+	class Node {
+		constructor(tag) {
+			this.tagName = tag;
+			this.children = [];
+			this.listeners = {};
+			this.textContent = '';
+			this.value = '';
+		}
+		append(...nodes) { this.children.push(...nodes); }
+		replaceChildren(...nodes) { this.children = nodes; }
+		addEventListener(type, callback) { this.listeners[type] = callback; }
+		setAttribute(name, value) { this[name] = value; }
+	}
+	const flatten = (node) => [node, ...node.children.flatMap(flatten)];
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+	const setup = (role = 'admin.viewer', options = {}) => {
+		const listeners = new Set();
+		const payloads = {
+			'/api/trading/binance/pause': { state: { effectiveState: 'unavailable', blocked: true, unavailableReason: 'read_timeout' } },
+			'/api/status': { trading: { autoTrade: { enabled: true, dryRun: true, riskGuards: { limits: { maxOpenPositions: 10 }, utilization: { openPositions: 8 } } } } },
+			'/api/trading/binance/account/balances': { balances: [{ asset: 'BTC', free: '12345678901234567890.00000001', locked: '0.00000000' }] },
+			'/api/trading/auto-trade/decisions': { decisions: [] },
+			'/api/trading/futures-sandbox/status': { enabled: true, ready: false, status: 'blocked' },
+		};
+		const request = jest.fn(async ({ path }) => payloads[path]);
+		const deps = { document: { createElement: (tag) => new Node(tag) }, role, request, confirm: jest.fn(() => true),
+			onSseEvent: (fn) => { listeners.add(fn); return () => listeners.delete(fn); }, onDetach: jest.fn(), locale: options.locale || 'en',
+			contract: { paths: Object.fromEntries(Object.keys(payloads).filter((key) => !options.withoutOptional || !key.includes('decisions') && !key.includes('futures-sandbox')).map((key) => [key, { get: {} }])) } };
+		const view = control.createView(deps);
+		return { view, deps, listeners, request };
+	};
+	test('renders fail-closed status and exact balances without viewer mutation controls', async () => {
+		const { view } = setup();
+		await settle();
+		const nodes = flatten(view);
+		const content = nodes.map((node) => node.textContent).join(' ');
+		expect(content).toContain('read_timeout');
+		expect(content).toContain('12345678901234567890.00000001');
+		expect(content).toContain('80%');
+		expect(nodes.filter((node) => node.tagName === 'button').map((node) => node.textContent)).not.toContain('Resume');
+	});
+	test('operator mutation requires confirmation and uses the mocked transport only', async () => {
+		const { view, deps, request } = setup('admin.operator');
+		await settle();
+		let nodes = flatten(view);
+		const button = nodes.find((node) => node.tagName === 'button' && node.textContent === 'Pause');
+		deps.confirm.mockReturnValue(false);
+		await button.listeners.click();
+		expect(request.mock.calls.some(([args]) => args.definition.method === 'POST')).toBe(false);
+		deps.confirm.mockReturnValue(true);
+		nodes = flatten(view);
+		nodes.find((node) => node.placeholder === 'Reason').value = 'incident';
+		await button.listeners.click();
+		expect(request).toHaveBeenCalledWith(expect.objectContaining({ path: '/api/trading/binance/pause', body: { reason: 'incident' }, definition: expect.objectContaining({ requiredRole: 'admin.operator' }) }));
+	});
+	test('shows Spanish labels and skips optional paths missing from the contract', async () => {
+		const { view, request } = setup('admin.viewer', { locale: 'es', withoutOptional: true });
+		await settle();
+		expect(flatten(view).map((node) => node.textContent).join(' ')).toContain('Sandbox de futuros (solo lectura)');
+		expect(request.mock.calls.some(([args]) => args.path === '/api/trading/futures-sandbox/status')).toBe(false);
+		expect(request.mock.calls.some(([args]) => args.path === '/api/trading/auto-trade/decisions')).toBe(false);
+	});
+	test('inspector rejects invalid IDs and renders the sanitized gate decision', async () => {
+		const { view, request } = setup();
+		await settle();
+		request.mockImplementation(async ({ path }) => path.includes('/status/') ? { status: { verdict: 'blocked', reason: 'PAUSED', policyVersion: 'v1', decision: { deferredChecks: ['pause'], sizingBasis: { symbol: 'BTCUSDT' } } } } : undefined);
+		const nodes = flatten(view);
+		const signal = nodes.find((node) => node['aria-label'] === 'Signal ID inspector');
+		const button = nodes.find((node) => node.textContent === 'Inspect');
+		signal.value = '../unsafe';
+		await button.listeners.click();
+		expect(request.mock.calls.some(([args]) => args.path.includes('/status/'))).toBe(false);
+		signal.value = 'signal-1';
+		await button.listeners.click();
+		expect(flatten(view).map((node) => node.textContent).join(' ')).toContain('PAUSED');
+	});
+	test('renders access denial on balance refresh', async () => {
+		const { view, request } = setup();
+		await settle();
+		request.mockImplementation(async ({ captureResponseStatus }) => {
+			captureResponseStatus(403);
+			return undefined;
+		});
+		const button = flatten(view).find((node) => node.textContent === 'Refresh');
+		await button.listeners.click();
+		expect(flatten(view).map((node) => node.textContent).join(' ')).toContain('Access denied (403)');
+	});
+	test('refreshes on control events and detaches the listener', async () => {
+		const { deps, listeners, request } = setup();
+		await settle();
+		const before = request.mock.calls.length;
+		[...listeners][0]('trading-control-changed', {});
+		await settle();
+		expect(request.mock.calls.length).toBeGreaterThan(before);
+		deps.onDetach.mock.calls[0][0]();
+		expect(listeners.size).toBe(0);
+	});
+});
