@@ -64,6 +64,14 @@ describe('recordAutoTradeOutcome (#1494)', () => {
 		}));
 	});
 
+	it('broadcasts only a closed-enum order status for submitted outcomes', async () => {
+		await recordAutoTradeOutcome({ status: 'submitted', order, reservation, result: { order: filled } });
+		expect(mockBroadcast).toHaveBeenCalledWith('auto-trade-outcome', expect.objectContaining({ orderStatus: 'FILLED' }));
+		mockBroadcast.mockClear();
+		await recordAutoTradeOutcome({ status: 'submitted', order, reservation, result: { order: { ...filled, status: 'unexpected private text' } } });
+		expect(mockBroadcast).toHaveBeenCalledWith('auto-trade-outcome', expect.objectContaining({ orderStatus: null }));
+	});
+
 	it('audits and notifies a failed order without a ledger write', async () => {
 		await recordAutoTradeOutcome({
 			status: 'failed', order, reservation,

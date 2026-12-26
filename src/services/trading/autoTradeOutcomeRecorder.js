@@ -177,6 +177,7 @@ async function recordAutoTradeOutcome({
 		await safely('admin SSE event', () => {
 			adminSseService.broadcast('auto-trade-outcome', {
 				status,
+				orderStatus: status === 'submitted' && ['FILLED', 'NEW', 'PARTIALLY_FILLED'].includes(placed?.status) ? placed.status : null,
 				symbol: outcome.symbol,
 				side: outcome.side,
 				environment: environment || null,

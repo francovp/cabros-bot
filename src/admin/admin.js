@@ -8041,7 +8041,24 @@ const createTradingView = (contract) => {
 	if (!api || typeof api.createTradingView !== 'function') {
 		return createEmptyState('Trading module unavailable.');
 	}
-	return api.createTradingView(contract, createTradingDeps());
+	const view = api.createTradingView(contract, createTradingDeps());
+	const controlCenter = window.CabrosAdminControlCenter;
+	if (controlCenter && typeof controlCenter.createView === 'function') {
+		const detachTrading = detachActiveViewPoll;
+		view.append(controlCenter.createView({
+			document, contract, request: sendRequest,
+			role: canPerformMutation() ? 'admin.operator' : 'admin.viewer',
+			confirm: (message) => window.confirm(message), onSseEvent,
+			locale: window.CabrosAdminI18n.getLocale(),
+			onDetach: (detachControlCenter) => {
+				detachActiveViewPoll = () => {
+					if (typeof detachTrading === 'function') detachTrading();
+					detachControlCenter();
+				};
+			},
+		}));
+	}
+	return view;
 };
 
 const renderView = async (name) => {

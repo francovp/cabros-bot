@@ -54,6 +54,14 @@ describe('control center interactions', () => {
 	});
 });
 
+test('classifies submitted outcomes only with known exchange evidence', () => {
+	expect(control.outcomeStatus({ status: 'submitted', orderStatus: 'FILLED' })).toBe('filled');
+	expect(control.outcomeStatus({ status: 'submitted', orderStatus: 'NEW' })).toBe('resting');
+	expect(control.outcomeStatus({ status: 'submitted', orderStatus: 'PARTIALLY_FILLED' })).toBe('resting');
+	expect(control.outcomeStatus({ status: 'submitted' })).toBe('unknown');
+	expect(control.outcomeStatus({ status: 'failed' })).toBe('failed');
+});
+
 test('gate inspector keeps only known verdicts and reasons', () => {
 	expect(control.gateDecision({ status: { verdict: 'would-submit', reason: 'ELIGIBLE', policyVersion: 'v1', decision: { sizingBasis: { symbol: 'BTCUSDT', side: 'BUY', notional: '12.00' }, deferredChecks: ['filters'] } } })).toMatchObject({ verdict: 'would-submit', reason: 'ELIGIBLE', policyVersion: 'v1', deferredChecks: ['filters'] });
 	expect(control.gateDecision({ status: { verdict: 'approved', reason: 'unexpected' } })).toMatchObject({ verdict: 'unknown', reason: 'UNKNOWN' });
@@ -81,7 +89,7 @@ describe('control center view', () => {
 			'/api/trading/binance/pause': { state: { effectiveState: 'unavailable', blocked: true, unavailableReason: 'read_timeout' } },
 			'/api/status': { trading: { autoTrade: { enabled: true, dryRun: true, riskGuards: { limits: { maxOpenPositions: 10 }, utilization: { openPositions: 8 } } } } },
 			'/api/trading/binance/account/balances': { balances: [{ asset: 'BTC', free: '12345678901234567890.00000001', locked: '0.00000000' }] },
-			'/api/trading/auto-trade/decisions': { decisions: [] },
+			'/api/trading/auto-trade/decisions': { decisions: [{ signalId: 'sig-1', verdict: 'blocked', reason: 'PAUSED', state: 'blocked', symbol: 'BTCUSDT', side: 'BUY' }] },
 			'/api/trading/futures-sandbox/status': { enabled: true, ready: false, status: 'blocked' },
 		};
 		const request = jest.fn(async ({ path }) => payloads[path]);
@@ -146,6 +154,20 @@ describe('control center view', () => {
 		const button = flatten(view).find((node) => node.textContent === 'Refresh');
 		await button.listeners.click();
 		expect(flatten(view).map((node) => node.textContent).join(' ')).toContain('Access denied (403)');
+	});
+	test('renders a decision table and links unknown events to read-only reconciliation', async () => {
+		const { view, listeners, request } = setup();
+		await settle();
+		expect(flatten(view).some((node) => node.tagName === 'table')).toBe(true);
+		[...listeners][0]('auto-trade-outcome', { status: 'unknown', reservationId: 'res-1', symbol: 'BTCUSDT' });
+		const link = flatten(view).find((node) => node.tagName === 'a' && node.href === '#control-reconciliation');
+		expect(link).toBeDefined();
+		link.listeners.click({ preventDefault: jest.fn() });
+		expect(request.mock.calls.some(([args]) => args.path.includes('/reconciliation/'))).toBe(false);
+		request.mockImplementation(async ({ path }) => path.endsWith('/res-1') ? { reservation: { state: 'ambiguous' } } : undefined);
+		const button = flatten(view).find((node) => node.textContent === 'Load reconciliation');
+		await button.listeners.click();
+		expect(request).toHaveBeenCalledWith(expect.objectContaining({ path: '/api/trading/binance/reconciliation/res-1', definition: expect.objectContaining({ method: 'GET' }) }));
 	});
 	test('refreshes on control events and detaches the listener', async () => {
 		const { deps, listeners, request } = setup();

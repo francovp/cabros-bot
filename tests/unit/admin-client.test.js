@@ -476,6 +476,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		'admin-symbolanalysis.js',
 		'admin-orders.js',
 		'admin-trading.js',
+		'admin-control-center.js',
 		'admin.js',
 	].forEach((relative) => {
 		vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/admin', relative), 'utf8'), context);
@@ -10105,6 +10106,7 @@ describe('structured analysis forms', () => {
 			const controls = quickControlButtons(view);
 			expect(controls.map((control) => control.textContent)).toEqual(['Load order audit']);
 			expect(view.textContent).not.toMatch(/Pause news monitor|Resume news monitor|Run self-test|Send test alert|Retry job/);
+			expect(findAll(view, (node) => node.tagName === 'BUTTON' && ['Pause', 'Resume'].includes(node.textContent))).toHaveLength(0);
 		});
 
 		it('exposes quick controls to an operator and keeps destructive confirmations', async () => {
@@ -10966,7 +10968,7 @@ describe('structured analysis forms', () => {
 						});
 					}
 					if (url.startsWith('/api/trading/binance/account/balances')) {
-						balanceCalls.push(url);
+						if (url.includes('?symbol=')) balanceCalls.push(url);
 						return response({ success: true, balances: [] });
 					}
 					return response({});
@@ -11006,6 +11008,7 @@ describe('structured analysis forms', () => {
 						});
 					}
 					if (url.startsWith('/api/trading/binance/account/balances')) {
+						if (!url.includes('?symbol=')) return response({ success: true, balances: [] });
 						balanceCallCount += 1;
 						if (balanceCallCount === 1) {
 							await firstBalancePending;
@@ -12731,4 +12734,59 @@ describe('admin shell modernization (issue #1685)', () => {
 		const spoofWebApp = await makeHostBrowser('evilweb.app');
 		expect(spoofWebApp.urls.some((u) => u.startsWith('https://openclaw.tail5e4271.ts.net/'))).toBe(false);
 	});
+});
+
+describe('Automated Trading Control Center entry point', () => {
+	it('mounts the control center in Trading with mocked fail-closed status and exact balances', async () => {
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			if (url === '/api/trading/binance/pause') return response({ state: { effectiveState: 'unavailable', blocked: true, unavailableReason: 'read_timeout' } });
+			if (url === '/api/trading/binance/account/balances') return response({ balances: [{ asset: 'BTC', free: '12345678901234567890.00000001', locked: '0.00000000' }] });
+			return response({});
+		} });
+		await selectView(browser, 'trading');
+		await flush();
+		expect(browser.elementsById.view.textContent).toContain('Automated Trading Control Center');
+		expect(browser.elementsById.view.textContent).toContain('read_timeout');
+		expect(browser.elementsById.view.textContent).toContain('12345678901234567890.00000001');
+	});
+	it('requires confirmation before an operator mutation through the real entry point', async () => {
+		const calls = [];
+		const browser = createBrowser({ storedKey: 'test-key', confirm: () => false, fetchImpl: async (url, options) => {
+			calls.push({ url, method: options?.method });
+			if (url === '/openapi.json') return response(contract);
+			if (url === '/api/trading/binance/pause') return response({ state: { effectiveState: 'open', blocked: false } });
+			return response({});
+		} });
+		await selectView(browser, 'trading');
+		await flush();
+		const center = find(browser.elementsById.view, (node) => String(node.className).includes('control-center'));
+		const pause = find(center, (node) => node.tagName === 'BUTTON' && node.textContent === 'Pause');
+		await pause.dispatch('click');
+		expect(calls.some((call) => call.url === '/api/trading/binance/pause' && call.method === 'POST')).toBe(false);
+	});
+	it('updates from SSE and unsubscribes after leaving Trading', async () => {
+		const pauseCalls = [];
+		const browser = createBrowser({ storedKey: 'test-key', fetchImpl: async (url) => {
+			if (url === '/openapi.json') return response(contract);
+			if (url === '/api/trading/binance/pause') {
+				pauseCalls.push(url);
+				return response({ state: { effectiveState: 'open', blocked: false } });
+			}
+			return response({});
+		} });
+		await selectView(browser, 'trading');
+		vm.runInNewContext('dispatchSseEvent(\'auto-trade-outcome\', { status: \'submitted\', orderStatus: \'FILLED\', symbol: \'BTCUSDT\' })', browser.context);
+		expect(browser.elementsById.view.textContent).toContain('Filled');
+		vm.runInNewContext('dispatchSseEvent(\'trading-auto-paused\', {})', browser.context);
+		await flush();
+		expect(pauseCalls.length).toBeGreaterThan(1);
+		const oldView = find(browser.elementsById.view, (node) => String(node.className).includes('control-center'));
+		await selectView(browser, 'status');
+		const before = oldView.textContent;
+		vm.runInNewContext('dispatchSseEvent(\'auto-trade-outcome\', { status: \'failed\', symbol: \'DETACHED\' })', browser.context);
+		await flush();
+		expect(oldView.textContent).toBe(before);
+	});
+
 });
