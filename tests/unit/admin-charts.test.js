@@ -1096,6 +1096,22 @@ describe('admin chart primitives', () => {
 			expect(tooltip.textContent).toBe(hint);
 		});
 
+		it('keeps keyboard selection when scrolling triggers pointer boundary events', () => {
+			const chart = charts.columnChart([{ date: 'D1', realizedPnl: 1 }, { date: 'D2', realizedPnl: 2 }]);
+			const scroller = byClass(chart, 'chart-scroll')[0];
+			const targets = byClass(chart, 'chart-hit-target');
+			const tooltip = byClass(chart, 'chart-tooltip')[0];
+			scroller.dispatchEvent({ type: 'keydown', key: 'End' });
+			targets[0].dispatchEvent('pointerenter');
+			targets[0].dispatchEvent('mouseenter');
+			expect(tooltip.textContent).toContain('D2');
+			targets[0].dispatchEvent('pointermove');
+			expect(tooltip.textContent).toContain('D1');
+			scroller.dispatchEvent({ type: 'keydown', key: 'End' });
+			targets[0].dispatchEvent('pointerdown');
+			expect(tooltip.textContent).toContain('D1');
+		});
+
 		it('handles pointer hover on lineChart and columnChart with read-only SVG className and attribute fallback, deduplicates repeat hits, and avoids (+0)', () => {
 			const line = charts.lineChart([
 				{ label: 'P&L', points: [{ t: 'T1', v: 10 }, { t: 'T2', v: 25 }] },

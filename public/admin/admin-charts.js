@@ -555,6 +555,7 @@
 		tooltip.setAttribute('aria-live', 'polite');
 
 		let activeIndex = -1;
+		let keyboardSelection = false;
 		const unsubs = [];
 
 		const resetActive = () => {
@@ -614,21 +615,29 @@
 				width: round(Math.max(1, hitWidth)),
 				height: safeHeight,
 			});
-			unsubs.push(listen(hitTarget, 'pointerenter', () => activate(index)));
-			unsubs.push(listen(hitTarget, 'mouseenter', () => activate(index)));
+			unsubs.push(listen(hitTarget, 'pointerenter', () => { if (!keyboardSelection) activate(index); }));
+			unsubs.push(listen(hitTarget, 'mouseenter', () => { if (!keyboardSelection) activate(index); }));
+			const selectPointer = () => {
+				keyboardSelection = false;
+				activate(index);
+			};
+			unsubs.push(listen(hitTarget, 'pointermove', selectPointer));
+			unsubs.push(listen(hitTarget, 'pointerdown', selectPointer));
 			svg.append(hitTarget);
 		});
 
-		unsubs.push(listen(svg, 'mouseleave', deactivate));
+		unsubs.push(listen(svg, 'mouseleave', () => { if (!keyboardSelection) deactivate(); }));
 		unsubs.push(listen(scroller, 'keydown', (event) => {
 			if (!event || !items.length) return;
 			const key = event.key;
 			if (key !== 'ArrowRight' && key !== 'ArrowLeft' && key !== 'Home' && key !== 'End' && key !== 'Escape') return;
 			if (typeof event.preventDefault === 'function') event.preventDefault();
 			if (key === 'Escape') {
+				keyboardSelection = false;
 				deactivate();
 				return;
 			}
+			keyboardSelection = true;
 			const select = (index) => {
 				activate(index);
 				if (typeof svg.getBoundingClientRect !== 'function' || typeof scroller.getBoundingClientRect !== 'function') return;
