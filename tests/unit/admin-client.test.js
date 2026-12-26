@@ -162,6 +162,12 @@ class FakeElement {
 			if (selector.startsWith('option:checked')) {
 				return node.tagName === 'OPTION' && node.selected;
 			}
+			if (selector === '.nav-group-label[data-i18n]') {
+				return Boolean(node.className && String(node.className).split(/\s+/).includes('nav-group-label') && node.attributes?.['data-i18n']);
+			}
+			if (selector === 'option') {
+				return node.tagName === 'OPTION';
+			}
 			return false;
 		});
 	}
@@ -278,8 +284,10 @@ const createControllableStream = () => {
 	};
 };
 
-function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', firebase, location = {}, environmentBanner = null }) {
+function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', firebase, location = {}, environmentBanner = null, localStorage: initialLocalStorage = {}, matchMedia } = {}) {
 	const body = new FakeElement('body');
+	const documentElement = new FakeElement('html');
+	documentElement.lang = 'en';
 	const elementsById = {};
 	[
 		['legacy-connection', 'section', {}],
@@ -298,12 +306,15 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		['connection-form', 'form', {}],
 		['view', 'section', {}],
 		['environment-banner', 'section', { hidden: true }],
+		['trading-telemetry', 'div', { role: 'region', hidden: true }],
 		['view-status', 'p', { role: 'status' }],
 		['sse-status', 'div', { role: 'status' }],
 		['sse-label', 'span', {}],
 		['console-shell', 'div', {}],
+		['console-nav', 'nav', {}],
 		['toggle-sidebar', 'button', { type: 'button' }],
 		['admin-lang', 'select', {}],
+		['admin-theme', 'select', {}],
 	].forEach(([id, tag, attributes]) => {
 		const node = new FakeElement(tag);
 		node.id = id;
@@ -313,10 +324,30 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		elementsById[id] = node;
 		body.append(node);
 	});
+	[['auto', 'Theme: Auto'], ['light', 'Theme: Light'], ['dark', 'Theme: Dark']].forEach(([val, label]) => {
+		const opt = new FakeElement('option');
+		opt.value = val;
+		opt.textContent = label;
+		opt.setAttribute('data-i18n', `theme.${val}`);
+		elementsById['admin-theme'].append(opt);
+	});
+	[
+		['nav-group-trading', 'navGroup.tradingDesk', 'Trading Desk'],
+		['nav-group-signals', 'navGroup.signals', 'Signals & Intelligence'],
+		['nav-group-operations', 'navGroup.operations', 'Operations'],
+	].forEach(([id, key, text]) => {
+		const groupLabel = new FakeElement('p');
+		groupLabel.id = id;
+		groupLabel.className = 'nav-group-label';
+		groupLabel.setAttribute('data-i18n', key);
+		groupLabel.textContent = text;
+		elementsById[id] = groupLabel;
+		elementsById['console-nav'].append(groupLabel);
+	});
 	['overview', 'status', 'diagnostics', 'alerts', 'analytics', 'feedback', 'outcomes', 'presets', 'subscribers', 'jobs', 'orders', 'analysis', 'symbolAnalysis', 'newsMonitor', 'whatChanged', 'trading', 'playground'].forEach((view) => {
 		const button = new FakeElement('button');
 		button.dataset.view = view;
-		body.append(button);
+		elementsById['console-nav'].append(button);
 	});
 
 	const documentListeners = {};
@@ -327,6 +358,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 	const titleHistory = [''];
 	const document = {
 		body,
+		documentElement,
 		createElement: (tag) => {
 			const node = new FakeElement(tag);
 			if (tag === 'cabros-result') Object.defineProperty(node, 'value', { set(value) { this.textContent = require('../../src/admin/admin-components').plainText(value); } });
@@ -378,6 +410,14 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 			applyHistoryUrl(url);
 		},
 	};
+	const localStorageStore = new Map(Object.entries(initialLocalStorage || {}));
+	const localStorageStub = initialLocalStorage && typeof initialLocalStorage.getItem === 'function'
+		? initialLocalStorage
+		: {
+			getItem: (key) => (localStorageStore.has(key) ? localStorageStore.get(key) : null),
+			setItem: (key, value) => localStorageStore.set(key, String(value)),
+			removeItem: (key) => localStorageStore.delete(key),
+		};
 	const context = {
 		document,
 		URL,
@@ -410,6 +450,8 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 			firebase,
 			history: historyStub,
 			location: windowLocation,
+			localStorage: localStorageStub,
+			matchMedia,
 			addEventListener: (type, listener) => { (windowListeners[type] ||= []).push(listener); },
 			URL: {
 				createObjectURL: jest.fn((blob) => `blob:${blob.type}`),
@@ -418,11 +460,11 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		},
 	};
 	context.window.fetch = context.fetch;
-	// admin-charts.js, admin-diagnostics.js and admin-newsmonitor.js are evaluated in the
-	// browser context, not require()d into Node: they build nodes through the ambient
-	// `document`, which only exists inside this vm, and they publish their APIs onto the
-	// shared `window` object that admin.js reads. Order mirrors the deferred <script> order
-	// in index.html.
+	// admin-charts.js, admin-diagnostics.js, admin-orders.js, admin-trading.js, etc. are
+	// evaluated in the browser context, not require()d into Node: they build nodes through
+	// the ambient `document`, which only exists inside this vm, and they publish their APIs
+	// onto the shared `window` object that admin.js reads. Order mirrors the deferred
+	// <script> order in index.html.
 	[
 		'i18n.js',
 		'admin-charts.js',
@@ -432,6 +474,8 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		'admin-newsmonitor.js',
 		'admin-release-notes.js',
 		'admin-symbolanalysis.js',
+		'admin-orders.js',
+		'admin-trading.js',
 		'admin.js',
 	].forEach((relative) => {
 		vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/admin', relative), 'utf8'), context);
@@ -451,10 +495,12 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 
 	return {
 		body,
+		documentElement,
 		context,
 		elementsById,
 		helperCalls,
 		storage,
+		localStorageStore,
 		downloads,
 		timers,
 		timerDelays,
@@ -12111,5 +12157,475 @@ describe('admin symbol analysis history and summary view', () => {
 		expect(empty.textContent).toContain('No analyses were recorded in this window.');
 		const output = find(listForm, (n) => String(n.className || '').includes('response-block'));
 		expect(output.className).not.toContain('error');
+	});
+});
+
+describe('admin shell modernization (issue #1685)', () => {
+	const indexHtml = fs.readFileSync(path.join(__dirname, '../../src/admin/index.html'), 'utf8');
+	const adminCss = fs.readFileSync(path.join(__dirname, '../../src/admin/admin.css'), 'utf8');
+
+	it('groups all 17 navigation views into 3 semantic nav-group regions and loads orders/trading modules before admin.js', () => {
+		expect(indexHtml).toMatch(/role="group"[^>]*aria-labelledby="nav-group-trading"/);
+		expect(indexHtml).toMatch(/role="group"[^>]*aria-labelledby="nav-group-signals"/);
+		expect(indexHtml).toMatch(/role="group"[^>]*aria-labelledby="nav-group-operations"/);
+		expect(indexHtml).toContain('data-i18n="navGroup.tradingDesk"');
+		expect(indexHtml).toContain('data-i18n="navGroup.signals"');
+		expect(indexHtml).toContain('data-i18n="navGroup.operations"');
+
+		const views = [...indexHtml.matchAll(/<button data-view="([^"]+)"/g)].map((m) => m[1]);
+		expect(views).toHaveLength(17);
+		expect(new Set(views).size).toBe(17);
+		['trading', 'orders', 'outcomes', 'alerts', 'analytics', 'analysis', 'symbolAnalysis', 'newsMonitor', 'presets', 'feedback', 'overview', 'status', 'diagnostics', 'jobs', 'subscribers', 'whatChanged', 'playground']
+			.forEach((view) => expect(views).toContain(view));
+
+		const ordersScriptAt = indexHtml.indexOf('<script src="./admin-orders.js" defer></script>');
+		const tradingScriptAt = indexHtml.indexOf('<script src="./admin-trading.js" defer></script>');
+		const adminScriptAt = indexHtml.indexOf('<script src="./admin.js" defer></script>');
+		expect(ordersScriptAt).toBeGreaterThan(-1);
+		expect(tradingScriptAt).toBeGreaterThan(ordersScriptAt);
+		expect(adminScriptAt).toBeGreaterThan(tradingScriptAt);
+
+		expect(indexHtml).toContain('id="admin-theme"');
+		expect(indexHtml).toContain('id="trading-telemetry"');
+		expect(adminCss).toMatch(/\.console-shell\[data-sidebar="collapsed"\][^{]*\.nav-group-label[^{]*\{\s*display:\s*none/);
+		expect(adminCss).toMatch(/@media \(max-width: 58rem\)[\s\S]*\.nav-group-label\s*\{\s*display:\s*none/);
+	});
+
+	it('defines Light and Dark theme tokens plus tabular-nums rules in admin.css', () => {
+		expect(adminCss).toMatch(/^:root\s*\{[\s\S]*?color-scheme:\s*light;/);
+		expect(adminCss).toMatch(/:root\[data-theme="dark"\]\s*\{[\s\S]*?color-scheme:\s*dark;/);
+		expect(adminCss).toMatch(/:root\[data-theme="dark"\][\s\S]*--chart-surface:\s*#[0-9a-f]{6};/i);
+		expect(adminCss).toMatch(/:root\[data-theme="dark"\][\s\S]*--chart-positive:\s*#[0-9a-f]{6};/i);
+		expect(adminCss).toMatch(/:root\[data-theme="dark"\][\s\S]*--chart-negative:\s*#[0-9a-f]{6};/i);
+		expect(adminCss).toMatch(/:root\[data-theme="dark"\][\s\S]*--accent-hover:\s*#105c52;/i);
+		expect(adminCss).toMatch(/\.tabular-nums[\s\S]*font-variant-numeric:\s*tabular-nums;/);
+	});
+
+	it('resolves auto theme from matchMedia, persists explicit changes, reacts to OS changes in auto mode, and fails open on storage errors', async () => {
+		const mediaListeners = [];
+		const mediaQueryList = {
+			matches: true,
+			addEventListener: (type, fn) => { if (type === 'change') mediaListeners.push(fn); },
+		};
+		const browser = createBrowser({
+			fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}),
+			matchMedia: jest.fn(() => mediaQueryList),
+		});
+		await flush();
+
+		expect(browser.documentElement.getAttribute('data-theme')).toBe('dark');
+		expect(browser.documentElement.getAttribute('data-theme-mode')).toBe('auto');
+		expect(browser.elementsById['admin-theme'].value).toBe('auto');
+
+		// OS switches to light while in auto mode
+		mediaQueryList.matches = false;
+		mediaListeners.forEach((fn) => fn({ matches: false }));
+		expect(browser.documentElement.getAttribute('data-theme')).toBe('light');
+
+		// Operator chooses dark explicitly -> persisted, ignores OS changes
+		const themeSelect = browser.elementsById['admin-theme'];
+		themeSelect.value = 'dark';
+		await themeSelect.dispatch('change');
+		expect(browser.localStorageStore.get('cabros-admin-theme')).toBe('dark');
+		expect(browser.documentElement.getAttribute('data-theme')).toBe('dark');
+		expect(browser.documentElement.getAttribute('data-theme-mode')).toBe('dark');
+
+		mediaQueryList.matches = false;
+		mediaListeners.forEach((fn) => fn({ matches: false }));
+		expect(browser.documentElement.getAttribute('data-theme')).toBe('dark');
+
+		// CabrosAdminShell.applyTheme('auto') without explicit mediaQueryList reads window.matchMedia
+		mediaQueryList.matches = true;
+		browser.context.window.CabrosAdminShell.applyTheme('auto');
+		expect(browser.documentElement.getAttribute('data-theme')).toBe('dark');
+		expect(browser.documentElement.getAttribute('data-theme-mode')).toBe('auto');
+
+		// Failing localStorage and missing matchMedia do not throw
+		const throwingStorage = {
+			getItem: () => { throw new Error('blocked'); },
+			setItem: () => { throw new Error('blocked'); },
+		};
+		const resilientBrowser = createBrowser({
+			fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}),
+			localStorage: throwingStorage,
+			matchMedia: undefined,
+		});
+		await flush();
+		expect(resilientBrowser.documentElement.getAttribute('data-theme')).toBe('light');
+		expect(resilientBrowser.documentElement.getAttribute('data-theme-mode')).toBe('auto');
+		resilientBrowser.elementsById['admin-theme'].value = 'dark';
+		await expect(resilientBrowser.elementsById['admin-theme'].dispatch('change')).resolves.toBeDefined();
+		expect(resilientBrowser.documentElement.getAttribute('data-theme')).toBe('dark');
+	});
+
+	it('exposes CabrosAdminOrders and CabrosAdminTrading in CommonJS and browser, and delegates alert trade tickets through CabrosAdminOrders', async () => {
+		const ordersModule = require('../../src/admin/admin-orders');
+		const tradingModule = require('../../src/admin/admin-trading');
+		expect(typeof ordersModule.createOrdersView).toBe('function');
+		expect(typeof ordersModule.createTradeTicket).toBe('function');
+		expect(typeof ordersModule.createOrderCard).toBe('function');
+		expect(typeof tradingModule.createTradingView).toBe('function');
+		expect(typeof tradingModule.renderRealPnlPanel).toBe('function');
+
+		const browser = createBrowser({
+			storedKey: 'test-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/alerts/alt-1') {
+					return response({
+						success: true,
+						alert: {
+							id: 'alt-1',
+							symbol: 'BTCUSDT',
+							text: 'BUY BTCUSDT at 65000',
+							enrichmentData: { sentiment: 'bullish', current_price: '65000' },
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+
+		const ticketSpy = jest.spyOn(browser.context.window.CabrosAdminOrders, 'createTradeTicket');
+		await selectView(browser, 'alerts');
+		const lookupForm = findForm(browser.elementsById.view, 'Get alert by ID');
+		lookupForm.elements['path-alertId'].value = 'alt-1';
+		await lookupForm.dispatch('submit');
+		await flush();
+
+		expect(ticketSpy).toHaveBeenCalled();
+		expect(browser.elementsById.view.textContent).toContain('Trade this alert');
+		expect(browser.elementsById.view.textContent).toContain('Linked alert: alt-1');
+	});
+
+	it('manages the persistent trading telemetry strip across status, fail-closed states, ambiguous navigation, SSE updates, and sign-out', async () => {
+		const stream = createControllableStream();
+		let statusPayload = {
+			service: { name: 'cabros-bot' },
+			dependencies: {
+				binanceTrading: { enabled: false, environment: 'testnet', paused: false, unavailable: false, blocked: false, ambiguousReservationsCount: 0 },
+			},
+		};
+		const browser = createBrowser({
+			storedKey: 'secret-key-should-never-leak',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/admin/events') return stream.response();
+				if (url === '/api/status') return response(statusPayload);
+				return response({});
+			},
+		});
+		await flush();
+
+		const telemetry = browser.elementsById['trading-telemetry'];
+		expect(telemetry.hidden).toBe(true);
+
+		// Enabled: false -> stays hidden
+		await selectView(browser, 'status');
+		expect(telemetry.hidden).toBe(true);
+		expect(telemetry.children).toHaveLength(0);
+
+		// Enabled testnet, confirmed open, 0 ambiguous -> TESTNET + ACTIVE, no ambiguous button
+		statusPayload = {
+			service: { name: 'cabros-bot' },
+			dependencies: {
+				binanceTrading: {
+					enabled: true,
+					environment: 'testnet',
+					paused: false,
+					unavailable: false,
+					blocked: false,
+					maxNotionalConfigured: true,
+					ambiguousReservationsCount: 0,
+				},
+			},
+		};
+		await selectView(browser, 'status');
+		expect(telemetry.hidden).toBe(false);
+		expect(telemetry.textContent).toContain('TESTNET');
+		expect(telemetry.textContent).toContain('ACTIVE');
+		expect(telemetry.textContent).not.toContain('Ambiguous');
+		expect(telemetry.textContent).not.toContain('secret-key-should-never-leak');
+		expect(telemetry.textContent).not.toContain('MAX_NOTIONAL');
+
+		// Fail-closed BLOCKED when unavailable or blocked and not explicitly paused
+		statusPayload = {
+			service: { name: 'cabros-bot' },
+			dependencies: {
+				binanceTrading: {
+					enabled: true,
+					environment: 'live',
+					paused: false,
+					unavailable: true,
+					blocked: true,
+					ambiguousReservationsCount: 3,
+				},
+			},
+		};
+		await findButton(browser.elementsById.view, 'Refresh status').dispatch('click');
+		await flush();
+		expect(telemetry.textContent).toContain('LIVE');
+		expect(telemetry.textContent).toContain('BLOCKED');
+		expect(telemetry.textContent).toContain('Ambiguous: 3');
+		const badges = findAll(telemetry, (n) => String(n.className || '').includes('status-badge'));
+		expect(badges.every((b) => b.className.includes('status-danger'))).toBe(true);
+
+		// Clicking ambiguous button navigates to orders view
+		const ambigBtn = find(telemetry, (n) => n.tagName === 'BUTTON' && n.textContent.includes('Ambiguous: 3'));
+		expect(ambigBtn).toBeDefined();
+		await ambigBtn.dispatch('click');
+		await flush();
+		expect(find(browser.body, (n) => n.dataset.view === 'orders').getAttribute('aria-current')).toBe('page');
+
+		// Live SSE updates mutate telemetry without extra /api/status fetches
+		const statusFetchesBeforeSse = browser.context.fetch.mock.calls.filter(([u]) => String(u).endsWith('/api/status')).length;
+		stream.emit('trading-control-changed', { action: 'pause', paused: true, effectiveState: 'paused' });
+		await flush();
+		expect(telemetry.textContent).toContain('PAUSED');
+
+		stream.emit('trading-control-changed', { action: 'resume', paused: false, effectiveState: 'open' });
+		await flush();
+		expect(telemetry.textContent).toContain('ACTIVE');
+
+		stream.emit('trading-auto-paused', { reason: 'max daily loss', environment: 'demo' });
+		await flush();
+		expect(telemetry.textContent).toContain('DEMO');
+		expect(telemetry.textContent).toContain('PAUSED');
+
+		stream.emit('trading-reconciliation-updated', { action: 'resolved', ambiguousCount: 0 });
+		await flush();
+		expect(telemetry.textContent).not.toContain('Ambiguous');
+		const statusFetchesAfterSse = browser.context.fetch.mock.calls.filter(([u]) => String(u).endsWith('/api/status')).length;
+		expect(statusFetchesAfterSse).toBe(statusFetchesBeforeSse);
+
+		// Clearing key hides & empties telemetry
+		await browser.elementsById['clear-key'].dispatch('click');
+		await flush();
+		expect(telemetry.hidden).toBe(true);
+		expect(telemetry.children).toHaveLength(0);
+	});
+
+	it('clears and hides telemetry on Firebase sign-out and translates telemetry pills into Spanish', async () => {
+		let authCallback;
+		const browser = createBrowser({
+			firebase: {
+				initializeApp: jest.fn(),
+				auth: Object.assign(jest.fn(() => ({
+					setPersistence: jest.fn(async () => {}),
+					onAuthStateChanged: (cb) => { authCallback = cb; },
+					signOut: jest.fn(async () => {}),
+				})), { Auth: { Persistence: { NONE: 'NONE' } } }),
+			},
+			fetchImpl: async (url) => {
+				if (url === '/admin/auth-config') return response({ enabled: true, configured: true, config: { apiKey: 'pub' } });
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/status') {
+					return response({
+						service: { name: 'cabros-bot' },
+						dependencies: {
+							binanceTrading: { enabled: true, environment: 'demo', paused: false, unavailable: false, blocked: false, ambiguousCount: 2 },
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+
+		await authCallback({
+			email: 'op@cabros.bot',
+			getIdToken: async () => 'token-123',
+			getIdTokenResult: async () => ({ claims: { adminRole: 'admin.operator' } }),
+		});
+		await flush();
+
+		const telemetry = browser.elementsById['trading-telemetry'];
+		expect(telemetry.hidden).toBe(false);
+		expect(telemetry.textContent).toContain('DEMO');
+		expect(telemetry.textContent).toContain('ACTIVE');
+		expect(telemetry.textContent).toContain('Ambiguous: 2');
+
+		// Switch language to Spanish
+		browser.elementsById['admin-lang'].value = 'es';
+		await browser.elementsById['admin-lang'].dispatch('change');
+		await flush();
+		expect(telemetry.textContent).toContain('Entorno: DEMO');
+		expect(telemetry.textContent).toContain('ACTIVO');
+		expect(telemetry.textContent).toContain('Ambiguas: 2');
+
+		// Sign out hides & clears telemetry
+		await authCallback(null);
+		await flush();
+		expect(telemetry.hidden).toBe(true);
+		expect(telemetry.children).toHaveLength(0);
+	});
+
+	it('treats effectiveState="inactive" as BLOCKED and preserves ambiguous count when SSE emits null or empty string', async () => {
+		const stream = createControllableStream();
+		const browser = createBrowser({
+			storedKey: 'test-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/admin/events') return stream.response();
+				if (url === '/api/status') {
+					return response({
+						service: { name: 'cabros-bot' },
+						dependencies: {
+							binanceTrading: {
+								enabled: true,
+								environment: 'testnet',
+								paused: false,
+								unavailable: false,
+								blocked: false,
+								ambiguousReservationsCount: 2,
+							},
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(browser, 'status');
+
+		const telemetry = browser.elementsById['trading-telemetry'];
+		expect(telemetry.textContent).toContain('ACTIVE');
+		expect(telemetry.textContent).toContain('Ambiguous: 2');
+
+		// effectiveState: 'inactive' with paused: false MUST fail closed to BLOCKED (status-danger)
+		stream.emit('trading-control-changed', { action: 'resume', paused: false, effectiveState: 'inactive' });
+		await flush();
+		expect(telemetry.textContent).toContain('BLOCKED');
+		expect(telemetry.textContent).not.toContain('ACTIVE');
+		const killPill = findAll(telemetry, (n) => n.textContent === 'BLOCKED')[0];
+		expect(killPill.className).toContain('status-danger');
+
+		// ambiguousCount: null or '' MUST preserve existing Ambiguous: 2 button
+		stream.emit('trading-reconciliation-updated', { action: 'heartbeat', ambiguousCount: null });
+		await flush();
+		expect(telemetry.textContent).toContain('Ambiguous: 2');
+
+		stream.emit('trading-reconciliation-updated', { action: 'heartbeat', ambiguousCount: '' });
+		await flush();
+		expect(telemetry.textContent).toContain('Ambiguous: 2');
+	});
+
+	it('clears telemetry on auth revocation/error and ignores stale /api/status responses after clear-key or sign-out', async () => {
+		let authCallback;
+		let holdStatus = false;
+		let releaseStaleStatus;
+		const pendingStatus = new Promise((resolve) => { releaseStaleStatus = resolve; });
+
+		const firebaseBrowser = createBrowser({
+			firebase: {
+				initializeApp: jest.fn(),
+				auth: Object.assign(jest.fn(() => ({
+					setPersistence: jest.fn(async () => {}),
+					onAuthStateChanged: (cb) => { authCallback = cb; },
+					signOut: jest.fn(async () => {}),
+				})), { Auth: { Persistence: { NONE: 'NONE' } } }),
+			},
+			fetchImpl: async (url) => {
+				if (url === '/admin/auth-config') return response({ enabled: true, configured: true, config: { apiKey: 'pub' } });
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/status') {
+					if (holdStatus) return pendingStatus;
+					return response({
+						service: { name: 'cabros-bot' },
+						dependencies: {
+							binanceTrading: { enabled: true, environment: 'testnet', paused: false, unavailable: false, blocked: false },
+						},
+					});
+				}
+				return response({});
+			},
+		});
+		await flush();
+
+		await authCallback({
+			email: 'op@cabros.bot',
+			getIdToken: async () => 'token-123',
+			getIdTokenResult: async () => ({ claims: { adminRole: 'admin.operator' } }),
+		});
+		await flush();
+		const fbTelemetry = firebaseBrowser.elementsById['trading-telemetry'];
+		expect(fbTelemetry.hidden).toBe(false);
+
+		// Role revocation (!authState.role) clears & hides telemetry
+		await authCallback({
+			email: 'revoked@cabros.bot',
+			getIdToken: async () => 'token-revoked',
+			getIdTokenResult: async () => ({ claims: {} }),
+		});
+		await flush();
+		expect(fbTelemetry.hidden).toBe(true);
+		expect(fbTelemetry.children).toHaveLength(0);
+
+		// Re-sign in, then token verification error clears & hides telemetry
+		await authCallback({
+			email: 'op@cabros.bot',
+			getIdToken: async () => 'token-123',
+			getIdTokenResult: async () => ({ claims: { adminRole: 'admin.operator' } }),
+		});
+		await flush();
+		expect(fbTelemetry.hidden).toBe(false);
+
+		await authCallback({
+			email: 'broken@cabros.bot',
+			getIdToken: async () => 'token-err',
+			getIdTokenResult: async () => { throw new Error('token check failed'); },
+		});
+		await flush();
+		expect(fbTelemetry.hidden).toBe(true);
+		expect(fbTelemetry.children).toHaveLength(0);
+
+		// Re-sign in with pending /api/status, then sign out before it resolves
+		holdStatus = true;
+		await authCallback({
+			email: 'op@cabros.bot',
+			getIdToken: async () => 'token-123',
+			getIdTokenResult: async () => ({ claims: { adminRole: 'admin.operator' } }),
+		});
+		await flush();
+		await authCallback(null);
+		await flush();
+		releaseStaleStatus(response({
+			service: { name: 'cabros-bot' },
+			dependencies: {
+				binanceTrading: { enabled: true, environment: 'live', paused: false, unavailable: false, blocked: false },
+			},
+		}));
+		await flush();
+		expect(fbTelemetry.hidden).toBe(true);
+		expect(fbTelemetry.children).toHaveLength(0);
+
+		// Legacy key: stale /api/status resolving after clear-key must NOT repopulate telemetry
+		let releaseLegacyStatus;
+		const pendingLegacyStatus = new Promise((resolve) => { releaseLegacyStatus = resolve; });
+		const legacyBrowser = createBrowser({
+			storedKey: 'session-key',
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/status') return pendingLegacyStatus;
+				return response({});
+			},
+		});
+		await flush();
+		await selectView(legacyBrowser, 'status');
+		await legacyBrowser.elementsById['clear-key'].dispatch('click');
+		await flush();
+
+		releaseLegacyStatus(response({
+			service: { name: 'cabros-bot' },
+			dependencies: {
+				binanceTrading: { enabled: true, environment: 'live', paused: false, unavailable: false, blocked: false },
+			},
+		}));
+		await flush();
+
+		const legacyTelemetry = legacyBrowser.elementsById['trading-telemetry'];
+		expect(legacyTelemetry.hidden).toBe(true);
+		expect(legacyTelemetry.children).toHaveLength(0);
 	});
 });

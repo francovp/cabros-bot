@@ -198,6 +198,37 @@ describe('admin console i18n', () => {
 			expect(i18n.t('filters.enrichedOnly', { lang: 'es' })).toBe('Solo enriquecidas');
 			expect(i18n.t('filters.notEnriched', { lang: 'es' })).toBe('No enriquecidas');
 		});
+
+		it('matches grouped navigation, theme, and telemetry keys in EN and ES', () => {
+			expect(i18n.t('navGroup.tradingDesk', { lang: 'en' })).toBe('Trading Desk');
+			expect(i18n.t('navGroup.tradingDesk', { lang: 'es' })).toBe('Mesa de Trading');
+			expect(i18n.t('navGroup.signals', { lang: 'en' })).toBe('Signals & Intelligence');
+			expect(i18n.t('navGroup.signals', { lang: 'es' })).toBe('Señales e Inteligencia');
+			expect(i18n.t('navGroup.operations', { lang: 'en' })).toBe('Operations');
+			expect(i18n.t('navGroup.operations', { lang: 'es' })).toBe('Operaciones');
+
+			expect(i18n.t('theme.label', { lang: 'en' })).toBe('Theme');
+			expect(i18n.t('theme.label', { lang: 'es' })).toBe('Tema');
+			expect(i18n.t('theme.auto', { lang: 'en' })).toBe('Theme: Auto');
+			expect(i18n.t('theme.auto', { lang: 'es' })).toBe('Tema: Auto');
+			expect(i18n.t('theme.light', { lang: 'en' })).toBe('Theme: Light');
+			expect(i18n.t('theme.light', { lang: 'es' })).toBe('Tema: Claro');
+			expect(i18n.t('theme.dark', { lang: 'en' })).toBe('Theme: Dark');
+			expect(i18n.t('theme.dark', { lang: 'es' })).toBe('Tema: Oscuro');
+
+			expect(i18n.t('telemetry.label', { lang: 'en' })).toBe('Trading telemetry');
+			expect(i18n.t('telemetry.label', { lang: 'es' })).toBe('Telemetría de trading');
+			expect(i18n.t('telemetry.env', { lang: 'en' })).toBe('Env');
+			expect(i18n.t('telemetry.env', { lang: 'es' })).toBe('Entorno');
+			expect(i18n.t('telemetry.active', { lang: 'en' })).toBe('ACTIVE');
+			expect(i18n.t('telemetry.active', { lang: 'es' })).toBe('ACTIVO');
+			expect(i18n.t('telemetry.paused', { lang: 'en' })).toBe('PAUSED');
+			expect(i18n.t('telemetry.paused', { lang: 'es' })).toBe('PAUSADO');
+			expect(i18n.t('telemetry.blocked', { lang: 'en' })).toBe('BLOCKED');
+			expect(i18n.t('telemetry.blocked', { lang: 'es' })).toBe('BLOQUEADO');
+			expect(i18n.t('telemetry.ambiguous', { lang: 'en', count: 2 })).toBe('Ambiguous: 2');
+			expect(i18n.t('telemetry.ambiguous', { lang: 'es', count: 2 })).toBe('Ambiguas: 2');
+		});
 	});
 
 	describe('parity between English and Spanish dictionary entries', () => {
@@ -275,13 +306,19 @@ describe('admin console i18n', () => {
 					currentNodes.forEach((parent) => {
 						const check = (node) => {
 							if (node !== parent) {
-								if (part.startsWith('.') && node.className && node.className.split(/\s+/).includes(part.slice(1))) {
+								if (part === '.nav-group-label[data-i18n]') {
+									if (node.className && node.className.split(/\s+/).includes('nav-group-label') && node.attributes?.['data-i18n']) {
+										nextNodes.push(node);
+									}
+								} else if (part.startsWith('.') && node.className && node.className.split(/\s+/).includes(part.slice(1))) {
 									nextNodes.push(node);
 								} else if (part.startsWith('[data-view]')) {
 									if (node.dataset && node.dataset.view) nextNodes.push(node);
 								} else if (part.startsWith('label[for=')) {
 									const m = part.match(/label\[for="([^"]+)"\]/);
 									if (m && node.tagName === 'LABEL' && node.attributes?.for === m[1]) nextNodes.push(node);
+								} else if (/^[a-z]+$/i.test(part) && node.tagName === part.toUpperCase()) {
+									nextNodes.push(node);
 								}
 							}
 							node.children.forEach(check);
@@ -344,7 +381,33 @@ describe('admin console i18n', () => {
 			brandLockup.append(eyebrow);
 			body.append(brandLockup);
 
-			// Nav buttons
+			// Admin theme select
+			const themeSelect = new MockElement('select');
+			themeSelect.id = 'admin-theme';
+			[['auto', 'Theme: Auto'], ['light', 'Theme: Light'], ['dark', 'Theme: Dark']].forEach(([val, label]) => {
+				const opt = new MockElement('option');
+				opt.value = val;
+				opt.textContent = label;
+				opt.setAttribute('data-i18n', `theme.${val}`);
+				themeSelect.append(opt);
+			});
+			elementsById['admin-theme'] = themeSelect;
+			body.append(themeSelect);
+
+			// Nav groups + buttons
+			[
+				['nav-group-trading', 'navGroup.tradingDesk', 'Trading Desk'],
+				['nav-group-signals', 'navGroup.signals', 'Signals & Intelligence'],
+				['nav-group-operations', 'navGroup.operations', 'Operations'],
+			].forEach(([id, key, text]) => {
+				const groupLabel = new MockElement('p');
+				groupLabel.id = id;
+				groupLabel.className = 'nav-group-label';
+				groupLabel.setAttribute('data-i18n', key);
+				groupLabel.textContent = text;
+				elementsById[id] = groupLabel;
+				elementsById['console-nav'].append(groupLabel);
+			});
 			['overview', 'status', 'alerts'].forEach((view) => {
 				const btn = new MockElement('button');
 				btn.dataset.view = view;
@@ -498,6 +561,18 @@ describe('admin console i18n', () => {
 			expect(browser.docElement.lang).toBe('en');
 			expect(browser.context.window.location.search).not.toContain('lang=es');
 			expect(browser.context.window.location.search).not.toContain('lang=en');
+		});
+
+		it('translates grouped nav labels and theme selector options into Spanish', () => {
+			const browser = setupBrowserContext({ search: '?lang=es' });
+
+			expect(browser.elementsById['nav-group-trading'].textContent).toBe('Mesa de Trading');
+			expect(browser.elementsById['nav-group-signals'].textContent).toBe('Señales e Inteligencia');
+			expect(browser.elementsById['nav-group-operations'].textContent).toBe('Operaciones');
+
+			const themeSelect = browser.elementsById['admin-theme'];
+			expect(themeSelect.getAttribute('aria-label')).toBe('Tema');
+			expect(themeSelect.children.map((o) => o.textContent)).toEqual(['Tema: Auto', 'Tema: Claro', 'Tema: Oscuro']);
 		});
 	});
 });
