@@ -368,7 +368,7 @@
 				} else if (status === 'unknown') {entry.append(el('p', t.reconciliation));}
 				if (status === 'unknown') {
 					const queueLink = el('a', t.reconciliationQueue);
-					queueLink.href = '?view=orders&tab=reconciliation';
+					queueLink.href = `?view=orders&tab=reconciliation${validId(data?.reservationId || '') ? `&reservationId=${encodeURIComponent(data.reservationId)}` : ''}`;
 					entry.append(queueLink);
 				}
 				streamBody.append(entry);

@@ -12792,7 +12792,7 @@ describe('Automated Trading Control Center entry point', () => {
 				return { user };
 			},
 		};
-		const browser = createBrowser({ location: { search: '?view=orders&tab=reconciliation' }, firebase: { initializeApp: jest.fn(), auth: () => auth }, fetchImpl: async (url) => {
+		const browser = createBrowser({ location: { search: '?view=orders&tab=reconciliation&reservationId=res-abc' }, firebase: { initializeApp: jest.fn(), auth: () => auth }, fetchImpl: async (url) => {
 			if (url === '/admin/auth-config') return response({ enabled: true, configured: true, config: { apiKey: 'mock', authDomain: 'mock.test', projectId: 'mock' } });
 			return response(url === '/openapi.json' ? contract : {});
 		} });
@@ -12803,6 +12803,8 @@ describe('Automated Trading Control Center entry point', () => {
 		await flush();
 		const tab = find(browser.elementsById.view, (node) => node.tagName === 'BUTTON' && node.textContent.includes('Reconciliation Queue'));
 		expect(tab.getAttribute('aria-selected')).toBe('true');
+		const target = find(browser.elementsById.view, (node) => node.name === 'reconcile-reservation-id');
+		expect(target.value).toBe('res-abc');
 	});
 	it('requires confirmation before an operator mutation through the real entry point', async () => {
 		const calls = [];

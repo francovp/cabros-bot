@@ -1898,8 +1898,17 @@
 		const listHost = element('div', { className: 'form-fields' });
 		const detailHost = element('div', { className: 'operation-card' });
 		detailHost.append(element('h4', { text: t('orders.reconciliation.detailTitle', { default: 'Reservation detail' }) }));
+		const params = typeof deps.readConsoleParams === 'function' ? deps.readConsoleParams() : null;
+		const rawReservationId = params && typeof params.get === 'function' ? params.get('reservationId') : null;
+		const safeReservationId = typeof rawReservationId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(rawReservationId)
+			&& rawReservationId !== '.' && rawReservationId !== '..' ? rawReservationId : '';
+		const reservationField = addField(detailHost, t('orders.reconciliation.reservationId', { default: 'Reservation ID' }), 'reconcile-reservation-id', {
+			value: safeReservationId, maxLength: 128,
+		});
+		const inspectById = element('button', { text: t('orders.reconciliation.inspectReservation', { default: 'Inspect reservation' }) });
+		inspectById.type = 'button';
 		const detailBody = element('div');
-		detailHost.append(detailBody);
+		detailHost.append(inspectById, detailBody);
 		grid.append(listHost, detailHost);
 
 		const output = element('div', { className: 'response-block', text: 'No request sent.' });
@@ -2033,6 +2042,15 @@
 				detailBody.append(resolveForm);
 			}
 		};
+
+		inspectById.addEventListener('click', () => {
+			const id = trimFormValue(reservationField.value);
+			if (!/^[A-Za-z0-9._:-]{1,128}$/.test(id) || id === '.' || id === '..') {
+				showError(output, t('orders.reconciliation.invalidReservationId', { default: 'Invalid reservation ID.' }));
+				return;
+			}
+			inspectReservation(id, inspectById);
+		});
 
 		const load = async () => {
 			const current = ++requestVersion;

@@ -492,6 +492,25 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			expect(secondAuditReq.query.before).toBe('cur-2');
 		});
 
+		it('prefills an outcome reservation and inspects it only after a user action', async () => {
+			const { deps, requests } = createMockDeps({ readConsoleParams: () => new URLSearchParams('?view=orders&tab=reconciliation&reservationId=res-abc'), responses: {
+				'GET /api/trading/binance/reconciliation': { success: true, reservations: [] },
+				'GET /api/trading/binance/reconciliation/res-abc': { success: true, reservation: { id: 'res-abc' } },
+			} });
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+			const input = findOne(view, (node) => node.attributes.name === 'reconcile-reservation-id');
+			expect(input.value).toBe('res-abc');
+			expect(requests.some((req) => req.path === '/api/trading/binance/reconciliation/res-abc')).toBe(false);
+			const inspect = findOne(view, (node) => node.tagName === 'BUTTON' && node.textContent === 'Inspect reservation');
+			await inspect.emit('click');
+			expect(requests.some((req) => req.path === '/api/trading/binance/reconciliation/res-abc' && req.definition.method === 'GET')).toBe(true);
+			expect(requests.some((req) => req.definition.method !== 'GET')).toBe(false);
+			input.value = '..';
+			await inspect.emit('click');
+			expect(requests.some((req) => req.path.endsWith('/..'))).toBe(false);
+		});
+
 		it('enforces RBAC and confirmation on Reconciliation Queue resolution', async () => {
 			const reservation = {
 				id: 'res-abc',
