@@ -284,7 +284,7 @@ const createControllableStream = () => {
 	};
 };
 
-function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', firebase, location = {}, environmentBanner = null, localStorage: initialLocalStorage = {}, matchMedia } = {}) {
+function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', firebase, location = {}, environmentBanner = null, localStorage: initialLocalStorage = {}, matchMedia, withPnl = false } = {}) {
 	const body = new FakeElement('body');
 	const documentElement = new FakeElement('html');
 	documentElement.lang = 'en';
@@ -460,6 +460,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		},
 	};
 	context.window.fetch = context.fetch;
+	if (withPnl) context.window.document = document;
 	// admin-charts.js, admin-diagnostics.js, admin-orders.js, admin-trading.js, etc. are
 	// evaluated in the browser context, not require()d into Node: they build nodes through
 	// the ambient `document`, which only exists inside this vm, and they publish their APIs
@@ -475,6 +476,7 @@ function createBrowser({ fetchImpl, confirm = () => true, storedKey = '', fireba
 		'admin-release-notes.js',
 		'admin-symbolanalysis.js',
 		'admin-orders.js',
+		...(withPnl ? ['admin-pnl-adapter.js', 'admin-pnl-view.js'] : []),
 		'admin-trading.js',
 		'admin-control-center.js',
 		'admin.js',
@@ -12766,6 +12768,14 @@ describe('Automated Trading Control Center entry point', () => {
 		expect(trading.children[0].className).toContain('control-center');
 		expect(browser.elementsById.view.textContent).toContain('read_timeout');
 		expect(browser.elementsById.view.textContent).toContain('12345678901234567890.00000001');
+	});
+	it('mounts alongside the merged P&L module through the same entry point', async () => {
+		const browser = createBrowser({ withPnl: true, storedKey: 'test-key', fetchImpl: async (url) => response(url === '/openapi.json' ? contract : {}) });
+		await selectView(browser, 'trading');
+		await flush();
+		expect(browser.context.window.CabrosPnlView).toBeDefined();
+		expect(browser.elementsById.view.textContent).toContain('Automated Trading Control Center');
+		expect(browser.elementsById.view.textContent).toContain('Measured trading P&L');
 	});
 	it('requires confirmation before an operator mutation through the real entry point', async () => {
 		const calls = [];
