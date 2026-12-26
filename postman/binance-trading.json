@@ -6965,7 +6965,8 @@
 							"type": "text/javascript",
 							"exec": [
 								"pm.test(\"status is 200\", function () { pm.response.to.have.status(200); });",
-								"pm.test(\"valid response envelope\", function () { var json = pm.response.json(); pm.expect(json.success).to.eql(true); pm.expect(json.decisions).to.exist; });"
+								"pm.test(\"valid response envelope\", function () { var json = pm.response.json(); pm.expect(json.success).to.eql(true); pm.expect(json.decisions).to.exist; });",
+								"pm.test(\"results match verdict\", function () { pm.response.json().decisions.forEach(function (item) { pm.expect(item.verdict).to.eql(\"blocked\"); }); });"
 							]
 						}
 					}
@@ -7053,7 +7054,8 @@
 							"type": "text/javascript",
 							"exec": [
 								"pm.test(\"status is 200\", function () { pm.response.to.have.status(200); });",
-								"pm.test(\"valid response envelope\", function () { var json = pm.response.json(); pm.expect(json.success).to.eql(true); pm.expect(json.decisions).to.exist; });"
+								"pm.test(\"valid response envelope\", function () { var json = pm.response.json(); pm.expect(json.success).to.eql(true); pm.expect(json.decisions).to.exist; });",
+								"pm.test(\"results match state\", function () { pm.response.json().decisions.forEach(function (item) { pm.expect(item.state).to.eql(\"submitted\"); }); });"
 							]
 						}
 					}
@@ -7140,6 +7142,7 @@
 						"script": {
 							"type": "text/javascript",
 							"exec": [
+								"pm.test(\"cursor is available\", function () { pm.expect(pm.variables.get(\"bracketsCursor\")).to.be.a(\"string\").and.not.empty; });",
 								"pm.test(\"status is 200\", function () { pm.response.to.have.status(200); });",
 								"pm.test(\"valid response envelope\", function () { var json = pm.response.json(); pm.expect(json.success).to.eql(true); pm.expect(json.pagination).to.exist; });"
 							]
@@ -7156,7 +7159,7 @@
 						}
 					],
 					"url": {
-						"raw": "{{baseUrl}}/api/trading/binance/brackets?cursor=testnet_example",
+						"raw": "{{baseUrl}}/api/trading/binance/brackets?cursor={{bracketsCursor}}",
 						"host": [
 							"{{baseUrl}}"
 						],
@@ -7169,10 +7172,11 @@
 						"query": [
 							{
 								"key": "cursor",
-								"value": "testnet_example"
+								"value": "{{bracketsCursor}}"
 							}
 						]
-					}
+					},
+					"description": "Set bracketsCursor to a non-null pagination.nextCursor returned by a preceding bracket listing in the configured environment."
 				},
 				"response": []
 			},
