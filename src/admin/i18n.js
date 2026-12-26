@@ -48,6 +48,25 @@
 		'nav.whatChanged': 'What changed',
 		'nav.playground': 'Operations',
 
+		// Nav group labels
+		'navGroup.tradingDesk': 'Trading Desk',
+		'navGroup.signals': 'Signals & Intelligence',
+		'navGroup.operations': 'Operations',
+
+		// Theme selector
+		'theme.label': 'Theme',
+		'theme.auto': 'Theme: Auto',
+		'theme.light': 'Theme: Light',
+		'theme.dark': 'Theme: Dark',
+
+		// Trading telemetry strip
+		'telemetry.label': 'Trading telemetry',
+		'telemetry.env': 'Env',
+		'telemetry.active': 'ACTIVE',
+		'telemetry.paused': 'PAUSED',
+		'telemetry.blocked': 'BLOCKED',
+		'telemetry.ambiguous': 'Ambiguous: {count}',
+
 		// Section View Titles
 		'views.overview': 'Overview',
 		'views.operationalOverview': 'Operational overview',
@@ -304,6 +323,25 @@
 		'nav.newsMonitor': 'Monitor de noticias',
 		'nav.whatChanged': 'Novedades',
 		'nav.playground': 'Operaciones',
+
+		// Nav group labels
+		'navGroup.tradingDesk': 'Mesa de Trading',
+		'navGroup.signals': 'Señales e Inteligencia',
+		'navGroup.operations': 'Operaciones',
+
+		// Theme selector
+		'theme.label': 'Tema',
+		'theme.auto': 'Tema: Auto',
+		'theme.light': 'Tema: Claro',
+		'theme.dark': 'Tema: Oscuro',
+
+		// Trading telemetry strip
+		'telemetry.label': 'Telemetría de trading',
+		'telemetry.env': 'Entorno',
+		'telemetry.active': 'ACTIVO',
+		'telemetry.paused': 'PAUSADO',
+		'telemetry.blocked': 'BLOQUEADO',
+		'telemetry.ambiguous': 'Ambiguas: {count}',
 
 		// Section View Titles
 		'views.overview': 'Resumen',
