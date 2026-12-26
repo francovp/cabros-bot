@@ -1372,10 +1372,15 @@
 			const row = rows[position];
 			if (!row) return;
 			const centerX = pad.left + slotWidth * (position + 0.5);
-			svg.append(svgText(displayText(row.x), {
+			const anchor = rows.length > 1 && position === 0 ? 'start' : (rows.length > 1 && position === rows.length - 1 ? 'end' : 'middle');
+			const available = anchor === 'start' ? width - centerX : anchor === 'end' ? centerX : 2 * Math.min(centerX, width - centerX);
+			const maxChars = Math.max(1, Math.floor(available / (AXIS_FONT_SIZE * GLYPH_ADVANCE)));
+			const fullLabel = displayText(row.x);
+			const visibleLabel = fullLabel.length > maxChars ? `${fullLabel.slice(0, maxChars - 1)}…` : fullLabel;
+			svg.append(svgText(visibleLabel, {
 				x: round(centerX),
 				y: pad.top + plotHeight + 18,
-				'text-anchor': rows.length > 1 && position === 0 ? 'start' : (rows.length > 1 && position === rows.length - 1 ? 'end' : 'middle'),
+				'text-anchor': anchor,
 			}));
 		});
 

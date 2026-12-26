@@ -908,6 +908,21 @@ describe('admin chart primitives', () => {
 	});
 
 	describe('columnChart', () => {
+		it('keeps long bucket labels inside the viewBox while preserving table values', () => {
+			const label = 'very-long-bucket-'.repeat(20);
+			for (const rows of [[{ date: label, realizedPnl: 1 }], [{ date: label, realizedPnl: 1 }, { date: label, realizedPnl: 2 }]]) {
+				const chart = charts.columnChart(rows);
+				const { width } = viewBoxOf(chart);
+				for (const item of textBoxes(chart)) {
+					const size = item.text.length * item.fontSize * 0.6;
+					const left = item.anchor === 'end' ? item.x - size : item.anchor === 'middle' ? item.x - size / 2 : item.x;
+					const right = item.anchor === 'end' ? item.x : item.anchor === 'middle' ? item.x + size / 2 : item.x + size;
+					expect(left).toBeGreaterThanOrEqual(0);
+					expect(right).toBeLessThanOrEqual(width);
+				}
+				expect(tableRows(chart)[0][0]).toBe(label);
+			}
+		});
 		const byClass = (root, cls) => {
 			const matches = [];
 			walk(root, (node) => {
