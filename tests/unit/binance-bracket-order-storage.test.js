@@ -434,4 +434,36 @@ describe('BinanceBracketOrderStorageService', () => {
 			failureSpy.mockRestore();
 		}
 	});
+
+	it('rejects a cursor document belonging to a different environment with 400 INVALID_REQUEST', async () => {
+		const storage = createBinanceBracketOrderStorageService({
+			getFirestore: () => ({
+				collection() {
+					return {
+						doc() {
+							return {
+								async get() {
+									return {
+										exists: true,
+										id: 'testnet_cursor_1',
+										data: () => ({ environment: 'testnet' }),
+									};
+								},
+							};
+						},
+					};
+				},
+				async runTransaction(fn) { return fn({}); },
+			}),
+		});
+
+		await expect(storage.listNonTerminalOrderLists({
+			environment: 'demo',
+			limit: 10,
+			afterId: 'testnet_cursor_1',
+		})).rejects.toMatchObject({
+			code: 'INVALID_REQUEST',
+			statusCode: 400,
+		});
+	});
 });

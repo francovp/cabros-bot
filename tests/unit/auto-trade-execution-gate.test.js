@@ -372,4 +372,81 @@ describe('AutoTradeExecutionGate — scoped status by signal ID', () => {
 		expect(GATE.getStatusSnapshot().length).toBeLessThanOrEqual(GATE.STATUS_LIMIT);
 		expect(GATE.getStatus('sig-does-not-exist')).toBeNull();
 	});
+
+	it('stores sanitized symbol/side from occurrence and supports filtered newest-first listDecisions', () => {
+		// Blocked decision via authorizeExecution still preserves sanitized symbol/side
+		GATE.authorizeExecution({
+			occurrence: occurrence({
+				signalId: 'sig-old',
+				symbol: 'ethusdt',
+				side: 'sell',
+				quoteNotional: 9999,
+			}),
+			policy: policy(),
+			context: context(),
+			nowMs: NOW,
+		});
+		// Raw alert text or unsafe symbols are never persisted as symbol
+		GATE.recordDecision('sig-unsafe', {
+			signalId: 'sig-unsafe',
+			verdict: 'blocked',
+			reason: 'SYMBOL_NOT_ALLOWED',
+			symbol: 'BUY BTCUSDT NOW!! raw text',
+			side: 'SHORT',
+			alertText: 'secret alert body',
+			chatId: '123456@g.us',
+		});
+		// Eligible decision with lifecycle update
+		GATE.authorizeExecution({
+			occurrence: occurrence({
+				signalId: 'sig-new',
+				symbol: 'BTCUSDT',
+				side: 'BUY',
+			}),
+			policy: policy(),
+			context: context(),
+			nowMs: NOW,
+		});
+		GATE.recordLifecycle('sig-new', 'submitted', { orderId: '888' });
+
+		const unsafeStatus = GATE.getStatus('sig-unsafe');
+		expect(unsafeStatus.symbol).toBeNull();
+		expect(unsafeStatus.side).toBeNull();
+		expect(unsafeStatus).not.toHaveProperty('alertText');
+		expect(unsafeStatus).not.toHaveProperty('chatId');
+
+		const all = GATE.listDecisions();
+		expect(all.totalTracked).toBe(3);
+		expect(all.decisions.map((d) => d.signalId)).toEqual(['sig-new', 'sig-unsafe', 'sig-old']);
+		expect(all.decisions[0]).toMatchObject({
+			signalId: 'sig-new',
+			symbol: 'BTCUSDT',
+			side: 'BUY',
+			verdict: 'would-submit',
+			state: 'submitted',
+		});
+		expect(all.decisions[2]).toMatchObject({
+			signalId: 'sig-old',
+			symbol: 'ETHUSDT',
+			side: 'SELL',
+			verdict: 'blocked',
+			state: 'blocked',
+		});
+
+		const bySymbol = GATE.listDecisions({ symbol: 'ethusdt' });
+		expect(bySymbol.totalTracked).toBe(3);
+		expect(bySymbol.decisions).toHaveLength(1);
+		expect(bySymbol.decisions[0].signalId).toBe('sig-old');
+
+		const byVerdict = GATE.listDecisions({ verdict: 'would-submit' });
+		expect(byVerdict.decisions.map((d) => d.signalId)).toEqual(['sig-new']);
+
+		const byState = GATE.listDecisions({ state: 'blocked', limit: 1 });
+		expect(byState.decisions).toHaveLength(1);
+		expect(byState.decisions[0].signalId).toBe('sig-unsafe');
+
+		const invalidSymbol = GATE.listDecisions({ symbol: 'not a valid symbol!' });
+		expect(invalidSymbol.totalTracked).toBe(3);
+		expect(invalidSymbol.decisions).toEqual([]);
+	});
 });

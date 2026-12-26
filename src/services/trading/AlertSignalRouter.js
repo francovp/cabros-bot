@@ -25,6 +25,9 @@ const DEFAULT_MIN_RISK_REWARD = 1.5;
 const DEFAULT_STOP_LIMIT_OFFSET_BPS = 0;
 const MIN_STOP_LIMIT_OFFSET_BPS = 0;
 const MAX_STOP_LIMIT_OFFSET_BPS = 500;
+const DEFAULT_ENTRY_LIMIT_OFFSET_BPS = 0;
+const MIN_ENTRY_LIMIT_OFFSET_BPS = -50;
+const MAX_ENTRY_LIMIT_OFFSET_BPS = 50;
 const DEFAULT_FEE_BPS_PER_LEG = 0;
 const DEFAULT_STOP_SLIPPAGE_BPS = 0;
 const DEFAULT_ENTRY_TTL_BARS = 0;
@@ -104,6 +107,11 @@ function getAutoTradeConfig() {
 			max: MAX_STOP_LIMIT_OFFSET_BPS,
 			clamp: true,
 		}),
+		entryLimitOffsetBps: readFloatEnv('AUTO_TRADE_ENTRY_LIMIT_OFFSET_BPS', DEFAULT_ENTRY_LIMIT_OFFSET_BPS, {
+			min: MIN_ENTRY_LIMIT_OFFSET_BPS,
+			max: MAX_ENTRY_LIMIT_OFFSET_BPS,
+			clamp: true,
+		}) || 0,
 		feeBpsPerLeg: readFloatEnv('AUTO_TRADE_FEE_BPS_PER_LEG', DEFAULT_FEE_BPS_PER_LEG, {
 			min: 0,
 			max: 100,
@@ -344,6 +352,13 @@ function normalizeStopLimitOffsetBps(value) {
 	return value;
 }
 
+function normalizeEntryLimitOffsetBps(value) {
+	if (!Number.isFinite(value) || value === 0) return DEFAULT_ENTRY_LIMIT_OFFSET_BPS;
+	if (value < MIN_ENTRY_LIMIT_OFFSET_BPS) return MIN_ENTRY_LIMIT_OFFSET_BPS;
+	if (value > MAX_ENTRY_LIMIT_OFFSET_BPS) return MAX_ENTRY_LIMIT_OFFSET_BPS;
+	return value;
+}
+
 function extractRiskPlan({
 	enriched,
 	currentPrice,
@@ -352,6 +367,7 @@ function extractRiskPlan({
 	stopSlippageBps = DEFAULT_STOP_SLIPPAGE_BPS,
 	symbolFilters,
 	stopLimitOffsetBps = 0,
+	entryLimitOffsetBps = DEFAULT_ENTRY_LIMIT_OFFSET_BPS,
 }) {
 	const rawStop = toPositiveNumber(enriched.invalidation_level);
 	const rawTarget = toPositiveNumber(enriched.target_level);
@@ -360,7 +376,14 @@ function extractRiskPlan({
 	}
 
 	const tickSize = symbolFilters && symbolFilters.tickSize ? symbolFilters.tickSize : null;
-	const entryStr = roundStepFallback(currentPrice, tickSize);
+	const appliedEntryLimitOffsetBps = normalizeEntryLimitOffsetBps(entryLimitOffsetBps);
+	const rawEntry = appliedEntryLimitOffsetBps === 0
+		? currentPrice
+		: (currentPrice * (10000 + appliedEntryLimitOffsetBps)) / 10000;
+	const referenceEntryStr = appliedEntryLimitOffsetBps !== 0
+		? roundStepFallback(currentPrice, tickSize)
+		: null;
+	const entryStr = roundStepFallback(rawEntry, tickSize);
 	const stopStr = roundStepFallback(rawStop, tickSize);
 	const targetStr = roundStepFallback(rawTarget, tickSize);
 	const entryPrice = Number(entryStr);
@@ -429,6 +452,8 @@ function extractRiskPlan({
 		stopPrice,
 		stopLimitPrice,
 		stopLimitOffsetBps: offsetBps,
+		entryLimitOffsetBps: appliedEntryLimitOffsetBps,
+		...(appliedEntryLimitOffsetBps !== 0 && referenceEntryStr !== null ? { referenceEntryPrice: referenceEntryStr } : {}),
 		takeProfitPrice,
 		riskRewardRatio: netRiskRewardRatio,
 		grossRiskRewardRatio,
@@ -524,6 +549,7 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 		stopSlippageBps,
 		symbolFilters,
 		stopLimitOffsetBps: config.stopLimitOffsetBps,
+		entryLimitOffsetBps: config.entryLimitOffsetBps,
 	});
 	if (!riskPlan.valid) {
 		if (requireProtectiveExit) {
@@ -583,6 +609,8 @@ function deriveOrderIntent({ alert, parsed, config, symbolFilters = null }) {
 			stopPrice: riskPlan.stopStr,
 			stopLimitPrice: riskPlan.stopLimitStr,
 			stopLimitOffsetBps: riskPlan.stopLimitOffsetBps,
+			entryLimitOffsetBps: riskPlan.entryLimitOffsetBps,
+			...(riskPlan.referenceEntryPrice !== undefined ? { referenceEntryPrice: riskPlan.referenceEntryPrice } : {}),
 			takeProfitPrice: riskPlan.targetStr,
 			quantity: qtyStr,
 			riskQuote: Number((quantity * riskPerUnit).toFixed(8)),
@@ -1068,7 +1096,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			|| evidence.executionOptIn !== true || !identityMatches || !evidenceMatches) {
 			const reason = stored && evidence && (!identityMatches || !evidenceMatches)
 				? 'INPUTS_CHANGED' : 'SIGNAL_NOT_VERIFIED';
-			executionGate.recordDecision(signalId, { signalId, verdict: 'blocked', reason });
+			executionGate.recordDecision(signalId, { signalId, verdict: 'blocked', reason, symbol, side });
 			return { executed: false, reason };
 		}
 		gateStoredOccurrence = stored;
@@ -1115,7 +1143,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		// Still scope a block that carries no occurrence id to the request's
 		// signal ID so operators can find it in the status endpoint.
 		if (!decision.signalId && typeof signalId === 'string' && signalId) {
-			executionGate.recordDecision(signalId, decision);
+			executionGate.recordDecision(signalId, decision, { symbol, side });
 		}
 		if (decision.verdict !== 'would-submit') {
 			console.info('[AlertSignalRouter] execution policy blocked', {
