@@ -1336,6 +1336,63 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			expect(requests.filter((r) => r.definition.method === 'DELETE')).toHaveLength(0);
 		});
 
+		it('removes the previous confirmation panel when switching targets on Open Orders and Brackets', async () => {
+			const orderA = baseOrder({ orderId: 101, clientOrderId: 'cid-101' });
+			const orderB = baseOrder({ orderId: 102, clientOrderId: 'cid-102' });
+			const bracketA = baseBracket({ orderListId: 901, listClientOrderId: 'list-901' });
+			const bracketB = baseBracket({
+				orderListId: 902,
+				listClientOrderId: 'list-902',
+				orderList: { orderReports: [{ orderId: 778, clientOrderId: 'entry-778', type: 'LIMIT', status: 'NEW', side: 'BUY' }] },
+			});
+			const { deps } = createMockDeps({
+				isOperator: true,
+				initialTab: 'open',
+				responses: {
+					'GET /api/trading/binance/orders/open': {
+						success: true,
+						environment: 'testnet',
+						orders: [orderA, orderB],
+						count: 2,
+						symbolsQueried: ['BTCUSDT'],
+						errors: [],
+					},
+					'GET /api/trading/binance/brackets': {
+						success: true,
+						environment: 'testnet',
+						brackets: [bracketA, bracketB],
+						pagination: { hasMore: false, nextCursor: null },
+					},
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+
+			const openPanel = findOne(view, (el) => el.getAttribute('data-tab-panel') === 'open');
+			const cancelButtons = findAll(openPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order');
+			expect(cancelButtons).toHaveLength(2);
+
+			await cancelButtons[0].emit('click');
+			expect(findAll(openPanel, (el) => String(el.className || '').includes('orders-confirm-panel'))).toHaveLength(1);
+
+			await cancelButtons[1].emit('click');
+			expect(findAll(openPanel, (el) => String(el.className || '').includes('orders-confirm-panel'))).toHaveLength(1);
+
+			const bracketsTabBtn = findOne(view, (el) => el.tagName === 'BUTTON' && el.getAttribute('data-tab') === 'brackets');
+			if (bracketsTabBtn) await bracketsTabBtn.emit('click');
+			await flush();
+			const bracketsPanel = findOne(view, (el) => el.getAttribute('data-tab-panel') === 'brackets');
+			const bracketCancelButtons = findAll(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Bracket Entry');
+			expect(bracketCancelButtons).toHaveLength(2);
+
+			await bracketCancelButtons[0].emit('click');
+			expect(findAll(bracketsPanel, (el) => String(el.className || '').includes('orders-confirm-panel'))).toHaveLength(1);
+
+			await bracketCancelButtons[1].emit('click');
+			expect(findAll(bracketsPanel, (el) => String(el.className || '').includes('orders-confirm-panel'))).toHaveLength(1);
+		});
+
 		it('invalidates confirmation when order disappears, environment changes, role downgrades, refresh fails, or auth resets', async () => {
 			let mode = 'normal';
 			let isOperator = true;
@@ -1476,13 +1533,28 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			expect(activeElement).toBe(cancelAfterRefresh);
 			FakeElement.activeFocusSink = origSink;
 
-			// Re-open, then changed bracket invalidates confirmation
+			// Re-open, then entry orderReports fill-state change (while list status stays EXECUTING) invalidates confirmation
 			await cancelAfterRefresh.emit('click');
-			bracket = baseBracket({ status: 'PARTIALLY_FILLED' });
+			expect(findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).not.toBeNull();
+			bracket = baseBracket({
+				orderList: {
+					orderReports: [
+						{ orderId: 777, clientOrderId: 'entry-777', type: 'LIMIT', status: 'PARTIALLY_FILLED', side: 'BUY', executedQty: '0.004' },
+					],
+				},
+			});
 			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
 			await flush();
 			expect(findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
 			const statusRegion = findOne(bracketsPanel, (el) => el.getAttribute('role') === 'status');
+			expect(statusRegion.textContent.toLowerCase()).toContain('changed');
+
+			// Re-open, then changed bracket status invalidates confirmation
+			await findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Bracket Entry').emit('click');
+			bracket = baseBracket({ status: 'PARTIALLY_FILLED' });
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			expect(findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
 			expect(statusRegion.textContent.toLowerCase()).toContain('changed');
 
 			// Re-open and remove bracket

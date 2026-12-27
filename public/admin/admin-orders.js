@@ -1344,6 +1344,24 @@
 			: '';
 		const listClientOrderId = trimFormValue(bracket && bracket.listClientOrderId);
 		const req = defaultAsObject(bracket && bracket.request);
+		const orderList = defaultAsObject(bracket && bracket.orderList);
+		const orderReports = Array.isArray(orderList.orderReports)
+			? orderList.orderReports.map((rep) => {
+				const r = defaultAsObject(rep);
+				return {
+					orderId: r.orderId !== undefined && r.orderId !== null ? String(r.orderId) : '',
+					clientOrderId: trimFormValue(r.clientOrderId || r.origClientOrderId),
+					status: trimFormValue(r.status).toUpperCase(),
+					side: trimFormValue(r.side).toUpperCase(),
+					type: trimFormValue(r.type).toUpperCase(),
+					origQty: r.origQty !== undefined ? String(r.origQty) : '',
+					executedQty: r.executedQty !== undefined ? String(r.executedQty) : '',
+					cummulativeQuoteQty: r.cummulativeQuoteQty !== undefined ? String(r.cummulativeQuoteQty) : '',
+					price: r.price !== undefined ? String(r.price) : '',
+					stopPrice: r.stopPrice !== undefined ? String(r.stopPrice) : '',
+				};
+			})
+			: [];
 		const key = `${bracketEnv}|${symbol}|bracket:${orderListId || listClientOrderId}`;
 		const fingerprint = JSON.stringify({
 			activeEnvironment: activeEnv,
@@ -1362,6 +1380,7 @@
 				stopLimitPrice: req.stopLimitPrice !== undefined ? String(req.stopLimitPrice) : '',
 				entryExpiresAt: req.entryExpiresAt !== undefined ? String(req.entryExpiresAt) : '',
 			},
+			orderReports,
 			cancelTarget: cancelTarget || null,
 			isOperator: Boolean(isOperator),
 		});
@@ -1593,8 +1612,13 @@
 					const openConfirmForOrder = () => {
 						if (!cancelCheck.ok || !isOperatorRole(deps)) return;
 						confirmStatus.clear();
-						if (activeConfirm && activeConfirm.panel && typeof activeConfirm.panel.deactivate === 'function') {
-							activeConfirm.panel.deactivate();
+						if (activeConfirm) {
+							if (activeConfirm.panel && typeof activeConfirm.panel.deactivate === 'function') {
+								activeConfirm.panel.deactivate();
+							}
+							if (activeConfirm.host && typeof activeConfirm.host.replaceChildren === 'function') {
+								activeConfirm.host.replaceChildren();
+							}
 						}
 						const refLabel = cancelCheck.payload.orderId
 							? `orderId #${cancelCheck.payload.orderId}`
@@ -1976,8 +2000,13 @@
 							return;
 						}
 						confirmStatus.clear();
-						if (activeConfirm && activeConfirm.panel && typeof activeConfirm.panel.deactivate === 'function') {
-							activeConfirm.panel.deactivate();
+						if (activeConfirm) {
+							if (activeConfirm.panel && typeof activeConfirm.panel.deactivate === 'function') {
+								activeConfirm.panel.deactivate();
+							}
+							if (activeConfirm.host && typeof activeConfirm.host.replaceChildren === 'function') {
+								activeConfirm.host.replaceChildren();
+							}
 						}
 						const currentIdentity = buildBracketConfirmIdentity(bracket, activeEnvironment, cancelTarget, isOperatorRole(deps));
 						let token = null;
