@@ -919,6 +919,44 @@ describe('NativeMarketAnalysisService', () => {
 			expect(res.price_basis.adjustment_anchor).toBe(new Date(BASE_TS + 29 * DAY_MS).toISOString());
 		});
 
+		test('does not double-apply splitEvents when metadata envelope already reports adjust=splits', async () => {
+			// Prices are already split-adjusted (flat 50 -> 51 -> 51). Applying ratio=2 again would fabricate a +100% return.
+			const adjustedCloses = [...new Array(25).fill(50), 51, 51, 51, 51, 51];
+			const splitTime = BASE_TS + 26 * DAY_MS;
+			const service = new NativeMarketAnalysisService({
+				now: () => BASE_TS + 40 * DAY_MS,
+				equityMarketDataService: {
+					getStatus: () => ({ configured: true, enabled: true }),
+					getHistoricalBars: jest.fn().mockResolvedValue({
+						bars: makeDailyBars(adjustedCloses),
+						adjust: 'splits',
+						splitEvents: [{ effectiveTime: splitTime, ratio: 2 }],
+					}),
+				},
+			});
+
+			const res = await service.runStrategyResearch('backtest_strategy', {
+				symbol: 'NVDA',
+				exchange: 'NASDAQ',
+				strategy: 'ema_cross',
+				timeframe: '1D',
+			});
+
+			expect(res.supported).toBe(true);
+			expect(res.status).toBe('ok');
+			expect(res.trades_count).toBe(0);
+			expect(res.total_return_pct).toBe(0);
+			expect(res.max_drawdown_pct).toBe(0);
+			expect(res.price_basis).toMatchObject({
+				market_type: 'equity',
+				adjustment: 'splits',
+				adjustment_coverage: 'provider_split_adjusted',
+				dividends_modeled: false,
+				return_type: 'price_return',
+				splits_applied: 0,
+			});
+		});
+
 		test('1-for-4 reverse split with verified corporate-action event produces zero split-only return or drawdown', async () => {
 			const closes = [...new Array(25).fill(25), 26, 104, 104, 104, 104];
 			const splitTime = BASE_TS + 26 * DAY_MS;

@@ -1332,16 +1332,27 @@ class NativeMarketAnalysisService {
 		const defaultAnchor = latestClosed && Number.isFinite(latestClosed.openTime)
 			? new Date(latestClosed.openTime).toISOString()
 			: null;
+		const providerAlreadySplitAdjusted = feed.adjust === 'splits';
 		const splitEvents = callerSplits.length > 0 ? callerSplits : normalizeSplitEvents(feed.splitEvents);
+		const effectiveSplitEvents = providerAlreadySplitAdjusted ? [] : splitEvents;
 		const effectiveSplitCoverage = args.splitCoverage || feed.splitCoverage || null;
 		const windowStart = closedCandles[0] && Number.isFinite(closedCandles[0].openTime) ? closedCandles[0].openTime : -Infinity;
 		const windowEnd = latestClosed && Number.isFinite(latestClosed.openTime) ? latestClosed.openTime : Infinity;
-		const splitsInWindow = splitEvents.filter((s) => s.effectiveTime > windowStart && s.effectiveTime <= windowEnd);
+		const splitsInWindow = effectiveSplitEvents.filter((s) => s.effectiveTime > windowStart && s.effectiveTime <= windowEnd);
 
 		let priceBasis;
 		if (!isEquity) {
 			priceBasis = buildPriceBasis({ isEquity: false });
-		} else if (splitEvents.length > 0) {
+		} else if (providerAlreadySplitAdjusted) {
+			priceBasis = buildPriceBasis({
+				isEquity: true,
+				adjustment: 'splits',
+				adjustmentCoverage: 'provider_split_adjusted',
+				adjustmentAnchor: feed.adjustmentAnchor || defaultAnchor,
+				dividendsModeled: false,
+				splitsApplied: 0,
+			});
+		} else if (effectiveSplitEvents.length > 0) {
 			priceBasis = buildPriceBasis({
 				isEquity: true,
 				adjustment: 'event_adjusted',
@@ -1355,15 +1366,6 @@ class NativeMarketAnalysisService {
 				isEquity: true,
 				adjustment: feed.adjust || 'none',
 				adjustmentCoverage: 'verified_none',
-				adjustmentAnchor: feed.adjustmentAnchor || defaultAnchor,
-				dividendsModeled: false,
-				splitsApplied: 0,
-			});
-		} else if (feed.adjust === 'splits') {
-			priceBasis = buildPriceBasis({
-				isEquity: true,
-				adjustment: 'splits',
-				adjustmentCoverage: 'provider_split_adjusted',
 				adjustmentAnchor: feed.adjustmentAnchor || defaultAnchor,
 				dividendsModeled: false,
 				splitsApplied: 0,
@@ -1395,7 +1397,7 @@ class NativeMarketAnalysisService {
 			slippage_pct: args.slippage_pct,
 			intervalMs: tfMs,
 			useNextOpen: isUtBot,
-			splitEvents,
+			splitEvents: effectiveSplitEvents,
 		};
 
 		if (toolName === 'compare_strategies') {
