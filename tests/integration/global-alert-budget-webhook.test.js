@@ -195,7 +195,10 @@ describe('Global alert budget webhook gate', () => {
 
 	it('releases confirmed failures so recovery succeeds without blocking (#1729)', async () => {
 		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '2';
-		mockTelegramSendMessage.mockRejectedValue(new Error('Provider 500'));
+		const confirmedRejection = Object.assign(new Error('Bad Request: chat not found'), {
+			response: { error_code: 400, description: 'Bad Request: chat not found' },
+		});
+		mockTelegramSendMessage.mockRejectedValue(confirmedRejection);
 
 		await request(app)
 			.post('/api/webhook/alert')
@@ -236,6 +239,35 @@ describe('Global alert budget webhook gate', () => {
 			ambiguous: 0,
 			remaining: 1,
 		}));
+	});
+
+	it('conservatively retains unknown PROVIDER_ERROR outcomes in used (#1729)', async () => {
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '1';
+		mockTelegramSendMessage.mockRejectedValue(new Error('Provider 500'));
+
+		await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(globalAlertBudget.dryRun()).toEqual(expect.objectContaining({
+			used: 1,
+			reserved: 0,
+			attempted: 1,
+			succeeded: 0,
+			failed: 0,
+			ambiguous: 1,
+			remaining: 0,
+		}));
+
+		const blocked = await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(blocked.body.results[0].errorCode).toBe('ALERT_BUDGET_EXCEEDED');
 	});
 
 	it('conservatively retains ambiguous timeout outcomes in used (#1729)', async () => {

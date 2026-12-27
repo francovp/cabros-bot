@@ -53,26 +53,63 @@ function buildBudgetRejectedResult(channelName, reservation) {
 	};
 }
 
+const CONFIRMED_REJECTION_CATEGORIES = new Set([
+	'PAYLOAD_ERROR',
+	'RATE_LIMITED',
+	'UNAUTHORIZED',
+	'CLIENT_ERROR',
+	'VALIDATION_ERROR',
+	'CONFIG_ERROR',
+	'DISABLED',
+	'NOT_CONFIGURED',
+	'BAD_REQUEST',
+	'FORBIDDEN',
+	'NOT_FOUND',
+	'CHAT_NOT_FOUND',
+	'PARSE_ERROR',
+	'BOT_BLOCKED',
+	'DEACTIVATED',
+	'INVALID_PAYLOAD',
+]);
+
+const AMBIGUOUS_CATEGORIES = new Set([
+	'TIMEOUT',
+	'AMBIGUOUS',
+	'AMBIGUOUS_OUTCOME',
+	'INVALID_RESPONSE',
+	'PROVIDER_ERROR',
+]);
+
+function isConfirmedRejectionStatus(statusCode) {
+	return Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 500 && statusCode !== 408;
+}
+
 function classifyBudgetOutcome(result, error = null) {
 	if (error) {
 		const category = String(error?.category || '').toUpperCase();
 		const code = String(error?.code || '').toUpperCase();
-		const name = String(error?.name || '');
+		const statusCode = Number(error?.statusCode ?? error?.response?.error_code ?? error?.response?.statusCode);
 		if (
 			error?.ambiguous === true
-			|| category === 'TIMEOUT'
-			|| category === 'AMBIGUOUS'
+			|| AMBIGUOUS_CATEGORIES.has(category)
 			|| code === 'ETIMEDOUT'
 			|| code === 'ABORT_ERR'
-			|| name === 'AbortError'
-			|| name === 'TimeoutError'
+			|| error?.name === 'AbortError'
+			|| error?.name === 'TimeoutError'
 		) {
 			return 'ambiguous';
 		}
-		return 'failed';
+		if (
+			error?.ambiguous === false
+			|| CONFIRMED_REJECTION_CATEGORIES.has(category)
+			|| isConfirmedRejectionStatus(statusCode)
+		) {
+			return 'failed';
+		}
+		return 'ambiguous';
 	}
 	if (!result || typeof result !== 'object') {
-		return 'failed';
+		return 'ambiguous';
 	}
 	if (result.skipped === true) {
 		return 'skipped';
@@ -82,16 +119,26 @@ function classifyBudgetOutcome(result, error = null) {
 	}
 	const category = String(result.category || result.errorCategory || '').toUpperCase();
 	const errorCode = String(result.errorCode || '').toUpperCase();
+	const statusCode = Number(result.statusCode);
+	const errorText = String(result.error || '');
 	if (
 		result.ambiguous === true
-		|| category === 'TIMEOUT'
-		|| category === 'AMBIGUOUS'
-		|| errorCode === 'TIMEOUT'
+		|| AMBIGUOUS_CATEGORIES.has(category)
+		|| AMBIGUOUS_CATEGORIES.has(errorCode)
 		|| errorCode === 'ETIMEDOUT'
+		|| /timeout|timed out/i.test(errorText)
 	) {
 		return 'ambiguous';
 	}
-	return 'failed';
+	if (
+		result.ambiguous === false
+		|| CONFIRMED_REJECTION_CATEGORIES.has(category)
+		|| CONFIRMED_REJECTION_CATEGORIES.has(errorCode)
+		|| isConfirmedRejectionStatus(statusCode)
+	) {
+		return 'failed';
+	}
+	return 'ambiguous';
 }
 
 function isBudgetRejection(result) {

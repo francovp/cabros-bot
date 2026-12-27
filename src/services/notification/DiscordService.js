@@ -738,6 +738,7 @@ class DiscordService extends NotificationChannel {
 						success: false,
 						channel: 'discord',
 						error: 'Discord webhook request timeout',
+						category: 'TIMEOUT',
 						attemptCount: attempt,
 					};
 				}
