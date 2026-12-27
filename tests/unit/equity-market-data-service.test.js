@@ -142,6 +142,42 @@ describe('EquityMarketDataService', () => {
 		expect(parsedUrl.searchParams.get('adjust')).toBe('none');
 	});
 
+	it('forwards explicit adjust=splits and rejects unsupported adjust values', async () => {
+		configure();
+		global.fetch = jest.fn().mockResolvedValue({
+			ok: true,
+			status: 200,
+			json: async () => ({
+				status: 'ok',
+				values: [
+					{ datetime: '2026-08-02 14:00:00', open: '50', high: '51', low: '49', close: '50.5' },
+				],
+			}),
+		});
+
+		const startTime = Date.parse('2026-08-02T14:00:00Z');
+		await EquityMarketDataService.getHistoricalBars({
+			symbol: 'NVDA',
+			exchange: 'NASDAQ',
+			interval: '1h',
+			adjust: 'splits',
+			startTime,
+			endTime: Date.parse('2026-08-02T15:00:00Z'),
+		});
+
+		const parsedUrl = new URL(global.fetch.mock.calls[0][0]);
+		expect(parsedUrl.searchParams.get('adjust')).toBe('splits');
+
+		await expect(EquityMarketDataService.getHistoricalBars({
+			symbol: 'NVDA',
+			exchange: 'NASDAQ',
+			interval: '1h',
+			adjust: 'magic',
+			startTime,
+			endTime: Date.parse('2026-08-02T15:00:00Z'),
+		})).rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.INVALID_RESPONSE });
+	});
+
 	it('classifies provider rate limits without leaking the response', async () => {
 		configure();
 		global.fetch = jest.fn().mockResolvedValue({

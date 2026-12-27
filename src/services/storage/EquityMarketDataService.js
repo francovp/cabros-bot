@@ -619,9 +619,12 @@ async function getEntryPrice({ symbol, exchange, timeoutMs } = {}) {
 	return quote.price;
 }
 
-async function getHistoricalBars({ symbol, exchange, interval, startTime, endTime, timeoutMs, signal } = {}) {
+const ALLOWED_ADJUST_MODES = Object.freeze(['none', 'splits', 'dividends', 'all']);
+
+async function getHistoricalBars({ symbol, exchange, interval, startTime, endTime, adjust = 'none', timeoutMs, signal } = {}) {
 	const providerInterval = INTERVALS[interval];
-	if (!providerInterval || !Number.isFinite(startTime) || !Number.isFinite(endTime)) {
+	const normalizedAdjust = typeof adjust === 'string' && adjust.trim() !== '' ? adjust.trim().toLowerCase() : 'none';
+	if (!providerInterval || !Number.isFinite(startTime) || !Number.isFinite(endTime) || !ALLOWED_ADJUST_MODES.includes(normalizedAdjust)) {
 		throw new EquityMarketDataError(REASONS.INVALID_RESPONSE);
 	}
 
@@ -635,7 +638,7 @@ async function getHistoricalBars({ symbol, exchange, interval, startTime, endTim
 		end_date: new Date(endTime).toISOString(),
 		outputsize: 5000,
 		timezone: 'UTC',
-		adjust: 'none',
+		adjust: normalizedAdjust,
 		prepost: 'false',
 	}, timeoutMs, { signal });
 
@@ -669,6 +672,7 @@ async function getHistoricalBars({ symbol, exchange, interval, startTime, endTim
 module.exports = {
 	PROVIDER_NAME,
 	SUPPORTED_EXCHANGES,
+	ALLOWED_ADJUST_MODES,
 	REASONS,
 	READINESS,
 	TRANSIENT_REASONS,
