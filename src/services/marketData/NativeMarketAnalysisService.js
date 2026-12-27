@@ -351,6 +351,52 @@ function computeSignalsForCandles(candles, normalizedStrategy) {
 	return signals;
 }
 
+/**
+ * Evaluates only the strategy signal at `index` using `candles[0..index]`.
+ * Avoids recomputing the entire signal history for every prefix during
+ * causal point-in-time split adjustment.
+ */
+function computeSignalAtIndex(candles, normalizedStrategy, index) {
+	if (index < 0 || index >= candles.length) return null;
+	if (normalizedStrategy === 'ut_bot') {
+		const ut = evaluateUtBot(candles);
+		const bar = ut.bars[index];
+		if (!bar) return null;
+		if (bar.signal === 'long') return 'BUY';
+		if (bar.signal === 'short') return 'SELL';
+		return null;
+	}
+	if (normalizedStrategy === 'ema_cross') {
+		if (index < 1) return null;
+		const closes = candles.map((c) => c.close);
+		const fast = computeEmaSeries(closes, 9);
+		const slow = computeEmaSeries(closes, 21);
+		if (fast[index] !== null && slow[index] !== null && fast[index - 1] !== null && slow[index - 1] !== null) {
+			if (fast[index] > slow[index] && fast[index - 1] <= slow[index - 1]) return 'BUY';
+			if (fast[index] < slow[index] && fast[index - 1] >= slow[index - 1]) return 'SELL';
+		}
+		return null;
+	}
+	if (normalizedStrategy === 'rsi_reversion') {
+		if (index < 15) return null;
+		const closes = candles.slice(0, index + 1).map((c) => c.close);
+		const rsi = computeRsi(closes, 14);
+		if (rsi !== null && rsi < 30) return 'BUY';
+		if (rsi !== null && rsi > 70) return 'SELL';
+		return null;
+	}
+	if (normalizedStrategy === 'bollinger_breakout') {
+		if (index < 20) return null;
+		const closes = candles.slice(0, index + 1).map((c) => c.close);
+		const bb = computeBollingerBands(closes, 20, 2);
+		if (bb && closes[index] > bb.upper) return 'BUY';
+		const sma = computeSmaSeries(closes, 20);
+		if (sma[index] !== null && closes[index] < sma[index]) return 'SELL';
+		return null;
+	}
+	return null;
+}
+
 class NativeMarketAnalysisService {
 	constructor(options = {}) {
 		this._fetch = options.fetchImpl || (typeof fetch === 'function' ? fetch : null);
@@ -1077,18 +1123,24 @@ class NativeMarketAnalysisService {
 		const feeRate = commissionPct / 100;
 		const slipRate = slippagePct / 100;
 		const splitEvents = normalizeSplitEvents(simOptions.splitEvents);
+		const firstTime = candles.length > 0 ? candles[0].openTime : NaN;
+		const lastTime = candles.length > 0 ? candles[candles.length - 1].openTime : NaN;
+		const activeInWindow = (Number.isFinite(firstTime) && Number.isFinite(lastTime) && splitEvents.length > 0)
+			? splitEvents.filter((s) => s.effectiveTime > firstTime && s.effectiveTime <= lastTime)
+			: [];
 
-		let signals;
-		if (splitEvents.length > 0) {
-			// Causal point-in-time signal evaluation: bar i only sees splits with effectiveTime <= candles[i].openTime.
-			signals = new Array(candles.length).fill(null);
+		const signals = computeSignalsForCandles(candles, normalized);
+		if (activeInWindow.length > 0) {
+			// Causal point-in-time signal evaluation: only bars at or after the first
+			// in-window split need backward-adjusted history, and only the current bar
+			// signal is computed per prefix.
+			const firstSplitTime = activeInWindow[0].effectiveTime;
 			for (let i = 0; i < candles.length; i += 1) {
-				const adjustedPrefix = adjustCandlesForSplitsPointInTime(candles, splitEvents, i);
-				const prefixSignals = computeSignalsForCandles(adjustedPrefix, normalized);
-				signals[i] = prefixSignals[i];
+				if (candles[i].openTime >= firstSplitTime) {
+					const adjustedPrefix = adjustCandlesForSplitsPointInTime(candles, activeInWindow, i);
+					signals[i] = computeSignalAtIndex(adjustedPrefix, normalized, i);
+				}
 			}
-		} else {
-			signals = computeSignalsForCandles(candles, normalized);
 		}
 
 		// Long-only spot simulation over closed bars

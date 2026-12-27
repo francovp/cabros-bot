@@ -992,6 +992,17 @@ describe('NativeMarketAnalysisService', () => {
 				splitEvents: futureSplit,
 			});
 			expect(simWithFuture).toEqual(simWithout);
+
+			// Out-of-window splits must bypass per-prefix recomputation (regression guard for Codex P2).
+			const longCandles = makeDailyCandles(Array.from({ length: 400 }, (_, i) => 100 + Math.sin(i / 5) * 10));
+			const farFutureSplit = [{ effectiveTime: BASE_TS + 500 * DAY_MS, ratio: 2 }];
+			const rsiWithout = service._simulateStrategy(longCandles, 'rsi_reversion');
+			const start = Date.now();
+			const rsiWithFuture = service._simulateStrategy(longCandles, 'rsi_reversion', {
+				splitEvents: farFutureSplit,
+			});
+			expect(rsiWithFuture).toEqual(rsiWithout);
+			expect(Date.now() - start).toBeLessThan(1000);
 		});
 
 		test('compare_strategies and walk_forward_backtest_strategy include price_basis for equities and crypto', async () => {
