@@ -2498,7 +2498,7 @@
 
 				const onInputChange = () => {
 					if (activeConfirm && activeConfirm.reservationId === String(reservation.id || reservationId)) {
-						invalidateConfirmation('inputs_changed', { restoreBtn: resolveBtn });
+						invalidateConfirmation('inputs_changed', { focusFallback: false });
 					}
 				};
 				resolvedAsField.addEventListener('change', onInputChange);

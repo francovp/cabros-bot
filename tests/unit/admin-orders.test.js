@@ -1607,11 +1607,14 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			await flush();
 			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).not.toBeNull();
 
-			// Input change invalidates confirmation
+			// Input change invalidates confirmation without stealing focus from the field being edited
 			const notesInput = findOne(resolveForm, (el) => el.attributes.name === 'resolve-notes');
+			notesInput.focus();
+			expect(activeElement).toBe(notesInput);
 			notesInput.value = 'changed note';
 			await notesInput.emit('input');
 			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).toBeNull();
+			expect(activeElement).toBe(notesInput);
 
 			// Re-open and change reservation in queue
 			await resolveForm.emit('submit');
