@@ -954,6 +954,55 @@ describe('Postman collection contract', () => {
 		expect(marketBuyResp.order.newClientOrderId).toBeUndefined();
 	});
 
+	it('documents sanitized Binance rejection diagnostic examples for known and unknown reasons (#1716)', () => {
+		const collection = loadPostmanCollection();
+		const liveOrder = findItem(collection.item, 'POST Binance order (live MARKET with idempotency)');
+		expect(liveOrder).toBeDefined();
+
+		const rejections = liveOrder.response.filter((resp) => resp.code === 400 && resp.name.startsWith('Definitive Binance rejection'));
+		expect(rejections.length).toBe(4);
+
+		const parsed = rejections.map((resp) => JSON.parse(resp.body));
+		expect(parsed).toEqual(expect.arrayContaining([
+			expect.objectContaining({
+				success: false,
+				code: 'BINANCE_ORDER_REJECTED',
+				exchangeErrorCode: -1021,
+				reasonCategory: 'CLOCK_SKEW',
+				retryable: false,
+				recommendation: expect.stringContaining('/api/v3/time'),
+			}),
+			expect.objectContaining({
+				success: false,
+				code: 'BINANCE_ORDER_REJECTED',
+				exchangeErrorCode: -1003,
+				reasonCategory: 'RATE_LIMIT',
+				retryable: false,
+				recommendation: expect.any(String),
+			}),
+			expect.objectContaining({
+				success: false,
+				code: 'BINANCE_ORDER_REJECTED',
+				exchangeErrorCode: -2010,
+				reasonCategory: 'EXCHANGE_REJECTED',
+				retryable: false,
+				recommendation: expect.any(String),
+			}),
+			expect.objectContaining({
+				success: false,
+				code: 'BINANCE_ORDER_REJECTED',
+				exchangeErrorCode: null,
+				reasonCategory: 'UNKNOWN',
+				retryable: false,
+				recommendation: expect.any(String),
+			}),
+		]));
+		for (const body of parsed) {
+			expect(body).not.toHaveProperty('apiKey');
+			expect(body).not.toHaveProperty('signature');
+		}
+	});
+
 	it('documents the generic-message dry-run preview variants (issue #876)', () => {
 		const collection = loadPostmanCollection();
 		const queryItem = findItem(collection.item, 'POST Send Message (dry-run, query flag)');
