@@ -881,6 +881,217 @@ describe('EquityMarketDataService', () => {
 			expect(recoveredStatus.circuitBreaker.state).toBe('closed');
 			expect(recoveredStatus.circuitBreaker.consecutiveFailures).toBe(0);
 		});
+
+		it('does not mark a fresh instance ready on malformed HTTP 200 quotes and opens the breaker', async () => {
+			configure();
+			process.env.CIRCUIT_BREAKER_THRESHOLD = '2';
+			global.fetch = jest.fn().mockResolvedValue({
+				ok: true,
+				status: 200,
+				json: async () => ({ status: 'ok' }),
+			});
+
+			await expect(EquityMarketDataService.getQuote({ symbol: 'AAPL', exchange: 'NASDAQ' }))
+				.rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.INVALID_RESPONSE });
+			expect(EquityMarketDataService.getStatus()).toMatchObject({
+				status: 'degraded',
+				readiness: EquityMarketDataService.READINESS.DEGRADED,
+				ready: false,
+				requestsAttempted: 1,
+				requestsSucceeded: 0,
+				requestsFailed: 1,
+				consecutiveFailures: 1,
+				lastErrorReason: EquityMarketDataService.REASONS.INVALID_RESPONSE,
+			});
+
+			await expect(EquityMarketDataService.getQuote({ symbol: 'AAPL', exchange: 'NASDAQ' }))
+				.rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.INVALID_RESPONSE });
+			expect(EquityMarketDataService.getStatus()).toMatchObject({
+				status: 'degraded',
+				readiness: EquityMarketDataService.READINESS.DEGRADED,
+				ready: false,
+				requestsAttempted: 2,
+				requestsSucceeded: 0,
+				requestsFailed: 2,
+				consecutiveFailures: 2,
+				lastErrorReason: EquityMarketDataService.REASONS.INVALID_RESPONSE,
+				circuitBreaker: expect.objectContaining({
+					state: 'open',
+					consecutiveFailures: 2,
+				}),
+			});
+
+			global.fetch.mockClear();
+			await expect(EquityMarketDataService.getQuote({ symbol: 'AAPL', exchange: 'NASDAQ' }))
+				.rejects.toMatchObject({
+					reason: EquityMarketDataService.REASONS.CIRCUIT_BREAKER_OPEN,
+					status: 503,
+				});
+			expect(global.fetch).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			{ label: 'missing values', payload: { status: 'ok' } },
+			{ label: 'non-array values', payload: { status: 'ok', values: 'bad' } },
+			{ label: 'all malformed bars', payload: { status: 'ok', values: [{ datetime: 'not-a-date', open: 'nan' }] } },
+		])('counts structurally invalid HTTP 200 historical payload ($label) as a failure', async ({ payload }) => {
+			configure();
+			process.env.CIRCUIT_BREAKER_THRESHOLD = '2';
+			global.fetch = jest.fn().mockResolvedValue({
+				ok: true,
+				status: 200,
+				json: async () => payload,
+			});
+
+			await expect(EquityMarketDataService.getHistoricalBars({
+				symbol: 'AAPL',
+				exchange: 'NASDAQ',
+				interval: '1h',
+				startTime: Date.parse('2026-08-02T14:00:00Z'),
+				endTime: Date.parse('2026-08-02T15:00:00Z'),
+			})).rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.INVALID_RESPONSE });
+
+			expect(EquityMarketDataService.getStatus()).toMatchObject({
+				status: 'degraded',
+				readiness: EquityMarketDataService.READINESS.DEGRADED,
+				ready: false,
+				requestsAttempted: 1,
+				requestsSucceeded: 0,
+				requestsFailed: 1,
+				consecutiveFailures: 1,
+				lastErrorReason: EquityMarketDataService.REASONS.INVALID_RESPONSE,
+				circuitBreaker: expect.objectContaining({
+					state: 'closed',
+					consecutiveFailures: 1,
+				}),
+			});
+		});
+
+		it('re-opens the breaker on a malformed HTTP 200 half-open probe and recovers on a valid quote', async () => {
+			configure();
+			process.env.CIRCUIT_BREAKER_THRESHOLD = '1';
+			process.env.CIRCUIT_BREAKER_COOLDOWN_MS = '1000';
+
+			global.fetch = jest.fn().mockResolvedValue({
+				ok: true,
+				status: 200,
+				json: async () => ({ status: 'ok' }),
+			});
+
+			await expect(EquityMarketDataService.getQuote({ symbol: 'AAPL', exchange: 'NASDAQ' }))
+				.rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.INVALID_RESPONSE });
+			expect(EquityMarketDataService.getCircuitBreakerStatus().state).toBe('open');
+
+			const breaker = EquityMarketDataService._getCircuitBreakerForTesting();
+			breaker.openedAt = new Date(Date.now() - 1500).toISOString();
+			expect(breaker.getState()).toBe('half-open');
+
+			await expect(EquityMarketDataService.getQuote({ symbol: 'AAPL', exchange: 'NASDAQ' }))
+				.rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.INVALID_RESPONSE });
+			expect(EquityMarketDataService.getStatus()).toMatchObject({
+				status: 'degraded',
+				ready: false,
+				requestsSucceeded: 0,
+				requestsFailed: 2,
+				circuitBreaker: expect.objectContaining({
+					state: 'open',
+				}),
+			});
+
+			breaker.openedAt = new Date(Date.now() - 1500).toISOString();
+			global.fetch = jest.fn().mockResolvedValue({
+				ok: true,
+				status: 200,
+				json: async () => ({ status: 'ok', close: '155.25' }),
+			});
+
+			await expect(EquityMarketDataService.getEntryPrice({ symbol: 'AAPL', exchange: 'NASDAQ' }))
+				.resolves.toBe(155.25);
+			expect(EquityMarketDataService.getStatus()).toMatchObject({
+				status: 'ready',
+				readiness: EquityMarketDataService.READINESS.VERIFIED,
+				ready: true,
+				requestsSucceeded: 1,
+				requestsFailed: 2,
+				consecutiveFailures: 0,
+				circuitBreaker: expect.objectContaining({
+					state: 'closed',
+					consecutiveFailures: 0,
+				}),
+			});
+		});
+
+		it('keeps valid empty historical payloads from marking ready or degrading the provider', async () => {
+			configure();
+			process.env.CIRCUIT_BREAKER_THRESHOLD = '2';
+			global.fetch = jest.fn().mockResolvedValue({
+				ok: true,
+				status: 200,
+				json: async () => ({ status: 'ok', values: [] }),
+			});
+
+			await expect(EquityMarketDataService.getHistoricalBars({
+				symbol: 'NONEXISTENT',
+				exchange: 'NASDAQ',
+				interval: '1h',
+				startTime: Date.parse('2026-08-02T14:00:00Z'),
+				endTime: Date.parse('2026-08-02T15:00:00Z'),
+			})).rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.NO_DATA });
+
+			expect(EquityMarketDataService.getStatus()).toMatchObject({
+				status: 'unverified',
+				readiness: EquityMarketDataService.READINESS.UNVERIFIED,
+				ready: false,
+				requestsAttempted: 1,
+				requestsSucceeded: 0,
+				requestsFailed: 1,
+				consecutiveFailures: 0,
+				lastErrorReason: EquityMarketDataService.REASONS.NO_DATA,
+				circuitBreaker: expect.objectContaining({
+					state: 'closed',
+					consecutiveFailures: 0,
+				}),
+			});
+
+			// A valid quote proves readiness; a subsequent empty history result must not degrade it.
+			global.fetch = jest.fn()
+				.mockResolvedValueOnce({
+					ok: true,
+					status: 200,
+					json: async () => ({ status: 'ok', close: '150.00' }),
+				})
+				.mockResolvedValueOnce({
+					ok: true,
+					status: 200,
+					json: async () => ({
+						status: 'ok',
+						values: [{ datetime: '2026-08-01 12:00:00', open: '100', high: '101', low: '99', close: '100.5' }],
+					}),
+				});
+
+			await expect(EquityMarketDataService.getEntryPrice({ symbol: 'AAPL', exchange: 'NASDAQ' }))
+				.resolves.toBe(150);
+			await expect(EquityMarketDataService.getHistoricalBars({
+				symbol: 'AAPL',
+				exchange: 'NASDAQ',
+				interval: '1h',
+				startTime: Date.parse('2026-08-02T14:00:00Z'),
+				endTime: Date.parse('2026-08-02T15:00:00Z'),
+			})).rejects.toMatchObject({ reason: EquityMarketDataService.REASONS.NO_DATA });
+
+			expect(EquityMarketDataService.getStatus()).toMatchObject({
+				status: 'ready',
+				readiness: EquityMarketDataService.READINESS.VERIFIED,
+				ready: true,
+				requestsSucceeded: 1,
+				requestsFailed: 2,
+				consecutiveFailures: 0,
+				circuitBreaker: expect.objectContaining({
+					state: 'closed',
+					consecutiveFailures: 0,
+				}),
+			});
+		});
 	});
 
 	describe('AbortSignal cancellation', () => {
