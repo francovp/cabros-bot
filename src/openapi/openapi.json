@@ -14556,7 +14556,7 @@
         }
       },
       "BinanceOrderFailure": {
-        "description": "Binance rejected or could not confirm the order. Definitive exchange rejections return BINANCE_ORDER_REJECTED; transient order-test failures return BINANCE_VALIDATION_FAILED. A live request with an idempotency key derives a deterministic clientOrderId for reconciliation after cache expiration or process restart. A 503 BINANCE_ORDER_STATUS_UNKNOWN response is replayed for the same idempotency key; do not resubmit with a new key until the order status is reconciled.",
+        "description": "Binance rejected or could not confirm the order. Definitive exchange rejections return BINANCE_ORDER_REJECTED along with bounded, sanitized diagnostic fields: exchangeErrorCode (-1021, -1003, -1015, -1034, -2010, or null for unknown), reasonCategory (CLOCK_SKEW, RATE_LIMIT, ORDER_RATE_LIMIT, EXCHANGE_REJECTED, or UNKNOWN), retryable (always false for definitive rejections), and a static operator recommendation. For -1021 (CLOCK_SKEW), verify host clock sync (NTP/chrony) against Binance GET /api/v3/time; do not widen recvWindow automatically or resubmit without checking order status. Arbitrary upstream messages, URLs, credentials, payloads, and signatures are never propagated. Transient order-test failures return BINANCE_VALIDATION_FAILED. A live request with an idempotency key derives a deterministic clientOrderId for reconciliation after cache expiration or process restart. A 503 BINANCE_ORDER_STATUS_UNKNOWN response is replayed for the same idempotency key; do not resubmit with a new key until the order status is reconciled.",
         "content": {
           "application/json": {
             "schema": {

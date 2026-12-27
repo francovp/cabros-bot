@@ -704,10 +704,28 @@
 						"body": "{\n  \"success\": false,\n  \"error\": \"Binance accepted or may have accepted the order, but its final status is unknown; do not resubmit with a new idempotency key\",\n  \"code\": \"BINANCE_ORDER_STATUS_UNKNOWN\",\n  \"idempotencyReplayed\": true\n}"
 					},
 					{
-						"name": "Definitive Binance rejection",
+						"name": "Definitive Binance rejection (-1021 CLOCK_SKEW)",
 						"status": "Bad Request",
 						"code": 400,
-						"body": "{\n  \"success\": false,\n  \"error\": \"Binance rejected the order\",\n  \"code\": \"BINANCE_ORDER_REJECTED\"\n}"
+						"body": "{\n  \"success\": false,\n  \"error\": \"Binance rejected the order\",\n  \"code\": \"BINANCE_ORDER_REJECTED\",\n  \"exchangeErrorCode\": -1021,\n  \"reasonCategory\": \"CLOCK_SKEW\",\n  \"retryable\": false,\n  \"recommendation\": \"Check host clock synchronization (NTP / chrony / systemd-timesyncd) and compare against Binance server time via GET /api/v3/time. Do not widen recvWindow automatically or resubmit without checking order status.\"\n}"
+					},
+					{
+						"name": "Definitive Binance rejection (-1003 RATE_LIMIT)",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Binance rejected the order\",\n  \"code\": \"BINANCE_ORDER_REJECTED\",\n  \"exchangeErrorCode\": -1003,\n  \"reasonCategory\": \"RATE_LIMIT\",\n  \"retryable\": false,\n  \"recommendation\": \"Wait for the Binance request-weight rate limit window to reset before submitting new orders. Do not automatically resubmit.\"\n}"
+					},
+					{
+						"name": "Definitive Binance rejection (-2010 EXCHANGE_REJECTED)",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Binance rejected the order\",\n  \"code\": \"BINANCE_ORDER_REJECTED\",\n  \"exchangeErrorCode\": -2010,\n  \"reasonCategory\": \"EXCHANGE_REJECTED\",\n  \"retryable\": false,\n  \"recommendation\": \"Check account balance, symbol permissions, and exchange filter requirements before submitting a new order.\"\n}"
+					},
+					{
+						"name": "Definitive Binance rejection (UNKNOWN)",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"error\": \"Binance rejected the order\",\n  \"code\": \"BINANCE_ORDER_REJECTED\",\n  \"exchangeErrorCode\": null,\n  \"reasonCategory\": \"UNKNOWN\",\n  \"retryable\": false,\n  \"recommendation\": \"Binance returned an unclassified rejection. Do not automatically resubmit; inspect exchange status and order state before retrying manually.\"\n}"
 					},
 					{
 						"name": "Transient order-test failure",

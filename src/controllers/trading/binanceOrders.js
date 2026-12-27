@@ -183,6 +183,14 @@ async function postBinanceOrder(req, res) {
 			|| (req.body?.type !== 'BRACKET_LIMIT' && idempotencyKey ? deriveClientOrderId(idempotencyKey, req.body) : null);
 
 		const isAmbiguous = error.code === 'BINANCE_ORDER_STATUS_UNKNOWN';
+		const hasRejectionDetails = error instanceof BinanceOrderRequestError
+			&& typeof error.reasonCategory === 'string';
+		const rejectionDetails = hasRejectionDetails ? {
+			exchangeErrorCode: error.exchangeErrorCode ?? null,
+			reasonCategory: error.reasonCategory,
+			retryable: Boolean(error.retryable),
+			...(typeof error.recommendation === 'string' ? { recommendation: error.recommendation } : {}),
+		} : null;
 		auditLog(
 			isAmbiguous ? AUDIT_CATEGORIES.ORDER_AMBIGUOUS : AUDIT_CATEGORIES.ORDER_REJECTED,
 			null,
@@ -192,6 +200,10 @@ async function postBinanceOrder(req, res) {
 				side: req.body?.side || null,
 				type: req.body?.type || null,
 				errorCode: error.code || 'BINANCE_ORDER_FAILED',
+				...(rejectionDetails ? {
+					exchangeErrorCode: rejectionDetails.exchangeErrorCode,
+					reasonCategory: rejectionDetails.reasonCategory,
+				} : {}),
 				error: error.message || String(error),
 				dryRun: resolveDryRun(req.body),
 				processingMs,
@@ -201,7 +213,13 @@ async function postBinanceOrder(req, res) {
 		);
 
 		if (error instanceof BinanceOrderRequestError || error instanceof BinanceOrderServiceError) {
-			console.warn('[BinanceOrdersController] order rejected', { code: error.code });
+			console.warn('[BinanceOrdersController] order rejected', {
+				code: error.code,
+				...(rejectionDetails ? {
+					exchangeErrorCode: rejectionDetails.exchangeErrorCode,
+					reasonCategory: rejectionDetails.reasonCategory,
+				} : {}),
+			});
 			const status = isAmbiguous ? 'ambiguous' : 'rejected';
 			binanceOrderAuditService.recordMutation({
 				req,
@@ -216,6 +234,10 @@ async function postBinanceOrder(req, res) {
 				timeInForce: req.body?.timeInForce ?? null,
 				status,
 				errorCode: error.code,
+				...(rejectionDetails ? {
+					exchangeErrorCode: rejectionDetails.exchangeErrorCode,
+					reasonCategory: rejectionDetails.reasonCategory,
+				} : {}),
 				dryRun: Boolean(req.body?.dryRun),
 				environment: error.environment,
 				binanceOrderId: null,
@@ -223,7 +245,11 @@ async function postBinanceOrder(req, res) {
 				origin: req.body?.origin || 'manual',
 				alertId: typeof req.body?.alertId === 'string' && req.body?.alertId.trim() ? req.body.alertId.trim() : null,
 				setupType: typeof req.body?.setupType === 'string' && req.body?.setupType.trim() ? req.body.setupType.trim().toLowerCase() : null,
-				response: { error: error.message, code: error.code },
+				response: {
+					error: error.message,
+					code: error.code,
+					...(rejectionDetails ? rejectionDetails : {}),
+				},
 				processingMs,
 			}).catch((err) => {
 				console.warn('[BinanceOrdersController] audit logging failed:', err?.message || err);
@@ -232,6 +258,7 @@ async function postBinanceOrder(req, res) {
 				success: false,
 				error: error.message,
 				code: error.code,
+				...(rejectionDetails ? rejectionDetails : {}),
 			});
 		}
 

@@ -2181,30 +2181,214 @@ describe('BinanceOrderService', () => {
 			price: 100,
 			idempotencyKey: 'definitive-rejection',
 			dryRun: false,
-		})).rejects.toMatchObject({ code: 'BINANCE_ORDER_REJECTED', statusCode: 400 });
+		})).rejects.toMatchObject({
+			code: 'BINANCE_ORDER_REJECTED',
+			statusCode: 400,
+			exchangeErrorCode: -2010,
+			reasonCategory: 'EXCHANGE_REJECTED',
+			retryable: false,
+			recommendation: expect.stringContaining('balance'),
+		});
 	});
 
 	it.each([
-		[-1003, 429],
-		[-1015, 400],
-		[-1021, 400],
-		[-1034, 429],
-	])('treats Binance pre-execution error %s as a definitive rejection', async (code, statusCode) => {
+		[-1003, 429, 'RATE_LIMIT'],
+		[-1015, 400, 'ORDER_RATE_LIMIT'],
+		[-1021, 400, 'CLOCK_SKEW'],
+		[-1034, 429, 'ORDER_RATE_LIMIT'],
+	])('treats Binance pre-execution error %s as a definitive rejection with sanitized reason %s', async (code, statusCode, reasonCategory) => {
 		const client = {
 			getExchangeInfo: jest.fn().mockResolvedValue(exchangeInfo()),
-			submitNewOrder: jest.fn().mockRejectedValue({ code, statusCode }),
+			submitNewOrder: jest.fn().mockRejectedValue({
+				code,
+				statusCode,
+				message: 'raw upstream secret apiKey=supersecret https://evil.example/?signature=abc',
+				url: 'https://api.binance.com/api/v3/order?signature=abc',
+			}),
 		};
 		const service = createServiceWithDefaultControl({ createClient: () => client });
+
+		let caught;
+		try {
+			await service.placeOrder({
+				symbol: 'BTCUSDT',
+				side: 'BUY',
+				type: 'LIMIT',
+				quantity: 0.1,
+				price: 100,
+				idempotencyKey: `definitive-rejection-${code}`,
+				dryRun: false,
+			});
+		} catch (err) {
+			caught = err;
+		}
+
+		expect(caught).toMatchObject({
+			code: 'BINANCE_ORDER_REJECTED',
+			statusCode: 400,
+			exchangeErrorCode: code,
+			reasonCategory,
+			retryable: false,
+		});
+		expect(caught.message).not.toContain('supersecret');
+		expect(caught.message).not.toContain('signature=abc');
+		expect(caught.recommendation).toEqual(expect.any(String));
+		expect(caught.recommendation).not.toContain('supersecret');
+		if (code === -1021) {
+			expect(caught.recommendation).toMatch(/NTP|chrony/i);
+			expect(caught.recommendation).toContain('/api/v3/time');
+		}
+	});
+
+	it('sanitizes unknown or malformed Binance rejection errors without leaking payloads or secrets', async () => {
+		const client = {
+			getExchangeInfo: jest.fn().mockResolvedValue(exchangeInfo()),
+			submitNewOrder: jest.fn().mockRejectedValue({
+				code: -9999,
+				statusCode: 400,
+				message: 'Leak api_key=MY_SECRET_KEY token=TOK123',
+				body: { msg: 'arbitrary body secret=XYZ', signature: 'SIG123' },
+			}),
+		};
+		const service = createServiceWithDefaultControl({ createClient: () => client });
+
+		let caught;
+		try {
+			await service.placeOrder({
+				symbol: 'BTCUSDT',
+				side: 'BUY',
+				type: 'LIMIT',
+				quantity: 0.1,
+				price: 100,
+				idempotencyKey: 'unknown-rejection-9999',
+				dryRun: false,
+			});
+		} catch (err) {
+			caught = err;
+		}
+
+		expect(caught).toMatchObject({
+			code: 'BINANCE_ORDER_REJECTED',
+			statusCode: 400,
+			exchangeErrorCode: null,
+			reasonCategory: 'UNKNOWN',
+			retryable: false,
+		});
+		expect(JSON.stringify({
+			message: caught.message,
+			code: caught.code,
+			exchangeErrorCode: caught.exchangeErrorCode,
+			reasonCategory: caught.reasonCategory,
+			recommendation: caught.recommendation,
+		})).not.toMatch(/MY_SECRET_KEY|TOK123|XYZ|SIG123|-9999/);
+	});
+
+	it.each([
+		[-1021, 400, 'CLOCK_SKEW'],
+		[-1003, 429, 'RATE_LIMIT'],
+		[-1015, 400, 'ORDER_RATE_LIMIT'],
+		[-1034, 429, 'ORDER_RATE_LIMIT'],
+		[-2010, 400, 'EXCHANGE_REJECTED'],
+	])('persists and returns sanitized rejection reason %s for bracket orders', async (code, statusCode, reasonCategory) => {
+		const storage = {
+			getReservation: jest.fn().mockResolvedValue(null),
+			reserve: jest.fn().mockImplementation(async (input) => ({
+				outcome: 'reserved',
+				state: 'RESERVED',
+				keyHash: 'c'.repeat(64),
+				...input,
+			})),
+			recordOrderList: jest.fn().mockResolvedValue({}),
+			updateReservation: jest.fn().mockResolvedValue({}),
+		};
+		const client = {
+			getExchangeInfo: jest.fn().mockResolvedValue(exchangeInfo({
+				orderTypes: ['LIMIT', 'LIMIT_MAKER', 'STOP_LOSS_LIMIT'],
+			})),
+			submitNewOrderListOTOCO: jest.fn().mockRejectedValue({
+				code,
+				statusCode,
+				message: 'upstream secret=do-not-leak',
+			}),
+		};
+		const service = createServiceWithDefaultControl({
+			createClient: () => client,
+			bracketOrderStorageService: storage,
+		});
 
 		await expect(service.placeOrder({
 			symbol: 'BTCUSDT',
 			side: 'BUY',
-			type: 'LIMIT',
-			quantity: 0.1,
-			price: 100,
-			idempotencyKey: `definitive-rejection-${code}`,
+			type: 'BRACKET_LIMIT',
+			quantity: '0.2',
+			price: '100',
+			stopPrice: '90',
+			stopLimitPrice: '89',
+			takeProfitPrice: '110',
+			timeInForce: 'GTC',
 			dryRun: false,
-		})).rejects.toMatchObject({ code: 'BINANCE_ORDER_REJECTED', statusCode: 400 });
+		}, { idempotencyKey: `bracket-reject-${code}` })).rejects.toMatchObject({
+			code: 'BINANCE_ORDER_REJECTED',
+			statusCode: 400,
+			exchangeErrorCode: code,
+			reasonCategory,
+			retryable: false,
+		});
+
+		expect(storage.updateReservation).toHaveBeenCalledWith(expect.objectContaining({
+			keyHash: 'c'.repeat(64),
+			state: 'REJECTED',
+			errorCode: 'BINANCE_ORDER_REJECTED',
+			exchangeErrorCode: code,
+			reasonCategory,
+		}));
+	});
+
+	it('preserves stored rejection reason when replaying a previously rejected bracket reservation', async () => {
+		const storage = {
+			getReservation: jest.fn().mockResolvedValue(null),
+			reserve: jest.fn().mockImplementation(async (input) => ({
+				outcome: 'existing',
+				existingState: 'REJECTED',
+				state: 'REJECTED',
+				exchangeErrorCode: -1021,
+				reasonCategory: 'CLOCK_SKEW',
+				keyHash: 'd'.repeat(64),
+				...input,
+			})),
+			recordOrderList: jest.fn(),
+			updateReservation: jest.fn(),
+		};
+		const client = {
+			getExchangeInfo: jest.fn().mockResolvedValue(exchangeInfo({
+				orderTypes: ['LIMIT', 'LIMIT_MAKER', 'STOP_LOSS_LIMIT'],
+			})),
+			submitNewOrderListOTOCO: jest.fn(),
+		};
+		const service = createServiceWithDefaultControl({
+			createClient: () => client,
+			bracketOrderStorageService: storage,
+		});
+
+		await expect(service.placeOrder({
+			symbol: 'BTCUSDT',
+			side: 'BUY',
+			type: 'BRACKET_LIMIT',
+			quantity: '0.2',
+			price: '100',
+			stopPrice: '90',
+			stopLimitPrice: '89',
+			takeProfitPrice: '110',
+			timeInForce: 'GTC',
+			dryRun: false,
+		}, { idempotencyKey: 'bracket-replay-reject-1021' })).rejects.toMatchObject({
+			code: 'BINANCE_ORDER_REJECTED',
+			statusCode: 400,
+			exchangeErrorCode: -1021,
+			reasonCategory: 'CLOCK_SKEW',
+			retryable: false,
+		});
+		expect(client.submitNewOrderListOTOCO).not.toHaveBeenCalled();
 	});
 
 	it('preserves exact decimal strings in submitted order parameters', async () => {

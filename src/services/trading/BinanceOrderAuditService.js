@@ -42,6 +42,26 @@ function getRetentionDays() {
 
 const AUDIT_SALT = 'cabros-bot:binance-order-audit';
 const SENSITIVE_KEY_PATTERN = /(password|secret|token|api[-_]?key|authorization|cookie|dsn|webhookUrl|private[-_]?key)/i;
+const ALLOWED_REASON_CATEGORIES = new Set([
+	'CLOCK_SKEW',
+	'RATE_LIMIT',
+	'ORDER_RATE_LIMIT',
+	'EXCHANGE_REJECTED',
+	'UNKNOWN',
+]);
+
+function normalizeReasonCategory(value) {
+	if (typeof value !== 'string') return undefined;
+	const trimmed = value.trim().toUpperCase();
+	return ALLOWED_REASON_CATEGORIES.has(trimmed) ? trimmed : undefined;
+}
+
+function normalizeExchangeErrorCode(value) {
+	if (typeof value === 'number' && Number.isSafeInteger(value) && value >= -999999 && value <= -1) {
+		return value;
+	}
+	return null;
+}
 
 function hashOperator(operator) {
 	if (!operator || typeof operator !== 'string') {
@@ -213,6 +233,8 @@ function formatAuditRecord(doc) {
 		environment: environment ? String(environment) : null,
 		status: data.status || 'SUBMITTED',
 		errorCode: data.errorCode ?? null,
+		...(data.exchangeErrorCode !== undefined ? { exchangeErrorCode: normalizeExchangeErrorCode(data.exchangeErrorCode) } : {}),
+		...(normalizeReasonCategory(data.reasonCategory) ? { reasonCategory: normalizeReasonCategory(data.reasonCategory) } : {}),
 		dryRun: Boolean(data.dryRun),
 		requestFingerprint: data.requestFingerprint ?? null,
 		timestamp: toIsoString(data.timestamp),
@@ -367,6 +389,10 @@ class BinanceOrderAuditService {
 			const errorCode = params.errorCode !== undefined && params.errorCode !== null
 				? String(params.errorCode)
 				: null;
+			const reasonCategory = normalizeReasonCategory(params.reasonCategory);
+			const exchangeErrorCode = params.exchangeErrorCode !== undefined
+				? normalizeExchangeErrorCode(params.exchangeErrorCode)
+				: undefined;
 
 			const orderId = params.orderId
 				|| params.clientOrderId
@@ -381,6 +407,8 @@ class BinanceOrderAuditService {
 				environment,
 				status,
 				errorCode,
+				...(exchangeErrorCode !== undefined ? { exchangeErrorCode } : {}),
+				...(reasonCategory ? { reasonCategory } : {}),
 				dryRun,
 				requestFingerprint,
 				timestamp,

@@ -53,6 +53,51 @@ const ALLOWED_TIME_IN_FORCE = new Set(['GTC', 'IOC', 'FOK']);
 const ALLOWED_ORIGINS = new Set(['manual', 'auto_trade', 'admin_alert', 'alert']);
 const DEFINITIVE_BINANCE_ERROR_CODES = new Set([-1003, -1015, -1021, -1034]);
 const RETRYABLE_BINANCE_ERROR_CODES = new Set([-1001, -1006, -1007]);
+const BINANCE_REJECTION_REASON_CATEGORIES = new Set([
+	'CLOCK_SKEW',
+	'RATE_LIMIT',
+	'ORDER_RATE_LIMIT',
+	'EXCHANGE_REJECTED',
+	'UNKNOWN',
+]);
+const BINANCE_REJECTION_REASONS = Object.freeze({
+	[-1003]: Object.freeze({
+		exchangeErrorCode: -1003,
+		reasonCategory: 'RATE_LIMIT',
+		retryable: false,
+		recommendation: 'Wait for the Binance request-weight rate limit window to reset before submitting new orders. Do not automatically resubmit.',
+	}),
+	[-1015]: Object.freeze({
+		exchangeErrorCode: -1015,
+		reasonCategory: 'ORDER_RATE_LIMIT',
+		retryable: false,
+		recommendation: 'Too many new orders were submitted within the exchange order-rate interval. Review active orders and slow submission rate before retrying manually.',
+	}),
+	[-1021]: Object.freeze({
+		exchangeErrorCode: -1021,
+		reasonCategory: 'CLOCK_SKEW',
+		retryable: false,
+		recommendation: 'Check host clock synchronization (NTP / chrony / systemd-timesyncd) and compare against Binance server time via GET /api/v3/time. Do not widen recvWindow automatically or resubmit without checking order status.',
+	}),
+	[-1034]: Object.freeze({
+		exchangeErrorCode: -1034,
+		reasonCategory: 'ORDER_RATE_LIMIT',
+		retryable: false,
+		recommendation: 'Binance rejected the request due to exchange order/request rate throttling. Wait for the limit window to reset before placing a new order.',
+	}),
+	[-2010]: Object.freeze({
+		exchangeErrorCode: -2010,
+		reasonCategory: 'EXCHANGE_REJECTED',
+		retryable: false,
+		recommendation: 'Check account balance, symbol permissions, and exchange filter requirements before submitting a new order.',
+	}),
+});
+const UNKNOWN_REJECTION_REASON = Object.freeze({
+	exchangeErrorCode: null,
+	reasonCategory: 'UNKNOWN',
+	retryable: false,
+	recommendation: 'Binance returned an unclassified rejection. Do not automatically resubmit; inspect exchange status and order state before retrying manually.',
+});
 const ACCOUNT_DEPENDENT_FILTERS = new Set([
 	'MAX_POSITION',
 	'MAX_NUM_ORDERS',
@@ -223,6 +268,23 @@ function isDefinitiveBinanceRejection(error) {
 
 	const statusCode = Number(error?.statusCode ?? error?.status ?? error?.response?.status);
 	return statusCode !== 408 && statusCode !== 429 && (statusCode < 500 || !Number.isFinite(statusCode));
+}
+
+function classifyBinanceRejection(error) {
+	const code = getBinanceErrorCode(error);
+	if (code !== null && Object.prototype.hasOwnProperty.call(BINANCE_REJECTION_REASONS, code)) {
+		return { ...BINANCE_REJECTION_REASONS[code] };
+	}
+	return { ...UNKNOWN_REJECTION_REASON };
+}
+
+function attachBinanceRejectionDetails(targetError, sourceError) {
+	const details = classifyBinanceRejection(sourceError);
+	targetError.exchangeErrorCode = details.exchangeErrorCode;
+	targetError.reasonCategory = details.reasonCategory;
+	targetError.retryable = details.retryable;
+	targetError.recommendation = details.recommendation;
+	return targetError;
 }
 
 async function reconcileOrder(client, symbol, clientOrderId) {
@@ -1712,7 +1774,9 @@ async function placeBracketOrder({
 		resultOrder = order,
 	} = {}) => {
 		if ((reservation.existingState || reservation.state) === 'REJECTED') {
-			throw new BinanceOrderRequestError('Binance previously rejected this bracket request', 'BINANCE_ORDER_REJECTED', 400);
+			const reqError = new BinanceOrderRequestError('Binance previously rejected this bracket request', 'BINANCE_ORDER_REJECTED', 400);
+			attachBinanceRejectionDetails(reqError, { code: reservation.exchangeErrorCode });
+			throw reqError;
 		}
 		let reconciled;
 		try {
@@ -1954,12 +2018,21 @@ async function placeBracketOrder({
 	} catch (error) {
 		if (error instanceof BinanceOrderServiceError && error.code === 'BINANCE_ORDER_STATUS_UNKNOWN') throw error;
 		if (isDefinitiveBinanceRejection(error)) {
+			const rejection = classifyBinanceRejection(error);
 			try {
-				await storage.updateReservation({ keyHash: reservation.keyHash, state: 'REJECTED', errorCode: 'BINANCE_ORDER_REJECTED' });
+				await storage.updateReservation({
+					keyHash: reservation.keyHash,
+					state: 'REJECTED',
+					errorCode: 'BINANCE_ORDER_REJECTED',
+					exchangeErrorCode: rejection.exchangeErrorCode,
+					reasonCategory: rejection.reasonCategory,
+				});
 			} catch {
 				// The reservation is still present, so replay remains fail-closed.
 			}
-			throw new BinanceOrderRequestError('Binance rejected the bracket order list', 'BINANCE_ORDER_REJECTED', 400);
+			const reqError = new BinanceOrderRequestError('Binance rejected the bracket order list', 'BINANCE_ORDER_REJECTED', 400);
+			attachBinanceRejectionDetails(reqError, error);
+			throw reqError;
 		}
 		try {
 			await storage.updateReservation({ keyHash: reservation.keyHash, state: 'AMBIGUOUS' });
@@ -2922,6 +2995,7 @@ function createBinanceOrderService({
 				if (isDefinitiveBinanceRejection(error)) {
 					const reqError = new BinanceOrderRequestError('Binance rejected the order', 'BINANCE_ORDER_REJECTED');
 					if (clientOrderId) reqError.clientOrderId = clientOrderId;
+					attachBinanceRejectionDetails(reqError, error);
 					throw reqError;
 				}
 				const svcError = new BinanceOrderServiceError(
@@ -3557,5 +3631,7 @@ module.exports = {
 	roundDownToStep,
 	deriveAllowedAssets,
 	deriveSymbolAssets,
+	classifyBinanceRejection,
+	BINANCE_REJECTION_REASON_CATEGORIES,
 	bracketOrderStorageService: defaultBracketOrderStorageService,
 };
