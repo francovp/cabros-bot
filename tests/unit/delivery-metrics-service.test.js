@@ -125,8 +125,17 @@ describe('DeliveryMetricsService', () => {
 
 	describe('getChannelHealth (#1168 admin paging fallback)', () => {
 		it('reports unknown for a channel with no recorded deliveries', () => {
-			expect(service.getChannelHealth('telegram')).toEqual({
-				state: 'unknown', total: 0, success: 0, failure: 0, successRate: null,
+			expect(service.getChannelHealth('telegram')).toMatchObject({
+				state: 'unknown',
+				lifetimeState: 'unknown',
+				total: 0,
+				success: 0,
+				failure: 0,
+				successRate: null,
+				lastObservedAt: null,
+				stale: false,
+				evidenceStatus: 'missing',
+				evidenceSource: 'broadcast',
 			});
 		});
 
@@ -141,8 +150,20 @@ describe('DeliveryMetricsService', () => {
 			service.record({ channel: 'telegram', success: false });
 			service.record({ channel: 'telegram', success: false });
 
-			expect(service.getChannelHealth('telegram')).toEqual({
-				state: 'failing', total: 3, success: 0, failure: 3, successRate: 0,
+			expect(service.getChannelHealth('telegram')).toMatchObject({
+				state: 'failing',
+				lifetimeState: 'failing',
+				total: 3,
+				success: 0,
+				failure: 3,
+				successRate: 0,
+				stale: false,
+				evidenceStatus: 'fresh',
+				evidenceSource: 'broadcast',
+				recent: expect.objectContaining({
+					consecutiveFailures: 3,
+					consecutiveSuccesses: 0,
+				}),
 			});
 		});
 
@@ -162,6 +183,103 @@ describe('DeliveryMetricsService', () => {
 			service.record({ channel: 'discord', success: true });
 			service.record({ channel: 'discord', success: false });
 			expect(service.getChannelHealth('discord').state).toBe('healthy');
+		});
+
+		it('classifies 100 successes followed by 20 failures as failing while keeping lifetime metrics intact (#1710)', () => {
+			const baseMs = Date.parse('2026-12-26T12:00:00.000Z');
+			for (let i = 0; i < 100; i += 1) {
+				service.record({ channel: 'telegram', success: true, observedAt: baseMs + i * 1000 });
+			}
+			for (let i = 0; i < 20; i += 1) {
+				service.record({ channel: 'telegram', success: false, observedAt: baseMs + 100_000 + i * 1000 });
+			}
+
+			const nowMs = baseMs + 120_000;
+			const health = service.getChannelHealth('telegram', { nowMs });
+			expect(health.state).toBe('failing');
+			expect(health.lifetimeState).toBe('healthy');
+			expect(health.success).toBe(100);
+			expect(health.failure).toBe(20);
+			expect(health.total).toBe(120);
+			expect(health.successRate).toBeCloseTo(100 / 120, 6);
+			expect(health.stale).toBe(false);
+			expect(health.evidenceStatus).toBe('fresh');
+			expect(health.recent.consecutiveFailures).toBe(20);
+			expect(health.recent.consecutiveSuccesses).toBe(0);
+			expect(health.recent.success).toBe(0);
+			expect(health.recent.failure).toBe(20);
+		});
+
+		it('permits deterministic recovery after fresh consecutive successes (#1710)', () => {
+			const baseMs = Date.parse('2026-12-26T12:00:00.000Z');
+			for (let i = 0; i < 20; i += 1) {
+				service.record({ channel: 'whatsapp', success: false, observedAt: baseMs + i * 1000 });
+			}
+			expect(service.getChannelHealth('whatsapp', { nowMs: baseMs + 25_000 }).state).toBe('failing');
+
+			// One fresh success moves from failing -> degraded (not yet healthy).
+			service.record({ channel: 'whatsapp', success: true, observedAt: baseMs + 30_000 });
+			const partial = service.getChannelHealth('whatsapp', { nowMs: baseMs + 31_000 });
+			expect(partial.state).toBe('degraded');
+			expect(partial.recent.consecutiveSuccesses).toBe(1);
+
+			// Second consecutive fresh success permits recovery to healthy.
+			service.record({ channel: 'whatsapp', success: true, observedAt: baseMs + 32_000 });
+			const recovered = service.getChannelHealth('whatsapp', { nowMs: baseMs + 33_000 });
+			expect(recovered.state).toBe('healthy');
+			expect(recovered.recent.consecutiveSuccesses).toBe(2);
+			expect(recovered.recent.consecutiveFailures).toBe(0);
+		});
+
+		it('enforces the recovery streak even when earlier successes dominate the recent window (#1710)', () => {
+			const baseMs = Date.parse('2026-12-26T12:00:00.000Z');
+			for (let i = 0; i < 17; i += 1) {
+				service.record({ channel: 'telegram', success: true, observedAt: baseMs + i * 1000 });
+			}
+			for (let i = 0; i < 3; i += 1) {
+				service.record({ channel: 'telegram', success: false, observedAt: baseMs + 17_000 + i * 1000 });
+			}
+			expect(service.getChannelHealth('telegram', { nowMs: baseMs + 20_000 }).state).toBe('failing');
+
+			// One intermittent success must NOT bypass the 2-success recovery streak via successRate fallback.
+			service.record({ channel: 'telegram', success: true, observedAt: baseMs + 21_000 });
+			const singleSuccess = service.getChannelHealth('telegram', { nowMs: baseMs + 22_000 });
+			expect(singleSuccess.state).toBe('degraded');
+			expect(singleSuccess.recent.consecutiveSuccesses).toBe(1);
+			expect(singleSuccess.recent.successRate).toBeGreaterThan(0.5);
+
+			// Another failure resets the recovery streak and stays degraded.
+			service.record({ channel: 'telegram', success: false, observedAt: baseMs + 23_000 });
+			const relapsed = service.getChannelHealth('telegram', { nowMs: baseMs + 24_000 });
+			expect(relapsed.state).toBe('degraded');
+			expect(relapsed.recent.consecutiveFailures).toBe(1);
+			expect(relapsed.recent.consecutiveSuccesses).toBe(0);
+
+			// Two consecutive fresh successes complete recovery.
+			service.record({ channel: 'telegram', success: true, observedAt: baseMs + 25_000 });
+			expect(service.getChannelHealth('telegram', { nowMs: baseMs + 26_000 }).state).toBe('degraded');
+			service.record({ channel: 'telegram', success: true, observedAt: baseMs + 27_000 });
+			expect(service.getChannelHealth('telegram', { nowMs: baseMs + 28_000 }).state).toBe('healthy');
+		});
+
+		it('treats observations past the freshness boundary as unknown/stale, never recovered (#1710)', () => {
+			const baseMs = Date.parse('2026-12-26T12:00:00.000Z');
+			const maxAgeMs = 15 * 60 * 1000;
+			service.record({ channel: 'discord', success: false, observedAt: baseMs });
+			service.record({ channel: 'discord', success: false, observedAt: baseMs + 1000 });
+			service.record({ channel: 'discord', success: false, observedAt: baseMs + 2000 });
+
+			// Exactly at boundary: still fresh.
+			const atBoundary = service.getChannelHealth('discord', { nowMs: baseMs + 2000 + maxAgeMs, maxAgeMs });
+			expect(atBoundary.state).toBe('failing');
+			expect(atBoundary.stale).toBe(false);
+			expect(atBoundary.evidenceStatus).toBe('fresh');
+
+			// One ms past boundary: stale -> unknown (not recovered).
+			const pastBoundary = service.getChannelHealth('discord', { nowMs: baseMs + 2000 + maxAgeMs + 1, maxAgeMs });
+			expect(pastBoundary.state).toBe('unknown');
+			expect(pastBoundary.stale).toBe(true);
+			expect(pastBoundary.evidenceStatus).toBe('stale');
 		});
 	});
 });

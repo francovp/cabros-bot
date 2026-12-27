@@ -8,6 +8,11 @@ const remoteConfigService = require('../remoteConfig/RemoteConfigService');
 const { trackBackgroundTask } = require('../../lib/backgroundTaskTracker');
 const { notificationRedriveService } = require('./NotificationRedriveService');
 const { deliveryMetricsService } = require('./DeliveryMetricsService');
+const {
+	RECENT_WINDOW_SIZE,
+	appendRecentObservation,
+	classifyRecentDeliveryHealth,
+} = require('./deliveryHealthClassifier');
 const { snoozeService } = require('./SnoozeService');
 const { adminPagingDeduplicator } = require('./adminPagingDeduplicator');
 const { chatPreferenceService } = require('../preferences/ChatPreferenceService');
@@ -209,13 +214,15 @@ class NotificationManager {
 	 * @param {string} channelName
 	 * @param {boolean} success
 	 * @param {string} [reasonCategory]
+	 * @param {Object} [options]
+	 * @param {number} [options.nowMs]
 	 */
-	recordDeliveryOutcome(channelName, success, reasonCategory) {
+	recordDeliveryOutcome(channelName, success, reasonCategory, options = {}) {
 		if (typeof channelName !== 'string' || channelName.length === 0) {
 			return;
 		}
 
-		const now = Date.now();
+		const now = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
 		const existing = this.deliveryHealth.get(channelName) || {
 			channel: channelName,
 			success: 0,
@@ -223,8 +230,17 @@ class NotificationManager {
 			lastSuccessAt: null,
 			lastFailureAt: null,
 			firstObservedAt: now,
+			recentObservations: [],
 		};
-		const updated = { ...existing };
+		const updated = {
+			...existing,
+			recentObservations: appendRecentObservation(
+				existing.recentObservations,
+				success === true,
+				now,
+				RECENT_WINDOW_SIZE,
+			),
+		};
 		if (success === true) {
 			updated.success += 1;
 			updated.lastSuccessAt = now;
@@ -234,7 +250,7 @@ class NotificationManager {
 		}
 		this.deliveryHealth.set(channelName, updated);
 
-		const observedState = classifyDeliveryHealthState(updated);
+		const observedState = classifyDeliveryHealthState(updated, { nowMs: now });
 		Promise.resolve(deliveryHealthIncidentService.recordObservation({
 			component: `delivery:${channelName}`,
 			state: observedState,
@@ -244,12 +260,23 @@ class NotificationManager {
 	}
 
 	/**
-	 * Return delivery counters observed by this process. They reset on restart.
-	 * @returns {Object<string, {channel:string,success:number,failure:number,lastSuccessAt:(string|null),lastFailureAt:(string|null),firstObservedAt:string}>}
+	 * Return delivery counters and bounded recent-evidence health classification observed by
+	 * this process. They reset on restart.
+	 * @param {Object} [options]
+	 * @param {number} [options.nowMs]
+	 * @param {number} [options.maxAgeMs]
+	 * @returns {Object<string, Object>}
 	 */
-	getDeliveryHealth() {
+	getDeliveryHealth(options = {}) {
 		const snapshot = {};
+		const nowMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
 		for (const [name, stats] of this.deliveryHealth.entries()) {
+			const total = stats.success + stats.failure;
+			const recent = classifyRecentDeliveryHealth(stats.recentObservations, {
+				nowMs,
+				maxAgeMs: options.maxAgeMs,
+				windowSize: RECENT_WINDOW_SIZE,
+			});
 			snapshot[name] = {
 				channel: stats.channel,
 				success: stats.success,
@@ -257,6 +284,23 @@ class NotificationManager {
 				lastSuccessAt: stats.lastSuccessAt === null ? null : new Date(stats.lastSuccessAt).toISOString(),
 				lastFailureAt: stats.lastFailureAt === null ? null : new Date(stats.lastFailureAt).toISOString(),
 				firstObservedAt: new Date(stats.firstObservedAt).toISOString(),
+				state: recent.state,
+				lifetimeSuccessRate: total > 0 ? Number((stats.success / total).toFixed(4)) : null,
+				consecutiveFailures: recent.recent.consecutiveFailures,
+				consecutiveSuccesses: recent.recent.consecutiveSuccesses,
+				lastObservedAt: recent.lastObservedAt,
+				stale: recent.stale,
+				evidenceStatus: recent.evidenceStatus,
+				recentWindow: {
+					size: recent.recent.windowSize,
+					maxAgeMs: recent.recent.maxAgeMs,
+					freshCount: recent.recent.freshCount,
+					success: recent.recent.success,
+					failure: recent.recent.failure,
+					successRate: recent.recent.successRate === null
+						? null
+						: Number(recent.recent.successRate.toFixed(4)),
+				},
 			};
 		}
 		return snapshot;
@@ -384,16 +428,17 @@ class NotificationManager {
 			if (!this.isChannelConfigured(channel)) {
 				continue;
 			}
-			if (deliveryMetricsService.getChannelHealth(name).state === 'failing') {
-				console.warn(`[NotificationManager] Skipping ${name} for admin paging: no successful delivery recorded`);
+			const health = deliveryMetricsService.getChannelHealth(name);
+			if (health.state === 'failing') {
+				console.warn(`[NotificationManager] Skipping ${name} for admin paging: recent broadcast deliveries are failing`);
 				continue;
 			}
-			candidates.push({ name, channel });
+			candidates.push({ name, channel, health });
 		}
 		return candidates
 			.sort((a, b) => {
-				const rankA = CHANNEL_HEALTH_RANK[deliveryMetricsService.getChannelHealth(a.name).state] ?? 1;
-				const rankB = CHANNEL_HEALTH_RANK[deliveryMetricsService.getChannelHealth(b.name).state] ?? 1;
+				const rankA = CHANNEL_HEALTH_RANK[a.health.state] ?? 1;
+				const rankB = CHANNEL_HEALTH_RANK[b.health.state] ?? 1;
 				if (rankA !== rankB) {
 					return rankA - rankB;
 				}

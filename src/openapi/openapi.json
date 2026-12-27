@@ -18279,6 +18279,98 @@
             "type": "string",
             "format": "date-time",
             "description": "Timestamp of the first delivery outcome observed for this channel."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "degraded",
+              "failing",
+              "unknown"
+            ],
+            "description": "Current delivery health classified from bounded recent fresh observations (issue #1710)."
+          },
+          "lifetimeSuccessRate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Cumulative success rate since process start, kept distinct from recent health state."
+          },
+          "consecutiveFailures": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Trailing consecutive failures within the fresh recent observation window."
+          },
+          "consecutiveSuccesses": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Trailing consecutive successes within the fresh recent observation window."
+          },
+          "lastObservedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Timestamp of the most recent delivery observation, or null when missing."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "True when the most recent observation is older than the freshness threshold."
+          },
+          "evidenceStatus": {
+            "type": "string",
+            "enum": [
+              "fresh",
+              "stale",
+              "missing"
+            ],
+            "description": "Freshness classification of the recent evidence window."
+          },
+          "recentWindow": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "size",
+              "maxAgeMs",
+              "freshCount",
+              "success",
+              "failure",
+              "successRate"
+            ],
+            "properties": {
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "maxAgeMs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "freshCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "success": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failure": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "successRate": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
           }
         }
       },
