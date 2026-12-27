@@ -10528,6 +10528,81 @@
                     "result": {
                       "type": "object",
                       "properties": {
+                        "aggregate_out_of_sample": {
+                          "type": "object",
+                          "description": "Native provider only. Folds reset positions; terminal marked equity compounds between test windows. Legacy out_of_sample remains the last fold. Drawdown is reported per fold, not averaged.",
+                          "properties": {
+                            "windows": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "start_time": {
+                                    "type": "integer",
+                                    "description": "First test bar open time, Unix milliseconds"
+                                  },
+                                  "end_time": {
+                                    "type": "integer",
+                                    "description": "Last test bar close time, Unix milliseconds"
+                                  },
+                                  "bar_count": {
+                                    "type": "integer"
+                                  },
+                                  "closed_trades": {
+                                    "type": "integer"
+                                  },
+                                  "gaps": {
+                                  "type": ["integer", "null"],
+                                  "description": "Discontinuities including the training/test boundary, or null when market calendar coverage is unknown"
+                                  },
+                                  "training_gaps": {
+                                  "type": ["integer", "null"],
+                                  "description": "Training-window discontinuities, or null when market calendar coverage is unknown"
+                                },
+                                "max_drawdown_pct": {
+                                    "type": "number"
+                                  }
+                                }
+                              }
+                            },
+                            "closed_trades": {
+                              "type": "integer"
+                            },
+                            "wins": {
+                              "type": "integer"
+                            },
+                            "losses": {
+                              "type": "integer"
+                            },
+                            "net_compounded_return_pct": {
+                              "type": "number"
+                            },
+                            "worst_fold_return_pct": {
+                              "type": "number"
+                            },
+                            "accounting": {
+                              "type": "string"
+                            },
+                            "gap_detection": {
+                              "type": "string",
+                              "enum": ["continuous_market", "unknown_market_calendar"]
+                            },
+                            "commission_pct": {
+                              "type": "number"
+                            },
+                            "slippage_pct": {
+                              "type": "number"
+                            },
+                            "small_sample": {
+                              "type": "boolean",
+                              "description": "Fewer than 30 closed trades"
+                            },
+                            "incomplete": {
+                              "type": ["boolean", "null"],
+                              "description": "True when requested history or a fold is incomplete; null when market calendar coverage is unknown and no shortfall is known"
+                            }
+                          }
+                        },
                         "price_basis": {
                           "$ref": "#/components/schemas/ResearchPriceBasis"
                         },

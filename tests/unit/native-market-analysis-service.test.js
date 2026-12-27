@@ -728,6 +728,48 @@ describe('NativeMarketAnalysisService', () => {
 		}
 	});
 
+	test('walk forward marks a gap at the training to test boundary as incomplete', async () => {
+		const bars = makeBinanceKlines(100, 100, 0, 3600000).map((row, i) => i >= 35 ? [row[0] + 3600000, ...row.slice(1, 6), row[6] + 3600000] : row);
+		const service = new NativeMarketAnalysisService({ fetchImpl: async () => ({ ok: true, status: 200, json: async () => bars }) });
+		const result = await service.runStrategyResearch('walk_forward_backtest_strategy', {
+			symbol: 'BTCUSDT', exchange: 'BINANCE', strategy: 'ema_cross', timeframe: '1h', n_splits: 2, train_ratio: 0.7,
+		});
+		expect(result.status).toBe('ok');
+		expect(result.aggregate_out_of_sample.windows[0].gaps).toBe(1);
+		expect(result.aggregate_out_of_sample.incomplete).toBe(true);
+	});
+
+	test('walk forward reports missing training candles that affect indicator warmup', async () => {
+		const bars = makeBinanceKlines(100, 100, 0, 3600000).map((row, i) => i >= 10 ? [row[0] + 3600000, ...row.slice(1, 6), row[6] + 3600000] : row);
+		const service = new NativeMarketAnalysisService({ fetchImpl: async () => ({ ok: true, status: 200, json: async () => bars }) });
+		const result = await service.runStrategyResearch('walk_forward_backtest_strategy', {
+			symbol: 'BTCUSDT', exchange: 'BINANCE', strategy: 'ema_cross', timeframe: '1h', n_splits: 2, train_ratio: 0.7,
+		});
+		expect(result.aggregate_out_of_sample.windows[0].training_gaps).toBe(1);
+		expect(result.aggregate_out_of_sample.incomplete).toBe(true);
+	});
+
+	test('walk forward detects a gap between adjacent folds', async () => {
+		const bars = makeBinanceKlines(100, 100, 0, 3600000).map((row, i) => i >= 50 ? [row[0] + 3600000, ...row.slice(1, 6), row[6] + 3600000] : row);
+		const service = new NativeMarketAnalysisService({ fetchImpl: async () => ({ ok: true, status: 200, json: async () => bars }) });
+		const result = await service.runStrategyResearch('walk_forward_backtest_strategy', {
+			symbol: 'BTCUSDT', exchange: 'BINANCE', strategy: 'ema_cross', timeframe: '1h', n_splits: 2, train_ratio: 0.7,
+		});
+		expect(result.aggregate_out_of_sample.windows[1].training_gaps).toBe(1);
+		expect(result.aggregate_out_of_sample.incomplete).toBe(true);
+	});
+
+	test('walk forward reports zero closed trades for flat prices and insufficient history separately', async () => {
+		const bars = makeBinanceKlines(100, 100, 0, 3600000);
+		const service = new NativeMarketAnalysisService({ fetchImpl: async () => ({ ok: true, status: 200, json: async () => bars }) });
+		const args = { symbol: 'BTCUSDT', exchange: 'BINANCE', strategy: 'ema_cross', timeframe: '1h', n_splits: 2 };
+		const result = await service.runStrategyResearch('walk_forward_backtest_strategy', args);
+		expect(result.aggregate_out_of_sample).toEqual(expect.objectContaining({ closed_trades: 0, wins: 0, losses: 0, net_compounded_return_pct: 0, small_sample: true }));
+		const insufficient = await service.runStrategyResearch('walk_forward_backtest_strategy', { ...args, n_splits: 5 });
+		expect(insufficient.status).toBe('insufficient_history');
+		expect(insufficient.aggregate_out_of_sample).toBeUndefined();
+	});
+
 	test('walk_forward_backtest_strategy warms OOS indicators with preceding training bars', async () => {
 		// 100 bars with sinusoidal oscillation so EMA(9/21) crosses inside short 15-bar OOS partitions
 		const oscillating = makeBinanceKlines(100, 100, 0).map((row, i) => {
@@ -748,6 +790,46 @@ describe('NativeMarketAnalysisService', () => {
 		expect(wf.status).toBe('ok');
 		const totalOosTrades = wf.folds.reduce((sum, f) => sum + f.out_of_sample.trades_count, 0);
 		expect(totalOosTrades).toBeGreaterThan(0);
+		expect(wf.aggregate_out_of_sample.closed_trades).toBe(totalOosTrades);
+		expect(wf.aggregate_out_of_sample.windows).toHaveLength(2);
+		expect(wf.out_of_sample).toEqual(wf.folds[1].out_of_sample);
+	});
+
+	test('walk forward compounds contrasting test windows without counting training trades', async () => {
+		const bars = makeBinanceKlines(100, 100, 0, 3600000).map((row, i) => {
+			const price = i < 50 ? 100 + Math.sin(i / 3) * 15 : 100;
+			return [row[0], String(price), String(price * 1.01), String(price * 0.99), String(price), row[5], row[6]];
+		});
+		const service = new NativeMarketAnalysisService({ fetchImpl: async () => ({ ok: true, status: 200, json: async () => bars }) });
+		const result = await service.runStrategyResearch('walk_forward_backtest_strategy', {
+			symbol: 'BTCUSDT', exchange: 'BINANCE', strategy: 'ema_cross', timeframe: '1h', n_splits: 2, train_ratio: 0.7,
+		});
+		const [first, second] = result.folds.map((fold) => fold.out_of_sample);
+		// This fixture has one completed training trade and one completed OOS trade.
+		// The OOS entry and exit occur at bars 40 and 49; training P&L is excluded.
+		const expectedReturn = ((100 + Math.sin(49 / 3) * 15) / (100 + Math.sin(40 / 3) * 15) - 1) * 100;
+		expect(result.folds[0].in_sample.trades_count).toBe(1);
+		expect(result.aggregate_out_of_sample).toEqual(expect.objectContaining({ closed_trades: 1, wins: 0, losses: 1 }));
+		expect(result.aggregate_out_of_sample.net_compounded_return_pct).toBeCloseTo(expectedReturn, 2);
+		expect(first.total_return_pct).not.toBe(second.total_return_pct);
+		expect(result.aggregate_out_of_sample.net_compounded_return_pct).toBeCloseTo(((1 + first.total_return_pct / 100) * (1 + second.total_return_pct / 100) - 1) * 100, 1);
+		expect(result.aggregate_out_of_sample.closed_trades).toBe(first.trades_count + second.trades_count);
+		expect(result.aggregate_out_of_sample.windows.map((window) => window.bar_count)).toEqual([15, 15]);
+		expect(result.out_of_sample).toEqual(second);
+	});
+
+	test('walk forward compounds two nonzero fold returns without intermediate rounding', async () => {
+		const price = (i) => 100 + Math.sin(i / 3) * 15;
+		const bars = makeBinanceKlines(100, 100, 0, 3600000).map((row, i) => [row[0], String(price(i)), String(price(i) * 1.01), String(price(i) * 0.99), String(price(i)), row[5], row[6]]);
+		const service = new NativeMarketAnalysisService({ fetchImpl: async () => ({ ok: true, status: 200, json: async () => bars }) });
+		const result = await service.runStrategyResearch('walk_forward_backtest_strategy', {
+			symbol: 'BTCUSDT', exchange: 'BINANCE', strategy: 'ema_cross', timeframe: '1h', n_splits: 2, train_ratio: 0.7,
+		});
+		// The first window closes bars 40 to 49; the second marks an open position from 96 to 99.
+		const expected = (price(49) / price(40) * price(99) / price(96) - 1) * 100;
+		expect(result.folds[0].out_of_sample.total_return_pct).not.toBe(0);
+		expect(result.folds[1].out_of_sample.total_return_pct).not.toBe(0);
+		expect(result.aggregate_out_of_sample.net_compounded_return_pct).toBeCloseTo(expected, 2);
 	});
 
 	test('preserves low-priced precision, returns neutral RSI on flat series, and excludes unfinished candles from research', async () => {
@@ -1079,6 +1161,9 @@ describe('NativeMarketAnalysisService', () => {
 				n_splits: 2,
 			});
 			expect(wf.status).toBe('ok');
+			expect(wf.aggregate_out_of_sample.gap_detection).toBe('unknown_market_calendar');
+			expect(wf.aggregate_out_of_sample.windows[0].gaps).toBeNull();
+			expect(wf.aggregate_out_of_sample.windows[0].training_gaps).toBeNull();
 			expect(wf.price_basis).toMatchObject({
 				market_type: 'equity',
 				adjustment: 'splits',

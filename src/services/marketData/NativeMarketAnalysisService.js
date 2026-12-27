@@ -1232,6 +1232,7 @@ class NativeMarketAnalysisService {
 		const totalTrades = wins + losses;
 		const winRate = totalTrades > 0 ? roundNumber((wins / totalTrades) * 100, 2) : 0;
 		const profitFactor = grossLoss > 0 ? roundNumber(grossProfit / grossLoss, 2) : (grossProfit > 0 ? 99 : 0);
+		if (simOptions.onAccounting) simOptions.onAccounting({ wins, losses, finalEquity });
 
 		return {
 			strategy: normalized,
@@ -1463,15 +1464,29 @@ class NativeMarketAnalysisService {
 				};
 			}
 			const folds = [];
+			const windows = [];
+			const canDetectGaps = priceBasis.market_type === 'crypto';
+			let compounded = 1;
+			let wins = 0;
+			let losses = 0;
 			for (let f = 0; f < nSplits; f += 1) {
 				const start = f * foldSize;
 				const end = f === nSplits - 1 ? totalBars : start + foldSize;
 				const slice = feed.candles.slice(start, end);
 				const splitIdx = Math.max(15, Math.min(slice.length - 10, Math.floor(slice.length * trainRatio)));
+				let accounting;
+				const oos = this._simulateStrategy(slice, strategyName, { ...simOptions, startIndex: splitIdx, onAccounting: (value) => { accounting = value; } });
+				const testBars = slice.slice(splitIdx);
+				const gaps = canDetectGaps ? testBars.filter((bar, i) => bar.openTime !== slice[splitIdx + i - 1].openTime + tfMs).length : null;
+				const trainingGaps = canDetectGaps ? slice.slice(0, splitIdx).filter((bar, i) => start + i > 0 && bar.openTime !== feed.candles[start + i - 1].openTime + tfMs).length : null;
+				windows.push({ start_time: testBars[0].openTime, end_time: testBars[testBars.length - 1].closeTime, bar_count: testBars.length, closed_trades: oos.trades_count, gaps, training_gaps: trainingGaps, max_drawdown_pct: oos.max_drawdown_pct });
+				compounded *= accounting.finalEquity / 100;
+				wins += accounting.wins;
+				losses += accounting.losses;
 				folds.push({
 					fold: f + 1,
 					in_sample: this._simulateStrategy(slice.slice(0, splitIdx), strategyName, simOptions),
-					out_of_sample: this._simulateStrategy(slice, strategyName, { ...simOptions, startIndex: splitIdx }),
+					out_of_sample: oos,
 				});
 			}
 			const latestFold = folds[folds.length - 1];
@@ -1489,6 +1504,20 @@ class NativeMarketAnalysisService {
 				folds,
 				in_sample: latestFold.in_sample,
 				out_of_sample: latestFold.out_of_sample,
+				aggregate_out_of_sample: {
+					windows,
+					closed_trades: wins + losses,
+					wins,
+					losses,
+					net_compounded_return_pct: roundNumber((compounded - 1) * 100, 2),
+					worst_fold_return_pct: Math.min(...folds.map((fold) => fold.out_of_sample.total_return_pct)),
+					accounting: 'Each fold resets positions and compounds its terminal marked equity; drawdown is per fold.',
+					gap_detection: canDetectGaps ? 'continuous_market' : 'unknown_market_calendar',
+					commission_pct: Number.isFinite(Number(args.commission_pct)) && Number(args.commission_pct) >= 0 ? Number(args.commission_pct) : 0,
+					slippage_pct: Number.isFinite(Number(args.slippage_pct)) && Number(args.slippage_pct) >= 0 ? Number(args.slippage_pct) : 0,
+					small_sample: wins + losses < 30,
+					incomplete: !coverage.complete || windows.some((window) => window.gaps > 0 || window.training_gaps > 0) ? true : (canDetectGaps ? false : null),
+				},
 				coverage,
 				price_basis: priceBasis,
 			};
