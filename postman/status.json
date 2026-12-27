@@ -2510,7 +2510,7 @@
 				"name": "Success - populated delivery health",
 				"status": "OK",
 				"code": 200,
-				"body": "{\"deliveryHealth\":{\"telegram\":{\"channel\":\"telegram\",\"success\":12,\"failure\":1,\"lastSuccessAt\":\"2026-09-01T04:00:00.000Z\",\"lastFailureAt\":\"2026-09-01T03:45:00.000Z\",\"firstObservedAt\":\"2026-09-01T00:00:00.000Z\"},\"whatsapp\":{\"channel\":\"whatsapp\",\"success\":8,\"failure\":0,\"lastSuccessAt\":\"2026-09-01T04:01:00.000Z\",\"lastFailureAt\":null,\"firstObservedAt\":\"2026-09-01T00:05:00.000Z\"}}}"
+				"body": "{\"deliveryHealth\":{\"telegram\":{\"channel\":\"telegram\",\"success\":12,\"failure\":1,\"lastSuccessAt\":\"2026-09-01T04:00:00.000Z\",\"lastFailureAt\":\"2026-09-01T03:45:00.000Z\",\"firstObservedAt\":\"2026-09-01T00:00:00.000Z\",\"state\":\"healthy\",\"lifetimeSuccessRate\":0.9231,\"consecutiveFailures\":0,\"consecutiveSuccesses\":2,\"lastObservedAt\":\"2026-09-01T04:00:00.000Z\",\"stale\":false,\"evidenceStatus\":\"fresh\",\"recentWindow\":{\"size\":20,\"maxAgeMs\":900000,\"freshCount\":3,\"success\":2,\"failure\":1,\"successRate\":0.6667}},\"whatsapp\":{\"channel\":\"whatsapp\",\"success\":8,\"failure\":0,\"lastSuccessAt\":\"2026-09-01T03:30:00.000Z\",\"lastFailureAt\":null,\"firstObservedAt\":\"2026-09-01T00:05:00.000Z\",\"state\":\"unknown\",\"lifetimeSuccessRate\":1,\"consecutiveFailures\":0,\"consecutiveSuccesses\":0,\"lastObservedAt\":\"2026-09-01T03:30:00.000Z\",\"stale\":true,\"evidenceStatus\":\"stale\",\"recentWindow\":{\"size\":20,\"maxAgeMs\":900000,\"freshCount\":0,\"success\":0,\"failure\":0,\"successRate\":null}}}}"
 			},
 			{
 				"name": "Telegram polling conflict",

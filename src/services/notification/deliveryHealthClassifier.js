@@ -155,25 +155,29 @@ function classifyRecentDeliveryHealth(observations, options = {}) {
 	const fresh = valid.filter((obs) => obs.at >= cutoffMs);
 	let success = 0;
 	let failure = 0;
+	let inFailureRecovery = false;
+	let runFailures = 0;
+	let runSuccesses = 0;
 	for (const obs of fresh) {
 		if (obs.success === true) {
 			success += 1;
+			runFailures = 0;
+			runSuccesses += 1;
+			if (inFailureRecovery && runSuccesses >= RECOVERY_CONSECUTIVE_SUCCESSES) {
+				inFailureRecovery = false;
+			}
 		} else {
 			failure += 1;
+			runSuccesses = 0;
+			runFailures += 1;
+			if (runFailures >= FAILING_CONSECUTIVE_FAILURES) {
+				inFailureRecovery = true;
+			}
 		}
 	}
 
-	let consecutiveFailures = 0;
-	let consecutiveSuccesses = 0;
-	for (let i = fresh.length - 1; i >= 0; i -= 1) {
-		if (fresh[i].success === true) {
-			if (consecutiveFailures > 0) break;
-			consecutiveSuccesses += 1;
-		} else {
-			if (consecutiveSuccesses > 0) break;
-			consecutiveFailures += 1;
-		}
-	}
+	const consecutiveFailures = runFailures;
+	const consecutiveSuccesses = runSuccesses;
 
 	const freshCount = fresh.length;
 	const successRate = freshCount > 0 ? success / freshCount : null;
@@ -184,6 +188,10 @@ function classifyRecentDeliveryHealth(observations, options = {}) {
 	} else if (success === 0 || consecutiveFailures >= FAILING_CONSECUTIVE_FAILURES) {
 		state = 'failing';
 	} else if (consecutiveFailures >= DEGRADED_CONSECUTIVE_FAILURES) {
+		state = 'degraded';
+	} else if (inFailureRecovery) {
+		// After a sustained failure streak, require RECOVERY_CONSECUTIVE_SUCCESSES
+		// before returning healthy so a single intermittent success cannot bypass recovery.
 		state = 'degraded';
 	} else if (failure === 0 || consecutiveSuccesses >= RECOVERY_CONSECUTIVE_SUCCESSES) {
 		state = 'healthy';

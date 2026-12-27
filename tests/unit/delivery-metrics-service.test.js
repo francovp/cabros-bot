@@ -231,6 +231,37 @@ describe('DeliveryMetricsService', () => {
 			expect(recovered.recent.consecutiveFailures).toBe(0);
 		});
 
+		it('enforces the recovery streak even when earlier successes dominate the recent window (#1710)', () => {
+			const baseMs = Date.parse('2026-12-26T12:00:00.000Z');
+			for (let i = 0; i < 17; i += 1) {
+				service.record({ channel: 'telegram', success: true, observedAt: baseMs + i * 1000 });
+			}
+			for (let i = 0; i < 3; i += 1) {
+				service.record({ channel: 'telegram', success: false, observedAt: baseMs + 17_000 + i * 1000 });
+			}
+			expect(service.getChannelHealth('telegram', { nowMs: baseMs + 20_000 }).state).toBe('failing');
+
+			// One intermittent success must NOT bypass the 2-success recovery streak via successRate fallback.
+			service.record({ channel: 'telegram', success: true, observedAt: baseMs + 21_000 });
+			const singleSuccess = service.getChannelHealth('telegram', { nowMs: baseMs + 22_000 });
+			expect(singleSuccess.state).toBe('degraded');
+			expect(singleSuccess.recent.consecutiveSuccesses).toBe(1);
+			expect(singleSuccess.recent.successRate).toBeGreaterThan(0.5);
+
+			// Another failure resets the recovery streak and stays degraded.
+			service.record({ channel: 'telegram', success: false, observedAt: baseMs + 23_000 });
+			const relapsed = service.getChannelHealth('telegram', { nowMs: baseMs + 24_000 });
+			expect(relapsed.state).toBe('degraded');
+			expect(relapsed.recent.consecutiveFailures).toBe(1);
+			expect(relapsed.recent.consecutiveSuccesses).toBe(0);
+
+			// Two consecutive fresh successes complete recovery.
+			service.record({ channel: 'telegram', success: true, observedAt: baseMs + 25_000 });
+			expect(service.getChannelHealth('telegram', { nowMs: baseMs + 26_000 }).state).toBe('degraded');
+			service.record({ channel: 'telegram', success: true, observedAt: baseMs + 27_000 });
+			expect(service.getChannelHealth('telegram', { nowMs: baseMs + 28_000 }).state).toBe('healthy');
+		});
+
 		it('treats observations past the freshness boundary as unknown/stale, never recovered (#1710)', () => {
 			const baseMs = Date.parse('2026-12-26T12:00:00.000Z');
 			const maxAgeMs = 15 * 60 * 1000;
