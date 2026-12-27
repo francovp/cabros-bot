@@ -240,6 +240,12 @@ describe('CabrosBotClient unit tests', () => {
 
 		expect(() => client.sendAlert('test', { dryRun: 'cost' })).toThrow(CabrosBotError);
 		expect(() => client.sendAlert('test', { dryRun: 'estimate' })).toThrow(CabrosBotError);
+		expect(() => client.sendAlert({ text: 'test', autoTrade: false }, { autoTrade: true })).toThrow(
+			expect.objectContaining({ name: 'CabrosBotError', code: 'INVALID_ARGUMENT', retryable: false }),
+		);
+		expect(() => client.sendAlert({ text: 'test', autoTrade: true }, { autoTrade: false })).toThrow(
+			expect.objectContaining({ name: 'CabrosBotError', code: 'INVALID_ARGUMENT', retryable: false }),
+		);
 		expect(() => client.summarizeAlerts({ outcomeBreakdown: true })).toThrow(CabrosBotError);
 		expect(fetchImpl).not.toHaveBeenCalled();
 

@@ -299,6 +299,57 @@ describe('Alert auto-trade endpoint wiring', () => {
 		},
 	);
 
+	it.each([
+		['?autoTrade=true', false],
+		['?autoTrade=false', true],
+	])('rejects conflicting autoTrade flags (%s vs body %s) before evidence, delivery, or trading', async (query, bodyAutoTrade) => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		process.env.ENABLE_AUTO_TRADE_POLICY_GATE = 'true';
+		process.env.AUTO_TRADE_DRY_RUN = 'false';
+		process.env.ENABLE_ALERT_SIGNAL_REPEAT_SUPPRESSION = 'true';
+		const feed = require('../../src/services/watchlist/WatchlistFeedService').watchlistFeedService;
+		const publish = jest.spyOn(feed, 'publishSignal').mockResolvedValue({ published: true });
+		try {
+			const response = await request(app)
+				.post(`/api/webhook/alert${query}`)
+				.set('x-api-key', 'test-key')
+				.send({ text: 'BINANCE:BTCUSDT(1h) COMPRA', autoTrade: bodyAutoTrade, signalId: 'conflict-bar-1' })
+				.expect(400);
+			expect(response.body).toMatchObject({
+				error: 'CONFLICTING_AUTO_TRADE_FLAG',
+				code: 'INVALID_REQUEST',
+				requestId: expect.any(String),
+				retryable: false,
+			});
+			expect(publish).not.toHaveBeenCalled();
+			expect(mockTelegramSendMessage).not.toHaveBeenCalled();
+			expect(mockPlaceOrder).not.toHaveBeenCalled();
+			expect(mockReserveAutoTrade).not.toHaveBeenCalled();
+		} finally {
+			publish.mockRestore();
+		}
+	});
+
+	it('accepts identical query and body autoTrade flags (true/true and false/false)', async () => {
+		process.env.ENABLE_AUTO_TRADE = 'true';
+		const enabled = await request(app)
+			.post('/api/webhook/alert?autoTrade=true')
+			.set('x-api-key', 'test-key')
+			.send({ text: 'BINANCE:BTCUSDT(1h) COMPRA', autoTrade: true })
+			.expect(200);
+		expect(enabled.body.autoTrade).toMatchObject({ requested: true, executed: true, dryRun: true });
+		expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+
+		mockPlaceOrder.mockClear();
+		const disabled = await request(app)
+			.post('/api/webhook/alert?autoTrade=false')
+			.set('x-api-key', 'test-key')
+			.send({ text: 'BINANCE:BTCUSDT(1h) COMPRA', autoTrade: false })
+			.expect(200);
+		expect(disabled.body.autoTrade).toBeUndefined();
+		expect(mockPlaceOrder).not.toHaveBeenCalled();
+	});
+
 	it('passes the body signalId to the durable live reservation', async () => {
 		process.env.ENABLE_AUTO_TRADE = 'true';
 		process.env.AUTO_TRADE_DRY_RUN = 'false';

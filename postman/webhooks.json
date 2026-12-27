@@ -8157,6 +8157,260 @@
 				]
 			},
 			{
+				"name": "POST Alert (conflicting autoTrade query=true body=false)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('returns 400 Bad Request', function () {",
+								"  pm.response.to.have.status(400);",
+								"});",
+								"pm.test('returns CONFLICTING_AUTO_TRADE_FLAG envelope', function () {",
+								"  const body = pm.response.json();",
+								"  pm.expect(body.success).to.eql(false);",
+								"  pm.expect(body.error).to.eql('CONFLICTING_AUTO_TRADE_FLAG');",
+								"  pm.expect(body.code).to.eql('INVALID_REQUEST');",
+								"  pm.expect(body.retryable).to.eql(false);",
+								"  pm.expect(body.requestId).to.be.a('string').and.not.empty;",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"text\": \"BINANCE:BTCUSDT(1h) COMPRA\",\n  \"autoTrade\": false,\n  \"signalId\": \"conflict-query-true-body-false\"\n}",
+						"options": {
+							"raw": {
+								"language": "json"
+							}
+						}
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/webhook/alert?autoTrade=true",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"webhook",
+							"alert"
+						],
+						"query": [
+							{
+								"key": "autoTrade",
+								"value": "true"
+							}
+						]
+					},
+					"description": "Authenticated alert where query autoTrade=true conflicts with body autoTrade=false. Fails closed with HTTP 400 CONFLICTING_AUTO_TRADE_FLAG before execution-evidence publication, delivery, or order placement."
+				},
+				"response": [
+					{
+						"name": "400 CONFLICTING_AUTO_TRADE_FLAG (query=true body=false)",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"text\": \"BINANCE:BTCUSDT(1h) COMPRA\",\n  \"autoTrade\": false,\n  \"signalId\": \"conflict-query-true-body-false\"\n}",
+								"options": {
+									"raw": {
+										"language": "json"
+									}
+								}
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/webhook/alert?autoTrade=true",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"webhook",
+									"alert"
+								],
+								"query": [
+									{
+										"key": "autoTrade",
+										"value": "true"
+									}
+								]
+							},
+							"description": "Authenticated alert where query autoTrade=true conflicts with body autoTrade=false."
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-autotrade-conflict-1"
+							}
+						],
+						"_postman_previewlanguage": "json",
+						"body": "{\n  \"success\": false,\n  \"error\": \"CONFLICTING_AUTO_TRADE_FLAG\",\n  \"code\": \"INVALID_REQUEST\",\n  \"requestId\": \"req-autotrade-conflict-1\",\n  \"retryable\": false\n}"
+					}
+				]
+			},
+			{
+				"name": "POST Alert (conflicting autoTrade query=false body=true)",
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"type": "text/javascript",
+							"exec": [
+								"pm.test('returns 400 Bad Request', function () {",
+								"  pm.response.to.have.status(400);",
+								"});",
+								"pm.test('returns CONFLICTING_AUTO_TRADE_FLAG envelope', function () {",
+								"  const body = pm.response.json();",
+								"  pm.expect(body.success).to.eql(false);",
+								"  pm.expect(body.error).to.eql('CONFLICTING_AUTO_TRADE_FLAG');",
+								"  pm.expect(body.code).to.eql('INVALID_REQUEST');",
+								"  pm.expect(body.retryable).to.eql(false);",
+								"  pm.expect(body.requestId).to.be.a('string').and.not.empty;",
+								"});"
+							]
+						}
+					}
+				],
+				"request": {
+					"method": "POST",
+					"header": [
+						{
+							"key": "Content-Type",
+							"value": "application/json",
+							"type": "text"
+						},
+						{
+							"key": "x-api-key",
+							"value": "{{apiKey}}",
+							"type": "text"
+						}
+					],
+					"body": {
+						"mode": "raw",
+						"raw": "{\n  \"text\": \"BINANCE:BTCUSDT(1h) COMPRA\",\n  \"autoTrade\": true,\n  \"signalId\": \"conflict-query-false-body-true\"\n}",
+						"options": {
+							"raw": {
+								"language": "json"
+							}
+						}
+					},
+					"url": {
+						"raw": "{{baseUrl}}/api/webhook/alert?autoTrade=false",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"webhook",
+							"alert"
+						],
+						"query": [
+							{
+								"key": "autoTrade",
+								"value": "false"
+							}
+						]
+					},
+					"description": "Authenticated alert where query autoTrade=false conflicts with body autoTrade=true. Fails closed with HTTP 400 CONFLICTING_AUTO_TRADE_FLAG before execution-evidence publication, delivery, or order placement."
+				},
+				"response": [
+					{
+						"name": "400 CONFLICTING_AUTO_TRADE_FLAG (query=false body=true)",
+						"originalRequest": {
+							"method": "POST",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json",
+									"type": "text"
+								},
+								{
+									"key": "x-api-key",
+									"value": "{{apiKey}}",
+									"type": "text"
+								}
+							],
+							"body": {
+								"mode": "raw",
+								"raw": "{\n  \"text\": \"BINANCE:BTCUSDT(1h) COMPRA\",\n  \"autoTrade\": true,\n  \"signalId\": \"conflict-query-false-body-true\"\n}",
+								"options": {
+									"raw": {
+										"language": "json"
+									}
+								}
+							},
+							"url": {
+								"raw": "{{baseUrl}}/api/webhook/alert?autoTrade=false",
+								"host": [
+									"{{baseUrl}}"
+								],
+								"path": [
+									"api",
+									"webhook",
+									"alert"
+								],
+								"query": [
+									{
+										"key": "autoTrade",
+										"value": "false"
+									}
+								]
+							},
+							"description": "Authenticated alert where query autoTrade=false conflicts with body autoTrade=true."
+						},
+						"status": "Bad Request",
+						"code": 400,
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-autotrade-conflict-2"
+							}
+						],
+						"_postman_previewlanguage": "json",
+						"body": "{\n  \"success\": false,\n  \"error\": \"CONFLICTING_AUTO_TRADE_FLAG\",\n  \"code\": \"INVALID_REQUEST\",\n  \"requestId\": \"req-autotrade-conflict-2\",\n  \"retryable\": false\n}"
+					}
+				]
+			},
+			{
 				"name": "POST Send Alert (watchlist match)",
 				"request": {
 					"method": "POST",
