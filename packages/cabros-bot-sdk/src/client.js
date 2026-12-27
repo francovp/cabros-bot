@@ -281,6 +281,18 @@ class CabrosBotClient {
 				{ code: 'INVALID_ARGUMENT', retryable: false },
 			);
 		}
+		const hasBodyAutoTrade = Boolean(input && typeof input === 'object'
+			&& Object.prototype.hasOwnProperty.call(input, 'autoTrade'));
+		const hasOptionAutoTrade = options.autoTrade !== undefined;
+		if (hasBodyAutoTrade && hasOptionAutoTrade
+			&& typeof input.autoTrade === 'boolean'
+			&& typeof options.autoTrade === 'boolean'
+			&& input.autoTrade !== options.autoTrade) {
+			throw new CabrosBotError(
+				'sendAlert received conflicting autoTrade values in input body and options',
+				{ code: 'INVALID_ARGUMENT', retryable: false },
+			);
+		}
 		const isPlainText = typeof input === 'string';
 		const query = {
 			dryRun: options.dryRun,

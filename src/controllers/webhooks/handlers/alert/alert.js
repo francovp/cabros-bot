@@ -371,9 +371,14 @@ async function processEnrichment(alert, options) {
 function resolveAutoTradeRequest(req) {
 	if (isPreviewEnvironment()) return false;
 	if (!isAutoTradeEnabled()) return false;
-	const queryFlag = req.query && (req.query.autoTrade === 'true' || req.query.autoTrade === true);
-	const bodyFlag = req.body && typeof req.body === 'object'
-		&& req.body.autoTrade === true;
+	const hasQueryFlag = Boolean(req.query && Object.prototype.hasOwnProperty.call(req.query, 'autoTrade'));
+	const hasBodyFlag = Boolean(req.body && typeof req.body === 'object'
+		&& Object.prototype.hasOwnProperty.call(req.body, 'autoTrade'));
+	const queryFlag = hasQueryFlag && (req.query.autoTrade === 'true' || req.query.autoTrade === true);
+	const bodyFlag = hasBodyFlag && req.body.autoTrade === true;
+	if (hasQueryFlag && hasBodyFlag && queryFlag !== bodyFlag) {
+		return false;
+	}
 	return Boolean(queryFlag || bodyFlag);
 }
 
@@ -738,15 +743,23 @@ function postAlert(botOrGetter) {
 			? req.startTime
 			: Date.now();
 		const { body } = req;
-		const invalidBodyFlag = body && typeof body === 'object'
-			&& Object.prototype.hasOwnProperty.call(body, 'autoTrade')
-			&& typeof body.autoTrade !== 'boolean';
+		const hasBodyFlag = Boolean(body && typeof body === 'object'
+			&& Object.prototype.hasOwnProperty.call(body, 'autoTrade'));
+		const invalidBodyFlag = hasBodyFlag && typeof body.autoTrade !== 'boolean';
+		const hasQueryFlag = Boolean(req.query && Object.prototype.hasOwnProperty.call(req.query, 'autoTrade'));
 		const queryFlag = req.query && req.query.autoTrade;
-		const invalidQueryFlag = req.query && Object.prototype.hasOwnProperty.call(req.query, 'autoTrade')
+		const invalidQueryFlag = hasQueryFlag
 			&& queryFlag !== true && queryFlag !== false && queryFlag !== 'true' && queryFlag !== 'false';
 		if (invalidBodyFlag || invalidQueryFlag) {
 			return sendError(res, 400, {
 				error: 'INVALID_AUTO_TRADE_FLAG', code: STANDARD_ERROR_CODES.INVALID_REQUEST, requestId,
+			});
+		}
+		const normalizedQueryFlag = hasQueryFlag ? (queryFlag === true || queryFlag === 'true') : undefined;
+		const normalizedBodyFlag = hasBodyFlag ? body.autoTrade : undefined;
+		if (normalizedQueryFlag !== undefined && normalizedBodyFlag !== undefined && normalizedQueryFlag !== normalizedBodyFlag) {
+			return sendError(res, 400, {
+				error: 'CONFLICTING_AUTO_TRADE_FLAG', code: STANDARD_ERROR_CODES.INVALID_REQUEST, requestId,
 			});
 		}
 		const useTradingViewData = req.query && (req.query.useTradingViewData === true || req.query.useTradingViewData === 'true');
