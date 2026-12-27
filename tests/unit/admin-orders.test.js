@@ -950,6 +950,146 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			expect(view.getSyncState().stale).toBe(true);
 			expect(view.getSyncState().lastSnapshotAt).toBeNull();
 			expect(view.getSyncState().environment).toBeNull();
+
+			// everConnected was cleared so subsequent connecting shows "SSE connecting…".
+			emitSseState({ state: 'connecting', label: 'Connecting…' });
+			expect(getAllText(view)).toContain('SSE connecting…');
+		});
+
+		it('cancels in-flight requests on tab switch and hides freshness meta on non-live tabs (#1707)', async () => {
+			const collectAll = (node, predicate, out = []) => {
+				if (!node || typeof node !== 'object') return out;
+				if (predicate(node)) out.push(node);
+				if (Array.isArray(node.children)) node.children.forEach((child) => collectAll(child, predicate, out));
+				return out;
+			};
+			let resolveFirstOpen = null;
+			let openCalls = 0;
+			const { deps } = createMockDeps({
+				isOperator: false,
+				initialTab: 'open',
+				initialSseState: { state: 'connected', label: 'Live', reconnected: false, connectionSeq: 1 },
+				responses: {
+					'GET /api/trading/binance/orders/open': () => {
+						openCalls += 1;
+						if (openCalls === 1) {
+							return new Promise((resolve) => { resolveFirstOpen = resolve; });
+						}
+						return {
+							success: true,
+							environment: 'testnet',
+							orders: [{ orderId: 222, symbol: 'ETHUSDT', side: 'BUY', status: 'NEW', origQty: '1', executedQty: '0' }],
+							count: 1,
+							symbolsQueried: ['ETHUSDT'],
+							errors: [],
+						};
+					},
+					'GET /api/trading/positions': () => ({ success: true, positions: [] }),
+					'GET /api/trading/trades': () => ({ success: true, trades: [] }),
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			const badges = collectAll(view, (n) => String(n.className || '').includes('status-badge'));
+			expect(badges.some((b) => String(b.textContent || '').includes('Snapshot'))).toBe(true);
+
+			// Switch to non-live history tab while initial open request is in flight.
+			view.activateTab('history');
+			await flush();
+			const freshnessBadge = collectAll(view, (n) => String(n.className || '').includes('status-badge'))
+				.find((b) => String(b.textContent || '').includes('Snapshot'));
+			expect(freshnessBadge && freshnessBadge.hidden).toBe(true);
+
+			// Switch back to open; resolve the stale first request AFTER switching back.
+			view.activateTab('open');
+			resolveFirstOpen({
+				success: true,
+				environment: 'testnet',
+				orders: [{ orderId: 111, symbol: 'BTCUSDT', side: 'BUY', status: 'NEW', origQty: '1', executedQty: '0' }],
+				count: 1,
+				symbolsQueried: ['BTCUSDT'],
+				errors: [],
+			});
+			await flush();
+
+			expect(getAllText(view)).toContain('222');
+			expect(getAllText(view)).not.toContain('111');
+		});
+
+		it('treats undefined sendRequest response as stale failure and clears stale on manual toolbar refresh (#1707)', async () => {
+			const collectAll = (node, predicate, out = []) => {
+				if (!node || typeof node !== 'object') return out;
+				if (predicate(node)) out.push(node);
+				if (Array.isArray(node.children)) node.children.forEach((child) => collectAll(child, predicate, out));
+				return out;
+			};
+			let shouldFail = true;
+			const { deps } = createMockDeps({
+				isOperator: false,
+				initialTab: 'open',
+				initialSseState: { state: 'connected', label: 'Live', reconnected: false, connectionSeq: 1 },
+				responses: {
+					'GET /api/trading/binance/orders/open': () => (shouldFail ? undefined : {
+						success: true,
+						environment: 'testnet',
+						orders: [{ orderId: 333, symbol: 'SOLUSDT', side: 'BUY', status: 'NEW', origQty: '2', executedQty: '0' }],
+						count: 1,
+						symbolsQueried: ['SOLUSDT'],
+						errors: [],
+					}),
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+			expect(view.getSyncState().stale).toBe(true);
+			expect(view.getSyncState().staleReason).toBe('refresh-failed');
+
+			shouldFail = false;
+			const form = collectAll(view, (n) => n.tagName === 'FORM')[0];
+			expect(form).toBeDefined();
+			await form.emit('submit');
+			await flush();
+
+			expect(view.getSyncState().stale).toBe(false);
+			expect(view.getSyncState().lastSnapshotAt).not.toBeNull();
+			expect(getAllText(view)).toContain('333');
+		});
+
+		it('cancels in-flight refresh and re-enables refresh button on destroy (#1707)', async () => {
+			const collectAll = (node, predicate, out = []) => {
+				if (!node || typeof node !== 'object') return out;
+				if (predicate(node)) out.push(node);
+				if (Array.isArray(node.children)) node.children.forEach((child) => collectAll(child, predicate, out));
+				return out;
+			};
+			let resolvePending = null;
+			const { deps } = createMockDeps({
+				isOperator: false,
+				initialTab: 'open',
+				initialSseState: { state: 'connected', label: 'Live', reconnected: false, connectionSeq: 1 },
+				responses: {
+					'GET /api/trading/binance/orders/open': () => new Promise((resolve) => {
+						resolvePending = resolve;
+					}),
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			view.destroy();
+			const refreshBtn = collectAll(view, (n) => n.tagName === 'BUTTON' && n.type === 'submit')[0];
+			expect(refreshBtn && refreshBtn.disabled).toBe(false);
+
+			resolvePending({
+				success: true,
+				environment: 'testnet',
+				orders: [{ orderId: 444, symbol: 'BTCUSDT', side: 'BUY', status: 'NEW', origQty: '1', executedQty: '0' }],
+				count: 1,
+				symbolsQueried: ['BTCUSDT'],
+				errors: [],
+			});
+			await flush();
+			expect(getAllText(view)).not.toContain('444');
 		});
 	});
 

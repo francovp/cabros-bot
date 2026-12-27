@@ -1475,11 +1475,16 @@
 
 		const cancelInFlight = () => {
 			requestVersion += 1;
+			refreshBtn.disabled = false;
 		};
 
 		toolbar.addEventListener('submit', (event) => {
 			event.preventDefault();
-			load();
+			if (typeof state.onRequestRefresh === 'function') {
+				state.onRequestRefresh('open', 'manual');
+			} else {
+				load();
+			}
 		});
 		sideField.addEventListener('change', renderOrders);
 
@@ -1725,13 +1730,19 @@
 
 		const cancelInFlight = () => {
 			requestVersion += 1;
+			refreshBtn.disabled = false;
+			loadMoreBtn.disabled = false;
 		};
 
 		toolbar.addEventListener('submit', (event) => {
 			event.preventDefault();
 			nextCursor = null;
 			hasMore = false;
-			load({ append: false });
+			if (typeof state.onRequestRefresh === 'function') {
+				state.onRequestRefresh('brackets', 'manual');
+			} else {
+				load({ append: false });
+			}
 		});
 		loadMoreBtn.addEventListener('click', () => load({ append: true }));
 
@@ -2144,11 +2155,16 @@
 
 		const cancelInFlight = () => {
 			requestVersion += 1;
+			refreshBtn.disabled = false;
 		};
 
 		toolbar.addEventListener('submit', (event) => {
 			event.preventDefault();
-			load();
+			if (typeof state.onRequestRefresh === 'function') {
+				state.onRequestRefresh('reconciliation', 'manual');
+			} else {
+				load();
+			}
 		});
 
 		return { element: panel, load, cancelInFlight };
@@ -2291,6 +2307,9 @@
 					reason: formatStaleReason(reasonKey),
 				});
 			}
+			const isLiveTab = LIVE_SYNC_TABS.has(activeTab);
+			freshnessBadge.hidden = !isLiveTab;
+			syncMeta.hidden = !isLiveTab;
 			freshnessBadge.title = lastRefreshError ? String(lastRefreshError) : '';
 
 			const getPart = t('orders.sse.lastGet', {
@@ -2329,7 +2348,15 @@
 			}
 		};
 
-		const state = { onCountUpdate: updateBadge };
+		const state = {
+			onCountUpdate: updateBadge,
+			onRequestRefresh: (tabKey, reason) => {
+				if (activeTab === tabKey) {
+					return requestActiveRefresh(reason);
+				}
+				return undefined;
+			},
+		};
 		const panels = {
 			open: createOpenOrdersTab(deps, state),
 			brackets: createBracketsTab(deps, state),
@@ -2438,7 +2465,7 @@
 			const changed = target !== activeTab;
 			activeTab = target;
 			if (changed) {
-				pendingResync = false;
+				cancelAllInFlight();
 				if (LIVE_SYNC_TABS.has(target)) {
 					lastSnapshotAt = null;
 					lastRefreshError = null;
@@ -2446,6 +2473,11 @@
 					staleReason = transportState === 'connected'
 						? 'awaiting-resync'
 						: (transportState === 'connecting' ? 'sse-connecting' : 'sse-disconnected');
+				} else {
+					lastSnapshotAt = null;
+					lastRefreshError = null;
+					isStale = true;
+					staleReason = 'awaiting-resync';
 				}
 			}
 			tabDefs.forEach(([key]) => {
@@ -2563,6 +2595,7 @@
 			isStale = true;
 			staleReason = 'sse-disconnected';
 			transportState = 'disconnected';
+			everConnected = false;
 			sawDisconnectOrGap = true;
 			renderSyncStatus();
 		};

@@ -992,6 +992,7 @@ const disconnectSse = () => {
 	}
 	sseReconnectAttempts = 0;
 	sseTransportState.everConnected = false;
+	sseTransportState.reconnected = false;
 	updateSseIndicator('disconnected', 'Offline');
 };
 
