@@ -192,4 +192,82 @@ describe('Global alert budget webhook gate', () => {
 		// Only the single successful delivery (no admin page)
 		expect(mockTelegramSendMessage).toHaveBeenCalledTimes(1);
 	});
+
+	it('releases confirmed failures so recovery succeeds without blocking (#1729)', async () => {
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '2';
+		mockTelegramSendMessage.mockRejectedValue(new Error('Provider 500'));
+
+		await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+		await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(globalAlertBudget.dryRun()).toEqual(expect.objectContaining({
+			enabled: true,
+			used: 0,
+			reserved: 0,
+			attempted: 2,
+			succeeded: 0,
+			failed: 2,
+			ambiguous: 0,
+			remaining: 2,
+		}));
+
+		mockTelegramSendMessage.mockResolvedValueOnce({ message_id: 'recovery-msg' });
+		const recovered = await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(recovered.body.success).toBe(true);
+		expect(globalAlertBudget.dryRun()).toEqual(expect.objectContaining({
+			used: 1,
+			reserved: 0,
+			attempted: 3,
+			succeeded: 1,
+			failed: 2,
+			ambiguous: 0,
+			remaining: 1,
+		}));
+	});
+
+	it('conservatively retains ambiguous timeout outcomes in used (#1729)', async () => {
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '1';
+		const timeoutErr = Object.assign(new Error('Request timed out'), {
+			name: 'TimeoutError',
+			code: 'ETIMEDOUT',
+		});
+		mockTelegramSendMessage.mockRejectedValueOnce(timeoutErr);
+
+		await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(globalAlertBudget.dryRun()).toEqual(expect.objectContaining({
+			used: 1,
+			reserved: 0,
+			attempted: 1,
+			succeeded: 0,
+			failed: 0,
+			ambiguous: 1,
+			remaining: 0,
+		}));
+
+		const blocked = await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(blocked.body.results[0].errorCode).toBe('ALERT_BUDGET_EXCEEDED');
+	});
 });

@@ -195,6 +195,129 @@ describe('GlobalAlertBudget', () => {
 		expect(a.dryRun().used).toBe(2);
 		expect(b.dryRun().used).toBe(0);
 	});
+
+	it('separates reserved, succeeded, failed, ambiguous and skipped outcomes accurately (#1729)', () => {
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '3';
+		const t0 = 1_700_000_000_000;
+
+		const r1 = globalAlertBudget.reserve(t0);
+		const r2 = globalAlertBudget.reserve(t0 + 1);
+		const r3 = globalAlertBudget.reserve(t0 + 2);
+		const blocked = globalAlertBudget.reserve(t0 + 3);
+		expect(blocked.allowed).toBe(false);
+		expect(globalAlertBudget.dryRun(t0 + 3)).toEqual(expect.objectContaining({
+			enabled: true,
+			used: 3,
+			reserved: 3,
+			attempted: 0,
+			succeeded: 0,
+			failed: 0,
+			ambiguous: 0,
+			remaining: 0,
+		}));
+
+		// r1 fails -> slot released for recovery, attempt & failed incremented
+		const s1 = globalAlertBudget.settle(r1, 'failed', t0 + 10);
+		expect(s1.settled).toBe(true);
+		expect(globalAlertBudget.dryRun(t0 + 10)).toEqual(expect.objectContaining({
+			used: 2,
+			reserved: 2,
+			attempted: 1,
+			succeeded: 0,
+			failed: 1,
+			ambiguous: 0,
+			remaining: 1,
+		}));
+
+		// r2 succeeds -> consumes budget
+		globalAlertBudget.settle(r2, 'succeeded', t0 + 20);
+		// r3 ambiguous -> conservatively retained in used
+		globalAlertBudget.settle(r3, 'ambiguous', t0 + 30);
+
+		expect(globalAlertBudget.dryRun(t0 + 30)).toEqual(expect.objectContaining({
+			used: 2,
+			reserved: 0,
+			attempted: 3,
+			succeeded: 1,
+			failed: 1,
+			ambiguous: 1,
+			remaining: 1,
+		}));
+
+		// Recovery reservation succeeds in the freed slot, then skipped -> fully released
+		const r4 = globalAlertBudget.reserve(t0 + 40);
+		expect(r4.allowed).toBe(true);
+		globalAlertBudget.settle(r4, 'skipped', t0 + 50);
+		expect(globalAlertBudget.dryRun(t0 + 50)).toEqual(expect.objectContaining({
+			used: 2,
+			reserved: 0,
+			attempted: 3,
+			succeeded: 1,
+			failed: 1,
+			ambiguous: 1,
+			remaining: 1,
+		}));
+
+		// Double-settlement is an idempotent no-op
+		const dup = globalAlertBudget.settle(r2, 'failed', t0 + 60);
+		expect(dup.settled).toBe(false);
+		expect(globalAlertBudget.dryRun(t0 + 60)).toEqual(expect.objectContaining({
+			used: 2,
+			attempted: 3,
+			succeeded: 1,
+			failed: 1,
+			ambiguous: 1,
+		}));
+	});
+
+	it('allows recovery after two confirmed failures with capacity=2 (#1729)', () => {
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '2';
+		const t0 = 1_700_000_000_000;
+
+		const r1 = globalAlertBudget.reserve(t0);
+		const r2 = globalAlertBudget.reserve(t0);
+		expect(r1.allowed).toBe(true);
+		expect(r2.allowed).toBe(true);
+		expect(globalAlertBudget.reserve(t0).allowed).toBe(false);
+
+		globalAlertBudget.settle(r1, 'failed', t0 + 100);
+		globalAlertBudget.settle(r2, 'failed', t0 + 100);
+
+		const statusAfterFailures = globalAlertBudget.dryRun(t0 + 100);
+		expect(statusAfterFailures).toEqual(expect.objectContaining({
+			used: 0,
+			reserved: 0,
+			attempted: 2,
+			succeeded: 0,
+			failed: 2,
+			ambiguous: 0,
+			remaining: 2,
+		}));
+
+		const r3 = globalAlertBudget.reserve(t0 + 200);
+		expect(r3.allowed).toBe(true);
+	});
+
+	it('prunes failed, ambiguous, and leaked pending entries after 24 hours (#1729)', () => {
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '5';
+		const t0 = 1_700_000_000_000;
+		const r1 = globalAlertBudget.reserve(t0);
+		const r2 = globalAlertBudget.reserve(t0);
+		globalAlertBudget.reserve(t0); // leaked in-flight reservation
+		globalAlertBudget.settle(r1, 'failed', t0 + 10);
+		globalAlertBudget.settle(r2, 'ambiguous', t0 + 20);
+
+		const afterWindow = t0 + (24 * 60 * 60 * 1000) + 1;
+		expect(globalAlertBudget.dryRun(afterWindow)).toEqual(expect.objectContaining({
+			used: 0,
+			reserved: 0,
+			attempted: 0,
+			succeeded: 0,
+			failed: 0,
+			ambiguous: 0,
+			remaining: 5,
+		}));
+	});
 });
 
 describe('notifyAdminBudgetExceeded', () => {

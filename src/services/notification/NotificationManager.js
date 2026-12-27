@@ -41,11 +41,57 @@ function buildBudgetRejectedResult(channelName, reservation) {
 		budget: {
 			enabled: true,
 			used: reservation.used,
+			reserved: reservation.reserved ?? 0,
+			attempted: reservation.attempted ?? 0,
+			succeeded: reservation.succeeded ?? 0,
+			failed: reservation.failed ?? 0,
+			ambiguous: reservation.ambiguous ?? 0,
 			capacity: reservation.capacity,
 			remaining: reservation.remaining,
 			resetAt: reservation.resetAt,
 		},
 	};
+}
+
+function classifyBudgetOutcome(result, error = null) {
+	if (error) {
+		const category = String(error?.category || '').toUpperCase();
+		const code = String(error?.code || '').toUpperCase();
+		const name = String(error?.name || '');
+		if (
+			error?.ambiguous === true
+			|| category === 'TIMEOUT'
+			|| category === 'AMBIGUOUS'
+			|| code === 'ETIMEDOUT'
+			|| code === 'ABORT_ERR'
+			|| name === 'AbortError'
+			|| name === 'TimeoutError'
+		) {
+			return 'ambiguous';
+		}
+		return 'failed';
+	}
+	if (!result || typeof result !== 'object') {
+		return 'failed';
+	}
+	if (result.skipped === true) {
+		return 'skipped';
+	}
+	if (result.success === true) {
+		return 'succeeded';
+	}
+	const category = String(result.category || result.errorCategory || '').toUpperCase();
+	const errorCode = String(result.errorCode || '').toUpperCase();
+	if (
+		result.ambiguous === true
+		|| category === 'TIMEOUT'
+		|| category === 'AMBIGUOUS'
+		|| errorCode === 'TIMEOUT'
+		|| errorCode === 'ETIMEDOUT'
+	) {
+		return 'ambiguous';
+	}
+	return 'failed';
 }
 
 function isBudgetRejection(result) {
@@ -59,6 +105,11 @@ function tagBudgetSpanAttributes(span, reservation) {
 	try {
 		span.setAttribute('alert.budget.enabled', reservation.allowed !== false || reservation.used > 0);
 		span.setAttribute('alert.budget.used', reservation.used);
+		span.setAttribute('alert.budget.reserved', reservation.reserved ?? 0);
+		span.setAttribute('alert.budget.attempted', reservation.attempted ?? 0);
+		span.setAttribute('alert.budget.succeeded', reservation.succeeded ?? 0);
+		span.setAttribute('alert.budget.failed', reservation.failed ?? 0);
+		span.setAttribute('alert.budget.ambiguous', reservation.ambiguous ?? 0);
 		span.setAttribute('alert.budget.capacity', reservation.capacity);
 		span.setAttribute('alert.budget.remaining', reservation.remaining);
 	} catch (_error) {
@@ -1080,6 +1131,7 @@ class NotificationManager {
 				});
 
 				const channelStartTime = Date.now();
+				let budgetReservation = null;
 				return Promise.resolve()
 					.then(async () => {
 						const prefCheck = await this._evaluateChatPreferences(ch, alert, options);
@@ -1116,6 +1168,7 @@ class NotificationManager {
 								})).catch(() => {});
 								return buildBudgetRejectedResult(ch.name, reservation);
 							}
+							budgetReservation = reservation;
 						}
 
 						const channelSignal = options.signalByChannel?.[ch.name];
@@ -1135,6 +1188,10 @@ class NotificationManager {
 						});
 					})
 					.then((value) => {
+						if (budgetReservation) {
+							globalAlertBudget.settle(budgetReservation, classifyBudgetOutcome(value));
+							budgetReservation = null;
+						}
 						if (!value?.skipped) {
 							this.recordDeliveryOutcome(ch.name, value?.success === true, value?.category);
 						}
@@ -1144,6 +1201,10 @@ class NotificationManager {
 						};
 					})
 					.catch((error) => {
+						if (budgetReservation) {
+							globalAlertBudget.settle(budgetReservation, classifyBudgetOutcome(null, error));
+							budgetReservation = null;
+						}
 						this.recordDeliveryOutcome(ch.name, false, error?.category || 'PROVIDER_ERROR');
 						return Promise.reject({
 							error,
@@ -1151,6 +1212,10 @@ class NotificationManager {
 						});
 					})
 					.finally(() => {
+						if (budgetReservation) {
+							globalAlertBudget.settle(budgetReservation, 'ambiguous');
+							budgetReservation = null;
+						}
 						sentryService.endSpan(sendSpan);
 					});
 			});
