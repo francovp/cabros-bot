@@ -225,6 +225,178 @@ function parseEquityCandles(rows, tfMs = 0) {
 		.sort((a, b) => a.openTime - b.openTime);
 }
 
+/**
+ * Normalizes corporate-action split events to `{ effectiveTime: number, ratio: number }`,
+ * sorted ascending by `effectiveTime`. Invalid entries are excluded.
+ * Ratio semantics: `newShares = oldShares * ratio`, `adjustedPrice = oldPrice / ratio`
+ * (e.g., 2-for-1 split -> ratio = 2; 1-for-4 reverse split -> ratio = 0.25).
+ */
+function normalizeSplitEvents(splitEvents) {
+	if (!Array.isArray(splitEvents)) return [];
+	return splitEvents
+		.map((event) => {
+			if (!event || typeof event !== 'object') return null;
+			const rawTime = event.effectiveTime ?? event.effective_time ?? event.date ?? event.timestamp;
+			const effectiveTime = typeof rawTime === 'number'
+				? rawTime
+				: (typeof rawTime === 'string' && rawTime.trim() !== '' ? Date.parse(rawTime) : NaN);
+			const ratio = Number(event.ratio);
+			if (!Number.isFinite(effectiveTime) || !Number.isFinite(ratio) || ratio <= 0 || ratio === 1) {
+				return null;
+			}
+			return { effectiveTime, ratio };
+		})
+		.filter(Boolean)
+		.sort((a, b) => a.effectiveTime - b.effectiveTime);
+}
+
+/**
+ * Backward-adjusts bars strictly before each split event using ONLY splits
+ * known at or before `candles[asOfIndex].openTime` (causal / point-in-time).
+ * Future corporate actions (> asOfTime) never alter historical features.
+ */
+function adjustCandlesForSplitsPointInTime(candles, splitEvents, asOfIndex) {
+	const prefix = candles.slice(0, asOfIndex + 1);
+	if (prefix.length === 0 || splitEvents.length === 0) return prefix;
+	const firstTime = prefix[0].openTime;
+	const asOfTime = prefix[prefix.length - 1].openTime;
+	if (!Number.isFinite(firstTime) || !Number.isFinite(asOfTime)) return prefix;
+	const activeSplits = splitEvents.filter(
+		(s) => s.effectiveTime > firstTime && s.effectiveTime <= asOfTime,
+	);
+	if (activeSplits.length === 0) return prefix;
+
+	return prefix.map((candle) => {
+		let factor = 1;
+		for (let i = 0; i < activeSplits.length; i += 1) {
+			if (candle.openTime < activeSplits[i].effectiveTime) {
+				factor *= activeSplits[i].ratio;
+			}
+		}
+		if (factor === 1) return candle;
+		return {
+			...candle,
+			open: candle.open / factor,
+			high: candle.high / factor,
+			low: candle.low / factor,
+			close: candle.close / factor,
+			volume: candle.volume * factor,
+		};
+	});
+}
+
+function buildPriceBasis({
+	isEquity,
+	adjustment = 'none',
+	adjustmentCoverage = 'unknown',
+	adjustmentAnchor = null,
+	dividendsModeled = false,
+	splitsApplied = 0,
+}) {
+	if (!isEquity) {
+		return {
+			market_type: 'crypto',
+			adjustment: 'none',
+			adjustment_coverage: 'not_applicable',
+			adjustment_anchor: null,
+			dividends_modeled: false,
+			return_type: 'price_return',
+			splits_applied: 0,
+		};
+	}
+	return {
+		market_type: 'equity',
+		adjustment,
+		adjustment_coverage: adjustmentCoverage,
+		adjustment_anchor: adjustmentAnchor,
+		dividends_modeled: Boolean(dividendsModeled),
+		return_type: dividendsModeled ? 'total_return' : 'price_return',
+		splits_applied: splitsApplied,
+	};
+}
+
+function computeSignalsForCandles(candles, normalizedStrategy) {
+	const closes = candles.map((c) => c.close);
+	const signals = new Array(candles.length).fill(null);
+
+	if (normalizedStrategy === 'ut_bot') {
+		const ut = evaluateUtBot(candles);
+		ut.bars.forEach((bar, i) => {
+			if (bar.signal === 'long') signals[i] = 'BUY';
+			else if (bar.signal === 'short') signals[i] = 'SELL';
+		});
+	} else if (normalizedStrategy === 'ema_cross') {
+		const fast = computeEmaSeries(closes, 9);
+		const slow = computeEmaSeries(closes, 21);
+		for (let i = 1; i < closes.length; i += 1) {
+			if (fast[i] !== null && slow[i] !== null && fast[i - 1] !== null && slow[i - 1] !== null) {
+				if (fast[i] > slow[i] && fast[i - 1] <= slow[i - 1]) signals[i] = 'BUY';
+				else if (fast[i] < slow[i] && fast[i - 1] >= slow[i - 1]) signals[i] = 'SELL';
+			}
+		}
+	} else if (normalizedStrategy === 'rsi_reversion') {
+		for (let i = 15; i < closes.length; i += 1) {
+			const rsi = computeRsi(closes.slice(0, i + 1), 14);
+			if (rsi !== null && rsi < 30) signals[i] = 'BUY';
+			else if (rsi !== null && rsi > 70) signals[i] = 'SELL';
+		}
+	} else if (normalizedStrategy === 'bollinger_breakout') {
+		const sma = computeSmaSeries(closes, 20);
+		for (let i = 20; i < closes.length; i += 1) {
+			const bb = computeBollingerBands(closes.slice(0, i + 1), 20, 2);
+			if (bb && closes[i] > bb.upper) signals[i] = 'BUY';
+			else if (sma[i] !== null && closes[i] < sma[i]) signals[i] = 'SELL';
+		}
+	}
+	return signals;
+}
+
+/**
+ * Evaluates only the strategy signal at `index` using `candles[0..index]`.
+ * Avoids recomputing the entire signal history for every prefix during
+ * causal point-in-time split adjustment.
+ */
+function computeSignalAtIndex(candles, normalizedStrategy, index) {
+	if (index < 0 || index >= candles.length) return null;
+	if (normalizedStrategy === 'ut_bot') {
+		const ut = evaluateUtBot(candles);
+		const bar = ut.bars[index];
+		if (!bar) return null;
+		if (bar.signal === 'long') return 'BUY';
+		if (bar.signal === 'short') return 'SELL';
+		return null;
+	}
+	if (normalizedStrategy === 'ema_cross') {
+		if (index < 1) return null;
+		const closes = candles.map((c) => c.close);
+		const fast = computeEmaSeries(closes, 9);
+		const slow = computeEmaSeries(closes, 21);
+		if (fast[index] !== null && slow[index] !== null && fast[index - 1] !== null && slow[index - 1] !== null) {
+			if (fast[index] > slow[index] && fast[index - 1] <= slow[index - 1]) return 'BUY';
+			if (fast[index] < slow[index] && fast[index - 1] >= slow[index - 1]) return 'SELL';
+		}
+		return null;
+	}
+	if (normalizedStrategy === 'rsi_reversion') {
+		if (index < 15) return null;
+		const closes = candles.slice(0, index + 1).map((c) => c.close);
+		const rsi = computeRsi(closes, 14);
+		if (rsi !== null && rsi < 30) return 'BUY';
+		if (rsi !== null && rsi > 70) return 'SELL';
+		return null;
+	}
+	if (normalizedStrategy === 'bollinger_breakout') {
+		if (index < 20) return null;
+		const closes = candles.slice(0, index + 1).map((c) => c.close);
+		const bb = computeBollingerBands(closes, 20, 2);
+		if (bb && closes[index] > bb.upper) return 'BUY';
+		const sma = computeSmaSeries(closes, 20);
+		if (sma[index] !== null && closes[index] < sma[index]) return 'SELL';
+		return null;
+	}
+	return null;
+}
+
 class NativeMarketAnalysisService {
 	constructor(options = {}) {
 		this._fetch = options.fetchImpl || (typeof fetch === 'function' ? fetch : null);
@@ -274,7 +446,7 @@ class NativeMarketAnalysisService {
 		}
 	}
 
-	async fetchCandles({ symbol, exchange, timeframe = '1h', limit = 200, signal }) {
+	async fetchCandles({ symbol, exchange, timeframe = '1h', limit = 200, adjust, signal }) {
 		const normSymbol = normalizeSymbol(symbol);
 		const normExchange = normalizeExchange(exchange, normSymbol);
 		const normTf = normalizeNativeTimeframe(timeframe, '1h');
@@ -358,15 +530,27 @@ class NativeMarketAnalysisService {
 		const endTime = this._now();
 		// Pad lookback window for market-closed hours/weekends on equities.
 		const lookbackMs = Math.max(safeLimit * tfMs * 3, 7 * 24 * 60 * 60 * 1000);
-		const rawCandles = await this._equityService.getHistoricalBars({
+		const serviceSupportsSplits = Array.isArray(this._equityService.ALLOWED_ADJUST_MODES)
+			&& this._equityService.ALLOWED_ADJUST_MODES.includes('splits');
+		const requestedAdjust = adjust === 'splits' && serviceSupportsSplits ? 'splits' : undefined;
+		const barRequest = {
 			symbol: normSymbol,
 			exchange: normExchange,
 			interval: normTf,
 			startTime: endTime - lookbackMs,
 			endTime,
 			signal,
-		});
+		};
+		if (requestedAdjust) {
+			barRequest.adjust = requestedAdjust;
+		}
+		const rawResponse = await this._equityService.getHistoricalBars(barRequest);
+		const isMetadataEnvelope = rawResponse && !Array.isArray(rawResponse) && Array.isArray(rawResponse.bars);
+		const rawCandles = isMetadataEnvelope ? rawResponse.bars : rawResponse;
 		const parsed = parseEquityCandles(rawCandles, tfMs).slice(-safeLimit);
+		const effectiveAdjust = isMetadataEnvelope
+			? (rawResponse.adjust || 'none')
+			: (requestedAdjust || 'none');
 		return {
 			supported: true,
 			dataSource: 'twelve-data',
@@ -374,6 +558,10 @@ class NativeMarketAnalysisService {
 			exchange: normExchange,
 			timeframe: normTf,
 			candles: parsed,
+			adjust: effectiveAdjust,
+			adjustmentAnchor: isMetadataEnvelope ? (rawResponse.adjustmentAnchor || null) : null,
+			splitEvents: isMetadataEnvelope ? normalizeSplitEvents(rawResponse.splitEvents) : [],
+			splitCoverage: isMetadataEnvelope ? (rawResponse.splitCoverage || null) : null,
 		};
 	}
 
@@ -934,36 +1122,24 @@ class NativeMarketAnalysisService {
 			: 0;
 		const feeRate = commissionPct / 100;
 		const slipRate = slippagePct / 100;
-		const closes = candles.map((c) => c.close);
-		const signals = new Array(candles.length).fill(null);
+		const splitEvents = normalizeSplitEvents(simOptions.splitEvents);
+		const firstTime = candles.length > 0 ? candles[0].openTime : NaN;
+		const lastTime = candles.length > 0 ? candles[candles.length - 1].openTime : NaN;
+		const activeInWindow = (Number.isFinite(firstTime) && Number.isFinite(lastTime) && splitEvents.length > 0)
+			? splitEvents.filter((s) => s.effectiveTime > firstTime && s.effectiveTime <= lastTime)
+			: [];
 
-		if (normalized === 'ut_bot') {
-			const ut = evaluateUtBot(candles);
-			ut.bars.forEach((bar, i) => {
-				if (bar.signal === 'long') signals[i] = 'BUY';
-				else if (bar.signal === 'short') signals[i] = 'SELL';
-			});
-		} else if (normalized === 'ema_cross') {
-			const fast = computeEmaSeries(closes, 9);
-			const slow = computeEmaSeries(closes, 21);
-			for (let i = 1; i < closes.length; i += 1) {
-				if (fast[i] !== null && slow[i] !== null && fast[i - 1] !== null && slow[i - 1] !== null) {
-					if (fast[i] > slow[i] && fast[i - 1] <= slow[i - 1]) signals[i] = 'BUY';
-					else if (fast[i] < slow[i] && fast[i - 1] >= slow[i - 1]) signals[i] = 'SELL';
+		const signals = computeSignalsForCandles(candles, normalized);
+		if (activeInWindow.length > 0) {
+			// Causal point-in-time signal evaluation: only bars at or after the first
+			// in-window split need backward-adjusted history, and only the current bar
+			// signal is computed per prefix.
+			const firstSplitTime = activeInWindow[0].effectiveTime;
+			for (let i = 0; i < candles.length; i += 1) {
+				if (candles[i].openTime >= firstSplitTime) {
+					const adjustedPrefix = adjustCandlesForSplitsPointInTime(candles, activeInWindow, i);
+					signals[i] = computeSignalAtIndex(adjustedPrefix, normalized, i);
 				}
-			}
-		} else if (normalized === 'rsi_reversion') {
-			for (let i = 15; i < closes.length; i += 1) {
-				const rsi = computeRsi(closes.slice(0, i + 1), 14);
-				if (rsi !== null && rsi < 30) signals[i] = 'BUY';
-				else if (rsi !== null && rsi > 70) signals[i] = 'SELL';
-			}
-		} else if (normalized === 'bollinger_breakout') {
-			const sma = computeSmaSeries(closes, 20);
-			for (let i = 20; i < closes.length; i += 1) {
-				const bb = computeBollingerBands(closes.slice(0, i + 1), 20, 2);
-				if (bb && closes[i] > bb.upper) signals[i] = 'BUY';
-				else if (sma[i] !== null && closes[i] < sma[i]) signals[i] = 'SELL';
 			}
 		}
 
@@ -972,6 +1148,7 @@ class NativeMarketAnalysisService {
 			? Math.min(simOptions.startIndex, candles.length)
 			: 0;
 		let entryPrice = null;
+		let shares = 0;
 		let equity = 100;
 		let peak = 100;
 		let maxDrawdown = 0;
@@ -983,6 +1160,22 @@ class NativeMarketAnalysisService {
 
 		for (let i = startIndex; i < candles.length; i += 1) {
 			const candle = candles[i];
+			// Apply any verified split event whose effectiveTime falls into (prevBar.openTime, candle.openTime]
+			// before evaluating orders or mark-to-market on this bar.
+			if (entryPrice !== null && shares > 0 && splitEvents.length > 0 && i > 0) {
+				const prevTime = candles[i - 1].openTime;
+				const currTime = candle.openTime;
+				if (Number.isFinite(prevTime) && Number.isFinite(currTime)) {
+					for (let s = 0; s < splitEvents.length; s += 1) {
+						const ev = splitEvents[s];
+						if (ev.effectiveTime > prevTime && ev.effectiveTime <= currTime) {
+							shares *= ev.ratio;
+							entryPrice /= ev.ratio;
+						}
+					}
+				}
+			}
+
 			let sig = signals[i];
 			let price = candle.close;
 			if (simOptions.useNextOpen) {
@@ -995,10 +1188,11 @@ class NativeMarketAnalysisService {
 			}
 			if (sig === 'BUY' && entryPrice === null) {
 				entryPrice = price * (1 + slipRate);
+				shares = 1;
 			} else if (sig === 'SELL' && entryPrice !== null) {
 				const exitPrice = price * (1 - slipRate);
-				const entryCost = entryPrice * (1 + feeRate);
-				const exitProceeds = exitPrice * (1 - feeRate);
+				const entryCost = entryPrice * shares * (1 + feeRate);
+				const exitProceeds = exitPrice * shares * (1 - feeRate);
 				const ret = entryCost > 0 ? (exitProceeds - entryCost) / entryCost : 0;
 				equity *= (1 + ret);
 				if (ret >= 0) {
@@ -1010,13 +1204,14 @@ class NativeMarketAnalysisService {
 				}
 				trades.push({ entryPrice: roundNumber(entryPrice), exitPrice: roundNumber(exitPrice), returnPct: roundNumber(ret * 100, 2) });
 				entryPrice = null;
+				shares = 0;
 			}
 
 			// Mark open positions to market on every bar so intra-trade drawdowns are captured.
 			let markEquity = equity;
 			if (entryPrice !== null) {
-				const entryCost = entryPrice * (1 + feeRate);
-				const markProceeds = candle.close * (1 - slipRate) * (1 - feeRate);
+				const entryCost = entryPrice * shares * (1 + feeRate);
+				const markProceeds = candle.close * shares * (1 - slipRate) * (1 - feeRate);
 				const unrealizedRet = entryCost > 0 ? (markProceeds - entryCost) / entryCost : 0;
 				markEquity = equity * (1 + unrealizedRet);
 			}
@@ -1028,8 +1223,8 @@ class NativeMarketAnalysisService {
 		let finalEquity = equity;
 		if (entryPrice !== null && candles.length > 0) {
 			const lastPrice = candles[candles.length - 1].close;
-			const entryCost = entryPrice * (1 + feeRate);
-			const markProceeds = lastPrice * (1 - slipRate) * (1 - feeRate);
+			const entryCost = entryPrice * shares * (1 + feeRate);
+			const markProceeds = lastPrice * shares * (1 - slipRate) * (1 - feeRate);
 			const unrealizedRet = entryCost > 0 ? (markProceeds - entryCost) / entryCost : 0;
 			finalEquity = equity * (1 + unrealizedRet);
 		}
@@ -1079,11 +1274,15 @@ class NativeMarketAnalysisService {
 		// A candle still open when the request starts can arrive after its close with partial OHLC.
 		const requestedAt = this._now();
 
+		const isEquity = !CRYPTO_EXCHANGE_SET.has(normExchange);
+		const callerSplits = normalizeSplitEvents(args.splitEvents);
+		const hasExplicitSplitCoverage = args.splitCoverage === 'verified_none';
 		const feed = await this.fetchCandles({
 			symbol: normSymbol,
 			exchange: normExchange,
 			timeframe,
 			limit: Math.min(requestedBars + 1, 10000),
+			adjust: isEquity && callerSplits.length === 0 && !hasExplicitSplitCoverage ? 'splits' : undefined,
 			signal: options.signal,
 		});
 
@@ -1129,11 +1328,76 @@ class NativeMarketAnalysisService {
 			};
 		}
 
+		const latestClosed = closedCandles[closedCandles.length - 1];
+		const defaultAnchor = latestClosed && Number.isFinite(latestClosed.openTime)
+			? new Date(latestClosed.openTime).toISOString()
+			: null;
+		const providerAlreadySplitAdjusted = feed.adjust === 'splits';
+		const splitEvents = callerSplits.length > 0 ? callerSplits : normalizeSplitEvents(feed.splitEvents);
+		const effectiveSplitEvents = providerAlreadySplitAdjusted ? [] : splitEvents;
+		const effectiveSplitCoverage = args.splitCoverage || feed.splitCoverage || null;
+		const windowStart = closedCandles[0] && Number.isFinite(closedCandles[0].openTime) ? closedCandles[0].openTime : -Infinity;
+		const windowEnd = latestClosed && Number.isFinite(latestClosed.openTime) ? latestClosed.openTime : Infinity;
+		const splitsInWindow = effectiveSplitEvents.filter((s) => s.effectiveTime > windowStart && s.effectiveTime <= windowEnd);
+
+		let priceBasis;
+		if (!isEquity) {
+			priceBasis = buildPriceBasis({ isEquity: false });
+		} else if (providerAlreadySplitAdjusted) {
+			priceBasis = buildPriceBasis({
+				isEquity: true,
+				adjustment: 'splits',
+				adjustmentCoverage: 'provider_split_adjusted',
+				adjustmentAnchor: feed.adjustmentAnchor || defaultAnchor,
+				dividendsModeled: false,
+				splitsApplied: 0,
+			});
+		} else if (effectiveSplitEvents.length > 0) {
+			priceBasis = buildPriceBasis({
+				isEquity: true,
+				adjustment: 'event_adjusted',
+				adjustmentCoverage: 'verified_splits',
+				adjustmentAnchor: feed.adjustmentAnchor || defaultAnchor,
+				dividendsModeled: false,
+				splitsApplied: splitsInWindow.length,
+			});
+		} else if (effectiveSplitCoverage === 'verified_none') {
+			priceBasis = buildPriceBasis({
+				isEquity: true,
+				adjustment: feed.adjust || 'none',
+				adjustmentCoverage: 'verified_none',
+				adjustmentAnchor: feed.adjustmentAnchor || defaultAnchor,
+				dividendsModeled: false,
+				splitsApplied: 0,
+			});
+		} else {
+			return {
+				supported: false,
+				status: 'unsupported',
+				provider: 'native-strategy-research',
+				dataSource: feed.dataSource,
+				capability: toolName,
+				symbol: normSymbol,
+				exchange: normExchange,
+				timeframe,
+				reason: 'unverified_corporate_action_adjustment',
+				price_basis: buildPriceBasis({
+					isEquity: true,
+					adjustment: feed.adjust || 'none',
+					adjustmentCoverage: 'unknown',
+					adjustmentAnchor: null,
+					dividendsModeled: false,
+					splitsApplied: 0,
+				}),
+			};
+		}
+
 		const simOptions = {
 			commission_pct: args.commission_pct,
 			slippage_pct: args.slippage_pct,
 			intervalMs: tfMs,
 			useNextOpen: isUtBot,
+			splitEvents: effectiveSplitEvents,
 		};
 
 		if (toolName === 'compare_strategies') {
@@ -1160,6 +1424,7 @@ class NativeMarketAnalysisService {
 				exchange: normExchange,
 				timeframe,
 				coverage,
+				price_basis: priceBasis,
 				results: ranked,
 				best_strategy: ranked[0] ? ranked[0].strategy : null,
 			};
@@ -1194,6 +1459,7 @@ class NativeMarketAnalysisService {
 					strategy: strategyName,
 					n_splits: nSplits,
 					train_ratio: trainRatio,
+					price_basis: priceBasis,
 				};
 			}
 			const folds = [];
@@ -1224,6 +1490,7 @@ class NativeMarketAnalysisService {
 				in_sample: latestFold.in_sample,
 				out_of_sample: latestFold.out_of_sample,
 				coverage,
+				price_basis: priceBasis,
 			};
 		}
 
@@ -1237,6 +1504,7 @@ class NativeMarketAnalysisService {
 			exchange: normExchange,
 			timeframe,
 			coverage,
+			price_basis: priceBasis,
 			...backtest,
 		};
 	}
@@ -1251,4 +1519,7 @@ module.exports = {
 	normalizeSymbol,
 	normalizeExchange,
 	isSupportedExchange,
+	normalizeSplitEvents,
+	adjustCandlesForSplitsPointInTime,
+	buildPriceBasis,
 };

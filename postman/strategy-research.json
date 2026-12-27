@@ -54,7 +54,13 @@
 						"name": "200 Success",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"tool\": \"compare_strategies\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"comparisons\": [\n      {\n        \"strategy\": \"rsi\",\n        \"total_return_pct\": 18.5,\n        \"max_drawdown_pct\": 7.2,\n        \"win_rate_pct\": 58.3\n      },\n      {\n        \"strategy\": \"macd\",\n        \"total_return_pct\": 12.1,\n        \"max_drawdown_pct\": 9.4,\n        \"win_rate_pct\": 52\n      }\n    ]\n  },\n  \"requestId\": \"req-postman-cmp-1\",\n  \"processingTimeMs\": 145\n}"
+						"body": "{\n  \"success\": true,\n  \"tool\": \"compare_strategies\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"price_basis\": {\n      \"market_type\": \"crypto\",\n      \"adjustment\": \"none\",\n      \"adjustment_coverage\": \"not_applicable\",\n      \"adjustment_anchor\": null,\n      \"dividends_modeled\": false,\n      \"return_type\": \"price_return\",\n      \"splits_applied\": 0\n    },\n    \"comparisons\": [\n      {\n        \"strategy\": \"rsi\",\n        \"total_return_pct\": 18.5,\n        \"max_drawdown_pct\": 7.2,\n        \"win_rate_pct\": 58.3\n      },\n      {\n        \"strategy\": \"macd\",\n        \"total_return_pct\": 12.1,\n        \"max_drawdown_pct\": 9.4,\n        \"win_rate_pct\": 52\n      }\n    ]\n  },\n  \"requestId\": \"req-postman-cmp-1\",\n  \"processingTimeMs\": 145\n}"
+					},
+					{
+						"name": "200 Unsupported Equity (unverified corporate-action coverage)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"tool\": \"compare_strategies\",\n  \"symbol\": \"NVDA\",\n  \"exchange\": \"NASDAQ\",\n  \"interval\": \"1D\",\n  \"cached\": false,\n  \"result\": {\n    \"supported\": false,\n    \"status\": \"unsupported\",\n    \"reason\": \"unverified_corporate_action_adjustment\",\n    \"price_basis\": {\n      \"market_type\": \"equity\",\n      \"adjustment\": \"none\",\n      \"adjustment_coverage\": \"unknown\",\n      \"adjustment_anchor\": null,\n      \"dividends_modeled\": false,\n      \"return_type\": \"price_return\",\n      \"splits_applied\": 0\n    }\n  },\n  \"requestId\": \"req-postman-cmp-eq-1\",\n  \"processingTimeMs\": 85\n}"
 					},
 					{
 						"name": "400 Missing Symbol",
@@ -79,6 +85,13 @@
 								"});",
 								"pm.test(\"X-Request-Id response header matches supplied value\", function () {",
 								"  pm.expect(pm.response.headers.get(\"X-Request-Id\")).to.eql(\"gh1272-research-1\");",
+								"});",
+								"pm.test(\"price_basis contract is explicit when returned\", function () {",
+								"  const body = pm.response.json();",
+								"  if (body.result && body.result.price_basis) {",
+								"    pm.expect(body.result.price_basis).to.have.all.keys(\"market_type\", \"adjustment\", \"adjustment_coverage\", \"adjustment_anchor\", \"dividends_modeled\", \"return_type\", \"splits_applied\");",
+								"    pm.expect(body.result.price_basis.dividends_modeled).to.be.a(\"boolean\");",
+								"  }",
 								"});"
 							],
 							"type": "text/javascript"
@@ -133,7 +146,13 @@
 						"name": "200 Success",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"tool\": \"compare_strategies\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"comparisons\": [\n      {\n        \"strategy\": \"rsi\",\n        \"total_return_pct\": 18.5,\n        \"max_drawdown_pct\": 7.2,\n        \"win_rate_pct\": 58.3\n      },\n      {\n        \"strategy\": \"macd\",\n        \"total_return_pct\": 12.1,\n        \"max_drawdown_pct\": 9.4,\n        \"win_rate_pct\": 52\n      }\n    ]\n  },\n  \"requestId\": \"req-postman-cmp-1\",\n  \"processingTimeMs\": 145\n}"
+						"body": "{\n  \"success\": true,\n  \"tool\": \"compare_strategies\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"price_basis\": {\n      \"market_type\": \"crypto\",\n      \"adjustment\": \"none\",\n      \"adjustment_coverage\": \"not_applicable\",\n      \"adjustment_anchor\": null,\n      \"dividends_modeled\": false,\n      \"return_type\": \"price_return\",\n      \"splits_applied\": 0\n    },\n    \"comparisons\": [\n      {\n        \"strategy\": \"rsi\",\n        \"total_return_pct\": 18.5,\n        \"max_drawdown_pct\": 7.2,\n        \"win_rate_pct\": 58.3\n      },\n      {\n        \"strategy\": \"macd\",\n        \"total_return_pct\": 12.1,\n        \"max_drawdown_pct\": 9.4,\n        \"win_rate_pct\": 52\n      }\n    ]\n  },\n  \"requestId\": \"req-postman-cmp-1\",\n  \"processingTimeMs\": 145\n}"
+					},
+					{
+						"name": "200 Unsupported Equity (unverified corporate-action coverage)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"tool\": \"compare_strategies\",\n  \"symbol\": \"NVDA\",\n  \"exchange\": \"NASDAQ\",\n  \"interval\": \"1D\",\n  \"cached\": false,\n  \"result\": {\n    \"supported\": false,\n    \"status\": \"unsupported\",\n    \"reason\": \"unverified_corporate_action_adjustment\",\n    \"price_basis\": {\n      \"market_type\": \"equity\",\n      \"adjustment\": \"none\",\n      \"adjustment_coverage\": \"unknown\",\n      \"adjustment_anchor\": null,\n      \"dividends_modeled\": false,\n      \"return_type\": \"price_return\",\n      \"splits_applied\": 0\n    }\n  },\n  \"requestId\": \"req-postman-cmp-eq-1\",\n  \"processingTimeMs\": 85\n}"
 					},
 					{
 						"name": "400 Missing Symbol",
@@ -209,7 +228,7 @@
 						"name": "200 Success",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"tool\": \"walk_forward_backtest_strategy\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"rsi\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"in_sample\": {\n      \"total_return_pct\": 22.4,\n      \"win_rate_pct\": 61.2\n    },\n    \"out_of_sample\": {\n      \"total_return_pct\": 14.1,\n      \"win_rate_pct\": 54.5\n    },\n    \"stability_score\": 0.78\n  },\n  \"requestId\": \"req-postman-wf-1\",\n  \"processingTimeMs\": 310\n}"
+						"body": "{\n  \"success\": true,\n  \"tool\": \"walk_forward_backtest_strategy\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"rsi\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"price_basis\": {\n      \"market_type\": \"crypto\",\n      \"adjustment\": \"none\",\n      \"adjustment_coverage\": \"not_applicable\",\n      \"adjustment_anchor\": null,\n      \"dividends_modeled\": false,\n      \"return_type\": \"price_return\",\n      \"splits_applied\": 0\n    },\n    \"in_sample\": {\n      \"total_return_pct\": 22.4,\n      \"win_rate_pct\": 61.2\n    },\n    \"out_of_sample\": {\n      \"total_return_pct\": 14.1,\n      \"win_rate_pct\": 54.5\n    },\n    \"stability_score\": 0.78\n  },\n  \"requestId\": \"req-postman-wf-1\",\n  \"processingTimeMs\": 310\n}"
 					},
 					{
 						"name": "400 Invalid Strategy",
@@ -278,7 +297,7 @@
 						"name": "200 Success",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"tool\": \"walk_forward_backtest_strategy\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"rsi\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"in_sample\": {\n      \"total_return_pct\": 22.4,\n      \"win_rate_pct\": 61.2\n    },\n    \"out_of_sample\": {\n      \"total_return_pct\": 14.1,\n      \"win_rate_pct\": 54.5\n    },\n    \"stability_score\": 0.78\n  },\n  \"requestId\": \"req-postman-wf-1\",\n  \"processingTimeMs\": 310\n}"
+						"body": "{\n  \"success\": true,\n  \"tool\": \"walk_forward_backtest_strategy\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"rsi\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"price_basis\": {\n      \"market_type\": \"crypto\",\n      \"adjustment\": \"none\",\n      \"adjustment_coverage\": \"not_applicable\",\n      \"adjustment_anchor\": null,\n      \"dividends_modeled\": false,\n      \"return_type\": \"price_return\",\n      \"splits_applied\": 0\n    },\n    \"in_sample\": {\n      \"total_return_pct\": 22.4,\n      \"win_rate_pct\": 61.2\n    },\n    \"out_of_sample\": {\n      \"total_return_pct\": 14.1,\n      \"win_rate_pct\": 54.5\n    },\n    \"stability_score\": 0.78\n  },\n  \"requestId\": \"req-postman-wf-1\",\n  \"processingTimeMs\": 310\n}"
 					},
 					{
 						"name": "400 Invalid Strategy",
@@ -348,7 +367,7 @@
 						"name": "200 Success",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"tool\": \"backtest_strategy\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"ema_cross\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"total_return_pct\": 31.8,\n    \"sharpe_ratio\": 1.45,\n    \"max_drawdown_pct\": 11.2,\n    \"win_rate_pct\": 56.4,\n    \"total_trades\": 48\n  },\n  \"requestId\": \"req-postman-bt-1\",\n  \"processingTimeMs\": 220\n}"
+						"body": "{\n  \"success\": true,\n  \"tool\": \"backtest_strategy\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"ema_cross\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"price_basis\": {\n      \"market_type\": \"crypto\",\n      \"adjustment\": \"none\",\n      \"adjustment_coverage\": \"not_applicable\",\n      \"adjustment_anchor\": null,\n      \"dividends_modeled\": false,\n      \"return_type\": \"price_return\",\n      \"splits_applied\": 0\n    },\n    \"total_return_pct\": 31.8,\n    \"sharpe_ratio\": 1.45,\n    \"max_drawdown_pct\": 11.2,\n    \"win_rate_pct\": 56.4,\n    \"total_trades\": 48\n  },\n  \"requestId\": \"req-postman-bt-1\",\n  \"processingTimeMs\": 220\n}"
 					},
 					{
 						"name": "400 Invalid Strategy",
@@ -417,7 +436,7 @@
 						"name": "200 Success",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"tool\": \"backtest_strategy\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"ema_cross\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"total_return_pct\": 31.8,\n    \"sharpe_ratio\": 1.45,\n    \"max_drawdown_pct\": 11.2,\n    \"win_rate_pct\": 56.4,\n    \"total_trades\": 48\n  },\n  \"requestId\": \"req-postman-bt-1\",\n  \"processingTimeMs\": 220\n}"
+						"body": "{\n  \"success\": true,\n  \"tool\": \"backtest_strategy\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"strategy\": \"ema_cross\",\n  \"interval\": \"1h\",\n  \"period\": \"1y\",\n  \"cached\": false,\n  \"result\": {\n    \"price_basis\": {\n      \"market_type\": \"crypto\",\n      \"adjustment\": \"none\",\n      \"adjustment_coverage\": \"not_applicable\",\n      \"adjustment_anchor\": null,\n      \"dividends_modeled\": false,\n      \"return_type\": \"price_return\",\n      \"splits_applied\": 0\n    },\n    \"total_return_pct\": 31.8,\n    \"sharpe_ratio\": 1.45,\n    \"max_drawdown_pct\": 11.2,\n    \"win_rate_pct\": 56.4,\n    \"total_trades\": 48\n  },\n  \"requestId\": \"req-postman-bt-1\",\n  \"processingTimeMs\": 220\n}"
 					},
 					{
 						"name": "400 Invalid Strategy",

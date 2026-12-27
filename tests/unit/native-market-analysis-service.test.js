@@ -823,4 +823,293 @@ describe('NativeMarketAnalysisService', () => {
 			requested_bars: 8760,
 		}));
 	});
+
+	describe('equity corporate-action / split accounting (#1711)', () => {
+		const DAY_MS = 86400_000;
+		const BASE_TS = Date.parse('2026-01-01T00:00:00Z');
+
+		function makeDailyBars(closes) {
+			return closes.map((price, i) => [
+				BASE_TS + i * DAY_MS,
+				String(price),
+				String(price),
+				String(price),
+				String(price),
+				'1000',
+			]);
+		}
+
+		function makeDailyCandles(closes) {
+			return closes.map((price, i) => ({
+				openTime: BASE_TS + i * DAY_MS,
+				closeTime: BASE_TS + (i + 1) * DAY_MS - 1,
+				open: price,
+				high: price,
+				low: price,
+				close: price,
+				volume: 1000,
+			}));
+		}
+
+		test('fails closed with unsupported status when raw equity adjustment coverage is unknown', async () => {
+			const bars = makeDailyBars([...new Array(25).fill(100), 102, 51, 51, 51, 51]);
+			const service = new NativeMarketAnalysisService({
+				now: () => BASE_TS + 40 * DAY_MS,
+				equityMarketDataService: {
+					getStatus: () => ({ configured: true, enabled: true }),
+					getHistoricalBars: jest.fn().mockResolvedValue(bars),
+				},
+			});
+
+			const res = await service.runStrategyResearch('backtest_strategy', {
+				symbol: 'NVDA',
+				exchange: 'NASDAQ',
+				strategy: 'ema_cross',
+				timeframe: '1D',
+			});
+
+			expect(res).toMatchObject({
+				supported: false,
+				status: 'unsupported',
+				reason: 'unverified_corporate_action_adjustment',
+				price_basis: {
+					market_type: 'equity',
+					adjustment: 'none',
+					adjustment_coverage: 'unknown',
+					adjustment_anchor: null,
+					dividends_modeled: false,
+					return_type: 'price_return',
+					splits_applied: 0,
+				},
+			});
+		});
+
+		test('2-for-1 split with verified corporate-action event produces zero split-only loss, drawdown, or spurious trade', async () => {
+			const closes = [...new Array(25).fill(100), 102, 51, 51, 51, 51];
+			const splitTime = BASE_TS + 26 * DAY_MS;
+			const service = new NativeMarketAnalysisService({
+				now: () => BASE_TS + 40 * DAY_MS,
+				equityMarketDataService: {
+					getStatus: () => ({ configured: true, enabled: true }),
+					getHistoricalBars: jest.fn().mockResolvedValue(makeDailyBars(closes)),
+				},
+			});
+
+			const res = await service.runStrategyResearch('backtest_strategy', {
+				symbol: 'NVDA',
+				exchange: 'NASDAQ',
+				strategy: 'ema_cross',
+				timeframe: '1D',
+				splitEvents: [{ effectiveTime: splitTime, ratio: 2 }],
+			});
+
+			expect(res.supported).toBe(true);
+			expect(res.status).toBe('ok');
+			expect(res.trades_count).toBe(0);
+			expect(res.total_return_pct).toBe(0);
+			expect(res.max_drawdown_pct).toBe(0);
+			expect(res.price_basis).toMatchObject({
+				market_type: 'equity',
+				adjustment: 'event_adjusted',
+				adjustment_coverage: 'verified_splits',
+				dividends_modeled: false,
+				return_type: 'price_return',
+				splits_applied: 1,
+			});
+			expect(res.price_basis.adjustment_anchor).toBe(new Date(BASE_TS + 29 * DAY_MS).toISOString());
+		});
+
+		test('does not double-apply splitEvents when metadata envelope already reports adjust=splits', async () => {
+			// Prices are already split-adjusted (flat 50 -> 51 -> 51). Applying ratio=2 again would fabricate a +100% return.
+			const adjustedCloses = [...new Array(25).fill(50), 51, 51, 51, 51, 51];
+			const splitTime = BASE_TS + 26 * DAY_MS;
+			const service = new NativeMarketAnalysisService({
+				now: () => BASE_TS + 40 * DAY_MS,
+				equityMarketDataService: {
+					getStatus: () => ({ configured: true, enabled: true }),
+					getHistoricalBars: jest.fn().mockResolvedValue({
+						bars: makeDailyBars(adjustedCloses),
+						adjust: 'splits',
+						splitEvents: [{ effectiveTime: splitTime, ratio: 2 }],
+					}),
+				},
+			});
+
+			const res = await service.runStrategyResearch('backtest_strategy', {
+				symbol: 'NVDA',
+				exchange: 'NASDAQ',
+				strategy: 'ema_cross',
+				timeframe: '1D',
+			});
+
+			expect(res.supported).toBe(true);
+			expect(res.status).toBe('ok');
+			expect(res.trades_count).toBe(0);
+			expect(res.total_return_pct).toBe(0);
+			expect(res.max_drawdown_pct).toBe(0);
+			expect(res.price_basis).toMatchObject({
+				market_type: 'equity',
+				adjustment: 'splits',
+				adjustment_coverage: 'provider_split_adjusted',
+				dividends_modeled: false,
+				return_type: 'price_return',
+				splits_applied: 0,
+			});
+		});
+
+		test('1-for-4 reverse split with verified corporate-action event produces zero split-only return or drawdown', async () => {
+			const closes = [...new Array(25).fill(25), 26, 104, 104, 104, 104];
+			const splitTime = BASE_TS + 26 * DAY_MS;
+			const service = new NativeMarketAnalysisService({
+				now: () => BASE_TS + 40 * DAY_MS,
+				equityMarketDataService: {
+					getStatus: () => ({ configured: true, enabled: true }),
+					getHistoricalBars: jest.fn().mockResolvedValue(makeDailyBars(closes)),
+				},
+			});
+
+			const res = await service.runStrategyResearch('backtest_strategy', {
+				symbol: 'REVCO',
+				exchange: 'NASDAQ',
+				strategy: 'ema_cross',
+				timeframe: '1D',
+				splitEvents: [{ effectiveTime: splitTime, ratio: 0.25 }],
+			});
+
+			expect(res.status).toBe('ok');
+			expect(res.trades_count).toBe(0);
+			expect(res.total_return_pct).toBe(0);
+			expect(res.max_drawdown_pct).toBe(0);
+			expect(res.price_basis.splits_applied).toBe(1);
+		});
+
+		test('genuine -50% price gap with verified_none split coverage preserves real loss and drawdown', async () => {
+			const closes = [...new Array(25).fill(100), 102, 51, 51, 51, 51];
+			const service = new NativeMarketAnalysisService({
+				now: () => BASE_TS + 40 * DAY_MS,
+				equityMarketDataService: {
+					getStatus: () => ({ configured: true, enabled: true }),
+					getHistoricalBars: jest.fn().mockResolvedValue(makeDailyBars(closes)),
+				},
+			});
+
+			const res = await service.runStrategyResearch('backtest_strategy', {
+				symbol: 'GAPCO',
+				exchange: 'NASDAQ',
+				strategy: 'ema_cross',
+				timeframe: '1D',
+				splitCoverage: 'verified_none',
+			});
+
+			expect(res.status).toBe('ok');
+			expect(res.trades_count).toBe(1);
+			expect(res.total_return_pct).toBe(-50);
+			expect(res.max_drawdown_pct).toBe(50);
+			expect(res.price_basis).toMatchObject({
+				market_type: 'equity',
+				adjustment: 'none',
+				adjustment_coverage: 'verified_none',
+				dividends_modeled: false,
+				return_type: 'price_return',
+				splits_applied: 0,
+			});
+		});
+
+		test('causal point-in-time adjustment ensures future splits cannot alter prior decisions', () => {
+			const { adjustCandlesForSplitsPointInTime } = require('../../src/services/marketData/NativeMarketAnalysisService');
+			const candles = makeDailyCandles([...new Array(25).fill(100), 102, 51, 51, 51, 51]);
+			const futureSplit = [{ effectiveTime: BASE_TS + 26 * DAY_MS, ratio: 2 }];
+
+			const beforeWithoutSplit = adjustCandlesForSplitsPointInTime(candles, [], 25);
+			const beforeWithFutureSplit = adjustCandlesForSplitsPointInTime(candles, futureSplit, 25);
+			expect(beforeWithFutureSplit).toEqual(beforeWithoutSplit);
+
+			const service = new NativeMarketAnalysisService({ fetchImpl: jest.fn() });
+			const simWithout = service._simulateStrategy(candles.slice(0, 26), 'ema_cross');
+			const simWithFuture = service._simulateStrategy(candles.slice(0, 26), 'ema_cross', {
+				splitEvents: futureSplit,
+			});
+			expect(simWithFuture).toEqual(simWithout);
+
+			// Out-of-window splits must bypass per-prefix recomputation (regression guard for Codex P2).
+			const longCandles = makeDailyCandles(Array.from({ length: 400 }, (_, i) => 100 + Math.sin(i / 5) * 10));
+			const farFutureSplit = [{ effectiveTime: BASE_TS + 500 * DAY_MS, ratio: 2 }];
+			const rsiWithout = service._simulateStrategy(longCandles, 'rsi_reversion');
+			const start = Date.now();
+			const rsiWithFuture = service._simulateStrategy(longCandles, 'rsi_reversion', {
+				splitEvents: farFutureSplit,
+			});
+			expect(rsiWithFuture).toEqual(rsiWithout);
+			expect(Date.now() - start).toBeLessThan(1000);
+		});
+
+		test('compare_strategies and walk_forward_backtest_strategy include price_basis for equities and crypto', async () => {
+			const equityCloses = [...new Array(60).fill(100), 102, 103, 104, 105, 106, 107];
+			const getHistoricalBars = jest.fn().mockResolvedValue(makeDailyBars(equityCloses));
+			const equityService = new NativeMarketAnalysisService({
+				now: () => BASE_TS + 80 * DAY_MS,
+				equityMarketDataService: {
+					ALLOWED_ADJUST_MODES: ['none', 'splits'],
+					getStatus: () => ({ configured: true, enabled: true }),
+					getHistoricalBars,
+				},
+			});
+
+			const cmp = await equityService.runStrategyResearch('compare_strategies', {
+				symbol: 'AAPL',
+				exchange: 'NASDAQ',
+				timeframe: '1D',
+				strategies: ['ema_cross'],
+			});
+			expect(getHistoricalBars).toHaveBeenCalledWith(expect.objectContaining({ adjust: 'splits' }));
+			expect(cmp.status).toBe('ok');
+			expect(cmp.price_basis).toMatchObject({
+				market_type: 'equity',
+				adjustment: 'splits',
+				adjustment_coverage: 'provider_split_adjusted',
+				dividends_modeled: false,
+				return_type: 'price_return',
+			});
+
+			const wf = await equityService.runStrategyResearch('walk_forward_backtest_strategy', {
+				symbol: 'AAPL',
+				exchange: 'NASDAQ',
+				timeframe: '1D',
+				strategy: 'ema_cross',
+				n_splits: 2,
+			});
+			expect(wf.status).toBe('ok');
+			expect(wf.price_basis).toMatchObject({
+				market_type: 'equity',
+				adjustment: 'splits',
+				adjustment_coverage: 'provider_split_adjusted',
+				dividends_modeled: false,
+				return_type: 'price_return',
+			});
+
+			const cryptoService = new NativeMarketAnalysisService({
+				fetchImpl: jest.fn().mockResolvedValue({
+					ok: true,
+					status: 200,
+					json: async () => makeBinanceKlines(40, 50000, 100),
+				}),
+			});
+			const cryptoBt = await cryptoService.runStrategyResearch('backtest_strategy', {
+				symbol: 'BTCUSDT',
+				exchange: 'BINANCE',
+				strategy: 'ema_cross',
+				timeframe: '1h',
+			});
+			expect(cryptoBt.status).toBe('ok');
+			expect(cryptoBt.price_basis).toEqual({
+				market_type: 'crypto',
+				adjustment: 'none',
+				adjustment_coverage: 'not_applicable',
+				adjustment_anchor: null,
+				dividends_modeled: false,
+				return_type: 'price_return',
+				splits_applied: 0,
+			});
+		});
+	});
 });

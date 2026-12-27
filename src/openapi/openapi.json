@@ -10310,7 +10310,17 @@
                       "type": "boolean"
                     },
                     "result": {
-                      "type": "object"
+                      "type": "object",
+                      "properties": {
+                        "price_basis": {
+                          "$ref": "#/components/schemas/ResearchPriceBasis"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "example": "unverified_corporate_action_adjustment",
+                          "description": "When supported=false and status=unsupported for equity research, indicates raw bars lack verified split/corporate-action coverage."
+                        }
+                      }
                     },
                     "requestId": {
                       "type": "string"
@@ -10516,7 +10526,17 @@
                       "type": "boolean"
                     },
                     "result": {
-                      "type": "object"
+                      "type": "object",
+                      "properties": {
+                        "price_basis": {
+                          "$ref": "#/components/schemas/ResearchPriceBasis"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "example": "unverified_corporate_action_adjustment",
+                          "description": "When supported=false and status=unsupported for equity research, indicates raw bars lack verified split/corporate-action coverage."
+                        }
+                      }
                     },
                     "requestId": {
                       "type": "string"
@@ -10719,7 +10739,17 @@
                       "type": "boolean"
                     },
                     "result": {
-                      "type": "object"
+                      "type": "object",
+                      "properties": {
+                        "price_basis": {
+                          "$ref": "#/components/schemas/ResearchPriceBasis"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "example": "unverified_corporate_action_adjustment",
+                          "description": "When supported=false and status=unsupported for equity research, indicates raw bars lack verified split/corporate-action coverage."
+                        }
+                      }
                     },
                     "requestId": {
                       "type": "string"
@@ -36513,6 +36543,48 @@
           },
           "processingTimeMs": {
             "type": "number"
+          }
+        }
+      },
+      "ResearchPriceBasis": {
+        "type": "object",
+        "description": "Price/corporate-action adjustment basis for strategy research results (#1711). Distinguishes unknown coverage from verified absence of splits and records whether dividends are modeled.",
+        "required": [
+          "market_type",
+          "adjustment",
+          "adjustment_coverage",
+          "adjustment_anchor",
+          "dividends_modeled",
+          "return_type",
+          "splits_applied"
+        ],
+        "properties": {
+          "market_type": {
+            "type": "string",
+            "enum": ["crypto", "equity"]
+          },
+          "adjustment": {
+            "type": "string",
+            "enum": ["none", "splits", "event_adjusted"]
+          },
+          "adjustment_coverage": {
+            "type": "string",
+            "enum": ["not_applicable", "unknown", "verified_none", "verified_splits", "provider_split_adjusted"]
+          },
+          "adjustment_anchor": {
+            "type": ["string", "null"],
+            "description": "ISO-8601 anchor timestamp when split-adjustment coverage is established, otherwise null."
+          },
+          "dividends_modeled": {
+            "type": "boolean"
+          },
+          "return_type": {
+            "type": "string",
+            "enum": ["price_return", "total_return"]
+          },
+          "splits_applied": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       }
