@@ -162,21 +162,27 @@ curl -sS -X POST "$TRADINGVIEW_MCP_URL/mcp" \
 
 ## 6. Binance Spot order rejected
 
-**Symptoms** — `BinanceOrderService` returns `ORDER_REJECTED` with `errorCode: -1021` (timestamp), `-2010` (balance), or `-1022` (signature); Sentry `provider: "binance-spot"`.
+**Symptoms** — `BinanceOrderService` returns `code: "BINANCE_ORDER_REJECTED"` (`ORDER_REJECTED` in audit telemetry) with bounded sanitized diagnostic fields `exchangeErrorCode` and `reasonCategory`:
+- `-1021` / `CLOCK_SKEW` — invalid timestamp (host clock drift vs Binance server time).
+- `-1003` / `RATE_LIMIT` — request-weight rate limit exceeded.
+- `-1015` or `-1034` / `ORDER_RATE_LIMIT` — exchange order/request rate throttling.
+- `-2010` / `EXCHANGE_REJECTED` — exchange business rejection (e.g. insufficient balance or filter rejection).
+- `null` / `UNKNOWN` — unclassified or malformed rejection (arbitrary upstream messages/payloads are never persisted or exposed).
 
 **First check (≤30 s)** —
 
 ```bash
 curl -s -H "x-api-key: $WEBHOOK_API_KEY" "$NOTIFY_BASE_URL/api/trading/binance/orders?limit=5" \
-  | jq '.orders[] | {symbol, status, errorCode, errorMessage}'
+  | jq '.orders[] | {symbol, status, errorCode, exchangeErrorCode, reasonCategory}'
 ```
 
 **Mitigation (≤5 min)** —
 
-1. If `errorCode: -1021`, sync the system clock (`chrony tracking`) and redeploy.
-2. If `errorCode: -2010`, the symbol is outside `BINANCE_TRADING_ALLOWED_SYMBOLS` or the notional exceeds `BINANCE_TRADING_MAX_NOTIONAL`; either whitelist it or raise the cap.
-3. If `errorCode: -1022`, the API secret rotated; update `BINANCE_API_SECRET` and redeploy.
-4. As a kill-switch, set `ENABLE_BINANCE_TRADING=false` to halt all new orders.
+1. If `reasonCategory: "CLOCK_SKEW"` (`exchangeErrorCode: -1021`), check host clock synchronization (`chrony tracking` or `timedatectl status`) and compare against read-only Binance server time (`curl -s https://api.binance.com/api/v3/time`). Do **not** widen `recvWindow` automatically or resubmit rejected/ambiguous orders without checking order status.
+2. If `reasonCategory: "RATE_LIMIT"` (`-1003`) or `"ORDER_RATE_LIMIT"` (`-1015`, `-1034`), pause submission and wait for the exchange limit window to reset; do not automatically resubmit.
+3. If `reasonCategory: "EXCHANGE_REJECTED"` (`-2010`), verify account balance, symbol permissions, and exchange filter requirements (and note local `BINANCE_TRADING_ALLOWED_SYMBOLS` / `BINANCE_TRADING_MAX_NOTIONAL` caps).
+4. If `reasonCategory: "UNKNOWN"`, inspect exchange status and order state manually before retrying; never resubmit ambiguous orders (`BINANCE_ORDER_STATUS_UNKNOWN`).
+5. As a kill-switch, set `ENABLE_BINANCE_TRADING=false` (or use `POST /api/trading/binance/pause`) to halt all new orders.
 
 **Verification** — `POST /api/trading/binance/orders` with a small test order returns `status: "NEW"`. `/api/status > dependencies.binanceTrading` reports `ready: true`.
 

@@ -186,7 +186,7 @@ function createBinanceBracketOrderStorageService({
 		}
 	}
 
-	async function updateReservation({ keyHash, state, orderListId, errorCode } = {}) {
+	async function updateReservation({ keyHash, state, orderListId, errorCode, exchangeErrorCode, reasonCategory } = {}) {
 		if (!/^[a-f0-9]{64}$/i.test(String(keyHash || '')) || !['SUBMITTED', 'COMPLETED', 'AMBIGUOUS', 'REJECTED', 'ABORTED_BEFORE_SUBMIT'].includes(state)) {
 			throw new BinanceBracketStorageError('Bracket reservation update is invalid', 'INVALID_ORDER_REQUEST', 400);
 		}
@@ -195,6 +195,12 @@ function createBinanceBracketOrderStorageService({
 		const update = { state, updatedAt: new Date(now()) };
 		if (Number.isSafeInteger(Number(orderListId)) && Number(orderListId) >= 0) update.orderListId = Number(orderListId);
 		if (typeof errorCode === 'string' && /^[A-Z0-9_]{1,80}$/.test(errorCode)) update.errorCode = errorCode;
+		if (typeof exchangeErrorCode === 'number' && Number.isSafeInteger(exchangeErrorCode) && exchangeErrorCode >= -999999 && exchangeErrorCode <= -1) {
+			update.exchangeErrorCode = exchangeErrorCode;
+		}
+		if (typeof reasonCategory === 'string' && /^[A-Z0-9_]{1,40}$/.test(reasonCategory)) {
+			update.reasonCategory = reasonCategory;
+		}
 		try {
 			await ref.set(update, { merge: true });
 			return update;

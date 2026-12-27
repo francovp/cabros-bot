@@ -216,4 +216,54 @@ describe('Binance Orders Audit Logging (GH-740)', () => {
 			}),
 		});
 	});
+
+	it('preserves sanitized exchangeErrorCode, reasonCategory, and recommendation in response and audit telemetry on rejection', async () => {
+		const { BinanceOrderRequestError } = require('../../src/services/trading/BinanceOrderService');
+		const rejection = new BinanceOrderRequestError('Binance rejected the order', 'BINANCE_ORDER_REJECTED', 400);
+		rejection.exchangeErrorCode = -1021;
+		rejection.reasonCategory = 'CLOCK_SKEW';
+		rejection.retryable = false;
+		rejection.recommendation = 'Check host clock synchronization (NTP / chrony / systemd-timesyncd) and compare against Binance server time via GET /api/v3/time.';
+		binanceOrderService.placeOrder = jest.fn().mockRejectedValue(rejection);
+
+		const req = {
+			body: {
+				symbol: 'BTCUSDT',
+				side: 'BUY',
+				type: 'LIMIT',
+				quantity: '0.1',
+				price: '100',
+				dryRun: false,
+			},
+			requestId: 'req-order-clock-skew',
+			headers: { 'x-api-key': 'valid-key' },
+		};
+		const res = {
+			status: jest.fn().mockReturnThis(),
+			json: jest.fn(),
+		};
+
+		await postBinanceOrder(req, res);
+
+		expect(res.status).toHaveBeenCalledWith(400);
+		expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+			success: false,
+			code: 'BINANCE_ORDER_REJECTED',
+			exchangeErrorCode: -1021,
+			reasonCategory: 'CLOCK_SKEW',
+			retryable: false,
+			recommendation: expect.stringContaining('/api/v3/time'),
+		}));
+		const rejectedEvent = auditEvents.find(
+			(e) => e.requestId === 'req-order-clock-skew' && e.category === AUDIT_CATEGORIES.ORDER_REJECTED,
+		);
+		expect(rejectedEvent).toBeDefined();
+		expect(rejectedEvent.details).toMatchObject({
+			symbol: 'BTCUSDT',
+			errorCode: 'BINANCE_ORDER_REJECTED',
+			exchangeErrorCode: -1021,
+			reasonCategory: 'CLOCK_SKEW',
+			dryRun: false,
+		});
+	});
 });
