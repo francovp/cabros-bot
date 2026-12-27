@@ -537,9 +537,13 @@ async function requestJson(path, params, timeoutOverride, requestOptions = {}) {
 			throw new EquityMarketDataError(reason, { status: response.status });
 		}
 
+		const validated = typeof requestOptions.validateResponse === 'function'
+			? requestOptions.validateResponse(body)
+			: body;
+
 		twelveDataCircuitBreaker.recordSuccess(probeToken);
 		recordReadinessSafely(() => _recordProviderSuccess());
-		return body;
+		return validated;
 	} catch (error) {
 		let normalized;
 		if (error instanceof EquityMarketDataError) {
@@ -550,7 +554,8 @@ async function requestJson(path, params, timeoutOverride, requestOptions = {}) {
 			normalized = new EquityMarketDataError(REASONS.UNAVAILABLE, { cause: error });
 		}
 		const requestSpecificRejection = normalized.status === 400 || normalized.status === 404;
-		if (normalized.reason !== REASONS.NO_DATA
+		const isNoData = normalized.reason === REASONS.NO_DATA;
+		if (!isNoData
 			&& normalized.reason !== REASONS.CIRCUIT_BREAKER_OPEN
 			&& !requestSpecificRejection) {
 			twelveDataCircuitBreaker.recordFailure(normalized, probeToken);
@@ -558,7 +563,7 @@ async function requestJson(path, params, timeoutOverride, requestOptions = {}) {
 			twelveDataCircuitBreaker.releaseProbe(probeToken);
 		}
 		recordReadinessSafely(() => _recordProviderFailure(normalized.reason, {
-			affectsReadiness: !requestSpecificRejection,
+			affectsReadiness: !requestSpecificRejection && !isNoData,
 		}));
 		throw normalized;
 	} finally {
@@ -593,25 +598,29 @@ function parseTimestamp(value) {
 async function getQuote({ symbol, exchange, timeoutMs, signal } = {}) {
 	const normSymbol = normalizeSymbol(symbol);
 	const queryExchange = resolveQueryExchange(exchange);
-	const body = await requestJson('/quote', { symbol: normSymbol, exchange: queryExchange }, timeoutMs, { signal });
-	const price = parsePrice(body.close ?? body.price);
-	if (price === null) {
-		throw new EquityMarketDataError(REASONS.INVALID_RESPONSE);
-	}
-	const change = body.change !== undefined && body.change !== null && body.change !== '' ? Number(body.change) : null;
-	const percentChange = body.percent_change !== undefined && body.percent_change !== null && body.percent_change !== '' ? Number(body.percent_change) : null;
+	return requestJson('/quote', { symbol: normSymbol, exchange: queryExchange }, timeoutMs, {
+		signal,
+		validateResponse: (body) => {
+			const price = parsePrice(body.close ?? body.price);
+			if (price === null) {
+				throw new EquityMarketDataError(REASONS.INVALID_RESPONSE);
+			}
+			const change = body.change !== undefined && body.change !== null && body.change !== '' ? Number(body.change) : null;
+			const percentChange = body.percent_change !== undefined && body.percent_change !== null && body.percent_change !== '' ? Number(body.percent_change) : null;
 
-	return {
-		symbol: body.symbol || normSymbol,
-		name: body.name || null,
-		exchange: body.exchange || queryExchange || null,
-		currency: body.currency || 'USD',
-		price,
-		change: Number.isFinite(change) ? change : null,
-		percentChange: Number.isFinite(percentChange) ? percentChange : null,
-		isMarketOpen: typeof body.is_market_open === 'boolean' ? body.is_market_open : null,
-		datetime: body.datetime || null,
-	};
+			return {
+				symbol: body.symbol || normSymbol,
+				name: body.name || null,
+				exchange: body.exchange || queryExchange || null,
+				currency: body.currency || 'USD',
+				price,
+				change: Number.isFinite(change) ? change : null,
+				percentChange: Number.isFinite(percentChange) ? percentChange : null,
+				isMarketOpen: typeof body.is_market_open === 'boolean' ? body.is_market_open : null,
+				datetime: body.datetime || null,
+			};
+		},
+	});
 }
 
 async function getEntryPrice({ symbol, exchange, timeoutMs } = {}) {
@@ -627,7 +636,7 @@ async function getHistoricalBars({ symbol, exchange, interval, startTime, endTim
 
 	const normSymbol = normalizeSymbol(symbol);
 	const queryExchange = resolveQueryExchange(exchange);
-	const body = await requestJson('/time_series', {
+	return requestJson('/time_series', {
 		symbol: normSymbol,
 		exchange: queryExchange,
 		interval: providerInterval,
@@ -637,33 +646,42 @@ async function getHistoricalBars({ symbol, exchange, interval, startTime, endTim
 		timezone: 'UTC',
 		adjust: 'none',
 		prepost: 'false',
-	}, timeoutMs, { signal });
+	}, timeoutMs, {
+		signal,
+		validateResponse: (body) => {
+			if (!Array.isArray(body.values)) {
+				throw new EquityMarketDataError(REASONS.INVALID_RESPONSE);
+			}
 
-	if (!Array.isArray(body.values)) {
-		throw new EquityMarketDataError(REASONS.INVALID_RESPONSE);
-	}
+			const parsedBars = body.values.map((value) => {
+				const timestamp = parseTimestamp(value && value.datetime);
+				const open = parsePrice(value && value.open);
+				const high = parsePrice(value && value.high);
+				const low = parsePrice(value && value.low);
+				const close = parsePrice(value && value.close);
+				if (timestamp === null || open === null || high === null || low === null || close === null) {
+					return null;
+				}
+				const rawVolume = value && value.volume !== undefined && value.volume !== null ? Number(value.volume) : null;
+				if (Number.isFinite(rawVolume) && rawVolume >= 0) {
+					return [timestamp, String(open), String(high), String(low), String(close), String(rawVolume)];
+				}
+				return [timestamp, String(open), String(high), String(low), String(close)];
+			}).filter(Boolean);
 
-	const bars = body.values.map((value) => {
-		const timestamp = parseTimestamp(value && value.datetime);
-		const open = parsePrice(value && value.open);
-		const high = parsePrice(value && value.high);
-		const low = parsePrice(value && value.low);
-		const close = parsePrice(value && value.close);
-		if (timestamp === null || open === null || high === null || low === null || close === null) {
-			return null;
-		}
-		const rawVolume = value && value.volume !== undefined && value.volume !== null ? Number(value.volume) : null;
-		if (Number.isFinite(rawVolume) && rawVolume >= 0) {
-			return [timestamp, String(open), String(high), String(low), String(close), String(rawVolume)];
-		}
-		return [timestamp, String(open), String(high), String(low), String(close)];
-	}).filter((bar) => bar && bar[0] >= startTime && bar[0] <= endTime);
+			if (body.values.length > 0 && parsedBars.length === 0) {
+				throw new EquityMarketDataError(REASONS.INVALID_RESPONSE);
+			}
 
-	if (bars.length === 0) {
-		throw new EquityMarketDataError(REASONS.NO_DATA);
-	}
+			const bars = parsedBars.filter((bar) => bar[0] >= startTime && bar[0] <= endTime);
 
-	return bars.sort((left, right) => left[0] - right[0]);
+			if (bars.length === 0) {
+				throw new EquityMarketDataError(REASONS.NO_DATA);
+			}
+
+			return bars.sort((left, right) => left[0] - right[0]);
+		},
+	});
 }
 
 module.exports = {
