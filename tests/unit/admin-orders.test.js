@@ -17,6 +17,7 @@ class FakeElement {
 		this.type = '';
 		this.id = '';
 		this.focusCount = 0;
+		this.parentNode = null;
 		Object.entries(attrs || {}).forEach(([key, value]) => {
 			if (key === 'text') {
 				this.textContent = String(value);
@@ -55,11 +56,17 @@ class FakeElement {
 
 	append(...nodes) {
 		nodes.forEach((node) => {
-			if (node !== null && node !== undefined) this.children.push(node);
+			if (node !== null && node !== undefined) {
+				if (node && typeof node === 'object') node.parentNode = this;
+				this.children.push(node);
+			}
 		});
 	}
 
 	replaceChildren(...nodes) {
+		this.children.forEach((child) => {
+			if (child && typeof child === 'object') child.parentNode = null;
+		});
 		this.children = [];
 		if (nodes.length === 0) this.textContent = '';
 		this.append(...nodes);
@@ -1221,13 +1228,34 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			confirmBtn.focus();
 			expect(activeElement).toBe(confirmBtn);
 
+			// Enforce browser connected-focus semantics after initial render.
+			const focusRoot = view;
+			const origSink = FakeElement.activeFocusSink;
+			FakeElement.activeFocusSink = (el) => {
+				if (!focusRoot.contains(el)) return;
+				activeElement = el;
+			};
+			activeElement = null;
+			confirmBtn.focus();
+			expect(activeElement).toBe(confirmBtn);
+
 			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
 			await flush();
 
 			const confirmAfter = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel');
+			const cancelAfter = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order');
 			expect(confirmAfter).not.toBeNull();
 			expect(activeElement).toBe(confirmAfter);
+			expect(view.contains(confirmAfter)).toBe(true);
 			expect(requests.map((r) => r.definition.method)).toEqual(['GET', 'GET']);
+
+			// Dismissing after an identical refresh must clear the current host and focus the current Cancel button.
+			const dismissAfter = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Dismiss');
+			await dismissAfter.emit('click');
+			expect(findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(activeElement).toBe(cancelAfter);
+			expect(view.contains(activeElement)).toBe(true);
+			FakeElement.activeFocusSink = origSink;
 		});
 
 		it('sets accessible attributes and supports Escape/Dismiss focus restoration', async () => {
@@ -1423,12 +1451,33 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			const dismissBtn = findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Dismiss');
 			expect(activeElement).toBe(dismissBtn);
 
-			// Identical refresh retains confirmation
+			// Identical refresh retains confirmation and restores focus only after reattaching the card
+			const origSink = FakeElement.activeFocusSink;
+			FakeElement.activeFocusSink = (el) => {
+				if (!view.contains(el)) return;
+				activeElement = el;
+			};
+			activeElement = null;
+			dismissBtn.focus();
+			expect(activeElement).toBe(dismissBtn);
+
 			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
 			await flush();
-			expect(findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).not.toBeNull();
+			const confirmAfterRefresh = findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel');
+			const dismissAfterRefresh = findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Dismiss');
+			const cancelAfterRefresh = findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Bracket Entry');
+			expect(confirmAfterRefresh).not.toBeNull();
+			expect(activeElement).toBe(dismissAfterRefresh);
+			expect(view.contains(dismissAfterRefresh)).toBe(true);
 
-			// Changed bracket invalidates confirmation
+			// Dismissing after identical refresh clears current host and focuses current Cancel Bracket Entry button
+			await dismissAfterRefresh.emit('click');
+			expect(findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(activeElement).toBe(cancelAfterRefresh);
+			FakeElement.activeFocusSink = origSink;
+
+			// Re-open, then changed bracket invalidates confirmation
+			await cancelAfterRefresh.emit('click');
 			bracket = baseBracket({ status: 'PARTIALLY_FILLED' });
 			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
 			await flush();

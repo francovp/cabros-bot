@@ -1502,6 +1502,7 @@
 			let matchedExistingConfirm = false;
 			let invalidatedReason = null;
 			let restoreCancelBtn = null;
+			let restoredFocusEl = null;
 
 			list.replaceChildren();
 			const sideFilter = trimFormValue(sideField.value).toUpperCase();
@@ -1615,22 +1616,26 @@
 							isActive: () => activeConfirm === token && isOperatorRole(deps),
 							onCancel: () => {
 								if (activeConfirm !== token) return;
+								const currentHost = token.host || confirmHost;
+								const currentTrigger = token.triggerBtn || cancelBtn;
 								clearActiveConfirm({ deactivate: true });
-								confirmHost.replaceChildren();
-								safeFocus(cancelBtn);
+								currentHost.replaceChildren();
+								safeFocus(currentTrigger);
 							},
 							onConfirm: async () => {
 								if (activeConfirm !== token || !isOperatorRole(deps)) return;
+								const currentHost = token.host || confirmHost;
+								const currentTrigger = token.triggerBtn || cancelBtn;
 								clearActiveConfirm({ deactivate: true });
 								const data = await sendRequest({
 									definition: { method: 'DELETE', path: '/api/trading/binance/orders', label: 'Cancel order', requiredRole: 'admin.operator' },
 									path: '/api/trading/binance/orders',
 									body: cancelCheck.payload,
-									button: cancelBtn,
+									button: currentTrigger,
 									output,
 									formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 								});
-								confirmHost.replaceChildren();
+								currentHost.replaceChildren();
 								if (data && data.success) {
 									load();
 								}
@@ -1658,8 +1663,8 @@
 							priorConfirm.host = confirmHost;
 							priorConfirm.triggerBtn = cancelBtn;
 							confirmHost.replaceChildren(priorConfirm.panel);
-							if (prevFocusRole === 'confirm') safeFocus(priorConfirm.panel.confirmBtn);
-							else if (prevFocusRole === 'dismiss') safeFocus(priorConfirm.panel.dismissBtn);
+							if (prevFocusRole === 'confirm') restoredFocusEl = priorConfirm.panel.confirmBtn;
+							else if (prevFocusRole === 'dismiss') restoredFocusEl = priorConfirm.panel.dismissBtn;
 						} else {
 							invalidatedReason = 'order_changed';
 							restoreCancelBtn = cancelBtn;
@@ -1679,6 +1684,10 @@
 				card.append(rowActions, confirmHost, observeHost);
 				list.append(card);
 			});
+
+			if (restoredFocusEl) {
+				safeFocus(restoredFocusEl);
+			}
 
 			if (priorConfirm && !matchedExistingConfirm) {
 				const reason = invalidatedReason || (!isOperator ? 'role_changed' : (
@@ -1841,6 +1850,7 @@
 			let matchedExistingConfirm = false;
 			let invalidatedReason = null;
 			let restoreCancelBtn = null;
+			let restoredFocusEl = null;
 
 			list.replaceChildren();
 			const isOperator = isOperatorRole(deps);
@@ -1986,22 +1996,26 @@
 							isActive: () => activeConfirm === token && isOperatorRole(deps) && isEnvironmentMatched(bracket),
 							onCancel: () => {
 								if (activeConfirm !== token) return;
+								const currentHost = token.host || confirmHost;
+								const currentTrigger = token.triggerBtn || cancelBtn;
 								clearActiveConfirm({ deactivate: true });
-								confirmHost.replaceChildren();
-								safeFocus(cancelBtn);
+								currentHost.replaceChildren();
+								safeFocus(currentTrigger);
 							},
 							onConfirm: async () => {
 								if (activeConfirm !== token || !isOperatorRole(deps) || !isEnvironmentMatched(bracket)) return;
+								const currentHost = token.host || confirmHost;
+								const currentTrigger = token.triggerBtn || cancelBtn;
 								clearActiveConfirm({ deactivate: true });
 								const data = await sendRequest({
 									definition: { method: 'DELETE', path: '/api/trading/binance/orders', label: 'Cancel bracket entry', requiredRole: 'admin.operator' },
 									path: '/api/trading/binance/orders',
 									body: built.payload,
-									button: cancelBtn,
+									button: currentTrigger,
 									output,
 									formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 								});
-								confirmHost.replaceChildren();
+								currentHost.replaceChildren();
 								if (data && data.success) load({ append: false });
 							},
 						}, deps);
@@ -2025,8 +2039,8 @@
 							priorConfirm.host = confirmHost;
 							priorConfirm.triggerBtn = cancelBtn;
 							confirmHost.replaceChildren(priorConfirm.panel);
-							if (prevFocusRole === 'confirm') safeFocus(priorConfirm.panel.confirmBtn);
-							else if (prevFocusRole === 'dismiss') safeFocus(priorConfirm.panel.dismissBtn);
+							if (prevFocusRole === 'confirm') restoredFocusEl = priorConfirm.panel.confirmBtn;
+							else if (prevFocusRole === 'dismiss') restoredFocusEl = priorConfirm.panel.dismissBtn;
 						} else {
 							invalidatedReason = priorConfirm.environment !== identity.environment
 								? 'environment_changed'
@@ -2041,6 +2055,10 @@
 				card.append(rowActions, confirmHost, observeHost);
 				list.append(card);
 			});
+
+			if (restoredFocusEl) {
+				safeFocus(restoredFocusEl);
+			}
 
 			if (priorConfirm && !matchedExistingConfirm) {
 				const reason = invalidatedReason || (!isOperator ? 'role_changed' : (
