@@ -364,6 +364,18 @@
 		'orders.sse.live': 'Live SSE sync active',
 		'orders.sse.disconnected': 'SSE unavailable',
 		'orders.sse.lastEvent': 'Last sync: {event}',
+		'orders.sse.connecting': 'SSE connecting…',
+		'orders.sse.reconnecting': 'SSE reconnecting…',
+		'orders.sse.connected': 'SSE connected',
+		'orders.sse.snapshotCurrent': 'Snapshot current',
+		'orders.sse.snapshotStale': 'Snapshot stale ({reason})',
+		'orders.sse.snapshotPending': 'Snapshot loading…',
+		'orders.sse.lastGet': 'Last GET: {time}',
+		'orders.sse.lastSse': 'Last SSE: {event} ({time})',
+		'orders.sse.reasonDisconnected': 'SSE disconnected',
+		'orders.sse.reasonConnecting': 'SSE reconnecting',
+		'orders.sse.reasonRefreshFailed': 'refresh failed',
+		'orders.sse.reasonAwaitingResync': 'resync pending',
 	};
 
 	const es = {
@@ -715,6 +727,18 @@
 		'orders.sse.live': 'Sincronización SSE activa',
 		'orders.sse.disconnected': 'SSE no disponible',
 		'orders.sse.lastEvent': 'Última sync: {event}',
+		'orders.sse.connecting': 'SSE conectando…',
+		'orders.sse.reconnecting': 'SSE reconectando…',
+		'orders.sse.connected': 'SSE conectado',
+		'orders.sse.snapshotCurrent': 'Snapshot actual',
+		'orders.sse.snapshotStale': 'Snapshot desactualizado ({reason})',
+		'orders.sse.snapshotPending': 'Cargando snapshot…',
+		'orders.sse.lastGet': 'Último GET: {time}',
+		'orders.sse.lastSse': 'Último SSE: {event} ({time})',
+		'orders.sse.reasonDisconnected': 'SSE desconectado',
+		'orders.sse.reasonConnecting': 'SSE reconectando',
+		'orders.sse.reasonRefreshFailed': 'falló actualización',
+		'orders.sse.reasonAwaitingResync': 'resincronización pendiente',
 	};
 
 	const locales = { en, es };

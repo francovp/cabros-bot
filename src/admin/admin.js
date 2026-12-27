@@ -858,6 +858,15 @@ let sseAbortController = null;
 let sseReconnectTimer = null;
 let sseReconnectAttempts = 0;
 const sseListeners = new Set();
+const sseStateListeners = new Set();
+const sseTransportState = {
+	state: 'disconnected',
+	label: 'Offline',
+	reconnected: false,
+	everConnected: false,
+	connectionSeq: 0,
+	updatedAt: null,
+};
 const MAX_SSE_RECONNECT_DELAY_MS = 30000;
 // Bounds the SSE handshake only, not the stream body. An event stream is
 // legitimately idle between events, so this must not become a read deadline.
@@ -892,6 +901,24 @@ const scheduleSseReconnect = (retryAfterMs = null) => {
 	}, delay);
 };
 
+const getSseState = () => ({ ...sseTransportState });
+
+const onSseState = (handler) => {
+	if (typeof handler !== 'function') return () => {};
+	sseStateListeners.add(handler);
+	return () => sseStateListeners.delete(handler);
+};
+
+const notifySseState = (snapshot) => {
+	sseStateListeners.forEach((listener) => {
+		try {
+			listener({ ...snapshot });
+		} catch (error) {
+			console.error('SSE state listener error:', error);
+		}
+	});
+};
+
 const onSseEvent = (handler) => {
 	sseListeners.add(handler);
 	return () => sseListeners.delete(handler);
@@ -908,12 +935,30 @@ const dispatchSseEvent = (type, data) => {
 };
 
 const updateSseIndicator = (state, label) => {
+	const previousState = sseTransportState.state;
+	const previousLabel = sseTransportState.label;
+	const isNewConnection = state === 'connected' && previousState !== 'connected';
+	const reconnected = isNewConnection && sseTransportState.everConnected;
+	sseTransportState.state = state;
+	sseTransportState.label = label;
+	sseTransportState.reconnected = reconnected;
+	if (isNewConnection) {
+		sseTransportState.connectionSeq += 1;
+		sseTransportState.everConnected = true;
+	}
+	sseTransportState.updatedAt = new Date().toISOString();
+
 	const indicator = getElement('sse-status');
 	const labelEl = getElement('sse-label');
-	if (!indicator) return;
-	indicator.className = `sse-indicator ${state}`;
-	indicator.title = `Real-time stream: ${label}`;
+	if (indicator) {
+		indicator.className = `sse-indicator ${state}`;
+		indicator.title = `Real-time stream: ${label}`;
+	}
 	if (labelEl) labelEl.textContent = label;
+
+	if (state !== previousState || label !== previousLabel) {
+		notifySseState(sseTransportState);
+	}
 };
 
 const showToast = (message, type = 'info', durationMs = 4000) => {
@@ -946,6 +991,7 @@ const disconnectSse = () => {
 		sseAbortController = null;
 	}
 	sseReconnectAttempts = 0;
+	sseTransportState.everConnected = false;
 	updateSseIndicator('disconnected', 'Offline');
 };
 
@@ -5034,6 +5080,8 @@ const createOrdersDeps = () => ({
 	createResultTable,
 	canPerformMutation,
 	onSseEvent,
+	onSseState,
+	getSseState,
 	readConsoleParams,
 	onDetach: (fn) => { detachActiveViewPoll = fn; },
 	t: (typeof window !== 'undefined' && window.CabrosAdminI18n && window.CabrosAdminI18n.t) || undefined,

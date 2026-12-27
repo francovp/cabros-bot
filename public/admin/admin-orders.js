@@ -1422,20 +1422,29 @@
 			if (symbolValue) {
 				if (!ORDER_LIST_QUERY_VALIDATION.symbol(symbolValue)) {
 					showError(output, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
-					return;
+					return { ok: false, skipped: true };
 				}
 				query.symbol = symbolValue;
 			}
-			const data = await sendRequest({
-				definition: { method: 'GET', path: '/api/trading/binance/orders/open', label: 'Load open orders', requiredRole: 'admin.viewer' },
-				path: '/api/trading/binance/orders/open',
-				query,
-				button: refreshBtn,
-				output,
-				isCurrent: () => current === requestVersion,
-				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
-			});
-			if (current !== requestVersion || !data) return;
+			let data;
+			try {
+				data = await sendRequest({
+					definition: { method: 'GET', path: '/api/trading/binance/orders/open', label: 'Load open orders', requiredRole: 'admin.viewer' },
+					path: '/api/trading/binance/orders/open',
+					query,
+					button: refreshBtn,
+					output,
+					isCurrent: () => current === requestVersion,
+					formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+				});
+			} catch (err) {
+				if (current !== requestVersion) return { ok: false, skipped: true };
+				const message = (err && err.message) ? err.message : 'Failed to load open orders.';
+				showError(output, message);
+				return { ok: false, stale: true, error: message };
+			}
+			if (current !== requestVersion) return { ok: false, skipped: true };
+			if (!data) return { ok: false, stale: true };
 			lastEnvironment = data.environment || lastEnvironment;
 			envBadge.replaceChildren(formatOrderEnvironment(lastEnvironment, { element }));
 			lastOrders = Array.isArray(data.orders) ? data.orders : [];
@@ -1461,6 +1470,11 @@
 			}
 
 			renderOrders();
+			return { ok: true, environment: lastEnvironment };
+		};
+
+		const cancelInFlight = () => {
+			requestVersion += 1;
 		};
 
 		toolbar.addEventListener('submit', (event) => {
@@ -1469,7 +1483,7 @@
 		});
 		sideField.addEventListener('change', renderOrders);
 
-		return { element: panel, load };
+		return { element: panel, load, cancelInFlight };
 	}
 
 	function createBracketsTab(deps = {}, state = {}) {
@@ -1665,23 +1679,32 @@
 			if (symbolValue) {
 				if (!ORDER_LIST_QUERY_VALIDATION.symbol(symbolValue)) {
 					showError(output, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
-					return;
+					return { ok: false, skipped: true };
 				}
 				query.symbol = symbolValue;
 			}
 			const envValue = trimFormValue(envField.value);
 			if (envValue) query.environment = envValue;
 			if (append && nextCursor) query.cursor = nextCursor;
-			const data = await sendRequest({
-				definition: { method: 'GET', path: '/api/trading/binance/brackets', label: 'Load active brackets', requiredRole: 'admin.viewer' },
-				path: '/api/trading/binance/brackets',
-				query,
-				button: append ? loadMoreBtn : refreshBtn,
-				output,
-				isCurrent: () => current === requestVersion,
-				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
-			});
-			if (current !== requestVersion || !data) return;
+			let data;
+			try {
+				data = await sendRequest({
+					definition: { method: 'GET', path: '/api/trading/binance/brackets', label: 'Load active brackets', requiredRole: 'admin.viewer' },
+					path: '/api/trading/binance/brackets',
+					query,
+					button: append ? loadMoreBtn : refreshBtn,
+					output,
+					isCurrent: () => current === requestVersion,
+					formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+				});
+			} catch (err) {
+				if (current !== requestVersion) return { ok: false, skipped: true };
+				const message = (err && err.message) ? err.message : 'Failed to load active brackets.';
+				showError(output, message);
+				return { ok: false, stale: true, error: message };
+			}
+			if (current !== requestVersion) return { ok: false, skipped: true };
+			if (!data) return { ok: false, stale: true };
 			if (!envValue && data.environment) {
 				activeEnvironment = trimFormValue(data.environment).toLowerCase();
 			}
@@ -1697,6 +1720,11 @@
 				state.onCountUpdate('brackets', countLabel);
 			}
 			renderBrackets(loadedBrackets);
+			return { ok: true, environment: activeEnvironment || data.environment || null };
+		};
+
+		const cancelInFlight = () => {
+			requestVersion += 1;
 		};
 
 		toolbar.addEventListener('submit', (event) => {
@@ -1707,7 +1735,7 @@
 		});
 		loadMoreBtn.addEventListener('click', () => load({ append: true }));
 
-		return { element: panel, load };
+		return { element: panel, load, cancelInFlight };
 	}
 
 	function createHistoryTab(deps = {}) {
@@ -2059,20 +2087,29 @@
 			if (symbolValue) {
 				if (!ORDER_LIST_QUERY_VALIDATION.symbol(symbolValue)) {
 					showError(output, 'Symbol must be a Binance Spot symbol such as BTCUSDT.');
-					return;
+					return { ok: false, skipped: true };
 				}
 				query.symbol = symbolValue;
 			}
-			const data = await sendRequest({
-				definition: { method: 'GET', path: '/api/trading/binance/reconciliation', label: 'Load reconciliation queue', requiredRole: 'admin.viewer' },
-				path: '/api/trading/binance/reconciliation',
-				query,
-				button: refreshBtn,
-				output,
-				isCurrent: () => current === requestVersion,
-				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
-			});
-			if (current !== requestVersion || !data) return;
+			let data;
+			try {
+				data = await sendRequest({
+					definition: { method: 'GET', path: '/api/trading/binance/reconciliation', label: 'Load reconciliation queue', requiredRole: 'admin.viewer' },
+					path: '/api/trading/binance/reconciliation',
+					query,
+					button: refreshBtn,
+					output,
+					isCurrent: () => current === requestVersion,
+					formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+				});
+			} catch (err) {
+				if (current !== requestVersion) return { ok: false, skipped: true };
+				const message = (err && err.message) ? err.message : 'Failed to load reconciliation queue.';
+				showError(output, message);
+				return { ok: false, stale: true, error: message };
+			}
+			if (current !== requestVersion) return { ok: false, skipped: true };
+			if (!data) return { ok: false, stale: true };
 			const reservations = Array.isArray(data.reservations) ? data.reservations : [];
 			const ambiguousCount = typeof data.ambiguousCount === 'number' ? data.ambiguousCount : reservations.length;
 			if (typeof state.onCountUpdate === 'function') {
@@ -2081,7 +2118,7 @@
 			listHost.replaceChildren();
 			if (!reservations.length) {
 				listHost.append(createEmptyState(t('orders.reconciliation.empty', { default: 'No indeterminate reservations awaiting reconciliation.' })));
-				return;
+				return { ok: true };
 			}
 			reservations.forEach((res) => {
 				const card = element('article', { className: 'operation-card order-card' });
@@ -2102,6 +2139,11 @@
 				card.append(inspectBtn);
 				listHost.append(card);
 			});
+			return { ok: true };
+		};
+
+		const cancelInFlight = () => {
+			requestVersion += 1;
 		};
 
 		toolbar.addEventListener('submit', (event) => {
@@ -2109,7 +2151,7 @@
 			load();
 		});
 
-		return { element: panel, load };
+		return { element: panel, load, cancelInFlight };
 	}
 
 	function createTicketTab(deps = {}) {
@@ -2138,9 +2180,35 @@
 	}
 
 	function createOrdersView(deps = {}) {
-		const { element, onSseEvent, onDetach } = deps;
+		const { element, onSseEvent, onSseState, getSseState, onDetach } = deps;
 		const t = resolveT(deps);
 		const wrap = element('div', { className: 'dashboard orders-view orders-desk' });
+
+		const LIVE_SYNC_TABS = new Set(['open', 'brackets', 'reconciliation']);
+		const normalizeTransportState = (raw) => {
+			const val = trimFormValue(raw).toLowerCase();
+			if (val === 'connected') return 'connected';
+			if (val === 'connecting') return 'connecting';
+			return 'disconnected';
+		};
+		const hasTransportApi = typeof onSseState === 'function' || typeof getSseState === 'function';
+		const initialSnapshot = typeof getSseState === 'function' ? defaultAsObject(getSseState()) : {};
+		let transportState = hasTransportApi
+			? normalizeTransportState(initialSnapshot.state)
+			: 'disconnected';
+		let everConnected = transportState === 'connected';
+		let sawDisconnectOrGap = transportState !== 'connected';
+		let lastSnapshotAt = null;
+		let lastSseEvent = null;
+		let lastEnvironment = null;
+		let isStale = true;
+		let staleReason = transportState === 'connecting' ? 'sse-connecting' : 'sse-disconnected';
+		let lastRefreshError = null;
+		let isDestroyed = false;
+		let viewEpoch = 0;
+		let inFlightRefresh = false;
+		let inFlightTab = null;
+		let pendingResync = false;
 
 		const header = element('header', { className: 'orders-desk-header' });
 		const titleBlock = element('div');
@@ -2154,11 +2222,17 @@
 		const statusStrip = element('div', { className: 'orders-desk-status' });
 		const sseBadge = element('span', {
 			className: 'status-badge status-disabled',
-			text: typeof onSseEvent === 'function'
-				? t('orders.sse.live', { default: 'Live SSE sync active' })
-				: t('orders.sse.disconnected', { default: 'SSE unavailable' }),
+			text: t('orders.sse.disconnected', { default: 'SSE unavailable' }),
 		});
-		statusStrip.append(sseBadge);
+		const freshnessBadge = element('span', {
+			className: 'status-badge status-disabled',
+			text: t('orders.sse.snapshotPending', { default: 'Snapshot loading…' }),
+		});
+		const syncMeta = element('span', {
+			className: 'hint orders-sync-meta',
+			text: t('orders.sse.lastGet', { default: 'Last GET: {time}', time: '—' }),
+		});
+		statusStrip.append(sseBadge, freshnessBadge, syncMeta);
 		if (!isOperatorRole(deps)) {
 			statusStrip.append(element('span', {
 				className: 'status-badge status-disabled',
@@ -2166,6 +2240,72 @@
 			}));
 		}
 		header.append(titleBlock, statusStrip);
+
+		const formatStaleReason = (reason) => {
+			if (reason === 'refresh-failed') {
+				return t('orders.sse.reasonRefreshFailed', { default: 'refresh failed' });
+			}
+			if (reason === 'awaiting-resync') {
+				return t('orders.sse.reasonAwaitingResync', { default: 'resync pending' });
+			}
+			if (reason === 'sse-connecting') {
+				return t('orders.sse.reasonConnecting', { default: 'SSE reconnecting' });
+			}
+			return t('orders.sse.reasonDisconnected', { default: 'SSE disconnected' });
+		};
+
+		const renderSyncStatus = () => {
+			// Transport badge reflects connection health only — never snapshot freshness.
+			if (!hasTransportApi && typeof onSseEvent !== 'function') {
+				sseBadge.className = 'status-badge status-disabled';
+				sseBadge.textContent = t('orders.sse.disconnected', { default: 'SSE unavailable' });
+			} else if (transportState === 'connected') {
+				sseBadge.className = 'status-badge status-ready';
+				sseBadge.textContent = t('orders.sse.connected', { default: 'SSE connected' });
+			} else if (transportState === 'connecting') {
+				sseBadge.className = 'status-badge status-warn';
+				sseBadge.textContent = everConnected
+					? t('orders.sse.reconnecting', { default: 'SSE reconnecting…' })
+					: t('orders.sse.connecting', { default: 'SSE connecting…' });
+			} else {
+				sseBadge.className = 'status-badge status-disabled';
+				sseBadge.textContent = t('orders.sse.disconnected', { default: 'SSE unavailable' });
+			}
+
+			const snapshotFresh = transportState === 'connected' && !isStale && Boolean(lastSnapshotAt);
+			if (!lastSnapshotAt && !lastRefreshError) {
+				freshnessBadge.className = 'status-badge status-disabled';
+				freshnessBadge.textContent = t('orders.sse.snapshotPending', { default: 'Snapshot loading…' });
+			} else if (snapshotFresh) {
+				freshnessBadge.className = 'status-badge status-ready';
+				freshnessBadge.textContent = t('orders.sse.snapshotCurrent', { default: 'Snapshot current' });
+			} else {
+				const reasonKey = staleReason || (transportState !== 'connected'
+					? (transportState === 'connecting' ? 'sse-connecting' : 'sse-disconnected')
+					: 'awaiting-resync');
+				freshnessBadge.className = reasonKey === 'refresh-failed'
+					? 'status-badge status-danger'
+					: 'status-badge status-warn';
+				freshnessBadge.textContent = t('orders.sse.snapshotStale', {
+					default: 'Snapshot stale ({reason})',
+					reason: formatStaleReason(reasonKey),
+				});
+			}
+			freshnessBadge.title = lastRefreshError ? String(lastRefreshError) : '';
+
+			const getPart = t('orders.sse.lastGet', {
+				default: 'Last GET: {time}',
+				time: lastSnapshotAt || '—',
+			});
+			const ssePart = lastSseEvent
+				? t('orders.sse.lastSse', {
+					default: 'Last SSE: {event} ({time})',
+					event: lastSseEvent.type,
+					time: lastSseEvent.at,
+				})
+				: '';
+			syncMeta.textContent = ssePart ? `${getPart} · ${ssePart}` : getPart;
+		};
 
 		const tabBar = element('div', { className: 'orders-tabs', role: 'tablist' });
 		const tabButtons = {};
@@ -2210,9 +2350,104 @@
 			panelHost.append(panelEl);
 		});
 
+		const cancelAllInFlight = () => {
+			viewEpoch += 1;
+			inFlightRefresh = false;
+			inFlightTab = null;
+			pendingResync = false;
+			Object.values(panels).forEach((panel) => {
+				if (panel && typeof panel.cancelInFlight === 'function') {
+					panel.cancelInFlight();
+				}
+			});
+		};
+
+		const requestActiveRefresh = async (reason = 'manual') => {
+			if (isDestroyed) return;
+			const target = activeTab;
+			const panel = panels[target];
+			if (!panel || typeof panel.load !== 'function') return;
+
+			if (LIVE_SYNC_TABS.has(target)) {
+				isStale = true;
+				if (transportState !== 'connected') {
+					staleReason = transportState === 'connecting' ? 'sse-connecting' : 'sse-disconnected';
+				} else if (reason === 'reconnect' || reason !== 'manual') {
+					staleReason = 'awaiting-resync';
+				}
+				renderSyncStatus();
+			}
+
+			if (inFlightRefresh && inFlightTab === target) {
+				pendingResync = true;
+				return;
+			}
+
+			const myEpoch = viewEpoch;
+			inFlightRefresh = true;
+			inFlightTab = target;
+
+			try {
+				const result = await Promise.resolve(panel.load());
+				if (isDestroyed || myEpoch !== viewEpoch || activeTab !== target) return;
+				if (LIVE_SYNC_TABS.has(target)) {
+					if (result && result.ok) {
+						if (result.environment) {
+							if (lastEnvironment && result.environment !== lastEnvironment) {
+								// Environment changed: clear stale error/event hints from prior environment.
+								lastSseEvent = null;
+							}
+							lastEnvironment = result.environment;
+						}
+						lastSnapshotAt = new Date().toISOString();
+						lastRefreshError = null;
+						isStale = transportState !== 'connected';
+						staleReason = isStale
+							? (transportState === 'connecting' ? 'sse-connecting' : 'sse-disconnected')
+							: null;
+					} else if (!result || !result.skipped) {
+						isStale = true;
+						staleReason = 'refresh-failed';
+						lastRefreshError = (result && result.error) || 'Failed to refresh authoritative snapshot.';
+					}
+					renderSyncStatus();
+				}
+			} catch (err) {
+				if (isDestroyed || myEpoch !== viewEpoch || activeTab !== target) return;
+				if (LIVE_SYNC_TABS.has(target)) {
+					isStale = true;
+					staleReason = 'refresh-failed';
+					lastRefreshError = (err && err.message) ? err.message : 'Failed to refresh authoritative snapshot.';
+					renderSyncStatus();
+				}
+			} finally {
+				if (myEpoch === viewEpoch) {
+					inFlightRefresh = false;
+					inFlightTab = null;
+					if (pendingResync && !isDestroyed && LIVE_SYNC_TABS.has(activeTab)) {
+						pendingResync = false;
+						// Coalesce burst into a single trailing refresh.
+						requestActiveRefresh('coalesced-resync');
+					}
+				}
+			}
+		};
+
 		const activateTab = (tabKey, { autoLoad = true } = {}) => {
 			const target = DESK_TABS.includes(tabKey) ? tabKey : 'open';
+			const changed = target !== activeTab;
 			activeTab = target;
+			if (changed) {
+				pendingResync = false;
+				if (LIVE_SYNC_TABS.has(target)) {
+					lastSnapshotAt = null;
+					lastRefreshError = null;
+					isStale = true;
+					staleReason = transportState === 'connected'
+						? 'awaiting-resync'
+						: (transportState === 'connecting' ? 'sse-connecting' : 'sse-disconnected');
+				}
+			}
 			tabDefs.forEach(([key]) => {
 				const btn = tabButtons[key];
 				const isActive = key === target;
@@ -2223,8 +2458,13 @@
 				panelEl.hidden = !isActive;
 				panelEl.setAttribute('aria-hidden', isActive ? 'false' : 'true');
 			});
+			renderSyncStatus();
 			if (autoLoad && typeof panels[target].load === 'function') {
-				Promise.resolve(panels[target].load()).catch(() => {});
+				if (LIVE_SYNC_TABS.has(target)) {
+					requestActiveRefresh('tab-activate');
+				} else {
+					Promise.resolve(panels[target].load()).catch(() => {});
+				}
 			}
 		};
 
@@ -2248,14 +2488,43 @@
 		});
 
 		wrap.append(header, tabBar, panelHost);
+		renderSyncStatus();
 		activateTab(activeTab, { autoLoad: true });
+
+		let unsubscribeSseState = null;
+		if (typeof onSseState === 'function') {
+			unsubscribeSseState = onSseState((next = {}) => {
+				if (isDestroyed) return;
+				const nextState = normalizeTransportState(next.state);
+				const prevState = transportState;
+				transportState = nextState;
+
+				if (nextState === 'connected') {
+					const isReconnect = (prevState !== 'connected')
+						&& (Boolean(next.reconnected) || everConnected || sawDisconnectOrGap);
+					everConnected = true;
+					sawDisconnectOrGap = false;
+					renderSyncStatus();
+					if (isReconnect && LIVE_SYNC_TABS.has(activeTab)) {
+						// Authoritative resync after reconnect without waiting for another event.
+						requestActiveRefresh('reconnect');
+					}
+					return;
+				}
+
+				sawDisconnectOrGap = true;
+				isStale = true;
+				staleReason = nextState === 'connecting' ? 'sse-connecting' : 'sse-disconnected';
+				renderSyncStatus();
+			});
+		}
 
 		let unsubscribeSse = null;
 		if (typeof onSseEvent === 'function') {
 			unsubscribeSse = onSseEvent((eventType, payload) => {
+				if (isDestroyed) return;
 				if (!ORDER_SSE_EVENTS.includes(eventType)) return;
-				sseBadge.textContent = t('orders.sse.lastEvent', { default: 'Last sync: {event}', event: eventType });
-				sseBadge.className = 'status-badge status-ready';
+				lastSseEvent = { type: eventType, at: new Date().toISOString() };
 				if (eventType === 'trading-reconciliation-updated') {
 					const data = defaultAsObject(payload);
 					const rawCount = data.ambiguousReservationsCount !== undefined
@@ -2265,31 +2534,68 @@
 						updateBadge('reconciliation', rawCount);
 					}
 					if (activeTab === 'reconciliation') {
-						Promise.resolve(panels.reconciliation.load()).catch(() => {});
+						requestActiveRefresh(eventType);
+					} else {
+						renderSyncStatus();
 					}
 				} else if (eventType === 'trading-order-updated') {
-					if (activeTab === 'open') Promise.resolve(panels.open.load()).catch(() => {});
-					else if (activeTab === 'brackets') Promise.resolve(panels.brackets.load()).catch(() => {});
+					if (activeTab === 'open' || activeTab === 'brackets') {
+						requestActiveRefresh(eventType);
+					} else {
+						renderSyncStatus();
+					}
 				} else if (eventType === 'auto-trade-outcome') {
-					if (activeTab === 'open') Promise.resolve(panels.open.load()).catch(() => {});
-					else if (activeTab === 'brackets') Promise.resolve(panels.brackets.load()).catch(() => {});
-					else if (activeTab === 'reconciliation') Promise.resolve(panels.reconciliation.load()).catch(() => {});
+					if (activeTab === 'open' || activeTab === 'brackets' || activeTab === 'reconciliation') {
+						requestActiveRefresh(eventType);
+					} else {
+						renderSyncStatus();
+					}
 				}
 			});
 		}
 
+		const resetForAuthChange = () => {
+			cancelAllInFlight();
+			lastSnapshotAt = null;
+			lastSseEvent = null;
+			lastEnvironment = null;
+			lastRefreshError = null;
+			isStale = true;
+			staleReason = 'sse-disconnected';
+			transportState = 'disconnected';
+			sawDisconnectOrGap = true;
+			renderSyncStatus();
+		};
+
 		const destroy = () => {
+			isDestroyed = true;
+			cancelAllInFlight();
 			if (typeof unsubscribeSse === 'function') {
 				unsubscribeSse();
 				unsubscribeSse = null;
+			}
+			if (typeof unsubscribeSseState === 'function') {
+				unsubscribeSseState();
+				unsubscribeSseState = null;
 			}
 		};
 		if (typeof onDetach === 'function') {
 			onDetach(destroy);
 		}
 		wrap.destroy = destroy;
+		wrap.cancelInFlight = cancelAllInFlight;
+		wrap.resetForAuthChange = resetForAuthChange;
 		wrap.activateTab = activateTab;
 		wrap.getActiveTab = () => activeTab;
+		wrap.getSyncState = () => ({
+			transportState,
+			stale: isStale,
+			staleReason,
+			lastSnapshotAt,
+			lastSseEvent: lastSseEvent ? { ...lastSseEvent } : null,
+			lastRefreshError,
+			environment: lastEnvironment,
+		});
 
 		return wrap;
 	}

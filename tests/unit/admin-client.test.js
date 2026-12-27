@@ -852,6 +852,94 @@ describe('admin browser client', () => {
 		expect(browser.timers.size).toBe(1);
 	});
 
+	it('emits SSE transport lifecycle transitions and reconnect flags without duplicating event: connected (#1707)', async () => {
+		const streams = [];
+		const makeControlledStream = () => {
+			let controller = null;
+			const encoder = new TextEncoder();
+			const body = new ReadableStream({
+				start(ctrl) {
+					controller = ctrl;
+				},
+			});
+			const entry = {
+				push: (text) => controller.enqueue(encoder.encode(text)),
+				close: () => controller.close(),
+				response: {
+					ok: true,
+					status: 200,
+					headers: { get: () => null },
+					body,
+				},
+			};
+			streams.push(entry);
+			return entry;
+		};
+
+		const browser = createBrowser({
+			fetchImpl: async (url) => {
+				if (url === '/openapi.json') return response(contract);
+				if (url === '/api/admin/events') return makeControlledStream().response;
+				if (url === '/api/trading/binance/orders/open') {
+					return response({ success: true, environment: 'testnet', orders: [], count: 0, symbolsQueried: [], errors: [] });
+				}
+				return response({});
+			},
+		});
+		await flush();
+
+		let capturedDeps = null;
+		const origCreateOrdersView = browser.context.window.CabrosAdminOrders.createOrdersView;
+		jest.spyOn(browser.context.window.CabrosAdminOrders, 'createOrdersView').mockImplementation((deps) => {
+			capturedDeps = deps;
+			return origCreateOrdersView(deps);
+		});
+
+		browser.elementsById['api-key'].value = 'test-key';
+		await browser.elementsById['connection-form'].dispatch('submit');
+		await flush();
+
+		// Navigate to orders view so createOrdersDeps() is exercised.
+		await selectView(browser, 'orders');
+		await flush();
+		expect(capturedDeps).not.toBeNull();
+		expect(typeof capturedDeps.onSseState).toBe('function');
+		expect(typeof capturedDeps.getSseState).toBe('function');
+
+		const states = [];
+		const unsub = capturedDeps.onSseState((snap) => states.push(snap));
+
+		// First stream is already connected; sending event: connected must not re-fire connected/reconnected.
+		expect(capturedDeps.getSseState().state).toBe('connected');
+		expect(capturedDeps.getSseState().reconnected).toBe(false);
+		expect(capturedDeps.getSseState().connectionSeq).toBe(1);
+		streams[0].push('event: connected\ndata: {"ok":true}\n\n');
+		await flush();
+		expect(states).toHaveLength(0);
+
+		// End stream cleanly -> transitions to connecting (Reconnecting…), then timer opens second stream.
+		streams[0].close();
+		await flush();
+		expect(states.some((s) => s.state === 'connecting' && s.label === 'Reconnecting…')).toBe(true);
+
+		const reconnectTimer = [...browser.timers.values()][0];
+		expect(reconnectTimer).toBeDefined();
+		reconnectTimer();
+		await flush();
+
+		const latest = states[states.length - 1];
+		expect(latest.state).toBe('connected');
+		expect(latest.reconnected).toBe(true);
+		expect(latest.connectionSeq).toBe(2);
+
+		// Unsubscribe stops further notifications.
+		const countBefore = states.length;
+		unsub();
+		streams[1].close();
+		await flush();
+		expect(states.length).toBe(countBefore);
+	});
+
 	it('does not reconnect on permanent SSE authorization failures', async () => {
 		const browser = createBrowser({
 			storedKey: 'test-key',
