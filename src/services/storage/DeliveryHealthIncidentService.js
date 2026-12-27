@@ -4,6 +4,10 @@ const crypto = require('crypto');
 const admin = require('firebase-admin');
 const AlertStorageService = require('./AlertStorageService');
 const { adminSseService } = require('../sse/AdminSseService');
+const {
+	classifyLifetimeDeliveryHealth,
+	classifyRecentDeliveryHealth,
+} = require('../notification/deliveryHealthClassifier');
 
 const COMPONENT_STATES_COLLECTION = 'deliveryHealthComponentStates';
 const TRANSITIONS_COLLECTION = 'deliveryHealthTransitions';
@@ -33,24 +37,17 @@ const ALLOWED_REASON_CATEGORIES = new Set([
 ]);
 
 /**
- * Classify channel delivery health using the same thresholds as DeliveryMetricsService.
- * @param {{success?: number, failure?: number}} counters
+ * Classify channel delivery health from recent observations when available, falling back
+ * to cumulative counters only for legacy callers without observation history.
+ * @param {{success?: number, failure?: number, recentObservations?: Array<{success: boolean, at: number}>}} counters
+ * @param {Object} [options]
  * @returns {'healthy'|'degraded'|'failing'|'unknown'}
  */
-function classifyDeliveryHealthState(counters = {}) {
-	const success = Number.isFinite(counters.success) ? counters.success : 0;
-	const failure = Number.isFinite(counters.failure) ? counters.failure : 0;
-	const total = success + failure;
-	if (total <= 0) {
-		return 'unknown';
+function classifyDeliveryHealthState(counters = {}, options = {}) {
+	if (counters && Array.isArray(counters.recentObservations)) {
+		return classifyRecentDeliveryHealth(counters.recentObservations, options).state;
 	}
-	if (success === 0) {
-		return 'failing';
-	}
-	if (failure === 0) {
-		return 'healthy';
-	}
-	return (success / total) >= 0.5 ? 'healthy' : 'degraded';
+	return classifyLifetimeDeliveryHealth(counters);
 }
 
 /**

@@ -1493,6 +1493,93 @@ describe('NotificationManager delivery health counters', () => {
 		expect(manager.getDeliveryHealth()).toEqual({});
 	});
 
+	it('reports non-healthy recent state after 100 successes and 20 failures and propagates it to incident observations (#1710)', () => {
+		const { deliveryHealthIncidentService } = require('../../src/services/storage/DeliveryHealthIncidentService');
+		const obsSpy = jest.spyOn(deliveryHealthIncidentService, 'recordObservation').mockResolvedValue({ recorded: false });
+		const telegramService = {
+			name: 'telegram',
+			isEnabled: jest.fn(() => true),
+			send: jest.fn(),
+		};
+		const manager = new NotificationManager(telegramService);
+		manager.resetDeliveryHealth();
+
+		const baseMs = Date.parse('2026-12-26T12:00:00.000Z');
+		for (let i = 0; i < 100; i += 1) {
+			manager.recordDeliveryOutcome('telegram', true, undefined, { nowMs: baseMs + i * 1000 });
+		}
+		for (let i = 0; i < 20; i += 1) {
+			manager.recordDeliveryOutcome('telegram', false, 'PROVIDER_ERROR', { nowMs: baseMs + 100_000 + i * 1000 });
+		}
+
+		const health = manager.getDeliveryHealth({ nowMs: baseMs + 120_000 });
+		expect(health.telegram.state).toBe('failing');
+		expect(health.telegram.success).toBe(100);
+		expect(health.telegram.failure).toBe(20);
+		expect(health.telegram.lifetimeSuccessRate).toBeCloseTo(100 / 120, 4);
+		expect(health.telegram.consecutiveFailures).toBe(20);
+		expect(health.telegram.evidenceStatus).toBe('fresh');
+		expect(health.telegram.stale).toBe(false);
+		expect(obsSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+			component: 'delivery:telegram',
+			state: 'failing',
+			reasonCategory: 'PROVIDER_ERROR',
+		}));
+
+		// Stale view reports unknown, not recovered.
+		const staleHealth = manager.getDeliveryHealth({ nowMs: baseMs + 120_000 + 16 * 60 * 1000 });
+		expect(staleHealth.telegram.state).toBe('unknown');
+		expect(staleHealth.telegram.stale).toBe(true);
+		expect(staleHealth.telegram.evidenceStatus).toBe('stale');
+
+		obsSpy.mockRestore();
+	});
+
+	it('ranks admin paging fallback channels from recent fresh health and re-allows stale failures (#1710)', () => {
+		const { deliveryMetricsService } = require('../../src/services/notification/DeliveryMetricsService');
+		const discordService = {
+			name: 'discord',
+			isEnabled: jest.fn(() => true),
+			isConfigured: jest.fn(() => true),
+			send: jest.fn(),
+		};
+		const whatsappService = {
+			name: 'whatsapp',
+			isEnabled: jest.fn(() => true),
+			isConfigured: jest.fn(() => true),
+			send: jest.fn(),
+		};
+		const manager = new NotificationManager(null, whatsappService, discordService);
+		deliveryMetricsService.resetForTesting();
+
+		const now = Date.now();
+		// Discord has 100 historical successes + 20 fresh failures -> failing (excluded).
+		for (let i = 0; i < 100; i += 1) {
+			deliveryMetricsService.record({ channel: 'discord', success: true, observedAt: now - 150_000 + i * 1000 });
+		}
+		for (let i = 0; i < 20; i += 1) {
+			deliveryMetricsService.record({ channel: 'discord', success: false, observedAt: now - 30_000 + i * 1000 });
+		}
+		// WhatsApp has fresh successes -> healthy (selected).
+		deliveryMetricsService.record({ channel: 'whatsapp', success: true, observedAt: now - 5_000 });
+
+		expect(manager.getAdminPagingFallbackChannels().map((ch) => ch.name)).toEqual(['whatsapp']);
+
+		// If WhatsApp also fails freshly, all candidates are failing -> empty array (no recursion).
+		for (let i = 0; i < 3; i += 1) {
+			deliveryMetricsService.record({ channel: 'whatsapp', success: false, observedAt: now - 2_000 + i * 100 });
+		}
+		expect(manager.getAdminPagingFallbackChannels()).toEqual([]);
+
+		// If Discord's old failure is stale (> 15m ago), it becomes unknown and re-eligible behind fresh healthy.
+		deliveryMetricsService.resetForTesting();
+		deliveryMetricsService.record({ channel: 'discord', success: false, observedAt: now - 20 * 60 * 1000 });
+		deliveryMetricsService.record({ channel: 'whatsapp', success: true, observedAt: now - 5_000 });
+		expect(manager.getAdminPagingFallbackChannels().map((ch) => ch.name)).toEqual(['whatsapp', 'discord']);
+
+		deliveryMetricsService.resetForTesting();
+	});
+
 	it('sendAdminPage fails open without rejecting on missing, invalid, or throwing calls', async () => {
 		process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID = '-100-admin';
 		const telegramService = {

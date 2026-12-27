@@ -350,4 +350,20 @@ describe('DeliveryHealthIncidentService', () => {
 		expect(sanitizeReasonCategory('RATE_LIMITED')).toBe('RATE_LIMITED');
 		expect(resolveRunbookRef('delivery:discord', 'RATE_LIMITED')).toBe('RUNBOOK.md#4-discord-429-exhausted');
 	});
+
+	test('classifyDeliveryHealthState prefers recentObservations over cumulative counters (#1710)', () => {
+		const baseMs = Date.parse('2026-12-26T12:00:00.000Z');
+		const recentObservations = Array.from({ length: 20 }, (_, i) => ({
+			success: false,
+			at: baseMs + i * 1000,
+		}));
+		expect(classifyDeliveryHealthState(
+			{ success: 100, failure: 20, recentObservations },
+			{ nowMs: baseMs + 25_000 },
+		)).toBe('failing');
+		expect(classifyDeliveryHealthState(
+			{ success: 100, failure: 20, recentObservations },
+			{ nowMs: baseMs + 20 * 60 * 1000 },
+		)).toBe('unknown');
+	});
 });
