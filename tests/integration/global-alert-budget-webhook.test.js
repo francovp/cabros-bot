@@ -302,4 +302,40 @@ describe('Global alert budget webhook gate', () => {
 
 		expect(blocked.body.results[0].errorCode).toBe('ALERT_BUDGET_EXCEEDED');
 	});
+
+	it('retains the budget slot when a multi-part alert partially delivers before a confirmed rejection (#1729)', async () => {
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '1';
+		delete process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID;
+		const confirmedRejection = Object.assign(new Error('Bad Request: chat not found'), {
+			response: { error_code: 400, description: 'Bad Request: chat not found' },
+		});
+		mockTelegramSendMessage
+			.mockResolvedValueOnce({ message_id: 'chunk-1' })
+			.mockRejectedValue(confirmedRejection);
+
+		const longText = `${SIGNAL_TEXT}\n${'A'.repeat(4500)}`;
+		await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: longText })
+			.expect(200);
+
+		expect(globalAlertBudget.dryRun()).toEqual(expect.objectContaining({
+			used: 1,
+			reserved: 0,
+			attempted: 1,
+			succeeded: 0,
+			failed: 0,
+			ambiguous: 1,
+			remaining: 0,
+		}));
+
+		const blocked = await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(blocked.body.results[0].errorCode).toBe('ALERT_BUDGET_EXCEEDED');
+	});
 });

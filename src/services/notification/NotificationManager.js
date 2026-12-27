@@ -84,6 +84,22 @@ function isConfirmedRejectionStatus(statusCode) {
 	return Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 500 && statusCode !== 408;
 }
 
+function hasDeliveredChunk(result) {
+	if (!result || typeof result !== 'object') {
+		return false;
+	}
+	if (Array.isArray(result.messageIds) && result.messageIds.length > 0) {
+		return true;
+	}
+	if (Number.isFinite(result.messageCount) && result.messageCount > 0) {
+		return true;
+	}
+	if (Number.isFinite(result.deliveredCount) && result.deliveredCount > 0) {
+		return true;
+	}
+	return Boolean(result.messageId);
+}
+
 function classifyBudgetOutcome(result, error = null) {
 	if (error) {
 		const category = String(error?.category || '').toUpperCase();
@@ -116,6 +132,9 @@ function classifyBudgetOutcome(result, error = null) {
 	}
 	if (result.success === true) {
 		return 'succeeded';
+	}
+	if (hasDeliveredChunk(result)) {
+		return 'ambiguous';
 	}
 	const category = String(result.category || result.errorCategory || '').toUpperCase();
 	const errorCode = String(result.errorCode || '').toUpperCase();
