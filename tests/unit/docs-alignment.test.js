@@ -35,6 +35,7 @@ const ENVIRONMENT_CLASSIFICATIONS = {
 	DISABLE_SYMBOL_ALIAS_RESOLVER: 'opt-out feature flag for the symbol alias resolver (#845)',
 	ENABLE_FIRESTORE_IDEMPOTENCY_STORAGE: 'deprecated compatibility alias',
 	ENABLE_TEST_RATE_LIMITER: 'test-only override',
+	FIRESTORE_EMULATOR_HOST: 'platform-injected Firebase emulator host',
 	FUNCTION_NAME: 'platform-injected runtime metadata',
 	FUNCTION_TARGET: 'platform-injected runtime metadata',
 	GAE_SERVICE: 'platform-injected runtime metadata',
