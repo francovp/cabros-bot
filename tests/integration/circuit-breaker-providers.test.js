@@ -118,6 +118,95 @@ describe('Circuit Breakers for External API Providers', () => {
 			expect(res.body.dependencies.equityMarketData.status).toBe('ready');
 			expect(res.body.dependencies.equityMarketData.ready).toBe(true);
 		});
+
+		it('fences late CLOSED Twelve Data responses from closing an OPEN breaker or clearing a HALF_OPEN probe', async () => {
+			process.env.CIRCUIT_BREAKER_THRESHOLD = '1';
+			process.env.CIRCUIT_BREAKER_COOLDOWN_MS = '1000';
+			const originalRpm = process.env.EQUITY_MARKET_DATA_RATE_LIMIT_RPM;
+			process.env.EQUITY_MARKET_DATA_RATE_LIMIT_RPM = '60000';
+			equityMarketDataService._resetPacerForTesting();
+
+			try {
+				let resolveOld;
+				let rejectNew;
+				let resolveSecondOld;
+				let resolveProbe;
+				let markTwoStarted;
+				const twoStarted = new Promise((resolve) => { markTwoStarted = resolve; });
+				let markProbeStarted;
+				const probeStarted = new Promise((resolve) => { markProbeStarted = resolve; });
+
+				let callIndex = 0;
+				global.fetch = jest.fn().mockImplementation(() => {
+					callIndex += 1;
+					if (callIndex === 1) {
+						return new Promise((resolve) => { resolveOld = resolve; });
+					}
+					if (callIndex === 2) {
+						return new Promise((resolve) => { resolveSecondOld = resolve; });
+					}
+					if (callIndex === 3) {
+						markTwoStarted();
+						return new Promise((_, reject) => { rejectNew = reject; });
+					}
+					markProbeStarted();
+					return new Promise((resolve) => { resolveProbe = resolve; });
+				});
+
+				const oldPromise = equityMarketDataService.getQuote({ symbol: 'AAPL', exchange: 'NASDAQ' });
+				const secondOldPromise = equityMarketDataService.getQuote({ symbol: 'GOOG', exchange: 'NASDAQ' });
+				const newPromise = equityMarketDataService.getQuote({ symbol: 'MSFT', exchange: 'NASDAQ' });
+
+				await twoStarted;
+				expect(callIndex).toBe(3);
+
+				// Trip breaker with newer CLOSED request
+				rejectNew(new Error('Twelve Data outage'));
+				await expect(newPromise).rejects.toThrow(equityMarketDataService.REASONS.UNAVAILABLE);
+				expect(equityMarketDataService.getCircuitBreakerStatus().state).toBe('open');
+
+				// Late success from first old CLOSED request must not close the OPEN breaker
+				resolveOld({
+					ok: true,
+					json: async () => ({ symbol: 'AAPL', exchange: 'NASDAQ', close: '231.00', datetime: '2026-12-28 10:00:00' }),
+				});
+				await expect(oldPromise).resolves.toMatchObject({ price: 231 });
+				expect(equityMarketDataService.getCircuitBreakerStatus().state).toBe('open');
+
+				// Advance past cooldown and start a HALF_OPEN probe
+				const cb = equityMarketDataService._getCircuitBreakerForTesting();
+				cb.openedAt = new Date(Date.now() - 10000).toISOString();
+				const probePromise = equityMarketDataService.getQuote({ symbol: 'NVDA', exchange: 'NASDAQ' });
+				await probeStarted;
+				expect(cb.getState()).toBe('half-open');
+				const probeToken = cb.getProbeToken();
+				expect(probeToken).not.toBeNull();
+
+				// Late success from second old CLOSED request must not close HALF_OPEN or clear probe
+				resolveSecondOld({
+					ok: true,
+					json: async () => ({ symbol: 'GOOG', exchange: 'NASDAQ', close: '190.00', datetime: '2026-12-28 10:00:00' }),
+				});
+				await expect(secondOldPromise).resolves.toMatchObject({ price: 190 });
+				expect(cb.getState()).toBe('half-open');
+				expect(cb.getProbeToken()).toBe(probeToken);
+
+				// Current probe closes breaker cleanly
+				resolveProbe({
+					ok: true,
+					json: async () => ({ symbol: 'NVDA', exchange: 'NASDAQ', close: '140.00', datetime: '2026-12-28 10:00:00' }),
+				});
+				await expect(probePromise).resolves.toMatchObject({ price: 140 });
+				expect(cb.getState()).toBe('closed');
+			} finally {
+				if (originalRpm === undefined) {
+					delete process.env.EQUITY_MARKET_DATA_RATE_LIMIT_RPM;
+				} else {
+					process.env.EQUITY_MARKET_DATA_RATE_LIMIT_RPM = originalRpm;
+				}
+				equityMarketDataService._resetPacerForTesting();
+			}
+		});
 	});
 
 	describe('Gemini Provider', () => {

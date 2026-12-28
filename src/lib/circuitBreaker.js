@@ -42,6 +42,29 @@ class CircuitBreaker {
 		this.lastStateChangeAt = null;
 		this.isProbeInFlight = false;
 		this.currentProbeToken = null;
+		this.epoch = 0;
+		this.epochToken = Symbol('epoch:0');
+	}
+
+	_advanceEpoch() {
+		this.epoch += 1;
+		this.epochToken = Symbol(`epoch:${this.epoch}`);
+	}
+
+	_isTokenValid(token, currentState) {
+		if (token === undefined) {
+			return true;
+		}
+		if (!token) {
+			return false;
+		}
+		if (currentState === STATES.CLOSED) {
+			return token === this.epochToken;
+		}
+		if (currentState === STATES.HALF_OPEN) {
+			return this.isProbeInFlight && token === this.currentProbeToken;
+		}
+		return false;
 	}
 
 	getThreshold() {
@@ -88,6 +111,8 @@ class CircuitBreaker {
 				this.state = STATES.HALF_OPEN;
 				this.lastStateChangeAt = new Date().toISOString();
 				this.isProbeInFlight = false;
+				this.currentProbeToken = null;
+				this._advanceEpoch();
 			}
 		}
 		return this.state;
@@ -108,7 +133,7 @@ class CircuitBreaker {
 	acquireAttempt() {
 		const state = this.getState();
 		if (state === STATES.CLOSED) {
-			return { allowed: true, isProbe: false, token: null };
+			return { allowed: true, isProbe: false, token: this.epochToken };
 		}
 		if (state === STATES.HALF_OPEN) {
 			if (!this.isProbeInFlight) {
@@ -143,50 +168,55 @@ class CircuitBreaker {
 	}
 
 	recordSuccess(token) {
-		if (token && token !== this.currentProbeToken && this.state === STATES.HALF_OPEN) {
+		const currentState = this.getState();
+		if (!this._isTokenValid(token, currentState)) {
 			return;
 		}
 		this.consecutiveFailures = 0;
 		this.currentProbeToken = null;
 		this.isProbeInFlight = false;
-		if (this.state !== STATES.CLOSED) {
+		if (currentState !== STATES.CLOSED) {
 			this.state = STATES.CLOSED;
 			this.openedAt = null;
 			this.lastStateChangeAt = new Date().toISOString();
+			this._advanceEpoch();
 		}
 	}
 
 	recordFailure(error, token) {
-		if (token && token !== this.currentProbeToken && this.state === STATES.HALF_OPEN) {
+		const currentState = this.getState();
+		if (!this._isTokenValid(token, currentState)) {
 			return;
 		}
 		this.currentProbeToken = null;
 		this.isProbeInFlight = false;
 		this.consecutiveFailures += 1;
 		const threshold = this.getThreshold();
-		const currentState = this.getState();
 
 		if (this.consecutiveFailures >= threshold || currentState === STATES.HALF_OPEN) {
 			this.state = STATES.OPEN;
 			this.openedAt = new Date().toISOString();
 			this.lastStateChangeAt = this.openedAt;
+			this._advanceEpoch();
 		}
 	}
 
 	async execute(fn) {
-		if (!this.canExecute()) {
+		const attempt = this.acquireAttempt();
+		if (!attempt.allowed) {
 			throw new CircuitBreakerError(`Circuit breaker for ${this.name} is OPEN`);
 		}
 
 		try {
 			const result = await fn();
-			this.recordSuccess();
+			this.recordSuccess(attempt.token);
 			return result;
 		} catch (error) {
 			if (error instanceof CircuitBreakerError) {
+				this.releaseProbe(attempt.token);
 				throw error;
 			}
-			this.recordFailure(error);
+			this.recordFailure(error, attempt.token);
 			throw error;
 		}
 	}
@@ -210,6 +240,7 @@ class CircuitBreaker {
 		this.lastStateChangeAt = null;
 		this.isProbeInFlight = false;
 		this.currentProbeToken = null;
+		this._advanceEpoch();
 	}
 }
 

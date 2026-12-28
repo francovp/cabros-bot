@@ -241,4 +241,172 @@ describe('CircuitBreaker', () => {
 			expect(cb.getCooldownMs()).toBe(60000);
 		});
 	});
+
+	describe('epoch fencing for concurrent admissions (#1737)', () => {
+		afterEach(() => {
+			jest.useRealTimers();
+		});
+
+		it('issues a symbol token for CLOSED admissions and ignores explicit null tokens', () => {
+			const cb = new CircuitBreaker({ name: 'test-service', threshold: 1, cooldownMs: 1000 });
+			const attempt = cb.acquireAttempt();
+			expect(attempt.allowed).toBe(true);
+			expect(attempt.isProbe).toBe(false);
+			expect(typeof attempt.token).toBe('symbol');
+
+			cb.recordFailure(new Error('trip'), attempt.token);
+			expect(cb.getState()).toBe('open');
+
+			cb.recordSuccess(null);
+			expect(cb.getState()).toBe('open');
+			cb.recordFailure(new Error('stale null'), null);
+			expect(cb.getStatus().consecutiveFailures).toBe(1);
+		});
+
+		it('ignores late CLOSED success and failure after a newer failure opens the breaker', () => {
+			jest.useFakeTimers();
+			jest.setSystemTime(new Date('2026-12-28T00:00:00.000Z'));
+
+			const cb = new CircuitBreaker({ name: 'test-service', threshold: 1, cooldownMs: 1000 });
+			const oldAttempt = cb.acquireAttempt();
+			const newerAttempt = cb.acquireAttempt();
+
+			cb.recordFailure(new Error('new outage'), newerAttempt.token);
+			const openedAtAfterTrip = cb.getStatus().openedAt;
+			expect(cb.getState()).toBe('open');
+			expect(cb.acquireAttempt().allowed).toBe(false);
+
+			// Late success from old CLOSED request before cooldown must not close breaker
+			jest.advanceTimersByTime(500);
+			cb.recordSuccess(oldAttempt.token);
+			expect(cb.getState()).toBe('open');
+			expect(cb.acquireAttempt().allowed).toBe(false);
+
+			// Late failure from old CLOSED request must not extend cooldown
+			cb.recordFailure(new Error('late fail'), oldAttempt.token);
+			expect(cb.getState()).toBe('open');
+			expect(cb.getStatus().openedAt).toBe(openedAtAfterTrip);
+			expect(cb.getStatus().consecutiveFailures).toBe(1);
+		});
+
+		it('ignores late CLOSED completion and release during HALF_OPEN without disturbing active probe', () => {
+			jest.useFakeTimers();
+			jest.setSystemTime(new Date('2026-12-28T00:00:00.000Z'));
+
+			const cb = new CircuitBreaker({ name: 'test-service', threshold: 1, cooldownMs: 1000 });
+			const oldAttempt = cb.acquireAttempt();
+			const tripAttempt = cb.acquireAttempt();
+
+			cb.recordFailure(new Error('outage'), tripAttempt.token);
+			expect(cb.getState()).toBe('open');
+
+			jest.advanceTimersByTime(1000);
+			const probeAttempt = cb.acquireAttempt();
+			expect(probeAttempt.allowed).toBe(true);
+			expect(probeAttempt.isProbe).toBe(true);
+			expect(cb.acquireAttempt().allowed).toBe(false);
+
+			// Late CLOSED success must not close breaker or revoke probe
+			cb.recordSuccess(oldAttempt.token);
+			expect(cb.getState()).toBe('half-open');
+			expect(cb.getProbeToken()).toBe(probeAttempt.token);
+			expect(cb.acquireAttempt().allowed).toBe(false);
+
+			// Late CLOSED release must not release active probe
+			cb.releaseProbe(oldAttempt.token);
+			expect(cb.getProbeToken()).toBe(probeAttempt.token);
+			expect(cb.acquireAttempt().allowed).toBe(false);
+
+			// Late CLOSED failure must not reopen breaker or revoke probe
+			cb.recordFailure(new Error('late fail'), oldAttempt.token);
+			expect(cb.getState()).toBe('half-open');
+			expect(cb.getProbeToken()).toBe(probeAttempt.token);
+
+			// Active probe can still close the breaker
+			cb.recordSuccess(probeAttempt.token);
+			expect(cb.getState()).toBe('closed');
+			expect(cb.getStatus().consecutiveFailures).toBe(0);
+			expect(cb.getProbeToken()).toBeNull();
+		});
+
+		it('allows current HALF_OPEN probe failure to reopen breaker and restart cooldown', () => {
+			jest.useFakeTimers();
+			jest.setSystemTime(new Date('2026-12-28T00:00:00.000Z'));
+
+			const cb = new CircuitBreaker({ name: 'test-service', threshold: 1, cooldownMs: 1000 });
+			const oldAttempt = cb.acquireAttempt();
+			const tripAttempt = cb.acquireAttempt();
+			cb.recordFailure(new Error('outage'), tripAttempt.token);
+
+			jest.advanceTimersByTime(1000);
+			const probeAttempt = cb.acquireAttempt();
+			expect(probeAttempt.isProbe).toBe(true);
+
+			jest.advanceTimersByTime(250);
+			cb.recordFailure(new Error('probe still failing'), probeAttempt.token);
+			expect(cb.getState()).toBe('open');
+			const reopenedAt = cb.getStatus().openedAt;
+
+			// Stale probe success or old CLOSED success must not close reopened breaker
+			cb.recordSuccess(probeAttempt.token);
+			cb.recordSuccess(oldAttempt.token);
+			expect(cb.getState()).toBe('open');
+			expect(cb.getStatus().openedAt).toBe(reopenedAt);
+		});
+
+		it('ignores stale CLOSED completions after reset()', () => {
+			const cb = new CircuitBreaker({ name: 'test-service', threshold: 2, cooldownMs: 1000 });
+			const oldAttempt = cb.acquireAttempt();
+			cb.recordFailure(new Error('old fail'), oldAttempt.token);
+			expect(cb.getStatus().consecutiveFailures).toBe(1);
+
+			cb.reset();
+			expect(cb.getStatus().consecutiveFailures).toBe(0);
+
+			cb.recordFailure(new Error('late fail after reset'), oldAttempt.token);
+			expect(cb.getStatus().consecutiveFailures).toBe(0);
+			expect(cb.getState()).toBe('closed');
+
+			const freshAttempt = cb.acquireAttempt();
+			cb.recordFailure(new Error('fresh fail'), freshAttempt.token);
+			expect(cb.getStatus().consecutiveFailures).toBe(1);
+
+			cb.recordSuccess(oldAttempt.token);
+			expect(cb.getStatus().consecutiveFailures).toBe(1);
+
+			cb.recordSuccess(freshAttempt.token);
+			expect(cb.getStatus().consecutiveFailures).toBe(0);
+		});
+
+		it('fences execute() helper deferred promises against epoch transitions', async () => {
+			jest.useFakeTimers();
+			jest.setSystemTime(new Date('2026-12-28T00:00:00.000Z'));
+
+			const cb = new CircuitBreaker({ name: 'test-service', threshold: 1, cooldownMs: 1000 });
+			let resolveOld;
+			let rejectNew;
+			const oldPromise = cb.execute(() => new Promise((resolve) => { resolveOld = resolve; }));
+			const newPromise = cb.execute(() => new Promise((_, reject) => { rejectNew = reject; }));
+
+			rejectNew(new Error('new outage'));
+			await expect(newPromise).rejects.toThrow('new outage');
+			expect(cb.getState()).toBe('open');
+
+			jest.advanceTimersByTime(1000);
+			let resolveProbe;
+			const probePromise = cb.execute(() => new Promise((resolve) => { resolveProbe = resolve; }));
+			expect(cb.getState()).toBe('half-open');
+			const probeToken = cb.getProbeToken();
+			expect(probeToken).not.toBeNull();
+
+			resolveOld('stale ok');
+			await expect(oldPromise).resolves.toBe('stale ok');
+			expect(cb.getState()).toBe('half-open');
+			expect(cb.getProbeToken()).toBe(probeToken);
+
+			resolveProbe('fresh recovery');
+			await expect(probePromise).resolves.toBe('fresh recovery');
+			expect(cb.getState()).toBe('closed');
+		});
+	});
 });
