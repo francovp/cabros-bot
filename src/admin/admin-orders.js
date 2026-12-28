@@ -1290,9 +1290,11 @@
 		const t = resolveT(deps);
 		const region = element('p', {
 			className: 'orders-confirm-status',
-			role: 'status',
-			'aria-live': 'polite',
-			tabindex: '-1',
+			attributes: {
+				role: 'status',
+				'aria-live': 'polite',
+				tabindex: '-1',
+			},
 		});
 		region.hidden = true;
 		return {
@@ -1408,11 +1410,16 @@
 		const promptId = `orders-confirm-prompt-${++confirmPanelSeq}`;
 		const panel = element('div', {
 			className: 'orders-confirm-panel',
-			role: 'region',
-			'aria-label': ariaLabel || promptText,
-			'aria-describedby': promptId,
+			attributes: {
+				role: 'region',
+				'aria-label': ariaLabel || promptText,
+				'aria-describedby': promptId,
+			},
 		});
-		const promptEl = element('p', { id: promptId, text: promptText });
+		const promptEl = element('p', {
+			text: promptText,
+			attributes: { id: promptId },
+		});
 		panel.append(promptEl);
 		const actions = element('div', { className: 'orders-confirm-actions' });
 		const confirmBtn = element('button', { text: confirmLabel, className: 'status-danger' });
@@ -1457,7 +1464,7 @@
 	function createOpenOrdersTab(deps = {}, state = {}) {
 		const { element, addField, sendRequest, showError, createEmptyState, createCopyButton, createTimestamp } = deps;
 		const t = resolveT(deps);
-		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'open' });
+		const panel = element('section', { className: 'orders-panel', attributes: { 'data-tab-panel': 'open' } });
 
 		const toolbar = element('form', { className: 'orders-toolbar' });
 		const symbolField = addField(toolbar, t('orders.filter.symbol', { default: 'Symbol' }), 'open-symbol', {
@@ -1806,7 +1813,7 @@
 	function createBracketsTab(deps = {}, state = {}) {
 		const { element, addField, sendRequest, showError, createEmptyState, createTimestamp } = deps;
 		const t = resolveT(deps);
-		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'brackets' });
+		const panel = element('section', { className: 'orders-panel', attributes: { 'data-tab-panel': 'brackets' } });
 
 		const toolbar = element('form', { className: 'orders-toolbar' });
 		const symbolField = addField(toolbar, t('orders.filter.symbol', { default: 'Symbol' }), 'bracket-filter-symbol', {
@@ -2178,7 +2185,7 @@
 	function createHistoryTab(deps = {}) {
 		const { element, addField, sendRequest, showError, createEmptyState, createTimestamp } = deps;
 		const t = resolveT(deps);
-		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'history' });
+		const panel = element('section', { className: 'orders-panel', attributes: { 'data-tab-panel': 'history' } });
 
 		const ordersSection = element('div', { className: 'orders-panel' });
 		ordersSection.append(element('h3', { text: t('orders.history.sectionOrders', { default: 'Binance order history & single-order lookup' }) }));
@@ -2349,7 +2356,7 @@
 	function createReconciliationTab(deps = {}, state = {}) {
 		const { element, addField, sendRequest, showError, createEmptyState, createTimestamp } = deps;
 		const t = resolveT(deps);
-		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'reconciliation' });
+		const panel = element('section', { className: 'orders-panel', attributes: { 'data-tab-panel': 'reconciliation' } });
 
 		const toolbar = element('form', { className: 'orders-toolbar' });
 		const symbolField = addField(toolbar, t('orders.filter.symbol', { default: 'Symbol' }), 'reconcile-symbol', {
@@ -2675,7 +2682,7 @@
 
 	function createTicketTab(deps = {}) {
 		const { element } = deps;
-		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'ticket' });
+		const panel = element('section', { className: 'orders-panel', attributes: { 'data-tab-panel': 'ticket' } });
 		const grid = element('div', { className: 'orders-ticket-grid' });
 		grid.append(
 			createTradeTicket({}, deps),
@@ -2829,7 +2836,7 @@
 			syncMeta.textContent = ssePart ? `${getPart} · ${ssePart}` : getPart;
 		};
 
-		const tabBar = element('div', { className: 'orders-tabs', role: 'tablist' });
+		const tabBar = element('div', { className: 'orders-tabs', attributes: { role: 'tablist' } });
 		const tabButtons = {};
 		const tabBadges = {};
 		const tabDefs = [
@@ -3012,9 +3019,11 @@
 		tabDefs.forEach(([key, i18nKey, fallback]) => {
 			const btn = element('button', {
 				className: 'orders-tab',
-				role: 'tab',
-				'data-tab': key,
-				'aria-selected': key === activeTab ? 'true' : 'false',
+				attributes: {
+					role: 'tab',
+					'data-tab': key,
+					'aria-selected': key === activeTab ? 'true' : 'false',
+				},
 			});
 			btn.type = 'button';
 			btn.append(element('span', { text: t(i18nKey, { default: fallback }) }));

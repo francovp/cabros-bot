@@ -73,7 +73,11 @@ class FakeElement {
 	}
 
 	setAttribute(name, value) {
-		this.attributes[name] = String(value);
+		const str = String(value);
+		this.attributes[name] = str;
+		if (name === 'id') {
+			this.id = str;
+		}
 	}
 
 	getAttribute(name) {
@@ -139,11 +143,20 @@ const createMockDeps = ({
 		? { ...initialSseState }
 		: { state: 'disconnected', label: 'Offline', reconnected: false, connectionSeq: 0 };
 
-	const element = (tag, attrs = {}) => new FakeElement(tag, attrs);
+	// Mirror src/admin/admin.js element(): only className, text, and nested attributes are applied.
+	const element = (tag, options = {}) => {
+		const node = new FakeElement(tag);
+		if (options.className) node.className = String(options.className);
+		if (options.text !== undefined) node.textContent = String(options.text);
+		if (options.attributes) {
+			Object.entries(options.attributes).forEach(([name, value]) => node.setAttribute(name, value));
+		}
+		return node;
+	};
 	const addField = (parent, label, name, attrs = {}) => {
 		const wrapper = element('label', { className: 'field' });
 		wrapper.append(element('span', { text: label }));
-		const input = element(attrs.tag || 'input', { ...attrs, name });
+		const input = new FakeElement(attrs.tag || 'input', { ...attrs, name });
 		wrapper.append(input);
 		parent.append(wrapper);
 		return input;
@@ -1285,7 +1298,11 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			expect(panel).not.toBeNull();
 			expect(panel.getAttribute('role')).toBe('region');
 			expect(panel.getAttribute('aria-label')).toBeTruthy();
-			expect(panel.getAttribute('aria-describedby')).toBeTruthy();
+			const promptId = panel.getAttribute('aria-describedby');
+			expect(promptId).toBeTruthy();
+			const promptEl = findOne(panel, (el) => el.getAttribute('id') === promptId);
+			expect(promptEl).not.toBeNull();
+			expect(promptEl.id).toBe(promptId);
 
 			await panel.emit('keydown', { key: 'Escape' });
 			expect(findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
@@ -1325,6 +1342,7 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			expect(findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
 			const statusRegion = findOne(view, (el) => el.getAttribute('role') === 'status' && el.getAttribute('aria-live') === 'polite');
 			expect(statusRegion).not.toBeNull();
+			expect(statusRegion.getAttribute('tabindex')).toBe('-1');
 			expect(statusRegion.textContent.toLowerCase()).toContain('changed');
 
 			const newCancelBtn = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order');
