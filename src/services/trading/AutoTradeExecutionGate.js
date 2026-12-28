@@ -558,9 +558,14 @@ function recordLifecycle(signalId, state, details = {}) {
 	const existingAuthorization = isPlainObject(current.authorization)
 		? toEvidenceSnapshot(current.authorization, current.authorization.recordedAt)
 		: null;
+	const explicitAuthDecision = isPlainObject(details) && isPlainObject(details.authorizationDecision)
+		? details.authorizationDecision
+		: null;
 	const authorization = existingAuthorization || (
-		PRESERVED_LIFECYCLE_STATES.has(safeState) && hasRecordedDecision
-			? toEvidenceSnapshot(decision, nowIso)
+		PRESERVED_LIFECYCLE_STATES.has(safeState)
+			? (explicitAuthDecision
+				? toEvidenceSnapshot(explicitAuthDecision, nowIso)
+				: (hasRecordedDecision ? toEvidenceSnapshot(decision, nowIso) : null))
 			: null
 	);
 	const latestEvaluation = isPlainObject(current.latestEvaluation)

@@ -1004,6 +1004,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 	// balance refreshes, protective cancellation) must not let evidence or
 	// sizing estimates outlive the policy window unchecked.
 	let gatePolicy = null;
+	let gateAuthorizationDecision = null;
 	let gateObservedAtMs = NaN;
 	let gateEvidencePrice = null;
 	let gateSignalFingerprint = null;
@@ -1183,6 +1184,7 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 			}),
 			nowMs: Date.now(),
 		});
+		gateAuthorizationDecision = decision;
 		// Still scope a block that carries no occurrence id to the request's
 		// signal ID so operators can find it in the status endpoint.
 		if (!decision.signalId && typeof signalId === 'string' && signalId) {
@@ -1370,7 +1372,10 @@ async function routeAlertToOrder({ alert, parsed, requestId, signalId, execution
 		}
 
 		if (executionGate.isGateEnabled()) {
-			executionGate.recordLifecycle(signalId, 'reserved', { reservationId: reservation.id });
+			executionGate.recordLifecycle(signalId, 'reserved', {
+				reservationId: reservation.id,
+				...(gateAuthorizationDecision ? { authorizationDecision: gateAuthorizationDecision } : {}),
+			});
 		}
 
 		// The durable claim is committed before Binance work starts. The task is

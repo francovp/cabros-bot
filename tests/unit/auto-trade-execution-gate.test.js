@@ -502,6 +502,54 @@ describe('AutoTradeExecutionGate — scoped status by signal ID', () => {
 		});
 	});
 
+	it('binds authorization evidence to the reserving attempt even if a concurrent blocked retry arrived before reserved', () => {
+		const authorizingDecision = {
+			verdict: 'would-submit',
+			reason: 'ELIGIBLE',
+			signalId: 'sig-concurrent',
+			policyVersion: 'policy-a',
+			evidenceTime: '2026-12-27T10:00:00.000Z',
+			alertText: 'never persist',
+		};
+		GATE.recordDecision('sig-concurrent', authorizingDecision, { symbol: 'BTCUSDT', side: 'BUY' });
+		// Concurrent retry overwrites shared latest decision before Firestore reservation finishes.
+		GATE.recordDecision('sig-concurrent', {
+			verdict: 'blocked',
+			reason: 'STALE_EVIDENCE',
+			signalId: 'sig-concurrent',
+			policyVersion: 'policy-b',
+			evidenceTime: '2026-12-27T10:01:00.000Z',
+		}, { symbol: 'BTCUSDT', side: 'BUY' });
+		// Original attempt's reservation succeeds and binds its own decision.
+		GATE.recordLifecycle('sig-concurrent', 'reserved', {
+			reservationId: 'res-concurrent',
+			authorizationDecision: authorizingDecision,
+		});
+
+		const status = GATE.getStatus('sig-concurrent');
+		expect(status).toMatchObject({
+			state: 'reserved',
+			verdict: 'blocked',
+			reason: 'STALE_EVIDENCE',
+			policyVersion: 'policy-b',
+			details: { reservationId: 'res-concurrent' },
+			authorization: {
+				verdict: 'would-submit',
+				reason: 'ELIGIBLE',
+				policyVersion: 'policy-a',
+				evidenceTime: '2026-12-27T10:00:00.000Z',
+			},
+			latestEvaluation: {
+				verdict: 'blocked',
+				reason: 'STALE_EVIDENCE',
+				policyVersion: 'policy-b',
+				evidenceTime: '2026-12-27T10:01:00.000Z',
+			},
+		});
+		expect(status.details).not.toHaveProperty('authorizationDecision');
+		expect(status.authorization).not.toHaveProperty('alertText');
+	});
+
 	it('resolves occurrences only from the server-side registry', () => {
 		expect(GATE.getVerifiedOccurrence('sig-btc-001')).toBeNull();
 		const stored = GATE.recordVerifiedOccurrence({
