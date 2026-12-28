@@ -1700,24 +1700,32 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).toBeNull();
 			expect(activeElement).toBe(notesInput);
 
-			// Re-open and change reservation in queue
+			// Re-open and change reservation in queue while operator focuses unrelated symbol filter
 			await resolveForm.emit('submit');
+			const reconSymbolInput = findOne(reconPanel, (el) => el.attributes.name === 'reconcile-symbol');
+			expect(reconSymbolInput).not.toBeNull();
+			reconSymbolInput.focus();
+			expect(activeElement).toBe(reconSymbolInput);
 			res = baseReservation({ ambiguousReason: 'exchange_5xx' });
 			emitSse('trading-reconciliation-updated', { ambiguousCount: 1 });
 			await flush();
 			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).toBeNull();
+			expect(activeElement).toBe(reconSymbolInput);
 			const statusRegion = findOne(reconPanel, (el) => el.getAttribute('role') === 'status');
 			expect(statusRegion.textContent.toLowerCase()).toContain('changed');
 
-			// Inspect updated, re-open, then remove from queue
+			// Inspect updated, re-open, then remove from queue while symbol filter stays focused
 			await findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Inspect').emit('click');
 			await flush();
 			const resolveForm2 = findOne(reconPanel, (el) => el.tagName === 'FORM' && String(el.className || '').includes('ticket-form'));
 			await resolveForm2.emit('submit');
+			reconSymbolInput.focus();
+			expect(activeElement).toBe(reconSymbolInput);
 			returnEmpty = true;
 			emitSse('trading-reconciliation-updated', { ambiguousCount: 0 });
 			await flush();
 			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).toBeNull();
+			expect(activeElement).toBe(reconSymbolInput);
 			expect(statusRegion.textContent.toLowerCase()).toContain('no longer');
 
 			expect(requests.filter((r) => r.definition.method === 'POST')).toHaveLength(0);

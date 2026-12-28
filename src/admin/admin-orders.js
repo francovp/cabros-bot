@@ -2432,10 +2432,12 @@
 
 		const invalidateConfirmation = (reasonKey, { focusFallback = true, restoreBtn = null } = {}) => {
 			if (!activeConfirm) return false;
+			const focusedBefore = getActiveDomElement();
+			const restoreFocusOnInvalidate = focusFallback && shouldRestoreInvalidationFocus(focusedBefore, activeConfirm, listHost);
 			const targetBtn = restoreBtn || activeConfirm.triggerBtn || null;
 			clearActiveConfirm({ deactivate: true });
 			confirmStatus.announce(reasonKey);
-			if (focusFallback) {
+			if (restoreFocusOnInvalidate) {
 				if (reasonKey === 'role_changed' || reasonKey === 'reservation_removed' || reasonKey === 'auth_changed') {
 					safeFocus(confirmStatus.element);
 				} else if (!safeFocus(targetBtn)) {
