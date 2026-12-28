@@ -22,6 +22,11 @@ const {
 } = require('../../lib/signalOutcomeEntryPriceSources');
 const { getDeploymentIdentity } = require('../../lib/deploymentEnvironment');
 const { validateTraderIntent, isCompleteTraderIntent } = require('../../lib/traderIntent');
+const {
+	getCalendarDayStatus,
+	isUsMarketHoliday,
+	isUsMarketHalfDay,
+} = require('../marketCalendar/sessionState');
 
 const { encodeAlertPaginationCursor, parseAlertPaginationCursor } = require('./alertPaginationCursor');
 const {
@@ -372,77 +377,6 @@ function getWeekday(dateKey) {
 	return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
 }
 
-function getNthWeekday(year, month, weekday, occurrence) {
-	const first = new Date(Date.UTC(year, month - 1, 1));
-	const day = 1 + ((weekday - first.getUTCDay() + 7) % 7) + ((occurrence - 1) * 7);
-	return localDateKey({ year, month, day });
-}
-
-function getLastWeekday(year, month, weekday) {
-	const last = new Date(Date.UTC(year, month, 0));
-	const day = last.getUTCDate() - ((last.getUTCDay() - weekday + 7) % 7);
-	return localDateKey({ year, month, day });
-}
-
-function getEasterSunday(year) {
-	const a = year % 19;
-	const b = Math.floor(year / 100);
-	const c = year % 100;
-	const d = Math.floor(b / 4);
-	const e = b % 4;
-	const f = Math.floor((b + 8) / 25);
-	const g = Math.floor((b - f + 1) / 3);
-	const h = (19 * a + b - d - g + 15) % 30;
-	const i = Math.floor(c / 4);
-	const k = c % 4;
-	const l = (32 + 2 * e + 2 * i - h - k) % 7;
-	const m = Math.floor((a + 11 * h + 22 * l) / 451);
-	const month = Math.floor((h + l - 7 * m + 114) / 31);
-	const day = ((h + l - 7 * m + 114) % 31) + 1;
-	return localDateKey({ year, month, day });
-}
-
-function getObservedFixedHoliday(year, month, day) {
-	const dateKey = localDateKey({ year, month, day });
-	const weekday = getWeekday(dateKey);
-	if (weekday === 6) return addLocalDays(dateKey, -1);
-	if (weekday === 0) return addLocalDays(dateKey, 1);
-	return dateKey;
-}
-
-function isUsMarketHoliday(dateKey) {
-	const [year, month, day] = dateKey.split('-').map(Number);
-	const fixed = new Set([
-		getObservedFixedHoliday(year, 1, 1),
-		getObservedFixedHoliday(year + 1, 1, 1),
-		getObservedFixedHoliday(year, 6, 19),
-		getObservedFixedHoliday(year, 7, 4),
-		getObservedFixedHoliday(year, 12, 25),
-	]);
-	const movable = new Set([
-		getNthWeekday(year, 1, 1, 3),
-		getNthWeekday(year, 2, 1, 3),
-		addLocalDays(getEasterSunday(year), -2),
-		getLastWeekday(year, 5, 1),
-		getNthWeekday(year, 9, 1, 1),
-		getNthWeekday(year, 11, 4, 4),
-	]);
-	return fixed.has(dateKey) || movable.has(dateKey) || getWeekday(dateKey) === 0 || getWeekday(dateKey) === 6;
-}
-
-function isUsMarketHalfDay(dateKey) {
-	const [year, month, day] = dateKey.split('-').map(Number);
-	const thanksgiving = getNthWeekday(year, 11, 4, 4);
-	const julyFourth = localDateKey({ year, month: 7, day: 4 });
-	const julyFourthWeekday = getWeekday(julyFourth);
-	const isJulyEarlyClose = (julyFourthWeekday === 6 || julyFourthWeekday === 0)
-		? dateKey === localDateKey({ year, month: 7, day: 2 })
-		: (julyFourthWeekday >= 2 && julyFourthWeekday <= 5 && dateKey === localDateKey({ year, month: 7, day: 3 }));
-	return dateKey === addLocalDays(thanksgiving, 1)
-		|| isJulyEarlyClose
-		|| (dateKey === localDateKey({ year, month: 12, day: 24 }) && getWeekday(localDateKey({ year, month: 12, day: 25 })) >= 1 && getWeekday(localDateKey({ year, month: 12, day: 25 })) <= 5);
-}
-
 function localTimeToDate(dateKey, hour, minute) {
 	const [year, month, day] = dateKey.split('-').map(Number);
 	let utcMillis = Date.UTC(year, month - 1, day, hour, minute);
@@ -499,10 +433,13 @@ function getSessionContext({ exchange, assetClass, receivedAt = new Date() } = {
 
 	const local = getLocalDateParts(observedAt);
 	const dateKey = localDateKey(local);
+	const dayStatus = getCalendarDayStatus(dateKey);
 	const nextSessionOpen = getNextSessionOpen(dateKey);
 	const calendarFields = {
 		calendarId: 'nyse',
 		calendarTimeZone: SESSION_TIME_ZONE,
+		calendarVerified: dayStatus.calendarVerified,
+		calendarDatasetVersion: dayStatus.datasetVersion,
 	};
 	const schedule = getSessionSchedule(dateKey);
 	if (!schedule) {

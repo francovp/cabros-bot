@@ -1,8 +1,21 @@
 {
-  "$comment": "Static U.S. equity market holiday and half-day schedule. Generated from the published NYSE/NASDAQ official schedule.",
-  "datasetVersion": "2026.01",
-  "lastUpdated": "2026-08-28",
+  "$comment": "Authoritative static U.S. equity market holiday and half-day schedule. Generated from the published NYSE/NASDAQ official schedule.",
+  "datasetVersion": "2026.02",
+  "lastUpdated": "2026-12-28",
   "timezone": "America/New_York",
+  "coverage": {
+    "startYear": 2024,
+    "endYear": 2028,
+    "supportedYears": ["2024", "2025", "2026", "2027", "2028"]
+  },
+  "provenance": {
+    "sources": [
+      "https://www.nyse.com/trade/hours-calendars",
+      "https://nasdaqtrader.com/TraderNews.aspx?id=ETA2025-37"
+    ],
+    "verifiedAt": "2026-12-28",
+    "notes": "Official NYSE/NASDAQ full-day closures and 13:00 ET early-close sessions. Saturday New Year's Day (e.g. 2028-01-01) is not observed on the preceding Friday."
+  },
   "venues": ["BATS", "NASDAQ", "NYSE", "AMEX", "NYSE ARCA", "NYSE_ARCA", "ARCA", "CBOE"],
   "earlyCloseET": "13:00",
   "regularHoursET": {
@@ -12,6 +25,21 @@
     "postClose": "20:00"
   },
   "holidays": {
+    "2024": [
+      { "date": "2024-01-01", "name": "New Year's Day", "type": "full_day" },
+      { "date": "2024-01-15", "name": "Martin Luther King Jr. Day", "type": "full_day" },
+      { "date": "2024-02-19", "name": "Presidents' Day", "type": "full_day" },
+      { "date": "2024-03-29", "name": "Good Friday", "type": "full_day" },
+      { "date": "2024-05-27", "name": "Memorial Day", "type": "full_day" },
+      { "date": "2024-06-19", "name": "Juneteenth National Independence Day", "type": "full_day" },
+      { "date": "2024-07-03", "name": "Independence Day (early close)", "type": "half_day" },
+      { "date": "2024-07-04", "name": "Independence Day", "type": "full_day" },
+      { "date": "2024-09-02", "name": "Labor Day", "type": "full_day" },
+      { "date": "2024-11-28", "name": "Thanksgiving Day", "type": "full_day" },
+      { "date": "2024-11-29", "name": "Day after Thanksgiving (Black Friday early close)", "type": "half_day" },
+      { "date": "2024-12-24", "name": "Christmas Eve (early close)", "type": "half_day" },
+      { "date": "2024-12-25", "name": "Christmas Day", "type": "full_day" }
+    ],
     "2025": [
       { "date": "2025-01-01", "name": "New Year's Day", "type": "full_day" },
       { "date": "2025-01-20", "name": "Martin Luther King Jr. Day", "type": "full_day" },
@@ -19,7 +47,7 @@
       { "date": "2025-04-18", "name": "Good Friday", "type": "full_day" },
       { "date": "2025-05-26", "name": "Memorial Day", "type": "full_day" },
       { "date": "2025-06-19", "name": "Juneteenth National Independence Day", "type": "full_day" },
-      { "date": "2025-07-03", "name": "Independence Day (observed)", "type": "full_day" },
+      { "date": "2025-07-03", "name": "Independence Day (early close)", "type": "half_day" },
       { "date": "2025-07-04", "name": "Independence Day", "type": "full_day" },
       { "date": "2025-09-01", "name": "Labor Day", "type": "full_day" },
       { "date": "2025-11-27", "name": "Thanksgiving Day", "type": "full_day" },
@@ -53,6 +81,19 @@
       { "date": "2027-11-25", "name": "Thanksgiving Day", "type": "full_day" },
       { "date": "2027-11-26", "name": "Day after Thanksgiving (Black Friday early close)", "type": "half_day" },
       { "date": "2027-12-24", "name": "Christmas Day (observed)", "type": "full_day" }
+    ],
+    "2028": [
+      { "date": "2028-01-17", "name": "Martin Luther King Jr. Day", "type": "full_day" },
+      { "date": "2028-02-21", "name": "Presidents' Day", "type": "full_day" },
+      { "date": "2028-04-14", "name": "Good Friday", "type": "full_day" },
+      { "date": "2028-05-29", "name": "Memorial Day", "type": "full_day" },
+      { "date": "2028-06-19", "name": "Juneteenth National Independence Day", "type": "full_day" },
+      { "date": "2028-07-03", "name": "Independence Day (early close)", "type": "half_day" },
+      { "date": "2028-07-04", "name": "Independence Day", "type": "full_day" },
+      { "date": "2028-09-04", "name": "Labor Day", "type": "full_day" },
+      { "date": "2028-11-23", "name": "Thanksgiving Day", "type": "full_day" },
+      { "date": "2028-11-24", "name": "Day after Thanksgiving (Black Friday early close)", "type": "half_day" },
+      { "date": "2028-12-25", "name": "Christmas Day", "type": "full_day" }
     ]
   }
 }

@@ -393,31 +393,53 @@ describe('SignalOutcomeService', () => {
 			expect(arcaDlyContext.calendarId).toBe('nyse');
 		});
 
-		it('accounts for weekend Independence Day early close on the preceding trading day', () => {
-			// In 2026, July 4 is Saturday. Thursday July 2 is the early-close day (13:00 EDT / 17:00 UTC).
-			// Alert at 14:00 EDT = 18:00 UTC on July 2 is after early close.
-			const afterEarlyClose = new Date('2026-07-02T18:00:00.000Z');
+		it('keeps July 2, 2026 as a regular full session (no early close before observed July 3 closure)', () => {
+			// In 2026, July 4 is Saturday and Friday July 3 is the observed full-day closure.
+			// Per NYSE/NASDAQ official calendar, Thursday July 2 is a normal full session until 16:00 EDT (20:00 UTC).
+			const midAfternoon = new Date('2026-07-02T18:00:00.000Z');
 			const context = SignalOutcomeService.getSessionContext({
 				exchange: 'NYSE',
 				assetClass: 'stock',
-				receivedAt: afterEarlyClose,
+				receivedAt: midAfternoon,
 			});
-			expect(context.sessionContext).toBe('after_hours');
-			expect(context.decisionBarClosedAt).toBe('2026-07-02T17:00:00.000Z');
+			expect(context.sessionContext).toBe('regular');
+			expect(context.calendarVerified).toBe(true);
+			expect(context.tradableAt).toBe('2026-07-02T18:00:00.000Z');
+
+			const afterClose = new Date('2026-07-02T20:00:00.000Z');
+			const afterCloseContext = SignalOutcomeService.getSessionContext({
+				exchange: 'NYSE',
+				assetClass: 'stock',
+				receivedAt: afterClose,
+			});
+			expect(afterCloseContext.sessionContext).toBe('after_hours');
+			expect(afterCloseContext.decisionBarClosedAt).toBe('2026-07-02T20:00:00.000Z');
 			// Friday July 3 is observed holiday for July 4, so next open is Monday July 6 09:30 EDT = 13:30 UTC
-			expect(context.tradableAt).toBe('2026-07-06T13:30:00.000Z');
+			expect(afterCloseContext.tradableAt).toBe('2026-07-06T13:30:00.000Z');
 		});
 
-		it('checks next year observed New Years closure on December 31 when Jan 1 is Saturday', () => {
-			// In 2027, Dec 31 is Friday. Jan 1 2028 is Saturday. Observed holiday is Friday Dec 31, 2027.
-			const observedNewYear = new Date('2027-12-31T15:00:00.000Z');
+		it('does not observe Saturday Jan 1, 2028 New Years Day on Friday December 31, 2027', () => {
+			// Per NYSE Rule 7.2, when New Year's Day falls on a Saturday (2028-01-01),
+			// Friday December 31, 2027 is a regular full trading session until 16:00 EST (21:00 UTC).
+			const dec31Regular = new Date('2027-12-31T15:00:00.000Z');
 			const context = SignalOutcomeService.getSessionContext({
 				exchange: 'NYSE',
 				assetClass: 'stock',
-				receivedAt: observedNewYear,
+				receivedAt: dec31Regular,
 			});
-			expect(context.sessionContext).toBe('market_holiday');
-			expect(context.tradableAt).toBe('2028-01-03T14:30:00.000Z');
+			expect(context.sessionContext).toBe('regular');
+			expect(context.calendarVerified).toBe(true);
+			expect(context.tradableAt).toBe('2027-12-31T15:00:00.000Z');
+
+			const afterClose = new Date('2027-12-31T21:00:00.000Z');
+			const afterCloseContext = SignalOutcomeService.getSessionContext({
+				exchange: 'NYSE',
+				assetClass: 'stock',
+				receivedAt: afterClose,
+			});
+			expect(afterCloseContext.sessionContext).toBe('after_hours');
+			expect(afterCloseContext.decisionBarClosedAt).toBe('2027-12-31T21:00:00.000Z');
+			expect(afterCloseContext.tradableAt).toBe('2028-01-03T14:30:00.000Z');
 		});
 	});
 

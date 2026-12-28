@@ -4,8 +4,20 @@ const {
 	getSessionState,
 	shouldSuppressDelivery,
 	getDatasetMetadata,
+	getCalendarDayStatus,
+	isUsMarketHoliday,
+	isUsMarketHalfDay,
 	SESSION_STATES,
 } = require('../../src/services/marketCalendar/sessionState');
+const {
+	classifySession,
+	US_EQUITY_HOLIDAYS,
+} = require('../../src/services/storage/EquitySessionService');
+const {
+	getSessionContext,
+	isUsMarketHoliday: outcomeIsUsMarketHoliday,
+	isUsMarketHalfDay: outcomeIsUsMarketHalfDay,
+} = require('../../src/services/storage/SignalOutcomeService');
 
 describe('marketCalendar/sessionState', () => {
 	// Helper: build a Date that represents the given wall-clock ET instant.
@@ -178,13 +190,157 @@ describe('marketCalendar/sessionState', () => {
 	});
 
 	describe('dataset metadata', () => {
-		it('returns a versioned dataset descriptor', () => {
+		it('returns a versioned dataset descriptor with coverage and provenance', () => {
 			const meta = getDatasetMetadata();
 			expect(typeof meta.datasetVersion).toBe('string');
 			expect(meta.datasetVersion.length).toBeGreaterThan(0);
 			expect(meta.timezone).toBe('America/New_York');
 			expect(Array.isArray(meta.supportedYears)).toBe(true);
-			expect(meta.supportedYears).toEqual(expect.arrayContaining(['2025', '2026', '2027']));
+			expect(meta.supportedYears).toEqual(expect.arrayContaining(['2024', '2025', '2026', '2027', '2028']));
+			expect(meta.coverage).toEqual(expect.objectContaining({
+				startYear: 2024,
+				endYear: 2028,
+				supportedYears: expect.arrayContaining(['2024', '2025', '2026', '2027', '2028']),
+			}));
+			expect(meta.provenance).toEqual(expect.objectContaining({
+				sources: expect.arrayContaining([
+					expect.stringMatching(/nyse\.com/),
+					expect.stringMatching(/nasdaqtrader\.com/),
+				]),
+				verifiedAt: expect.any(String),
+			}));
+		});
+	});
+
+	describe('unified cross-consumer schedule & issue #1721 regressions', () => {
+		it('shares the exact same holiday/half-day source across sessionState, EquitySessionService, and SignalOutcomeService', () => {
+			expect(outcomeIsUsMarketHoliday).toBe(isUsMarketHoliday);
+			expect(outcomeIsUsMarketHalfDay).toBe(isUsMarketHalfDay);
+			expect(US_EQUITY_HOLIDAYS.has('2025-07-03')).toBe(false);
+			expect(US_EQUITY_HOLIDAYS.has('2025-07-04')).toBe(true);
+			expect(US_EQUITY_HOLIDAYS.has('2027-12-31')).toBe(false);
+			expect(US_EQUITY_HOLIDAYS.has('2028-07-04')).toBe(true);
+		});
+
+		it('treats July 3, 2025 as a half-day early close (13:00 ET) and July 4, 2025 as closed', () => {
+			// 2025-07-03 15:00 UTC = 11:00 EDT (inside regular half-day window)
+			const july3Open = new Date('2025-07-03T15:00:00.000Z');
+			const gateOpen = getSessionState({ exchange: 'BATS', timestamp: july3Open });
+			expect(gateOpen.state).toBe(SESSION_STATES.REGULAR);
+			expect(gateOpen.halfDay).toBe(true);
+			expect(gateOpen.calendarVerified).toBe(true);
+			expect(gateOpen.suppressDelivery).toBe(false);
+			expect(classifySession({ exchange: 'BATS', symbol: 'SPY', timestamp: july3Open })).toBe('regular');
+			expect(getSessionContext({ exchange: 'BATS', receivedAt: july3Open })).toMatchObject({
+				sessionContext: 'regular',
+				calendarVerified: true,
+			});
+
+			// Boundary minute: 2025-07-03 16:59 UTC = 12:59 EDT (open), 17:00 UTC = 13:00 EDT (closed/post)
+			const july3BeforeClose = new Date('2025-07-03T16:59:00.000Z');
+			const july3AtClose = new Date('2025-07-03T17:00:00.000Z');
+			expect(getSessionState({ exchange: 'NASDAQ', timestamp: july3BeforeClose }).state).toBe(SESSION_STATES.REGULAR);
+			expect(getSessionState({ exchange: 'NASDAQ', timestamp: july3AtClose }).suppressDelivery).toBe(true);
+			expect(classifySession({ exchange: 'NASDAQ', symbol: 'AAPL', timestamp: july3BeforeClose })).toBe('regular');
+			expect(classifySession({ exchange: 'NASDAQ', symbol: 'AAPL', timestamp: july3AtClose })).toBe('post');
+			expect(getSessionContext({ exchange: 'NASDAQ', receivedAt: july3AtClose }).sessionContext).toBe('after_hours');
+
+			// 2025-07-04 15:00 UTC = 11:00 EDT (full-day closure)
+			const july4 = new Date('2025-07-04T15:00:00.000Z');
+			expect(getSessionState({ exchange: 'BATS', timestamp: july4 }).state).toBe(SESSION_STATES.HOLIDAY);
+			expect(getSessionState({ exchange: 'BATS', timestamp: july4 }).suppressDelivery).toBe(true);
+			expect(classifySession({ exchange: 'BATS', symbol: 'SPY', timestamp: july4 })).toBe('closed');
+			expect(getSessionContext({ exchange: 'BATS', receivedAt: july4 }).sessionContext).toBe('market_holiday');
+		});
+
+		it('treats July 2, 2026 as a full regular day until 16:00 ET (not an early close)', () => {
+			// 2026-07-02 18:00 UTC = 14:00 EDT
+			const july2 = new Date('2026-07-02T18:00:00.000Z');
+			const gate = getSessionState({ exchange: 'NYSE', timestamp: july2 });
+			expect(gate.state).toBe(SESSION_STATES.REGULAR);
+			expect(gate.halfDay).toBe(false);
+			expect(gate.calendarVerified).toBe(true);
+			expect(gate.suppressDelivery).toBe(false);
+			expect(classifySession({ exchange: 'NYSE', symbol: 'SPY', timestamp: july2 })).toBe('regular');
+			expect(getSessionContext({ exchange: 'NYSE', receivedAt: july2 })).toMatchObject({
+				sessionContext: 'regular',
+				calendarVerified: true,
+			});
+
+			// Exact close boundary: 19:59 UTC (15:59 EDT) regular, 20:00 UTC (16:00 EDT) post
+			expect(classifySession({ exchange: 'NYSE', symbol: 'SPY', timestamp: '2026-07-02T19:59:00.000Z' })).toBe('regular');
+			expect(classifySession({ exchange: 'NYSE', symbol: 'SPY', timestamp: '2026-07-02T20:00:00.000Z' })).toBe('post');
+			expect(getSessionState({ exchange: 'NYSE', timestamp: new Date('2026-07-02T19:59:00.000Z') }).state).toBe(SESSION_STATES.REGULAR);
+			expect(getSessionState({ exchange: 'NYSE', timestamp: new Date('2026-07-02T20:00:00.000Z') }).state).toBe(SESSION_STATES.POST);
+		});
+
+		it('treats Dec 31, 2027 as a full regular day until 16:00 ET (Saturday Jan 1, 2028 not observed)', () => {
+			// 2027-12-31 19:00 UTC = 14:00 EST (UTC-5)
+			const dec31 = new Date('2027-12-31T19:00:00.000Z');
+			expect(getSessionState({ exchange: 'NASDAQ', timestamp: dec31 })).toMatchObject({
+				state: SESSION_STATES.REGULAR,
+				halfDay: false,
+				calendarVerified: true,
+				suppressDelivery: false,
+			});
+			expect(classifySession({ exchange: 'NASDAQ', symbol: 'AAPL', timestamp: dec31 })).toBe('regular');
+			expect(getSessionContext({ exchange: 'NASDAQ', receivedAt: dec31 })).toMatchObject({
+				sessionContext: 'regular',
+				calendarVerified: true,
+			});
+			// EST close boundary: 20:59 UTC (15:59 EST) regular, 21:00 UTC (16:00 EST) post
+			expect(classifySession({ exchange: 'NASDAQ', symbol: 'AAPL', timestamp: '2027-12-31T20:59:00.000Z' })).toBe('regular');
+			expect(classifySession({ exchange: 'NASDAQ', symbol: 'AAPL', timestamp: '2027-12-31T21:00:00.000Z' })).toBe('post');
+		});
+
+		it('treats July 4, 2028 as closed and July 3, 2028 as a half-day early close', () => {
+			const july4 = new Date('2028-07-04T15:00:00.000Z');
+			expect(getSessionState({ exchange: 'NASDAQ', timestamp: july4 })).toMatchObject({
+				state: SESSION_STATES.HOLIDAY,
+				calendarVerified: true,
+				suppressDelivery: true,
+			});
+			expect(classifySession({ exchange: 'NASDAQ', symbol: 'AAPL', timestamp: july4 })).toBe('closed');
+			expect(getSessionContext({ exchange: 'NASDAQ', receivedAt: july4 })).toMatchObject({
+				sessionContext: 'market_holiday',
+				calendarVerified: true,
+			});
+
+			const july3Open = new Date('2028-07-03T16:59:00.000Z'); // 12:59 EDT
+			const july3Closed = new Date('2028-07-03T17:00:00.000Z'); // 13:00 EDT
+			expect(getSessionState({ exchange: 'NASDAQ', timestamp: july3Open }).state).toBe(SESSION_STATES.REGULAR);
+			expect(getSessionState({ exchange: 'NASDAQ', timestamp: july3Open }).halfDay).toBe(true);
+			expect(getSessionState({ exchange: 'NASDAQ', timestamp: july3Closed }).suppressDelivery).toBe(true);
+			expect(classifySession({ exchange: 'NASDAQ', symbol: 'AAPL', timestamp: july3Closed })).toBe('post');
+		});
+
+		it('marks unsupported years as calendarVerified=false while preserving fail-open delivery', () => {
+			// 2029-07-04 is outside the verified 2024-2028 dataset coverage.
+			const uncovered = new Date('2029-07-04T15:00:00.000Z');
+			const dayStatus = getCalendarDayStatus('2029-07-04');
+			expect(dayStatus.supportedYear).toBe(false);
+			expect(dayStatus.calendarVerified).toBe(false);
+
+			const gate = getSessionState({ exchange: 'NASDAQ', timestamp: uncovered });
+			expect(gate.calendarVerified).toBe(false);
+			expect(gate.state).toBe(SESSION_STATES.REGULAR);
+			expect(gate.suppressDelivery).toBe(false);
+
+			const outcomeCtx = getSessionContext({ exchange: 'NASDAQ', receivedAt: uncovered });
+			expect(outcomeCtx.calendarVerified).toBe(false);
+			expect(outcomeCtx.calendarDatasetVersion).toBe(getDatasetMetadata().datasetVersion);
+		});
+
+		it('keeps crypto 24/7 classification unchanged across holidays', () => {
+			const july4 = new Date('2028-07-04T15:00:00.000Z');
+			expect(getSessionState({ exchange: 'BINANCE', timestamp: july4 })).toMatchObject({
+				state: SESSION_STATES.REGULAR,
+				venueKind: 'crypto',
+				calendarVerified: null,
+				suppressDelivery: false,
+			});
+			expect(classifySession({ exchange: 'BINANCE', symbol: 'BTCUSDT', timestamp: july4 })).toBe('24/7');
+			expect(getSessionContext({ exchange: 'BINANCE', receivedAt: july4 }).sessionContext).toBe('crypto_24_7');
 		});
 	});
 });
