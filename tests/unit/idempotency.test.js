@@ -1241,5 +1241,50 @@ describe('Idempotency Service & Middleware', () => {
 				idempotencyService.maxKeys = originalMaxKeys;
 			}
 		});
+
+		test('should validate waiting payload hash when completed durable replay caching is skipped', async () => {
+			const idempotencyStorageService = require('../../src/services/storage/IdempotencyStorageService');
+			jest.spyOn(idempotencyStorageService, 'isEnabled').mockReturnValue(true);
+
+			const payloadA = { index: 'A' };
+			const payloadB = { index: 'B' };
+			const recordA = {
+				payloadHash: idempotencyService.hashPayload(payloadA),
+				state: 'completed',
+				statusCode: 200,
+				responseBody: { source: 'A' },
+				headers: {},
+				createdAt: Date.now(),
+				expiresAt: Date.now() + 60000,
+			};
+
+			const reserveEntryMock = jest.spyOn(idempotencyStorageService, 'reserveEntry')
+				.mockResolvedValueOnce({ state: 'fresh', claimToken: 'pending-owner-token' })
+				.mockResolvedValueOnce({ state: 'completed', record: recordA })
+				.mockResolvedValueOnce({ state: 'conflict' });
+
+			const originalMaxKeys = idempotencyService.maxKeys;
+			idempotencyService.maxKeys = 1;
+
+			try {
+				await expect(idempotencyService.reserve('pending-owner', { index: 0 })).resolves.toEqual({ state: 'fresh' });
+				const pendingOwner = idempotencyService.cache.get('pending-owner');
+
+				const firstReservation = idempotencyService.reserve('shared-uncached-key', payloadA);
+				const secondReservation = idempotencyService.reserve('shared-uncached-key', payloadB);
+
+				await expect(firstReservation).resolves.toEqual({ state: 'completed', record: recordA });
+				await expect(secondReservation).rejects.toMatchObject({
+					code: 'IDEMPOTENCY_CONFLICT',
+					statusCode: 409,
+				});
+				expect(reserveEntryMock).toHaveBeenCalledTimes(3);
+				expect(idempotencyService.cache.size).toBe(1);
+				expect(idempotencyService.cache.get('pending-owner')).toBe(pendingOwner);
+				expect(idempotencyService.cache.has('shared-uncached-key')).toBe(false);
+			} finally {
+				idempotencyService.maxKeys = originalMaxKeys;
+			}
+		});
 	});
 });

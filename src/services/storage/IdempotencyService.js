@@ -289,7 +289,17 @@ class IdempotencyService {
 					error.statusCode = 409;
 					throw error;
 				}
-				return this.getExistingLocalReservation(key, payloadHash) || result;
+				const existingLocal = this.getExistingLocalReservation(key, payloadHash);
+				if (existingLocal) {
+					return existingLocal;
+				}
+				if (result && result.state === 'completed' && result.record && result.record.payloadHash !== payloadHash) {
+					const error = new Error('Idempotency key was reused with a different payload');
+					error.code = 'IDEMPOTENCY_CONFLICT';
+					error.statusCode = 409;
+					throw error;
+				}
+				return result;
 			} catch (error) {
 				if (error.code !== 'IDEMPOTENCY_CONFLICT') {
 					throw error;
