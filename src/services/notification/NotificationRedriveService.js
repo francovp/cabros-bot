@@ -298,7 +298,7 @@ function buildChunkResumeOptions(claimed, channel) {
 		// No chunks left to retry — record already failed beyond the last chunk.
 		return {};
 	}
-	return { startChunk: resume.resumeFromChunk };
+	return { startChunk: resume.resumeFromChunk, ...(resume.chunkProvenance === 'text-only-v1' && /^[a-f0-9]{64}$/.test(resume.chunkTextHash || '') ? { chunkProvenance: resume.chunkProvenance, chunkTextHash: resume.chunkTextHash } : {}) };
 }
 
 /**
@@ -335,6 +335,7 @@ function extractChunkResumeContext(failure) {
 		failedPart,
 		messageCount,
 		resumeFromChunk,
+		...(failure.chunkProvenance === 'text-only-v1' && /^[a-f0-9]{64}$/.test(failure.chunkTextHash || '') ? { chunkProvenance: failure.chunkProvenance, chunkTextHash: failure.chunkTextHash } : {}),
 		deliveredMessageIds: messageIds,
 	};
 }
@@ -588,7 +589,7 @@ class NotificationRedriveService {
 			return [];
 		}
 
-		const failures = deliveryResults.filter((r) => r && !r.success && r.channel);
+		const failures = deliveryResults.filter((r) => r && !r.success && r.channel && r.redriveEligible !== false);
 		if (failures.length === 0) {
 			return [];
 		}
@@ -1596,6 +1597,21 @@ class NotificationRedriveService {
 						} else {
 							errorCount += 1;
 						}
+					} else if (channelResult?.redriveEligible === false) {
+						const nextAttempts = (claimed.attemptCount || 0) + 1;
+						const lastError = channelResult.error || 'Partial delivery cannot be replayed safely';
+						const marked = await this.markTerminal(claimed.id, 'exhausted', {
+							lastError: String(lastError),
+							lastStatusCode: channelResult.statusCode || null,
+							attemptCount: nextAttempts,
+						});
+						if (marked) {
+							this.totalExhaustedCount += 1;
+							exhaustedCount += 1;
+							this._sessionExhaustedDelta = (this._sessionExhaustedDelta || 0) + 1;
+							trackBackgroundTask(this.notifyAdminPermanentFailure({ ...claimed, attemptCount: nextAttempts, lastError }, 'Partial delivery cannot be replayed safely')).catch(() => {});
+						}
+						errorCount += 1;
 					} else if (channelResult && channelResult.category === 'SNOOZED') {
 						const activeSnooze = typeof snoozeService?.getActive === 'function' ? snoozeService.getActive() : null;
 						const snoozeExpiresAt = activeSnooze?.expiresAt ? new Date(activeSnooze.expiresAt) : new Date(Date.now() + 60000);

@@ -485,7 +485,9 @@ class WhatsAppService extends NotificationChannel {
 
 			// Chart attachment is strictly additive. When the upload fails or the
 			// feature is off, the text-only chunks below are sent unchanged.
-			const chart = await renderAlertChart(alert);
+			// A redrive can follow an interrupted upload with an unknown outcome.
+			// Replay text only: file uploads have no idempotency key.
+			const chart = options.isRedrive ? null : await renderAlertChart(alert);
 			if (chart?.buffer) {
 				// A file upload has no idempotency key, so a retry could duplicate
 				// the attachment. `maxRetries` is the total attempt count, so 1 means
@@ -506,10 +508,20 @@ class WhatsAppService extends NotificationChannel {
 					// 20k message limit, so a 1k-20k report needs a follow-up for the tail.
 					if (formattedText.length > MAX_FILE_CAPTION_LENGTH) {
 						const remainder = formattedText.slice(MAX_FILE_CAPTION_LENGTH);
-						return this._sendChunkedMessage(splitMessageIntoChunks(remainder, GREEN_API_MESSAGE_LIMIT), chatId, options);
-					}
-					if (messageChunks.length > 1) {
-						return this._sendChunkedMessage(messageChunks.slice(1), chatId, options);
+						let overflow;
+						try {
+							overflow = await this._sendChunkedMessage(splitMessageIntoChunks(remainder, GREEN_API_MESSAGE_LIMIT), chatId, options);
+						} catch (error) {
+							overflow = { success: false, channel: 'whatsapp', error: this._sanitizeText(error?.message || String(error)), category: 'PROVIDER_ERROR' };
+						}
+						const ids = [chartResult.messageId, ...(overflow.messageIds || [])].filter(Boolean);
+						return {
+							...overflow,
+							messageId: ids.join(','),
+							messageIds: ids,
+							messageCount: 1 + (overflow.messageCount || 0),
+							...(!overflow.success ? { ambiguous: true, redriveEligible: false } : {}),
+						};
 					}
 					return chartResult;
 				}
@@ -522,7 +534,14 @@ class WhatsAppService extends NotificationChannel {
 				this.logger?.warn?.(
 					`WhatsApp message exceeded ${GREEN_API_MESSAGE_LIMIT} characters; sending ${messageChunks.length} parts instead of truncating`,
 				);
-				return this._sendChunkedMessage(messageChunks, chatId, options);
+				// Legacy redrive cursors may refer to chart-caption overflow chunks,
+				// whose boundaries differ from text-only chunks. Replay the text from
+				// the start to avoid silently omitting content.
+				const chunkTextHash = require('crypto').createHash('sha256').update(formattedText).digest('hex');
+				const chunkOptions = options.isRedrive && (options.chunkProvenance !== 'text-only-v1' || options.chunkTextHash !== chunkTextHash)
+					? { ...options, startChunk: 0 } : options;
+				const textResult = await this._sendChunkedMessage(messageChunks, chatId, chunkOptions);
+				return { ...textResult, chunkProvenance: 'text-only-v1', chunkTextHash };
 			}
 
 			return this._sendChunkWithRetry(messageChunks[0], {
@@ -1015,6 +1034,7 @@ class WhatsAppService extends NotificationChannel {
 					error: result.error,
 					category: result.category || 'PROVIDER_ERROR',
 					statusCode: result.statusCode,
+					...(result.aborted ? { aborted: true } : {}),
 					attemptCount: totalAttempts,
 					durationMs: Date.now() - startedAt,
 					...(isChunked ? {
