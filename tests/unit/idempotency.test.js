@@ -1085,5 +1085,206 @@ describe('Idempotency Service & Middleware', () => {
 			});
 			expect(reserveEntryMock).toHaveBeenCalledTimes(2);
 		});
+
+		test('should enforce maxKeys on completed durable replays via get()', async () => {
+			const idempotencyStorageService = require('../../src/services/storage/IdempotencyStorageService');
+			jest.spyOn(idempotencyStorageService, 'isEnabled').mockReturnValue(true);
+			const setEntryMock = jest.spyOn(idempotencyStorageService, 'setEntry').mockResolvedValue();
+			const releaseEntryMock = jest.spyOn(idempotencyStorageService, 'releaseEntry').mockResolvedValue();
+			const reserveEntryMock = jest.spyOn(idempotencyStorageService, 'reserveEntry');
+
+			const now = Date.now();
+			const records = new Map();
+			const getEntryMock = jest.spyOn(idempotencyStorageService, 'getEntry').mockImplementation(async (key, payloadHash) => {
+				const record = {
+					payloadHash,
+					state: 'completed',
+					statusCode: 200,
+					responseBody: { key },
+					headers: {},
+					createdAt: now,
+					expiresAt: now + 60000,
+				};
+				records.set(key, record);
+				return record;
+			});
+
+			const originalMaxKeys = idempotencyService.maxKeys;
+			idempotencyService.maxKeys = 2;
+
+			try {
+				for (let i = 1; i <= 10; i += 1) {
+					const key = `durable-get-cap-${i}`;
+					const result = await idempotencyService.get(key, { index: i });
+					expect(result).toBe(records.get(key));
+					expect(idempotencyService.cache.size).toBeLessThanOrEqual(2);
+				}
+
+				expect(idempotencyService.cache.size).toBe(2);
+				expect(Array.from(idempotencyService.cache.keys())).toEqual([
+					'durable-get-cap-9',
+					'durable-get-cap-10',
+				]);
+				expect(getEntryMock).toHaveBeenCalledTimes(10);
+				expect(reserveEntryMock).not.toHaveBeenCalled();
+				expect(setEntryMock).not.toHaveBeenCalled();
+				expect(releaseEntryMock).not.toHaveBeenCalled();
+			} finally {
+				idempotencyService.maxKeys = originalMaxKeys;
+			}
+		});
+
+		test('should enforce maxKeys on completed durable replays via reserve()', async () => {
+			const idempotencyStorageService = require('../../src/services/storage/IdempotencyStorageService');
+			jest.spyOn(idempotencyStorageService, 'isEnabled').mockReturnValue(true);
+			const setEntryMock = jest.spyOn(idempotencyStorageService, 'setEntry').mockResolvedValue();
+			const releaseEntryMock = jest.spyOn(idempotencyStorageService, 'releaseEntry').mockResolvedValue();
+
+			const now = Date.now();
+			const records = new Map();
+			const reserveEntryMock = jest.spyOn(idempotencyStorageService, 'reserveEntry').mockImplementation(async (key, payloadHash) => {
+				const record = {
+					payloadHash,
+					state: 'completed',
+					statusCode: 200,
+					responseBody: { key },
+					headers: {},
+					createdAt: now,
+					expiresAt: now + 60000,
+				};
+				records.set(key, record);
+				return { state: 'completed', record };
+			});
+
+			const originalMaxKeys = idempotencyService.maxKeys;
+			idempotencyService.maxKeys = 2;
+
+			try {
+				for (let i = 1; i <= 10; i += 1) {
+					const key = `durable-reserve-cap-${i}`;
+					const result = await idempotencyService.reserve(key, { index: i });
+					expect(result).toEqual({ state: 'completed', record: records.get(key) });
+					expect(result.record).toBe(records.get(key));
+					expect(idempotencyService.cache.size).toBeLessThanOrEqual(2);
+				}
+
+				expect(idempotencyService.cache.size).toBe(2);
+				expect(Array.from(idempotencyService.cache.keys())).toEqual([
+					'durable-reserve-cap-9',
+					'durable-reserve-cap-10',
+				]);
+				expect(reserveEntryMock).toHaveBeenCalledTimes(10);
+				expect(setEntryMock).not.toHaveBeenCalled();
+				expect(releaseEntryMock).not.toHaveBeenCalled();
+			} finally {
+				idempotencyService.maxKeys = originalMaxKeys;
+			}
+		});
+
+		test('should preserve pending owner and skip local caching when completed durable replay arrives at pending-only cap', async () => {
+			const idempotencyStorageService = require('../../src/services/storage/IdempotencyStorageService');
+			jest.spyOn(idempotencyStorageService, 'isEnabled').mockReturnValue(true);
+			const setEntryMock = jest.spyOn(idempotencyStorageService, 'setEntry').mockResolvedValue();
+			const releaseEntryMock = jest.spyOn(idempotencyStorageService, 'releaseEntry').mockResolvedValue();
+
+			const now = Date.now();
+			const getCompletedRecord = {
+				payloadHash: idempotencyService.hashPayload({ index: 2 }),
+				state: 'completed',
+				statusCode: 200,
+				responseBody: { source: 'get' },
+				headers: {},
+				createdAt: now,
+				expiresAt: now + 60000,
+			};
+			const reserveCompletedRecord = {
+				payloadHash: idempotencyService.hashPayload({ index: 3 }),
+				state: 'completed',
+				statusCode: 200,
+				responseBody: { source: 'reserve' },
+				headers: {},
+				createdAt: now,
+				expiresAt: now + 60000,
+			};
+
+			const getEntryMock = jest.spyOn(idempotencyStorageService, 'getEntry').mockResolvedValue(getCompletedRecord);
+			const reserveEntryMock = jest.spyOn(idempotencyStorageService, 'reserveEntry')
+				.mockResolvedValueOnce({ state: 'fresh', claimToken: 'pending-owner-token' })
+				.mockResolvedValueOnce({ state: 'completed', record: reserveCompletedRecord });
+
+			const originalMaxKeys = idempotencyService.maxKeys;
+			idempotencyService.maxKeys = 1;
+
+			try {
+				await expect(idempotencyService.reserve('pending-owner', { index: 1 })).resolves.toEqual({ state: 'fresh' });
+				const pendingOwner = idempotencyService.cache.get('pending-owner');
+				expect(pendingOwner).toMatchObject({ state: 'pending', claimToken: 'pending-owner-token' });
+
+				const getReplay = await idempotencyService.get('durable-completed-get', { index: 2 });
+				expect(getReplay).toBe(getCompletedRecord);
+				expect(idempotencyService.cache.size).toBe(1);
+				expect(idempotencyService.cache.get('pending-owner')).toBe(pendingOwner);
+				expect(idempotencyService.cache.has('durable-completed-get')).toBe(false);
+
+				const reserveReplay = await idempotencyService.reserve('durable-completed-reserve', { index: 3 });
+				expect(reserveReplay).toEqual({ state: 'completed', record: reserveCompletedRecord });
+				expect(reserveReplay.record).toBe(reserveCompletedRecord);
+				expect(idempotencyService.cache.size).toBe(1);
+				expect(idempotencyService.cache.get('pending-owner')).toBe(pendingOwner);
+				expect(idempotencyService.cache.has('durable-completed-reserve')).toBe(false);
+
+				expect(getEntryMock).toHaveBeenCalledTimes(1);
+				expect(reserveEntryMock).toHaveBeenCalledTimes(2);
+				expect(setEntryMock).not.toHaveBeenCalled();
+				expect(releaseEntryMock).not.toHaveBeenCalled();
+			} finally {
+				idempotencyService.maxKeys = originalMaxKeys;
+			}
+		});
+
+		test('should validate waiting payload hash when completed durable replay caching is skipped', async () => {
+			const idempotencyStorageService = require('../../src/services/storage/IdempotencyStorageService');
+			jest.spyOn(idempotencyStorageService, 'isEnabled').mockReturnValue(true);
+
+			const payloadA = { index: 'A' };
+			const payloadB = { index: 'B' };
+			const recordA = {
+				payloadHash: idempotencyService.hashPayload(payloadA),
+				state: 'completed',
+				statusCode: 200,
+				responseBody: { source: 'A' },
+				headers: {},
+				createdAt: Date.now(),
+				expiresAt: Date.now() + 60000,
+			};
+
+			const reserveEntryMock = jest.spyOn(idempotencyStorageService, 'reserveEntry')
+				.mockResolvedValueOnce({ state: 'fresh', claimToken: 'pending-owner-token' })
+				.mockResolvedValueOnce({ state: 'completed', record: recordA })
+				.mockResolvedValueOnce({ state: 'conflict' });
+
+			const originalMaxKeys = idempotencyService.maxKeys;
+			idempotencyService.maxKeys = 1;
+
+			try {
+				await expect(idempotencyService.reserve('pending-owner', { index: 0 })).resolves.toEqual({ state: 'fresh' });
+				const pendingOwner = idempotencyService.cache.get('pending-owner');
+
+				const firstReservation = idempotencyService.reserve('shared-uncached-key', payloadA);
+				const secondReservation = idempotencyService.reserve('shared-uncached-key', payloadB);
+
+				await expect(firstReservation).resolves.toEqual({ state: 'completed', record: recordA });
+				await expect(secondReservation).rejects.toMatchObject({
+					code: 'IDEMPOTENCY_CONFLICT',
+					statusCode: 409,
+				});
+				expect(reserveEntryMock).toHaveBeenCalledTimes(3);
+				expect(idempotencyService.cache.size).toBe(1);
+				expect(idempotencyService.cache.get('pending-owner')).toBe(pendingOwner);
+				expect(idempotencyService.cache.has('shared-uncached-key')).toBe(false);
+			} finally {
+				idempotencyService.maxKeys = originalMaxKeys;
+			}
+		});
 	});
 });

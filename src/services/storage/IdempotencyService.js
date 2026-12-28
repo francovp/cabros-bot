@@ -88,6 +88,38 @@ class IdempotencyService {
 	}
 
 	/**
+	 * Cache a completed durable replay record without exceeding maxKeys or evicting pending entries.
+	 * Skips optional local caching when no completed slot can be freed.
+	 * @param {string} key
+	 * @param {Object} durableRecord
+	 * @returns {boolean}
+	 */
+	cacheCompletedDurableRecord(key, durableRecord) {
+		if (!durableRecord || durableRecord.state !== 'completed' || this.maxKeys <= 0) {
+			return false;
+		}
+
+		const existing = this.cache.get(key);
+		if (existing) {
+			if (existing.state === 'pending') {
+				return false;
+			}
+			this.cache.set(key, durableRecord);
+			return true;
+		}
+
+		this.cleanup();
+		while (this.cache.size >= this.maxKeys) {
+			if (!this.evictOldestCompletedRecord()) {
+				return false;
+			}
+		}
+
+		this.cache.set(key, durableRecord);
+		return true;
+	}
+
+	/**
 	 * Canonicalize JSON-compatible payloads so object member order does not
 	 * change the idempotency fingerprint while array order remains significant.
 	 * @param {any} payload
@@ -158,7 +190,7 @@ class IdempotencyService {
 		if (idempotencyStorageService.isEnabled()) {
 			return idempotencyStorageService.getEntry(key, currentHash).then((durableRecord) => {
 				if (durableRecord) {
-					this.cache.set(key, durableRecord);
+					this.cacheCompletedDurableRecord(key, durableRecord);
 					return durableRecord;
 				}
 				return null;
@@ -257,7 +289,17 @@ class IdempotencyService {
 					error.statusCode = 409;
 					throw error;
 				}
-				return this.getExistingLocalReservation(key, payloadHash) || result;
+				const existingLocal = this.getExistingLocalReservation(key, payloadHash);
+				if (existingLocal) {
+					return existingLocal;
+				}
+				if (result && result.state === 'completed' && result.record && result.record.payloadHash !== payloadHash) {
+					const error = new Error('Idempotency key was reused with a different payload');
+					error.code = 'IDEMPOTENCY_CONFLICT';
+					error.statusCode = 409;
+					throw error;
+				}
+				return result;
 			} catch (error) {
 				if (error.code !== 'IDEMPOTENCY_CONFLICT') {
 					throw error;
@@ -292,7 +334,7 @@ class IdempotencyService {
 				}
 
 				if (durableRes.state === 'completed' && durableRes.record) {
-					this.cache.set(key, durableRes.record);
+					this.cacheCompletedDurableRecord(key, durableRes.record);
 					return { state: 'completed', record: durableRes.record };
 				}
 
