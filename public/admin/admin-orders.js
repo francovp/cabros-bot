@@ -1266,6 +1266,24 @@
 		typeof document !== 'undefined' && document && document.activeElement ? document.activeElement : null
 	);
 
+	const isNodeInside = (container, target) => {
+		let node = target;
+		while (node) {
+			if (node === container) return true;
+			node = node.parentNode || null;
+		}
+		return false;
+	};
+
+	const shouldRestoreInvalidationFocus = (focusedBefore, confirmObj, listEl) => {
+		if (!focusedBefore) return true;
+		if (typeof document !== 'undefined' && focusedBefore === document.body) return true;
+		if (confirmObj && confirmObj.host && isNodeInside(confirmObj.host, focusedBefore)) return true;
+		if (confirmObj && confirmObj.panel && confirmObj.panel.element && isNodeInside(confirmObj.panel.element, focusedBefore)) return true;
+		if (listEl && isNodeInside(listEl, focusedBefore)) return true;
+		return false;
+	};
+
 	const getConfirmInvalidationMessage = (t, reasonKey) => {
 		const defaults = {
 			order_changed: 'Confirmation canceled because the order state changed. Review the updated order and confirm again.',
@@ -1518,6 +1536,7 @@
 
 		const renderOrders = ({ preserveConfirm = true } = {}) => {
 			const focusedBefore = getActiveDomElement();
+			const restoreFocusOnInvalidate = shouldRestoreInvalidationFocus(focusedBefore, activeConfirm, list);
 			let prevFocusRole = null;
 			if (activeConfirm && activeConfirm.panel && focusedBefore) {
 				if (focusedBefore === activeConfirm.panel.confirmBtn) prevFocusRole = 'confirm';
@@ -1550,7 +1569,9 @@
 				if (invalidatedReason) {
 					clearActiveConfirm({ deactivate: true });
 					confirmStatus.announce(invalidatedReason);
-					safeFocus(confirmStatus.element);
+					if (restoreFocusOnInvalidate) {
+						safeFocus(confirmStatus.element);
+					}
 				}
 				return;
 			}
@@ -1728,8 +1749,10 @@
 				));
 				clearActiveConfirm({ deactivate: true });
 				confirmStatus.announce(reason);
-				if (!safeFocus(restoreCancelBtn)) {
-					safeFocus(confirmStatus.element);
+				if (restoreFocusOnInvalidate) {
+					if (!safeFocus(restoreCancelBtn)) {
+						safeFocus(confirmStatus.element);
+					}
 				}
 			}
 		};
@@ -1871,6 +1894,7 @@
 
 		const renderBrackets = (brackets, { preserveConfirm = true } = {}) => {
 			const focusedBefore = getActiveDomElement();
+			const restoreFocusOnInvalidate = shouldRestoreInvalidationFocus(focusedBefore, activeConfirm, list);
 			let prevFocusRole = null;
 			if (activeConfirm && activeConfirm.panel && focusedBefore) {
 				if (focusedBefore === activeConfirm.panel.confirmBtn) prevFocusRole = 'confirm';
@@ -1893,7 +1917,9 @@
 				if (invalidatedReason) {
 					clearActiveConfirm({ deactivate: true });
 					confirmStatus.announce(invalidatedReason);
-					safeFocus(confirmStatus.element);
+					if (restoreFocusOnInvalidate) {
+						safeFocus(confirmStatus.element);
+					}
 				}
 				return;
 			}
@@ -2104,8 +2130,10 @@
 				));
 				clearActiveConfirm({ deactivate: true });
 				confirmStatus.announce(reason);
-				if (!safeFocus(restoreCancelBtn)) {
-					safeFocus(confirmStatus.element);
+				if (restoreFocusOnInvalidate) {
+					if (!safeFocus(restoreCancelBtn)) {
+						safeFocus(confirmStatus.element);
+					}
 				}
 			}
 		};
