@@ -33,6 +33,83 @@ function createMockResponse({ status = 200, body = {}, headers = {} } = {}) {
 }
 
 describe('CabrosBotClient unit tests', () => {
+	test.each([
+		['truncated JSON', '{"status":', 'application/json'],
+		['HTML proxy response', '<html>secret-body</html>', 'text/html'],
+		['JSON array', '[]', 'application/json'],
+	])('rejects invalid status success: %s', async (_name, body, contentType) => {
+		const client = new CabrosBotClient({
+			baseUrl: 'https://bot.test',
+			apiKey: 'secret-key',
+			fetchImpl: async () => createMockResponse({ body, headers: { 'content-type': contentType } }),
+		});
+		let error;
+		try {
+			await client.getStatus();
+		} catch (caught) {
+			error = caught;
+		}
+		expect(error).toBeInstanceOf(CabrosBotError);
+		expect(error).toMatchObject({ code: 'INVALID_RESPONSE', status: 200, retryable: false });
+		expect(JSON.stringify(error)).not.toContain('secret');
+	});
+
+	test('rejects a JSON null body on status 205', async () => {
+		const client = new CabrosBotClient({
+			baseUrl: 'https://bot.test',
+			apiKey: 'key',
+			fetchImpl: async () => createMockResponse({ status: 205, body: 'null' }),
+		});
+		await expect(client.getStatus()).rejects.toMatchObject({ code: 'INVALID_RESPONSE', status: 205 });
+	});
+
+	test('preserves valid objects, no-content responses and malformed HTTP errors', async () => {
+		const fetchImpl = jest
+			.fn()
+			.mockResolvedValueOnce(createMockResponse({ body: { status: 'ok' } }))
+			.mockResolvedValueOnce(createMockResponse({ status: 304, body: null }))
+			.mockResolvedValueOnce(createMockResponse({ status: 204, body: null }))
+			.mockResolvedValueOnce(createMockResponse({ status: 205, body: null }))
+			.mockResolvedValueOnce(createMockResponse({ status: 503, body: '{secret-body' }))
+			.mockResolvedValueOnce(createMockResponse({ status: 503, body: ['secret-body'] }))
+			.mockResolvedValueOnce(
+				createMockResponse({ status: 503, body: { debug: 'secret-body', requestId: 'secret-body' } }),
+			)
+			.mockResolvedValueOnce(
+				createMockResponse({ status: 503, body: { message: 'failure', debug: 'secret-body' } }),
+			)
+			.mockResolvedValueOnce(
+				createMockResponse({
+					status: 429,
+					body: { code: 'RATE_LIMITED', retryable: false, retryAfterSeconds: 5, debug: 'secret-body' },
+				}),
+			);
+		const client = new CabrosBotClient({ baseUrl: 'https://bot.test', apiKey: 'secret', fetchImpl });
+		await expect(client.getStatus()).resolves.toMatchObject({ data: { status: 'ok' }, status: 200 });
+		await expect(client.getStatus()).resolves.toMatchObject({ data: null, status: 304 });
+		await expect(client.getStatus()).resolves.toMatchObject({ data: null, status: 204 });
+		await expect(client.getStatus()).resolves.toMatchObject({ data: null, status: 205 });
+		await expect(client.getStatus()).rejects.toMatchObject({
+			status: 503,
+			retryable: true,
+			details: undefined,
+			requestId: null,
+		});
+		await expect(client.getStatus()).rejects.toMatchObject({
+			status: 503,
+			retryable: true,
+			details: undefined,
+			requestId: null,
+		});
+		await expect(client.getStatus()).rejects.toMatchObject({ status: 503, retryable: true, details: undefined });
+		await expect(client.getStatus()).rejects.toMatchObject({ status: 503, retryable: true, details: undefined });
+		await expect(client.getStatus()).rejects.toMatchObject({
+			status: 429,
+			code: 'RATE_LIMITED',
+			retryable: false,
+			details: { retryAfterSeconds: 5 },
+		});
+	});
 	test('validates constructor arguments', () => {
 		expect(() => new CabrosBotClient(null)).toThrow(TypeError);
 		expect(() => new CabrosBotClient({ baseUrl: '', apiKey: 'k' })).toThrow(TypeError);
@@ -40,7 +117,9 @@ describe('CabrosBotClient unit tests', () => {
 		expect(() => new CabrosBotClient({ baseUrl: 'https://bot.test', apiKey: 'k', fetchImpl: 'not-fn' })).toThrow(
 			TypeError,
 		);
-		expect(() => new CabrosBotClient({ baseUrl: 'https://bot.test', apiKey: 'k', timeoutMs: -5 })).toThrow(TypeError);
+		expect(() => new CabrosBotClient({ baseUrl: 'https://bot.test', apiKey: 'k', timeoutMs: -5 })).toThrow(
+			TypeError,
+		);
 	});
 
 	test('sends x-api-key header (never in URL) and Idempotency-Key header', async () => {
@@ -212,7 +291,11 @@ describe('CabrosBotClient unit tests', () => {
 			'https://bot.example.com/api/alerts?limit=10&signalClass=breakout&before=2026-12-09T00%3A00%3A00.000Z',
 		);
 
-		await client.summarizeAlerts({ interval: SUMMARY_INTERVALS[1], breakdown: 'symbol,setup', includeDecisionRollup: true });
+		await client.summarizeAlerts({
+			interval: SUMMARY_INTERVALS[1],
+			breakdown: 'symbol,setup',
+			includeDecisionRollup: true,
+		});
 		expect(fetchImpl.mock.calls[4][0]).toBe(
 			'https://bot.example.com/api/alerts/summary?interval=day&breakdown=symbol%2Csetup&includeDecisionRollup=true',
 		);
