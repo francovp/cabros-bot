@@ -1732,11 +1732,15 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 						ambiguousCount: returnEmpty ? 0 : 1,
 						reservations: returnEmpty ? [] : [{ ...res }],
 					}),
-					'GET /api/trading/binance/reconciliation/res-101': () => (
-						returnDetailUndefined
-							? undefined
-							: { success: true, reservation: returnDetailMissing ? null : { ...res } }
-					),
+					'GET /api/trading/binance/reconciliation/res-101': (req) => {
+						if (returnDetailUndefined) return undefined;
+						if (returnDetailMissing) {
+							if (typeof req.captureResponseStatus === 'function') req.captureResponseStatus(404);
+							return undefined;
+						}
+						if (typeof req.captureResponseStatus === 'function') req.captureResponseStatus(200);
+						return { success: true, reservation: { ...res } };
+					},
 				},
 			});
 

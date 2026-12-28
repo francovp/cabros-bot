@@ -2676,10 +2676,8 @@
 								button: element('button', { type: 'button', text: 'Revalidate', hidden: true }),
 								output,
 								isCurrent: () => current === requestVersion,
-								formatResponse: ({ summary, status, elapsed }) => {
-									detailStatus = status;
-									return `${summary}\nHTTP ${status} · ${elapsed} ms`;
-								},
+								captureResponseStatus: (status) => { detailStatus = status; },
+								formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 							});
 						} catch (_err) {
 							detailFailed = true;
