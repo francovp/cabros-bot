@@ -350,6 +350,206 @@ describe('AutoTradeExecutionGate — scoped status by signal ID', () => {
 		expect(GATE.getStatus('sig-retry')).toMatchObject({ state: 'submitted' });
 	});
 
+	it('keeps original authorization evidence distinct from a later blocked/stale retry with changed policy', () => {
+		GATE.recordDecision('sig-auth-diff', {
+			verdict: 'would-submit',
+			reason: 'ELIGIBLE',
+			signalId: 'sig-auth-diff',
+			policyVersion: 'policy-a',
+			evidenceTime: '2026-12-27T10:00:00.000Z',
+			sizingBasis: { symbol: 'BTCUSDT', side: 'BUY', maxNotional: 100 },
+		}, { symbol: 'BTCUSDT', side: 'BUY' });
+		GATE.recordLifecycle('sig-auth-diff', 'filled', {
+			reservationId: 'res-a',
+			orderId: 'fixture-order',
+		});
+		// Later retry is blocked as stale under a newer policy.
+		GATE.recordDecision('sig-auth-diff', {
+			verdict: 'blocked',
+			reason: 'STALE_EVIDENCE',
+			signalId: 'sig-auth-diff',
+			policyVersion: 'policy-b',
+			evidenceTime: '2026-12-27T10:05:00.000Z',
+			alertText: 'must not leak',
+			chatId: 'secret@g.us',
+		}, { symbol: 'BTCUSDT', side: 'BUY' });
+
+		const status = GATE.getStatus('sig-auth-diff');
+		expect(status).toMatchObject({
+			signalId: 'sig-auth-diff',
+			state: 'filled',
+			verdict: 'blocked',
+			reason: 'STALE_EVIDENCE',
+			policyVersion: 'policy-b',
+			evidenceTime: '2026-12-27T10:05:00.000Z',
+			details: { reservationId: 'res-a', orderId: 'fixture-order' },
+			authorization: {
+				verdict: 'would-submit',
+				reason: 'ELIGIBLE',
+				policyVersion: 'policy-a',
+				evidenceTime: '2026-12-27T10:00:00.000Z',
+			},
+			latestEvaluation: {
+				verdict: 'blocked',
+				reason: 'STALE_EVIDENCE',
+				policyVersion: 'policy-b',
+				evidenceTime: '2026-12-27T10:05:00.000Z',
+			},
+		});
+		expect(status).not.toHaveProperty('alertText');
+		expect(status).not.toHaveProperty('chatId');
+		expect(status.authorization).not.toHaveProperty('alertText');
+		expect(status.latestEvaluation).not.toHaveProperty('alertText');
+
+		const list = GATE.listDecisions();
+		expect(list.decisions).toHaveLength(1);
+		expect(list.decisions[0]).toMatchObject({
+			signalId: 'sig-auth-diff',
+			state: 'filled',
+			verdict: 'blocked',
+			reason: 'STALE_EVIDENCE',
+			policyVersion: 'policy-b',
+			details: { reservationId: 'res-a', orderId: 'fixture-order' },
+			authorization: {
+				verdict: 'would-submit',
+				reason: 'ELIGIBLE',
+				policyVersion: 'policy-a',
+				evidenceTime: '2026-12-27T10:00:00.000Z',
+			},
+			latestEvaluation: {
+				verdict: 'blocked',
+				reason: 'STALE_EVIDENCE',
+				policyVersion: 'policy-b',
+				evidenceTime: '2026-12-27T10:05:00.000Z',
+			},
+		});
+
+		const decision = GATE.getDecisionBySignalId('sig-auth-diff');
+		expect(decision).toMatchObject({
+			verdict: 'blocked',
+			reason: 'STALE_EVIDENCE',
+			policyVersion: 'policy-b',
+			authorization: {
+				verdict: 'would-submit',
+				reason: 'ELIGIBLE',
+				policyVersion: 'policy-a',
+				evidenceTime: '2026-12-27T10:00:00.000Z',
+			},
+			latestEvaluation: {
+				verdict: 'blocked',
+				reason: 'STALE_EVIDENCE',
+				policyVersion: 'policy-b',
+				evidenceTime: '2026-12-27T10:05:00.000Z',
+			},
+		});
+	});
+
+	it('never infers authorization evidence when only a lifecycle record exists', () => {
+		GATE.recordLifecycle('sig-only-life', 'filled', { orderId: '999' });
+
+		const status = GATE.getStatus('sig-only-life');
+		expect(status).toMatchObject({
+			signalId: 'sig-only-life',
+			state: 'filled',
+			verdict: 'unknown',
+			reason: 'MISSING_REQUIRED_EVIDENCE',
+			authorization: null,
+			latestEvaluation: null,
+			details: { orderId: '999' },
+		});
+
+		const list = GATE.listDecisions();
+		expect(list.decisions[0]).toMatchObject({
+			signalId: 'sig-only-life',
+			state: 'filled',
+			authorization: null,
+			latestEvaluation: null,
+		});
+		expect(GATE.getDecisionBySignalId('sig-only-life')).toBeNull();
+	});
+
+	it('does not overwrite existing authorization evidence on a subsequent lifecycle transition', () => {
+		GATE.recordDecision('sig-multi-life', {
+			verdict: 'would-submit',
+			reason: 'ELIGIBLE',
+			signalId: 'sig-multi-life',
+			policyVersion: 'policy-a',
+			evidenceTime: '2026-12-27T10:00:00.000Z',
+		});
+		GATE.recordLifecycle('sig-multi-life', 'reserved', { reservationId: 'res-1' });
+		GATE.recordDecision('sig-multi-life', {
+			verdict: 'blocked',
+			reason: 'STALE_EVIDENCE',
+			signalId: 'sig-multi-life',
+			policyVersion: 'policy-b',
+			evidenceTime: '2026-12-27T10:02:00.000Z',
+		});
+		GATE.recordLifecycle('sig-multi-life', 'filled', { reservationId: 'res-1', orderId: '101' });
+
+		const status = GATE.getStatus('sig-multi-life');
+		expect(status.state).toBe('filled');
+		expect(status.authorization).toMatchObject({
+			verdict: 'would-submit',
+			reason: 'ELIGIBLE',
+			policyVersion: 'policy-a',
+			evidenceTime: '2026-12-27T10:00:00.000Z',
+		});
+		expect(status.latestEvaluation).toMatchObject({
+			verdict: 'blocked',
+			reason: 'STALE_EVIDENCE',
+			policyVersion: 'policy-b',
+			evidenceTime: '2026-12-27T10:02:00.000Z',
+		});
+	});
+
+	it('binds authorization evidence to the reserving attempt even if a concurrent blocked retry arrived before reserved', () => {
+		const authorizingDecision = {
+			verdict: 'would-submit',
+			reason: 'ELIGIBLE',
+			signalId: 'sig-concurrent',
+			policyVersion: 'policy-a',
+			evidenceTime: '2026-12-27T10:00:00.000Z',
+			alertText: 'never persist',
+		};
+		GATE.recordDecision('sig-concurrent', authorizingDecision, { symbol: 'BTCUSDT', side: 'BUY' });
+		// Concurrent retry overwrites shared latest decision before Firestore reservation finishes.
+		GATE.recordDecision('sig-concurrent', {
+			verdict: 'blocked',
+			reason: 'STALE_EVIDENCE',
+			signalId: 'sig-concurrent',
+			policyVersion: 'policy-b',
+			evidenceTime: '2026-12-27T10:01:00.000Z',
+		}, { symbol: 'BTCUSDT', side: 'BUY' });
+		// Original attempt's reservation succeeds and binds its own decision.
+		GATE.recordLifecycle('sig-concurrent', 'reserved', {
+			reservationId: 'res-concurrent',
+			authorizationDecision: authorizingDecision,
+		});
+
+		const status = GATE.getStatus('sig-concurrent');
+		expect(status).toMatchObject({
+			state: 'reserved',
+			verdict: 'blocked',
+			reason: 'STALE_EVIDENCE',
+			policyVersion: 'policy-b',
+			details: { reservationId: 'res-concurrent' },
+			authorization: {
+				verdict: 'would-submit',
+				reason: 'ELIGIBLE',
+				policyVersion: 'policy-a',
+				evidenceTime: '2026-12-27T10:00:00.000Z',
+			},
+			latestEvaluation: {
+				verdict: 'blocked',
+				reason: 'STALE_EVIDENCE',
+				policyVersion: 'policy-b',
+				evidenceTime: '2026-12-27T10:01:00.000Z',
+			},
+		});
+		expect(status.details).not.toHaveProperty('authorizationDecision');
+		expect(status.authorization).not.toHaveProperty('alertText');
+	});
+
 	it('resolves occurrences only from the server-side registry', () => {
 		expect(GATE.getVerifiedOccurrence('sig-btc-001')).toBeNull();
 		const stored = GATE.recordVerifiedOccurrence({

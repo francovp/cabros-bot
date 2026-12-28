@@ -6051,7 +6051,39 @@
 								"value": "req-gate-status-200"
 							}
 						],
-						"body": "{\n  \"success\": true,\n  \"signalId\": \"gate-signal-1\",\n  \"status\": {\n    \"signalId\": \"gate-signal-1\",\n    \"verdict\": \"would-submit\",\n    \"reason\": \"ELIGIBLE\",\n    \"policyVersion\": \"operator-v2\",\n    \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n    \"state\": \"submitted\",\n    \"recordedAt\": \"2026-12-12T12:00:00.000Z\",\n    \"updatedAt\": \"2026-12-12T12:00:01.000Z\",\n    \"decision\": {\n      \"verdict\": \"would-submit\",\n      \"reason\": \"ELIGIBLE\",\n      \"signalId\": \"gate-signal-1\",\n      \"policyVersion\": \"operator-v2\",\n      \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n      \"sizingBasis\": { \"symbol\": \"BTCUSDT\", \"side\": \"BUY\", \"maxNotional\": 100, \"plannedNotional\": 25, \"basis\": \"authorized-quote-notional\" },\n      \"deferredChecks\": [\"pause\", \"environment\", \"quote-drift\", \"outcome-suppression\", \"exchange-filters\", \"portfolio-limits\", \"protection-requirements\", \"reconciliation\"]\n    }\n  },\n  \"requestId\": \"req-gate-status-200\"\n}"
+						"body": "{\n  \"success\": true,\n  \"signalId\": \"gate-signal-1\",\n  \"status\": {\n    \"signalId\": \"gate-signal-1\",\n    \"verdict\": \"would-submit\",\n    \"reason\": \"ELIGIBLE\",\n    \"policyVersion\": \"operator-v2\",\n    \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n    \"state\": \"submitted\",\n    \"recordedAt\": \"2026-12-12T12:00:00.000Z\",\n    \"updatedAt\": \"2026-12-12T12:00:01.000Z\",\n    \"authorization\": {\n      \"verdict\": \"would-submit\",\n      \"reason\": \"ELIGIBLE\",\n      \"policyVersion\": \"operator-v2\",\n      \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n      \"recordedAt\": \"2026-12-12T12:00:01.000Z\"\n    },\n    \"latestEvaluation\": {\n      \"verdict\": \"would-submit\",\n      \"reason\": \"ELIGIBLE\",\n      \"policyVersion\": \"operator-v2\",\n      \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n      \"recordedAt\": \"2026-12-12T12:00:00.000Z\"\n    },\n    \"decision\": {\n      \"verdict\": \"would-submit\",\n      \"reason\": \"ELIGIBLE\",\n      \"signalId\": \"gate-signal-1\",\n      \"policyVersion\": \"operator-v2\",\n      \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n      \"sizingBasis\": { \"symbol\": \"BTCUSDT\", \"side\": \"BUY\", \"maxNotional\": 100, \"plannedNotional\": 25, \"basis\": \"authorized-quote-notional\" },\n      \"deferredChecks\": [\"pause\", \"environment\", \"quote-drift\", \"outcome-suppression\", \"exchange-filters\", \"portfolio-limits\", \"protection-requirements\", \"reconciliation\"],\n      \"authorization\": {\n        \"verdict\": \"would-submit\",\n        \"reason\": \"ELIGIBLE\",\n        \"policyVersion\": \"operator-v2\",\n        \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n        \"recordedAt\": \"2026-12-12T12:00:01.000Z\"\n      },\n      \"latestEvaluation\": {\n        \"verdict\": \"would-submit\",\n        \"reason\": \"ELIGIBLE\",\n        \"policyVersion\": \"operator-v2\",\n        \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n        \"recordedAt\": \"2026-12-12T12:00:00.000Z\"\n      }\n    }\n  },\n  \"requestId\": \"req-gate-status-200\"\n}"
+					},
+					{
+						"name": "Filled with later blocked retry (distinct authorization vs latestEvaluation)",
+						"status": "OK",
+						"code": 200,
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json; charset=utf-8"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-gate-status-retry-200"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"signalId\": \"gate-signal-retry\",\n  \"status\": {\n    \"signalId\": \"gate-signal-retry\",\n    \"verdict\": \"blocked\",\n    \"reason\": \"STALE_EVIDENCE\",\n    \"policyVersion\": \"policy-b\",\n    \"evidenceTime\": \"2026-12-27T10:05:00.000Z\",\n    \"state\": \"filled\",\n    \"recordedAt\": \"2026-12-27T10:00:00.000Z\",\n    \"updatedAt\": \"2026-12-27T10:05:01.000Z\",\n    \"authorization\": {\n      \"verdict\": \"would-submit\",\n      \"reason\": \"ELIGIBLE\",\n      \"policyVersion\": \"policy-a\",\n      \"evidenceTime\": \"2026-12-27T10:00:00.000Z\",\n      \"recordedAt\": \"2026-12-27T10:00:01.000Z\"\n    },\n    \"latestEvaluation\": {\n      \"verdict\": \"blocked\",\n      \"reason\": \"STALE_EVIDENCE\",\n      \"policyVersion\": \"policy-b\",\n      \"evidenceTime\": \"2026-12-27T10:05:00.000Z\",\n      \"recordedAt\": \"2026-12-27T10:05:01.000Z\"\n    },\n    \"details\": {\n      \"reservationId\": \"res-1\",\n      \"orderId\": \"fixture-order\"\n    }\n  },\n  \"requestId\": \"req-gate-status-retry-200\"\n}"
+					},
+					{
+						"name": "Lifecycle-only (null authorization and latestEvaluation)",
+						"status": "OK",
+						"code": 200,
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json; charset=utf-8"
+							},
+							{
+								"key": "X-Request-Id",
+								"value": "req-gate-status-lifeonly-200"
+							}
+						],
+						"body": "{\n  \"success\": true,\n  \"signalId\": \"gate-signal-life-only\",\n  \"status\": {\n    \"signalId\": \"gate-signal-life-only\",\n    \"verdict\": \"unknown\",\n    \"reason\": \"MISSING_REQUIRED_EVIDENCE\",\n    \"policyVersion\": null,\n    \"evidenceTime\": null,\n    \"state\": \"filled\",\n    \"recordedAt\": \"2026-12-27T10:00:00.000Z\",\n    \"updatedAt\": \"2026-12-27T10:00:00.000Z\",\n    \"authorization\": null,\n    \"latestEvaluation\": null,\n    \"details\": {\n      \"orderId\": \"999\"\n    }\n  },\n  \"requestId\": \"req-gate-status-lifeonly-200\"\n}"
 					},
 					{
 						"name": "Not Found",
@@ -6796,7 +6828,7 @@
 						"name": "Success (recent decisions)",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"decisions\": [\n    {\n      \"signalId\": \"gate-signal-1\",\n      \"verdict\": \"would-submit\",\n      \"reason\": \"ELIGIBLE\",\n      \"policyVersion\": \"operator-v2\",\n      \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n      \"state\": \"submitted\",\n      \"symbol\": \"BTCUSDT\",\n      \"side\": \"BUY\",\n      \"recordedAt\": \"2026-12-12T12:00:00.000Z\",\n      \"updatedAt\": \"2026-12-12T12:00:01.000Z\",\n      \"details\": {\n        \"orderId\": \"777\"\n      }\n    }\n  ],\n  \"count\": 1,\n  \"totalTracked\": 3,\n  \"requestId\": \"req-gate-decisions-200\"\n}"
+						"body": "{\n  \"success\": true,\n  \"decisions\": [\n    {\n      \"signalId\": \"gate-signal-1\",\n      \"verdict\": \"would-submit\",\n      \"reason\": \"ELIGIBLE\",\n      \"policyVersion\": \"operator-v2\",\n      \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n      \"state\": \"submitted\",\n      \"symbol\": \"BTCUSDT\",\n      \"side\": \"BUY\",\n      \"recordedAt\": \"2026-12-12T12:00:00.000Z\",\n      \"updatedAt\": \"2026-12-12T12:00:01.000Z\",\n      \"authorization\": {\n        \"verdict\": \"would-submit\",\n        \"reason\": \"ELIGIBLE\",\n        \"policyVersion\": \"operator-v2\",\n        \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n        \"recordedAt\": \"2026-12-12T12:00:01.000Z\"\n      },\n      \"latestEvaluation\": {\n        \"verdict\": \"would-submit\",\n        \"reason\": \"ELIGIBLE\",\n        \"policyVersion\": \"operator-v2\",\n        \"evidenceTime\": \"2026-12-12T11:59:59.000Z\",\n        \"recordedAt\": \"2026-12-12T12:00:00.000Z\"\n      },\n      \"details\": {\n        \"orderId\": \"777\"\n      }\n    },\n    {\n      \"signalId\": \"gate-signal-retry\",\n      \"verdict\": \"blocked\",\n      \"reason\": \"STALE_EVIDENCE\",\n      \"policyVersion\": \"policy-b\",\n      \"evidenceTime\": \"2026-12-27T10:05:00.000Z\",\n      \"state\": \"filled\",\n      \"symbol\": \"BTCUSDT\",\n      \"side\": \"BUY\",\n      \"recordedAt\": \"2026-12-27T10:00:00.000Z\",\n      \"updatedAt\": \"2026-12-27T10:05:01.000Z\",\n      \"authorization\": {\n        \"verdict\": \"would-submit\",\n        \"reason\": \"ELIGIBLE\",\n        \"policyVersion\": \"policy-a\",\n        \"evidenceTime\": \"2026-12-27T10:00:00.000Z\",\n        \"recordedAt\": \"2026-12-27T10:00:01.000Z\"\n      },\n      \"latestEvaluation\": {\n        \"verdict\": \"blocked\",\n        \"reason\": \"STALE_EVIDENCE\",\n        \"policyVersion\": \"policy-b\",\n        \"evidenceTime\": \"2026-12-27T10:05:00.000Z\",\n        \"recordedAt\": \"2026-12-27T10:05:01.000Z\"\n      },\n      \"details\": {\n        \"reservationId\": \"res-1\",\n        \"orderId\": \"fixture-order\"\n      }\n    },\n    {\n      \"signalId\": \"gate-signal-life-only\",\n      \"verdict\": \"unknown\",\n      \"reason\": \"MISSING_REQUIRED_EVIDENCE\",\n      \"policyVersion\": null,\n      \"evidenceTime\": null,\n      \"state\": \"filled\",\n      \"symbol\": null,\n      \"side\": null,\n      \"recordedAt\": \"2026-12-27T10:00:00.000Z\",\n      \"updatedAt\": \"2026-12-27T10:00:00.000Z\",\n      \"authorization\": null,\n      \"latestEvaluation\": null,\n      \"details\": {\n        \"orderId\": \"999\"\n      }\n    }\n  ],\n  \"count\": 3,\n  \"totalTracked\": 3,\n  \"requestId\": \"req-gate-decisions-200\"\n}"
 					}
 				]
 			},

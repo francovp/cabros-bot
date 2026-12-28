@@ -32455,6 +32455,122 @@
           "reason"
         ]
       },
+      "AutoTradeGateEvidenceSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "verdict",
+          "reason",
+          "policyVersion",
+          "evidenceTime",
+          "recordedAt"
+        ],
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "would-submit",
+              "blocked",
+              "unknown"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "policyVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidenceTime": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recordedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AutoTradeGateStatusDecision": {
+        "type": "object",
+        "description": "Sanitized policy-gate decision returned inside GET /api/trading/auto-trade/status/:signalId, including distinct authorization and latestEvaluation snapshots (issue #1734).",
+        "additionalProperties": false,
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "would-submit",
+              "blocked",
+              "unknown"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "signalId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          },
+          "policyVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
+          },
+          "evidenceTime": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sizingBasis": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "deferredChecks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "authorization": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutoTradeGateEvidenceSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latestEvaluation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutoTradeGateEvidenceSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "verdict",
+          "reason"
+        ]
+      },
       "AutoTradeGateStatus": {
         "type": "object",
         "description": "Scoped, sanitized lifecycle status for one signal ID (issue #1601). Present only after an authorization decision was recorded.",
@@ -32507,8 +32623,28 @@
                   "indeterminate"
                 ]
               },
+              "authorization": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AutoTradeGateEvidenceSnapshot"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "latestEvaluation": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AutoTradeGateEvidenceSnapshot"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "decision": {
-                "$ref": "#/components/schemas/ExecutionGateDecision"
+                "$ref": "#/components/schemas/AutoTradeGateStatusDecision"
               }
             }
           },
@@ -32605,6 +32741,26 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "authorization": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutoTradeGateEvidenceSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latestEvaluation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutoTradeGateEvidenceSnapshot"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "details": {

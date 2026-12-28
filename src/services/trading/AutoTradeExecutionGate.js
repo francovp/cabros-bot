@@ -468,15 +468,30 @@ function toPublicDecision(decision) {
 	};
 }
 
+function toEvidenceSnapshot(decision, recordedAt) {
+	if (!isPlainObject(decision)) return null;
+	return {
+		verdict: VERDICTS.includes(decision.verdict) ? decision.verdict : 'unknown',
+		reason: REASONS.includes(decision.reason) ? decision.reason : 'INTERNAL_ERROR',
+		policyVersion: boundedString(decision.policyVersion, 64) || null,
+		evidenceTime: boundedString(decision.evidenceTime, 40) || null,
+		recordedAt: boundedString(recordedAt, 40) || null,
+	};
+}
+
 function recordDecision(signalId, decision, meta = {}) {
 	const id = boundedString(signalId, 128);
 	if (!id || !isPlainObject(decision)) return;
+	const nowIso = new Date().toISOString();
 	decisions.set(id, toPublicDecision(decision));
 	prune(decisions);
 	const state = decision.verdict === 'blocked'
 		? 'blocked'
 		: 'indeterminate';
-	const statusEntry = buildStatus(id, decision, state, meta);
+	const statusEntry = buildStatus(id, decision, state, meta, {
+		hasRecordedDecision: true,
+		nowIso,
+	});
 	statuses.delete(id);
 	statuses.set(id, statusEntry);
 	prune(statuses);
@@ -487,12 +502,20 @@ function recordDecision(signalId, decision, meta = {}) {
 // must not downgrade these to indeterminate.
 const PRESERVED_LIFECYCLE_STATES = new Set(['reserved', 'submitted', 'partially_filled', 'filled']);
 
-function buildStatus(signalId, decision, state, meta = {}) {
+function buildStatus(signalId, decision, state, meta = {}, { hasRecordedDecision = true, nowIso = new Date().toISOString() } = {}) {
 	const safe = toPublicDecision(decision) || {};
 	const previous = statuses.get(signalId);
 	const preservedState = previous && PRESERVED_LIFECYCLE_STATES.has(previous.state)
 		? previous.state
 		: null;
+	const authorization = previous && isPlainObject(previous.authorization)
+		? toEvidenceSnapshot(previous.authorization, previous.authorization.recordedAt)
+		: null;
+	const latestEvaluation = hasRecordedDecision
+		? toEvidenceSnapshot(safe, nowIso)
+		: (previous && isPlainObject(previous.latestEvaluation)
+			? toEvidenceSnapshot(previous.latestEvaluation, previous.latestEvaluation.recordedAt)
+			: null);
 	const symbol = sanitizeSymbol(meta?.symbol ?? decision?.symbol ?? safe.sizingBasis?.symbol ?? previous?.symbol);
 	const side = sanitizeSide(meta?.side ?? decision?.side ?? safe.sizingBasis?.side ?? previous?.side);
 	return {
@@ -504,8 +527,10 @@ function buildStatus(signalId, decision, state, meta = {}) {
 		state: preservedState || (LIFECYCLE_STATES.includes(state) ? state : 'indeterminate'),
 		symbol,
 		side,
-		recordedAt: previous && previous.recordedAt ? previous.recordedAt : new Date().toISOString(),
-		updatedAt: new Date().toISOString(),
+		recordedAt: previous && previous.recordedAt ? previous.recordedAt : nowIso,
+		updatedAt: nowIso,
+		authorization,
+		latestEvaluation,
 		...(previous && previous.details ? { details: { ...previous.details } } : {}),
 	};
 }
@@ -513,9 +538,16 @@ function buildStatus(signalId, decision, state, meta = {}) {
 function recordLifecycle(signalId, state, details = {}) {
 	const id = boundedString(signalId, 128);
 	if (!id) return;
+	const nowIso = new Date().toISOString();
 	const safeState = LIFECYCLE_STATES.includes(state) ? state : 'indeterminate';
-	const decision = decisions.get(id) || { verdict: 'unknown', reason: 'MISSING_REQUIRED_EVIDENCE' };
-	const current = statuses.get(id) || buildStatus(id, decision, safeState);
+	const hasRecordedDecision = decisions.has(id);
+	const decision = hasRecordedDecision
+		? decisions.get(id)
+		: { verdict: 'unknown', reason: 'MISSING_REQUIRED_EVIDENCE' };
+	const current = statuses.get(id) || buildStatus(id, decision, safeState, {}, {
+		hasRecordedDecision: false,
+		nowIso,
+	});
 	const safeDetails = {};
 	if (isPlainObject(details)) {
 		for (const key of ['reservationId', 'orderId', 'reason', 'errorCategory']) {
@@ -523,11 +555,29 @@ function recordLifecycle(signalId, state, details = {}) {
 			if (value) safeDetails[key] = value;
 		}
 	}
+	const existingAuthorization = isPlainObject(current.authorization)
+		? toEvidenceSnapshot(current.authorization, current.authorization.recordedAt)
+		: null;
+	const explicitAuthDecision = isPlainObject(details) && isPlainObject(details.authorizationDecision)
+		? details.authorizationDecision
+		: null;
+	const authorization = existingAuthorization || (
+		PRESERVED_LIFECYCLE_STATES.has(safeState)
+			? (explicitAuthDecision
+				? toEvidenceSnapshot(explicitAuthDecision, nowIso)
+				: (hasRecordedDecision ? toEvidenceSnapshot(decision, nowIso) : null))
+			: null
+	);
+	const latestEvaluation = isPlainObject(current.latestEvaluation)
+		? toEvidenceSnapshot(current.latestEvaluation, current.latestEvaluation.recordedAt)
+		: null;
 	statuses.delete(id);
 	statuses.set(id, {
 		...current,
 		state: safeState,
-		updatedAt: new Date().toISOString(),
+		updatedAt: nowIso,
+		authorization,
+		latestEvaluation,
 		...(Object.keys(safeDetails).length ? { details: safeDetails } : {}),
 	});
 	prune(statuses);
@@ -541,18 +591,36 @@ function prune(map) {
 	}
 }
 
+function cloneStatus(status) {
+	if (!status) return null;
+	return {
+		...status,
+		authorization: isPlainObject(status.authorization) ? { ...status.authorization } : null,
+		latestEvaluation: isPlainObject(status.latestEvaluation) ? { ...status.latestEvaluation } : null,
+		...(status.details ? { details: { ...status.details } } : {}),
+	};
+}
+
 function getDecisionBySignalId(signalId) {
 	const id = boundedString(signalId, 128);
-	return id ? (decisions.get(id) || null) : null;
+	if (!id) return null;
+	const decision = decisions.get(id);
+	if (!decision) return null;
+	const status = statuses.get(id);
+	return {
+		...decision,
+		authorization: isPlainObject(status?.authorization) ? { ...status.authorization } : null,
+		latestEvaluation: isPlainObject(status?.latestEvaluation) ? { ...status.latestEvaluation } : null,
+	};
 }
 
 function getStatus(signalId) {
 	const id = boundedString(signalId, 128);
-	return id ? (statuses.get(id) || null) : null;
+	return id ? cloneStatus(statuses.get(id) || null) : null;
 }
 
 function getStatusSnapshot() {
-	return [...statuses.values()].map((status) => ({ ...status }));
+	return [...statuses.values()].map((status) => cloneStatus(status));
 }
 
 function toSanitizedDecisionListItem(entry) {
@@ -574,6 +642,8 @@ function toSanitizedDecisionListItem(entry) {
 		side: sanitizeSide(entry?.side),
 		recordedAt: boundedString(entry?.recordedAt, 40) || null,
 		updatedAt: boundedString(entry?.updatedAt, 40) || null,
+		authorization: toEvidenceSnapshot(entry?.authorization, entry?.authorization?.recordedAt),
+		latestEvaluation: toEvidenceSnapshot(entry?.latestEvaluation, entry?.latestEvaluation?.recordedAt),
 		...(Object.keys(safeDetails).length ? { details: safeDetails } : {}),
 	};
 }
