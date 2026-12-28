@@ -93,19 +93,94 @@ function resolveEasternParts(date) {
 	}
 }
 
+function getSupportedYears() {
+	const yearHolidays = usMarketHolidays && usMarketHolidays.holidays;
+	if (!yearHolidays || typeof yearHolidays !== 'object') return [];
+	return Object.keys(yearHolidays).sort();
+}
+
+function isSupportedYear(yearKey) {
+	const yearHolidays = usMarketHolidays && usMarketHolidays.holidays;
+	if (!yearHolidays || typeof yearHolidays !== 'object') return false;
+	return Object.prototype.hasOwnProperty.call(yearHolidays, String(yearKey))
+		&& Array.isArray(yearHolidays[String(yearKey)]);
+}
+
+function getDateKeyWeekday(dateKey) {
+	if (typeof dateKey !== 'string') return null;
+	const match = dateKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+	if (!match) return null;
+	const year = Number(match[1]);
+	const month = Number(match[2]);
+	const day = Number(match[3]);
+	return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
 function findHoliday(dateKey, yearKey) {
 	const yearHolidays = usMarketHolidays && usMarketHolidays.holidays;
 	if (!yearHolidays || typeof yearHolidays !== 'object') return null;
-	const candidates = [];
-	if (yearHolidays[yearKey]) candidates.push(...yearHolidays[yearKey]);
-	const yearNum = Number(yearKey);
-	if (Number.isFinite(yearNum)) {
-		const prev = String(yearNum - 1);
-		const next = String(yearNum + 1);
-		if (yearHolidays[prev]) candidates.push(...yearHolidays[prev]);
-		if (yearHolidays[next]) candidates.push(...yearHolidays[next]);
+	const key = String(yearKey || (typeof dateKey === 'string' ? dateKey.slice(0, 4) : ''));
+	if (!Object.prototype.hasOwnProperty.call(yearHolidays, key)) return null;
+	const entries = yearHolidays[key];
+	if (!Array.isArray(entries)) return null;
+	return entries.find((h) => h && h.date === dateKey) || null;
+}
+
+function getCalendarDayStatus(dateKey) {
+	const yearKey = typeof dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)
+		? dateKey.slice(0, 4)
+		: null;
+	const supportedYear = yearKey ? isSupportedYear(yearKey) : false;
+	const weekday = getDateKeyWeekday(dateKey);
+	const isWeekend = weekday === 0 || weekday === 6;
+	const holiday = supportedYear ? findHoliday(dateKey, yearKey) : null;
+	const isFullHoliday = Boolean(holiday && holiday.type !== 'half_day');
+	const isHalfDay = Boolean(!isWeekend && holiday && holiday.type === 'half_day');
+	const hours = (usMarketHolidays && usMarketHolidays.regularHoursET) || {};
+	const regularOpenET = hours.open || '09:30';
+	const regularCloseET = (isWeekend || isFullHoliday)
+		? null
+		: (isHalfDay ? ((usMarketHolidays && usMarketHolidays.earlyCloseET) || '13:00') : (hours.close || '16:00'));
+
+	return {
+		dateKey: dateKey || null,
+		yearKey,
+		supportedYear,
+		calendarVerified: supportedYear,
+		isWeekend,
+		isHoliday: isWeekend || isFullHoliday,
+		isHalfDay,
+		holiday,
+		regularOpenET,
+		regularCloseET,
+		datasetVersion: (usMarketHolidays && usMarketHolidays.datasetVersion) || 'unknown',
+	};
+}
+
+function isUsMarketHoliday(dateKey) {
+	const status = getCalendarDayStatus(dateKey);
+	return status.isHoliday;
+}
+
+function isUsMarketHalfDay(dateKey) {
+	const status = getCalendarDayStatus(dateKey);
+	return status.isHalfDay;
+}
+
+function getUsEquityHolidayDates() {
+	const yearHolidays = usMarketHolidays && usMarketHolidays.holidays;
+	const dates = new Set();
+	if (yearHolidays && typeof yearHolidays === 'object') {
+		for (const entries of Object.values(yearHolidays)) {
+			if (!Array.isArray(entries)) continue;
+			for (const entry of entries) {
+				if (entry && entry.date && entry.type !== 'half_day') {
+					dates.add(entry.date);
+				}
+			}
+		}
 	}
-	return candidates.find((h) => h && h.date === dateKey) || null;
+	return Object.freeze(dates);
 }
 
 function getSessionState(input = {}) {
@@ -116,6 +191,7 @@ function getSessionState(input = {}) {
 			? new Date(input.timestamp)
 			: new Date();
 
+	const datasetVersion = (usMarketHolidays && usMarketHolidays.datasetVersion) || 'unknown';
 	const baseResult = {
 		state: SESSION_STATES.UNKNOWN,
 		venueKind: 'unknown',
@@ -123,6 +199,8 @@ function getSessionState(input = {}) {
 		dateKey: null,
 		holiday: null,
 		halfDay: false,
+		calendarVerified: null,
+		datasetVersion,
 		suppressDelivery: false,
 	};
 
@@ -143,11 +221,12 @@ function getSessionState(input = {}) {
 	const parts = resolveEasternParts(timestamp);
 	if (!parts) {
 		console.warn('[marketCalendar] Could not resolve ET parts; returning unknown');
-		return { ...baseResult, venueKind: 'us_equity' };
+		return { ...baseResult, venueKind: 'us_equity', calendarVerified: false };
 	}
 
 	const { yearKey, dateKey, minuteOfDay, dayOfWeek } = parts;
-	const holiday = findHoliday(dateKey, yearKey);
+	const calendarVerified = isSupportedYear(yearKey);
+	const holiday = calendarVerified ? findHoliday(dateKey, yearKey) : null;
 
 	if (dayOfWeek === 0 || dayOfWeek === 6) {
 		return {
@@ -156,15 +235,16 @@ function getSessionState(input = {}) {
 			venueKind: 'us_equity',
 			dateKey,
 			holiday,
+			calendarVerified,
 			suppressDelivery: true,
 		};
 	}
 
 	if (holiday) {
 		if (holiday.type === 'half_day') {
-			const openMin = parseTimeOfDay('09:30');
-			const halfCloseMin = parseTimeOfDay((usMarketHolidays && usMarketHolidays.earlyCloseET) || '13:00');
 			const hours = (usMarketHolidays && usMarketHolidays.regularHoursET) || {};
+			const openMin = parseTimeOfDay(hours.open || '09:30');
+			const halfCloseMin = parseTimeOfDay((usMarketHolidays && usMarketHolidays.earlyCloseET) || '13:00');
 			const preOpenMin = parseTimeOfDay(hours.preOpen || '04:00');
 			const tradingOpenMin = Number.isFinite(preOpenMin) ? preOpenMin : openMin;
 			const inHalfDay = Number.isFinite(tradingOpenMin) && Number.isFinite(halfCloseMin)
@@ -178,6 +258,7 @@ function getSessionState(input = {}) {
 				dateKey,
 				holiday,
 				halfDay: inHalfDay,
+				calendarVerified,
 				suppressDelivery: !inHalfDay,
 			};
 		}
@@ -187,6 +268,7 @@ function getSessionState(input = {}) {
 			venueKind: 'us_equity',
 			dateKey,
 			holiday,
+			calendarVerified,
 			suppressDelivery: true,
 		};
 	}
@@ -207,6 +289,7 @@ function getSessionState(input = {}) {
 			state: SESSION_STATES.CLOSED,
 			venueKind: 'us_equity',
 			dateKey,
+			calendarVerified: false,
 			suppressDelivery: true,
 		};
 	}
@@ -217,6 +300,7 @@ function getSessionState(input = {}) {
 			state: SESSION_STATES.REGULAR,
 			venueKind: 'us_equity',
 			dateKey,
+			calendarVerified,
 		};
 	}
 	if (minuteOfDay >= preOpen && minuteOfDay < openMin) {
@@ -225,6 +309,7 @@ function getSessionState(input = {}) {
 			state: SESSION_STATES.PRE,
 			venueKind: 'us_equity',
 			dateKey,
+			calendarVerified,
 		};
 	}
 	if (minuteOfDay >= closeMin && minuteOfDay < postClose) {
@@ -233,6 +318,7 @@ function getSessionState(input = {}) {
 			state: SESSION_STATES.POST,
 			venueKind: 'us_equity',
 			dateKey,
+			calendarVerified,
 		};
 	}
 	return {
@@ -240,6 +326,7 @@ function getSessionState(input = {}) {
 		state: SESSION_STATES.CLOSED,
 		venueKind: 'us_equity',
 		dateKey,
+		calendarVerified,
 		suppressDelivery: true,
 	};
 }
@@ -250,14 +337,21 @@ function shouldSuppressDelivery(input = {}) {
 }
 
 function getDatasetMetadata() {
+	const supportedYears = getSupportedYears();
+	const coverage = (usMarketHolidays && usMarketHolidays.coverage) || {
+		startYear: supportedYears.length ? Number(supportedYears[0]) : null,
+		endYear: supportedYears.length ? Number(supportedYears[supportedYears.length - 1]) : null,
+		supportedYears,
+	};
+	const provenance = (usMarketHolidays && usMarketHolidays.provenance) || null;
 	return {
 		datasetVersion: (usMarketHolidays && usMarketHolidays.datasetVersion) || 'unknown',
 		lastUpdated: (usMarketHolidays && usMarketHolidays.lastUpdated) || 'unknown',
 		timezone: ET_TIMEZONE,
 		venues: Array.from(US_EQUITY_VENUES),
-		supportedYears: usMarketHolidays && usMarketHolidays.holidays
-			? Object.keys(usMarketHolidays.holidays)
-			: [],
+		supportedYears,
+		coverage,
+		provenance,
 	};
 }
 
@@ -265,6 +359,11 @@ module.exports = {
 	getSessionState,
 	shouldSuppressDelivery,
 	getDatasetMetadata,
+	getCalendarDayStatus,
+	isSupportedYear,
+	isUsMarketHoliday,
+	isUsMarketHalfDay,
+	getUsEquityHolidayDates,
 	SESSION_STATES,
 	US_EQUITY_VENUES,
 	CRYPTO_VENUES,
