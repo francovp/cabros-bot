@@ -2668,6 +2668,7 @@
 					if (!matching) {
 						let detailData = null;
 						let detailFailed = false;
+						let detailStatus = null;
 						try {
 							detailData = await sendRequest({
 								definition: { method: 'GET', path: '/api/trading/binance/reconciliation/{reservationId}', label: 'Revalidate reservation', requiredRole: 'admin.viewer' },
@@ -2675,7 +2676,10 @@
 								button: element('button', { type: 'button', text: 'Revalidate', hidden: true }),
 								output,
 								isCurrent: () => current === requestVersion,
-								formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+								formatResponse: ({ summary, status, elapsed }) => {
+									detailStatus = status;
+									return `${summary}\nHTTP ${status} · ${elapsed} ms`;
+								},
 							});
 						} catch (_err) {
 							detailFailed = true;
@@ -2683,11 +2687,14 @@
 						if (current !== requestVersion) return { ok: false, skipped: true };
 						if (activeConfirm && activeConfirm.reservationId === confirmId) {
 							const detailReservation = detailData && detailData.reservation ? detailData.reservation : null;
+							const isConfirmedNotFound = detailStatus === 404;
+							const isRevalidationError = detailFailed || (!isConfirmedNotFound && !detailData);
 							if (!isOperatorRole(deps)) {
 								invalidateConfirmation('role_changed');
-							} else if (detailFailed) {
+							} else if (isRevalidationError) {
 								invalidateConfirmation('refresh_failed');
-							} else if (!detailReservation) {
+								return { ok: false, stale: true, error: 'Failed to revalidate reservation.' };
+							} else if (isConfirmedNotFound || !detailReservation) {
 								invalidateConfirmation('reservation_removed');
 							} else if (buildReservationSnapshotFingerprint(detailReservation) !== confirmFingerprint) {
 								invalidateConfirmation('reservation_changed');

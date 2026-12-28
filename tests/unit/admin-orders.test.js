@@ -1721,6 +1721,7 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			let res = baseReservation();
 			let returnEmpty = false;
 			let returnDetailMissing = false;
+			let returnDetailUndefined = false;
 			const { deps, requests, emitSse } = createMockDeps({
 				isOperator: true,
 				initialTab: 'reconciliation',
@@ -1731,10 +1732,11 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 						ambiguousCount: returnEmpty ? 0 : 1,
 						reservations: returnEmpty ? [] : [{ ...res }],
 					}),
-					'GET /api/trading/binance/reconciliation/res-101': () => ({
-						success: true,
-						reservation: returnDetailMissing ? null : { ...res },
-					}),
+					'GET /api/trading/binance/reconciliation/res-101': () => (
+						returnDetailUndefined
+							? undefined
+							: { success: true, reservation: returnDetailMissing ? null : { ...res } }
+					),
 				},
 			});
 
@@ -1790,7 +1792,20 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			await flush();
 			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).not.toBeNull();
 
-			// Now remove reservation from detail endpoint too while symbol filter stays focused
+			// Failed/timeout detail revalidation (undefined response) invalidates as refresh_failed, not removed
+			returnDetailUndefined = true;
+			emitSse('trading-reconciliation-updated', { ambiguousCount: 0 });
+			await flush();
+			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).toBeNull();
+			expect(statusRegion.textContent.toLowerCase()).not.toContain('no longer');
+			expect(statusRegion.textContent.toLowerCase()).toMatch(/refresh|stale|failed|confirm/);
+
+			// Re-inspect and re-open, then remove reservation from detail endpoint while symbol filter stays focused
+			returnDetailUndefined = false;
+			await findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Inspect reservation').emit('click');
+			await flush();
+			const resolveForm3 = findOne(reconPanel, (el) => el.tagName === 'FORM' && String(el.className || '').includes('ticket-form'));
+			await resolveForm3.emit('submit');
 			reconSymbolInput.focus();
 			expect(activeElement).toBe(reconSymbolInput);
 			returnDetailMissing = true;
