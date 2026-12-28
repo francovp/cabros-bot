@@ -56,6 +56,40 @@ function isValidDiscordWebhookUrl(value) {
 	return true;
 }
 
+function hasDeliveredDiscordChunk(result) {
+	if (!result || typeof result !== 'object') return false;
+	if (Array.isArray(result.messageIds) && result.messageIds.length > 0) return true;
+	if (Number.isFinite(result.messageCount) && result.messageCount > 0) return true;
+	if (Number.isFinite(result.deliveredCount) && result.deliveredCount > 0) return true;
+	return Boolean(result.messageId);
+}
+
+function isAmbiguousDiscordResult(result) {
+	if (!result || result.success === true || result.skipped === true) {
+		return false;
+	}
+	if (result.ambiguous === true || hasDeliveredDiscordChunk(result)) {
+		return true;
+	}
+	const category = String(result.category || result.errorCategory || '').toUpperCase();
+	const errorCode = String(result.errorCode || '').toUpperCase();
+	const errorText = String(result.error || '');
+	if (
+		category === 'TIMEOUT'
+		|| category === 'AMBIGUOUS_OUTCOME'
+		|| category === 'INVALID_RESPONSE'
+		|| category === 'PROVIDER_ERROR'
+		|| errorCode === 'ETIMEDOUT'
+		|| errorCode === 'ABORT_ERR'
+		|| /timeout|timed out/i.test(errorText)
+	) {
+		return true;
+	}
+	const statusCode = Number(result.statusCode);
+	const isConfirmed4xx = Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 500 && statusCode !== 408;
+	return !isConfirmed4xx && result.ambiguous !== false;
+}
+
 class DiscordService extends NotificationChannel {
 	constructor(config = {}) {
 		super();
@@ -403,9 +437,15 @@ class DiscordService extends NotificationChannel {
 			if (options.signal?.aborted) return abortResult(0);
 
 			let lastResult = null;
+			let hadAmbiguousAttempt = false;
 			const tried = new Set();
 			for (let attempt = 0; attempt < candidates.length; attempt += 1) {
-				if (options.signal?.aborted) return abortResult();
+				if (options.signal?.aborted) {
+					return {
+						...abortResult(),
+						...(hadAmbiguousAttempt ? { ambiguous: true } : {}),
+					};
+				}
 				const url = this.pickNextWebhookUrl();
 				if (!url || tried.has(url)) break;
 				tried.add(url);
@@ -419,16 +459,21 @@ class DiscordService extends NotificationChannel {
 						routeKey,
 					};
 				}
+				if (isAmbiguousDiscordResult(result)) {
+					hadAmbiguousAttempt = true;
+				}
 				if (options.signal?.aborted || result.aborted) {
 					return {
 						...result,
 						...abortResult(totalAttempts),
+						...(hadAmbiguousAttempt ? { ambiguous: true } : {}),
 						routeKey,
 					};
 				}
 				if (result.statusCode === 429) {
 					return {
 						...result,
+						...(hadAmbiguousAttempt ? { ambiguous: true } : {}),
 						attemptCount: totalAttempts,
 						routeKey,
 					};
@@ -436,11 +481,17 @@ class DiscordService extends NotificationChannel {
 			}
 
 			return lastResult
-				? { ...lastResult, attemptCount: totalAttempts, routeKey }
+				? {
+					...lastResult,
+					...(hadAmbiguousAttempt ? { ambiguous: true } : {}),
+					attemptCount: totalAttempts,
+					routeKey,
+				}
 				: {
 					success: false,
 					channel: 'discord',
 					error: 'All Discord webhooks failed',
+					...(hadAmbiguousAttempt ? { ambiguous: true } : {}),
 					attemptCount: totalAttempts,
 					durationMs: Date.now() - startedAt,
 					routeKey,
