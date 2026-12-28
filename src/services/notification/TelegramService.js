@@ -53,7 +53,13 @@ function getTelegramErrorCode(error, statusCode) {
 }
 
 function getCategory(error, statusCode) {
-	if (error?.name === 'AbortError' || error?.message?.includes('timeout') || error?.message?.includes('aborted')) {
+	if (
+		error?.name === 'AbortError'
+		|| error?.name === 'TimeoutError'
+		|| error?.code === 'ETIMEDOUT'
+		|| error?.code === 'ABORT_ERR'
+		|| /timeout|timed out|aborted/i.test(error?.message || '')
+	) {
 		return 'TIMEOUT';
 	}
 	if (statusCode === 429) {

@@ -19424,7 +19424,7 @@
       },
       "GlobalAlertBudgetStatus": {
         "type": "object",
-        "description": "Rolling 24-hour alert-delivery budget snapshot exposed through /api/status and /api/capabilities. Counts only successful per-channel deliveries; failed attempts do not consume budget. Counters reset on process restart. When GLOBAL_ALERT_BUDGET_PER_24H is 0, enabled is false and capacity/used/remaining are zero.",
+        "description": "Per-process rolling 24-hour alert-delivery budget snapshot exposed through /api/status and /api/capabilities. Admission units in used are succeeded + ambiguous + reserved (in-flight). Confirmed failed attempts are released from used so provider recovery is not blocked, while remaining counted in attempted and failed. Ambiguous/timeout outcomes are conservatively retained in used until the rolling 24h window expires. Skipped deliveries release their reservation without incrementing attempt counters. Counters reset on process restart. When GLOBAL_ALERT_BUDGET_PER_24H is 0, enabled is false and capacity/used/remaining are zero.",
         "required": [
           "enabled",
           "used",
@@ -19437,6 +19437,31 @@
             "type": "boolean"
           },
           "used": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "reserved": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "attempted": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "succeeded": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "ambiguous": {
             "type": "integer",
             "format": "int64",
             "minimum": 0

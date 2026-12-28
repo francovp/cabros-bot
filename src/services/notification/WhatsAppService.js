@@ -58,6 +58,43 @@ function isRetryableResult(result) {
 	return RETRYABLE_CATEGORIES.has(category);
 }
 
+function isAmbiguousWhatsAppResult(result) {
+	if (!result || result.success === true || result.skipped === true) {
+		return false;
+	}
+	if (result.ambiguous === true) {
+		return true;
+	}
+	if (
+		(Array.isArray(result.messageIds) && result.messageIds.length > 0)
+		|| (Number.isFinite(result.messageCount) && result.messageCount > 0)
+		|| (Number.isFinite(result.deliveredCount) && result.deliveredCount > 0)
+		|| Boolean(result.messageId)
+	) {
+		return true;
+	}
+	const category = String(result.category || result.errorCategory || '').toUpperCase();
+	const errorCode = String(result.errorCode || '').toUpperCase();
+	const errorText = String(result.error || '');
+	if (
+		category === 'TIMEOUT'
+		|| category === 'AMBIGUOUS_OUTCOME'
+		|| category === 'INVALID_RESPONSE'
+		|| category === 'PROVIDER_ERROR'
+		|| errorCode === 'ETIMEDOUT'
+		|| errorCode === 'ABORT_ERR'
+		|| /timeout|timed out/i.test(errorText)
+	) {
+		return true;
+	}
+	if (category === 'UNAUTHORIZED' || category === 'CLIENT_ERROR' || category === 'RATE_LIMITED') {
+		return false;
+	}
+	const statusCode = Number(result.statusCode);
+	const isConfirmed4xx = Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 500 && statusCode !== 408;
+	return !isConfirmed4xx && result.ambiguous !== false;
+}
+
 function extractRetryAfterMs(result) {
 	if (!result) {
 		return null;
@@ -636,12 +673,13 @@ class WhatsAppService extends NotificationChannel {
 		});
 
 		let lastResult = null;
+		let hadAmbiguousAttempt = false;
 		let totalAttempts = 0;
 		let totalWaitMs = 0;
 
 		for (let attempt = 1; attempt <= WHATSAPP_MAX_RETRIES; attempt += 1) {
 			if (signal?.aborted) {
-				return this._finalizeAbortedResult(lastResult, totalAttempts, startedAt, signal);
+				return this._finalizeAbortedResult(lastResult, totalAttempts, startedAt, signal, hadAmbiguousAttempt);
 			}
 
 			let result;
@@ -660,6 +698,7 @@ class WhatsAppService extends NotificationChannel {
 						attemptCount: totalAttempts + 1,
 						durationMs: Date.now() - startedAt,
 						aborted: true,
+						...(hadAmbiguousAttempt ? { ambiguous: true } : {}),
 					};
 				}
 				// Transport-level throw — treat as retryable PROVIDER_ERROR.
@@ -682,11 +721,16 @@ class WhatsAppService extends NotificationChannel {
 				};
 			}
 
+			if (isAmbiguousWhatsAppResult(result)) {
+				hadAmbiguousAttempt = true;
+			}
+
 			if (result.aborted) {
 				return {
 					...result,
 					attemptCount: totalAttempts,
 					durationMs: Date.now() - startedAt,
+					...(hadAmbiguousAttempt ? { ambiguous: true } : {}),
 				};
 			}
 
@@ -696,6 +740,7 @@ class WhatsAppService extends NotificationChannel {
 					...result,
 					attemptCount: totalAttempts,
 					durationMs: Date.now() - startedAt,
+					...(hadAmbiguousAttempt ? { ambiguous: true } : {}),
 				};
 			}
 
@@ -710,6 +755,7 @@ class WhatsAppService extends NotificationChannel {
 					...result,
 					attemptCount: totalAttempts,
 					durationMs: Date.now() - startedAt,
+					...(hadAmbiguousAttempt ? { ambiguous: true } : {}),
 				};
 			}
 
@@ -720,7 +766,7 @@ class WhatsAppService extends NotificationChannel {
 			try {
 				await this._sleep(delayMs, signal);
 			} catch (abortError) {
-				return this._finalizeAbortedResult(result, totalAttempts, startedAt, signal);
+				return this._finalizeAbortedResult(result, totalAttempts, startedAt, signal, hadAmbiguousAttempt);
 			}
 			totalWaitMs += delayMs;
 		}
@@ -731,10 +777,11 @@ class WhatsAppService extends NotificationChannel {
 			channel: 'whatsapp',
 			attemptCount: totalAttempts,
 			durationMs: Date.now() - startedAt,
+			...(hadAmbiguousAttempt ? { ambiguous: true } : {}),
 		};
 	}
 
-	_finalizeAbortedResult(lastResult, attemptCount, startedAt, signal) {
+	_finalizeAbortedResult(lastResult, attemptCount, startedAt, signal, hadAmbiguousAttempt = false) {
 		return {
 			...lastResult,
 			success: false,
@@ -744,6 +791,7 @@ class WhatsAppService extends NotificationChannel {
 			attemptCount,
 			durationMs: Date.now() - startedAt,
 			aborted: true,
+			...(hadAmbiguousAttempt ? { ambiguous: true } : {}),
 		};
 	}
 

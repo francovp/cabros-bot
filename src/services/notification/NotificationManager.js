@@ -41,11 +41,123 @@ function buildBudgetRejectedResult(channelName, reservation) {
 		budget: {
 			enabled: true,
 			used: reservation.used,
+			reserved: reservation.reserved ?? 0,
+			attempted: reservation.attempted ?? 0,
+			succeeded: reservation.succeeded ?? 0,
+			failed: reservation.failed ?? 0,
+			ambiguous: reservation.ambiguous ?? 0,
 			capacity: reservation.capacity,
 			remaining: reservation.remaining,
 			resetAt: reservation.resetAt,
 		},
 	};
+}
+
+const CONFIRMED_REJECTION_CATEGORIES = new Set([
+	'PAYLOAD_ERROR',
+	'RATE_LIMITED',
+	'UNAUTHORIZED',
+	'CLIENT_ERROR',
+	'VALIDATION_ERROR',
+	'CONFIG_ERROR',
+	'DISABLED',
+	'NOT_CONFIGURED',
+	'BAD_REQUEST',
+	'FORBIDDEN',
+	'NOT_FOUND',
+	'CHAT_NOT_FOUND',
+	'PARSE_ERROR',
+	'BOT_BLOCKED',
+	'DEACTIVATED',
+	'INVALID_PAYLOAD',
+]);
+
+const AMBIGUOUS_CATEGORIES = new Set([
+	'TIMEOUT',
+	'AMBIGUOUS',
+	'AMBIGUOUS_OUTCOME',
+	'INVALID_RESPONSE',
+	'PROVIDER_ERROR',
+]);
+
+function isConfirmedRejectionStatus(statusCode) {
+	return Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 500 && statusCode !== 408;
+}
+
+function hasDeliveredChunk(result) {
+	if (!result || typeof result !== 'object') {
+		return false;
+	}
+	if (Array.isArray(result.messageIds) && result.messageIds.length > 0) {
+		return true;
+	}
+	if (Number.isFinite(result.messageCount) && result.messageCount > 0) {
+		return true;
+	}
+	if (Number.isFinite(result.deliveredCount) && result.deliveredCount > 0) {
+		return true;
+	}
+	return Boolean(result.messageId);
+}
+
+function classifyBudgetOutcome(result, error = null) {
+	if (error) {
+		const category = String(error?.category || '').toUpperCase();
+		const code = String(error?.code || '').toUpperCase();
+		const statusCode = Number(error?.statusCode ?? error?.response?.error_code ?? error?.response?.statusCode);
+		if (
+			error?.ambiguous === true
+			|| AMBIGUOUS_CATEGORIES.has(category)
+			|| code === 'ETIMEDOUT'
+			|| code === 'ABORT_ERR'
+			|| error?.name === 'AbortError'
+			|| error?.name === 'TimeoutError'
+		) {
+			return 'ambiguous';
+		}
+		if (
+			error?.ambiguous === false
+			|| CONFIRMED_REJECTION_CATEGORIES.has(category)
+			|| isConfirmedRejectionStatus(statusCode)
+		) {
+			return 'failed';
+		}
+		return 'ambiguous';
+	}
+	if (!result || typeof result !== 'object') {
+		return 'ambiguous';
+	}
+	if (result.skipped === true) {
+		return 'skipped';
+	}
+	if (result.success === true) {
+		return 'succeeded';
+	}
+	if (hasDeliveredChunk(result)) {
+		return 'ambiguous';
+	}
+	const category = String(result.category || result.errorCategory || '').toUpperCase();
+	const errorCode = String(result.errorCode || '').toUpperCase();
+	const statusCode = Number(result.statusCode);
+	const errorText = String(result.error || '');
+	if (
+		result.ambiguous === true
+		|| AMBIGUOUS_CATEGORIES.has(category)
+		|| AMBIGUOUS_CATEGORIES.has(errorCode)
+		|| errorCode === 'ETIMEDOUT'
+		|| /timeout|timed out/i.test(errorText)
+	) {
+		return 'ambiguous';
+	}
+	if (
+		result.ambiguous === false
+		|| CONFIRMED_REJECTION_CATEGORIES.has(category)
+		|| CONFIRMED_REJECTION_CATEGORIES.has(errorCode)
+		|| isConfirmedRejectionStatus(statusCode)
+	) {
+		return 'failed';
+	}
+	return 'ambiguous';
 }
 
 function isBudgetRejection(result) {
@@ -59,6 +171,11 @@ function tagBudgetSpanAttributes(span, reservation) {
 	try {
 		span.setAttribute('alert.budget.enabled', reservation.allowed !== false || reservation.used > 0);
 		span.setAttribute('alert.budget.used', reservation.used);
+		span.setAttribute('alert.budget.reserved', reservation.reserved ?? 0);
+		span.setAttribute('alert.budget.attempted', reservation.attempted ?? 0);
+		span.setAttribute('alert.budget.succeeded', reservation.succeeded ?? 0);
+		span.setAttribute('alert.budget.failed', reservation.failed ?? 0);
+		span.setAttribute('alert.budget.ambiguous', reservation.ambiguous ?? 0);
 		span.setAttribute('alert.budget.capacity', reservation.capacity);
 		span.setAttribute('alert.budget.remaining', reservation.remaining);
 	} catch (_error) {
@@ -1080,6 +1197,7 @@ class NotificationManager {
 				});
 
 				const channelStartTime = Date.now();
+				let budgetReservation = null;
 				return Promise.resolve()
 					.then(async () => {
 						const prefCheck = await this._evaluateChatPreferences(ch, alert, options);
@@ -1116,6 +1234,7 @@ class NotificationManager {
 								})).catch(() => {});
 								return buildBudgetRejectedResult(ch.name, reservation);
 							}
+							budgetReservation = reservation;
 						}
 
 						const channelSignal = options.signalByChannel?.[ch.name];
@@ -1135,6 +1254,10 @@ class NotificationManager {
 						});
 					})
 					.then((value) => {
+						if (budgetReservation) {
+							globalAlertBudget.settle(budgetReservation, classifyBudgetOutcome(value));
+							budgetReservation = null;
+						}
 						if (!value?.skipped) {
 							this.recordDeliveryOutcome(ch.name, value?.success === true, value?.category);
 						}
@@ -1144,6 +1267,10 @@ class NotificationManager {
 						};
 					})
 					.catch((error) => {
+						if (budgetReservation) {
+							globalAlertBudget.settle(budgetReservation, classifyBudgetOutcome(null, error));
+							budgetReservation = null;
+						}
 						this.recordDeliveryOutcome(ch.name, false, error?.category || 'PROVIDER_ERROR');
 						return Promise.reject({
 							error,
@@ -1151,6 +1278,10 @@ class NotificationManager {
 						});
 					})
 					.finally(() => {
+						if (budgetReservation) {
+							globalAlertBudget.settle(budgetReservation, 'ambiguous');
+							budgetReservation = null;
+						}
 						sentryService.endSpan(sendSpan);
 					});
 			});

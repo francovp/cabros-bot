@@ -1340,6 +1340,11 @@ describe('Status endpoints', () => {
 		expect(response.body.dependencies.globalAlertBudget).toEqual(expect.objectContaining({
 			enabled: true,
 			used: 0,
+			reserved: 0,
+			attempted: 0,
+			succeeded: 0,
+			failed: 0,
+			ambiguous: 0,
 			capacity: 500,
 			remaining: 500,
 			resetAt: expect.any(String),

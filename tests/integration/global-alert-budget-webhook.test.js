@@ -192,4 +192,209 @@ describe('Global alert budget webhook gate', () => {
 		// Only the single successful delivery (no admin page)
 		expect(mockTelegramSendMessage).toHaveBeenCalledTimes(1);
 	});
+
+	it('releases confirmed failures so recovery succeeds without blocking (#1729)', async () => {
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '2';
+		const confirmedRejection = Object.assign(new Error('Bad Request: chat not found'), {
+			response: { error_code: 400, description: 'Bad Request: chat not found' },
+		});
+		mockTelegramSendMessage.mockRejectedValue(confirmedRejection);
+
+		await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+		await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(globalAlertBudget.dryRun()).toEqual(expect.objectContaining({
+			enabled: true,
+			used: 0,
+			reserved: 0,
+			attempted: 2,
+			succeeded: 0,
+			failed: 2,
+			ambiguous: 0,
+			remaining: 2,
+		}));
+
+		mockTelegramSendMessage.mockResolvedValueOnce({ message_id: 'recovery-msg' });
+		const recovered = await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(recovered.body.success).toBe(true);
+		expect(globalAlertBudget.dryRun()).toEqual(expect.objectContaining({
+			used: 1,
+			reserved: 0,
+			attempted: 3,
+			succeeded: 1,
+			failed: 2,
+			ambiguous: 0,
+			remaining: 1,
+		}));
+	});
+
+	it('conservatively retains unknown PROVIDER_ERROR outcomes in used (#1729)', async () => {
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '1';
+		mockTelegramSendMessage.mockRejectedValue(new Error('Provider 500'));
+
+		await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(globalAlertBudget.dryRun()).toEqual(expect.objectContaining({
+			used: 1,
+			reserved: 0,
+			attempted: 1,
+			succeeded: 0,
+			failed: 0,
+			ambiguous: 1,
+			remaining: 0,
+		}));
+
+		const blocked = await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(blocked.body.results[0].errorCode).toBe('ALERT_BUDGET_EXCEEDED');
+	});
+
+	it('conservatively retains ambiguous timeout outcomes in used (#1729)', async () => {
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '1';
+		const timeoutErr = Object.assign(new Error('Request timed out'), {
+			name: 'TimeoutError',
+			code: 'ETIMEDOUT',
+		});
+		mockTelegramSendMessage.mockRejectedValueOnce(timeoutErr);
+
+		await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(globalAlertBudget.dryRun()).toEqual(expect.objectContaining({
+			used: 1,
+			reserved: 0,
+			attempted: 1,
+			succeeded: 0,
+			failed: 0,
+			ambiguous: 1,
+			remaining: 0,
+		}));
+
+		const blocked = await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(blocked.body.results[0].errorCode).toBe('ALERT_BUDGET_EXCEEDED');
+	});
+
+	it('retains the budget slot when a multi-part alert partially delivers before a confirmed rejection (#1729)', async () => {
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '1';
+		delete process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID;
+		const confirmedRejection = Object.assign(new Error('Bad Request: chat not found'), {
+			response: { error_code: 400, description: 'Bad Request: chat not found' },
+		});
+		mockTelegramSendMessage
+			.mockResolvedValueOnce({ message_id: 'chunk-1' })
+			.mockRejectedValue(confirmedRejection);
+
+		const longText = `${SIGNAL_TEXT}\n${'A'.repeat(4500)}`;
+		await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: longText })
+			.expect(200);
+
+		expect(globalAlertBudget.dryRun()).toEqual(expect.objectContaining({
+			used: 1,
+			reserved: 0,
+			attempted: 1,
+			succeeded: 0,
+			failed: 0,
+			ambiguous: 1,
+			remaining: 0,
+		}));
+
+		const blocked = await request(app)
+			.post('/api/webhook/alert')
+			.set('x-api-key', 'budget-test-key')
+			.send({ text: SIGNAL_TEXT })
+			.expect(200);
+
+		expect(blocked.body.results[0].errorCode).toBe('ALERT_BUDGET_EXCEEDED');
+	});
+
+	it('retains the budget slot across Discord failover when an earlier candidate times out before a later 400 (#1729)', async () => {
+		const originalFetch = global.fetch;
+		const PRIMARY = 'https://discord.com/api/webhooks/111/primary';
+		const SECONDARY = 'https://discord.com/api/webhooks/222/secondary';
+		process.env.GLOBAL_ALERT_BUDGET_PER_24H = '1';
+		process.env.ENABLE_TELEGRAM_BOT = 'false';
+		process.env.ENABLE_DISCORD_ALERTS = 'true';
+		process.env.DISCORD_WEBHOOK_URLS = `${PRIMARY},${SECONDARY}`;
+		delete process.env.TELEGRAM_ADMIN_NOTIFICATIONS_CHAT_ID;
+
+		global.fetch = jest.fn().mockImplementation(async (url, opts) => {
+			if (!opts || opts.method === 'GET') {
+				return { ok: true, status: 200, json: async () => ({}) };
+			}
+			if (url.startsWith(PRIMARY)) {
+				const timeoutError = new Error('The operation was aborted');
+				timeoutError.name = 'AbortError';
+				throw timeoutError;
+			}
+			return {
+				ok: false,
+				status: 400,
+				text: async () => 'bad request',
+			};
+		});
+
+		try {
+			NotificationManagerBootstrap.resetForTesting();
+			await initializeNotificationServices(null);
+			const discordApp = buildApp(null);
+
+			await request(discordApp)
+				.post('/api/webhook/alert')
+				.set('x-api-key', 'budget-test-key')
+				.send({ text: SIGNAL_TEXT, channels: ['discord'] })
+				.expect(200);
+
+			expect(globalAlertBudget.dryRun()).toEqual(expect.objectContaining({
+				used: 1,
+				reserved: 0,
+				attempted: 1,
+				succeeded: 0,
+				failed: 0,
+				ambiguous: 1,
+				remaining: 0,
+			}));
+
+			const blocked = await request(discordApp)
+				.post('/api/webhook/alert')
+				.set('x-api-key', 'budget-test-key')
+				.send({ text: SIGNAL_TEXT, channels: ['discord'] })
+				.expect(200);
+
+			expect(blocked.body.results[0].errorCode).toBe('ALERT_BUDGET_EXCEEDED');
+		} finally {
+			global.fetch = originalFetch;
+		}
+	});
 });

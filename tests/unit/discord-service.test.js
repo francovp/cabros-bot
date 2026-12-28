@@ -802,6 +802,47 @@ describe('DiscordService', () => {
 			expect(global.fetch).toHaveBeenCalled();
 		});
 
+		it('preserves ambiguous: true across failover when an earlier candidate times out before a later 400 rejection (#1729)', async () => {
+			service = new DiscordService({ logger: mockLogger });
+			await service.validate();
+			global.fetch.mockReset();
+			global.fetch = jest.fn().mockImplementation(async (url) => {
+				if (url.startsWith(PRIMARY)) {
+					const timeoutError = new Error('The operation was aborted');
+					timeoutError.name = 'AbortError';
+					throw timeoutError;
+				}
+				return {
+					ok: false,
+					status: 400,
+					text: async () => 'bad request',
+				};
+			});
+
+			const result = await service.send({ text: 'timeout then 400' });
+
+			expect(result.success).toBe(false);
+			expect(result.statusCode).toBe(400);
+			expect(result.ambiguous).toBe(true);
+		});
+
+		it('does not mark failover failure ambiguous when every candidate returns a confirmed 4xx rejection (#1729)', async () => {
+			service = new DiscordService({ logger: mockLogger });
+			await service.validate();
+			global.fetch.mockReset();
+			global.fetch = jest.fn().mockResolvedValue({
+				ok: false,
+				status: 400,
+				text: async () => 'bad request',
+			});
+
+			const result = await service.send({ text: 'all 400' });
+
+			expect(result.success).toBe(false);
+			expect(result.statusCode).toBe(400);
+			expect(result.ambiguous).toBeUndefined();
+		});
+
 		it('does not try a second webhook on HTTP 429 (definitive rate-limit response)', async () => {
 			service = new DiscordService({
 				logger: mockLogger,

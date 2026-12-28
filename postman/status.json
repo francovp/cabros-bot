@@ -1219,20 +1219,20 @@
 					"status"
 				]
 			},
-			"description": "Protected status request exposing the in-process rolling 24h alert-delivery budget. featureFlags.globalAlertBudget reflects the effective GLOBAL_ALERT_BUDGET_PER_24H; dependencies.globalAlertBudget reports used/capacity/remaining/resetAt. Counters reset on process restart; failed deliveries do not consume budget. When capacity is exhausted, alert endpoints return results[].errorCode='ALERT_BUDGET_EXCEEDED' with statusCode=429 and a budget object describing the current usage."
+			"description": "Protected status request exposing the per-process rolling 24h alert-delivery budget. featureFlags.globalAlertBudget reflects the effective GLOBAL_ALERT_BUDGET_PER_24H; dependencies.globalAlertBudget reports used/reserved/attempted/succeeded/failed/ambiguous/capacity/remaining/resetAt. used counts succeeded + ambiguous + reserved (in-flight). Confirmed failed deliveries release their reservation so healthy recovery is not blocked; ambiguous/timeout outcomes remain conservatively counted in used. Counters reset on process restart. When capacity is exhausted, alert endpoints return results[].errorCode='ALERT_BUDGET_EXCEEDED' with statusCode=429 and a budget object describing the current usage."
 		},
 		"response": [
 			{
 				"name": "200 OK - budget enabled with remaining capacity",
 				"status": "OK",
 				"code": 200,
-				"body": "{\"featureFlags\":{\"globalAlertBudget\":true},\"dependencies\":{\"globalAlertBudget\":{\"enabled\":true,\"used\":42,\"capacity\":500,\"remaining\":458,\"resetAt\":\"2026-09-04T20:30:00.000Z\"}}}"
+				"body": "{\"featureFlags\":{\"globalAlertBudget\":true},\"dependencies\":{\"globalAlertBudget\":{\"enabled\":true,\"used\":42,\"reserved\":1,\"attempted\":48,\"succeeded\":40,\"failed\":7,\"ambiguous\":1,\"capacity\":500,\"remaining\":458,\"resetAt\":\"2026-09-04T20:30:00.000Z\"}}}"
 			},
 			{
 				"name": "200 OK - budget disabled (capacity 0)",
 				"status": "OK",
 				"code": 200,
-				"body": "{\"featureFlags\":{\"globalAlertBudget\":false},\"dependencies\":{\"globalAlertBudget\":{\"enabled\":false,\"used\":0,\"capacity\":0,\"remaining\":0,\"resetAt\":\"2026-09-04T20:30:00.000Z\"}}}"
+				"body": "{\"featureFlags\":{\"globalAlertBudget\":false},\"dependencies\":{\"globalAlertBudget\":{\"enabled\":false,\"used\":0,\"reserved\":0,\"attempted\":0,\"succeeded\":0,\"failed\":0,\"ambiguous\":0,\"capacity\":0,\"remaining\":0,\"resetAt\":\"2026-09-04T20:30:00.000Z\"}}}"
 			}
 		]
 	},
