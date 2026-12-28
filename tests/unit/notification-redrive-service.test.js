@@ -412,6 +412,11 @@ describe('NotificationRedriveService', () => {
 	});
 
 	describe('recordDeliveryResults', () => {
+		it('does not enqueue a partial chart delivery marked unsafe to replay', async () => {
+			const results = [{ channel: 'whatsapp', success: false, redriveEligible: false, messageIds: ['chart-id'], error: 'rejected' }];
+			expect(await service.recordDeliveryResults({ text: 'alert', requestId: 'chart-partial' }, results)).toEqual([]);
+			expect(service.getPendingCount()).toBe(0);
+		});
 		it('does not record when redrive is disabled', async () => {
 			process.env.ENABLE_NOTIFICATION_REDRIVE = 'false';
 			const alert = { text: 'Test alert' };
@@ -737,6 +742,34 @@ describe('NotificationRedriveService', () => {
 	});
 
 	describe('sweep and redrive', () => {
+		it('retains text-only cursor provenance across retries', async () => {
+			const sendToChannels = jest.fn().mockResolvedValue([{ channel: 'whatsapp', success: false, error: 'failed', splitMessageCount: 3, failedPart: 3, messageCount: 1, chunkProvenance: 'text-only-v1', chunkTextHash: 'a'.repeat(64) }]);
+			service.setNotificationManagerGetter(() => ({
+				channels: new Map([['whatsapp', { name: 'whatsapp', isEnabled: () => true }]]),
+				sendToChannels,
+			}));
+			await service.recordDeliveryResults({ text: 'alert', requestId: 'text-redrive' }, [{ channel: 'whatsapp', success: false, error: 'failed', splitMessageCount: 3, failedPart: 2, messageCount: 1, chunkProvenance: 'text-only-v1', chunkTextHash: 'a'.repeat(64) }]);
+			const item = service.inMemoryStore.get('text-redrive_whatsapp');
+			item.nextAttemptAt = Date.now() - 1000;
+			await service.sweep();
+			expect(sendToChannels.mock.calls[0][2]).toMatchObject({ startChunk: 1, chunkProvenance: 'text-only-v1' });
+			service.inMemoryStore.get('text-redrive_whatsapp').nextAttemptAt = Date.now() - 1000;
+			await service.sweep();
+			expect(sendToChannels.mock.calls[1][2]).toMatchObject({ startChunk: 2, chunkProvenance: 'text-only-v1' });
+		});
+		it('stops an existing redrive after a partial chart delivery', async () => {
+			const sendToChannels = jest.fn().mockResolvedValue([{ channel: 'whatsapp', success: false, redriveEligible: false, error: 'overflow rejected' }]);
+			service.setNotificationManagerGetter(() => ({
+				channels: new Map([['whatsapp', { name: 'whatsapp', isEnabled: () => true }]]),
+				sendToChannels,
+			}));
+			await service.recordDeliveryResults({ text: 'alert', requestId: 'partial-redrive' }, [{ channel: 'whatsapp', success: false, error: 'initial' }]);
+			service.inMemoryStore.get('partial-redrive_whatsapp').nextAttemptAt = Date.now() - 1000;
+			await service.sweep();
+			expect(service.inMemoryStore.get('partial-redrive_whatsapp').status).toBe('exhausted');
+			await service.sweep();
+			expect(sendToChannels).toHaveBeenCalledTimes(1);
+		});
 		it('compares supersession with reservation time instead of enqueue time', async () => {
 			const key = 'BINANCE|ETHUSDT|5m|BUY';
 			const channel = 'telegram:destination-a';
