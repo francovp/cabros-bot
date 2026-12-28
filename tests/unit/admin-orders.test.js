@@ -15,6 +15,9 @@ class FakeElement {
 		this.disabled = false;
 		this.title = '';
 		this.type = '';
+		this.id = '';
+		this.focusCount = 0;
+		this.parentNode = null;
 		Object.entries(attrs || {}).forEach(([key, value]) => {
 			if (key === 'text') {
 				this.textContent = String(value);
@@ -28,26 +31,53 @@ class FakeElement {
 				this.title = String(value);
 			} else if (key === 'type') {
 				this.type = String(value);
+			} else if (key === 'id') {
+				this.id = String(value);
 			} else {
 				this.attributes[key] = String(value);
 			}
 		});
 	}
 
+	focus() {
+		this.focusCount += 1;
+		if (FakeElement.activeFocusSink) {
+			FakeElement.activeFocusSink(this);
+		}
+	}
+
+	contains(target) {
+		if (!target) return false;
+		if (this === target) return true;
+		return this.children.some((child) => (
+			child && typeof child.contains === 'function' ? child.contains(target) : false
+		));
+	}
+
 	append(...nodes) {
 		nodes.forEach((node) => {
-			if (node !== null && node !== undefined) this.children.push(node);
+			if (node !== null && node !== undefined) {
+				if (node && typeof node === 'object') node.parentNode = this;
+				this.children.push(node);
+			}
 		});
 	}
 
 	replaceChildren(...nodes) {
+		this.children.forEach((child) => {
+			if (child && typeof child === 'object') child.parentNode = null;
+		});
 		this.children = [];
 		if (nodes.length === 0) this.textContent = '';
 		this.append(...nodes);
 	}
 
 	setAttribute(name, value) {
-		this.attributes[name] = String(value);
+		const str = String(value);
+		this.attributes[name] = str;
+		if (name === 'id') {
+			this.id = str;
+		}
 	}
 
 	getAttribute(name) {
@@ -113,11 +143,20 @@ const createMockDeps = ({
 		? { ...initialSseState }
 		: { state: 'disconnected', label: 'Offline', reconnected: false, connectionSeq: 0 };
 
-	const element = (tag, attrs = {}) => new FakeElement(tag, attrs);
+	// Mirror src/admin/admin.js element(): only className, text, and nested attributes are applied.
+	const element = (tag, options = {}) => {
+		const node = new FakeElement(tag);
+		if (options.className) node.className = String(options.className);
+		if (options.text !== undefined) node.textContent = String(options.text);
+		if (options.attributes) {
+			Object.entries(options.attributes).forEach(([name, value]) => node.setAttribute(name, value));
+		}
+		return node;
+	};
 	const addField = (parent, label, name, attrs = {}) => {
 		const wrapper = element('label', { className: 'field' });
 		wrapper.append(element('span', { text: label }));
-		const input = element(attrs.tag || 'input', { ...attrs, name });
+		const input = new FakeElement(attrs.tag || 'input', { ...attrs, name });
 		wrapper.append(input);
 		parent.append(wrapper);
 		return input;
@@ -1090,6 +1129,697 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			});
 			await flush();
 			expect(getAllText(view)).not.toContain('444');
+		});
+	});
+
+	describe('accessible confirmation lifecycle (#1717)', () => {
+		let origDocument;
+		let activeElement;
+
+		beforeEach(() => {
+			origDocument = global.document;
+			activeElement = null;
+			FakeElement.activeFocusSink = (el) => {
+				activeElement = el;
+			};
+			global.document = {
+				get activeElement() {
+					return activeElement;
+				},
+			};
+		});
+
+		afterEach(() => {
+			FakeElement.activeFocusSink = null;
+			if (origDocument === undefined) {
+				delete global.document;
+			} else {
+				global.document = origDocument;
+			}
+		});
+
+		const baseOrder = (overrides = {}) => ({
+			orderId: 555,
+			clientOrderId: 'cid-555',
+			symbol: 'BTCUSDT',
+			side: 'BUY',
+			type: 'LIMIT',
+			status: 'NEW',
+			price: '60000.00',
+			origQty: '0.01',
+			executedQty: '0',
+			cummulativeQuoteQty: '0',
+			timeInForce: 'GTC',
+			...overrides,
+		});
+
+		const baseBracket = (overrides = {}) => ({
+			orderListId: 901,
+			listClientOrderId: 'list-901',
+			symbol: 'BTCUSDT',
+			environment: 'testnet',
+			status: 'EXECUTING',
+			pendingFillReconcile: false,
+			request: {
+				side: 'BUY',
+				quantity: '0.01',
+				price: '60000.00',
+				takeProfitPrice: '63000.00',
+				stopPrice: '58500.00',
+				stopLimitPrice: '58400.00',
+			},
+			orderList: {
+				orderReports: [
+					{ orderId: 777, clientOrderId: 'entry-777', type: 'LIMIT', status: 'NEW', side: 'BUY' },
+				],
+			},
+			...overrides,
+		});
+
+		const baseReservation = (overrides = {}) => ({
+			id: 'res-101',
+			status: 'ambiguous',
+			ambiguousReason: 'timeout_after_submit',
+			updatedAt: '2026-12-27T04:00:00Z',
+			signalContext: { symbol: 'BTCUSDT', side: 'BUY' },
+			...overrides,
+		});
+
+		it('retains open-order confirmation and focus on identical SSE refresh without sending DELETE', async () => {
+			const order = baseOrder();
+			const { deps, requests, emitSse } = createMockDeps({
+				isOperator: true,
+				initialTab: 'open',
+				initialSseState: { state: 'connected', label: 'Live', reconnected: false, connectionSeq: 1 },
+				responses: {
+					'GET /api/trading/binance/orders/open': () => ({
+						success: true,
+						environment: 'testnet',
+						orders: [{ ...order }],
+						count: 1,
+						symbolsQueried: ['BTCUSDT'],
+						errors: [],
+					}),
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+
+			const cancelBtn = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order');
+			expect(cancelBtn).not.toBeNull();
+			await cancelBtn.emit('click');
+
+			const confirmBtn = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel');
+			const dismissBtn = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Dismiss');
+			expect(confirmBtn).not.toBeNull();
+			expect(dismissBtn).not.toBeNull();
+			// Opening confirmation focuses the safe non-destructive control, never Confirm Cancel.
+			expect(activeElement).toBe(dismissBtn);
+
+			// User navigates focus to Confirm Cancel before identical SSE refresh arrives.
+			confirmBtn.focus();
+			expect(activeElement).toBe(confirmBtn);
+
+			// Enforce browser connected-focus semantics after initial render.
+			const focusRoot = view;
+			const origSink = FakeElement.activeFocusSink;
+			FakeElement.activeFocusSink = (el) => {
+				if (!focusRoot.contains(el)) return;
+				activeElement = el;
+			};
+			activeElement = null;
+			confirmBtn.focus();
+			expect(activeElement).toBe(confirmBtn);
+
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+
+			const confirmAfter = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel');
+			const cancelAfter = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order');
+			expect(confirmAfter).not.toBeNull();
+			expect(activeElement).toBe(confirmAfter);
+			expect(view.contains(confirmAfter)).toBe(true);
+			expect(requests.map((r) => r.definition.method)).toEqual(['GET', 'GET']);
+
+			// Dismissing after an identical refresh must clear the current host and focus the current Cancel button.
+			const dismissAfter = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Dismiss');
+			await dismissAfter.emit('click');
+			expect(findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(activeElement).toBe(cancelAfter);
+			expect(view.contains(activeElement)).toBe(true);
+			FakeElement.activeFocusSink = origSink;
+		});
+
+		it('sets accessible attributes and supports Escape/Dismiss focus restoration', async () => {
+			const { deps } = createMockDeps({
+				isOperator: true,
+				initialTab: 'open',
+				initialSseState: { state: 'connected', label: 'Live', reconnected: false, connectionSeq: 1 },
+				responses: {
+					'GET /api/trading/binance/orders/open': {
+						success: true,
+						environment: 'testnet',
+						orders: [baseOrder()],
+						count: 1,
+						symbolsQueried: ['BTCUSDT'],
+						errors: [],
+					},
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+
+			const cancelBtn = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order');
+			await cancelBtn.emit('click');
+
+			const panel = findOne(view, (el) => String(el.className || '').includes('orders-confirm-panel'));
+			expect(panel).not.toBeNull();
+			expect(panel.getAttribute('role')).toBe('region');
+			expect(panel.getAttribute('aria-label')).toBeTruthy();
+			const promptId = panel.getAttribute('aria-describedby');
+			expect(promptId).toBeTruthy();
+			const promptEl = findOne(panel, (el) => el.getAttribute('id') === promptId);
+			expect(promptEl).not.toBeNull();
+			expect(promptEl.id).toBe(promptId);
+
+			await panel.emit('keydown', { key: 'Escape' });
+			expect(findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(activeElement).toBe(cancelBtn);
+		});
+
+		it('invalidates confirmation when order state changes, blocks old handler, announces reason, and focuses safe control', async () => {
+			let currentOrder = baseOrder();
+			const { deps, requests, emitSse } = createMockDeps({
+				isOperator: true,
+				initialTab: 'open',
+				initialSseState: { state: 'connected', label: 'Live', reconnected: false, connectionSeq: 1 },
+				responses: {
+					'GET /api/trading/binance/orders/open': () => ({
+						success: true,
+						environment: 'testnet',
+						orders: [{ ...currentOrder }],
+						count: 1,
+						symbolsQueried: ['BTCUSDT'],
+						errors: [],
+					}),
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+
+			const cancelBtn = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order');
+			await cancelBtn.emit('click');
+			const staleConfirmBtn = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel');
+			expect(staleConfirmBtn).not.toBeNull();
+
+			currentOrder = baseOrder({ status: 'PARTIALLY_FILLED', executedQty: '0.005' });
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+
+			expect(findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			const statusRegion = findOne(view, (el) => el.getAttribute('role') === 'status' && el.getAttribute('aria-live') === 'polite');
+			expect(statusRegion).not.toBeNull();
+			expect(statusRegion.getAttribute('tabindex')).toBe('-1');
+			expect(statusRegion.textContent.toLowerCase()).toContain('changed');
+
+			const newCancelBtn = findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order');
+			expect(activeElement).toBe(newCancelBtn);
+
+			// Invoking the stale button handler must NOT send DELETE.
+			await staleConfirmBtn.emit('click');
+			await flush();
+			expect(requests.filter((r) => r.definition.method === 'DELETE')).toHaveLength(0);
+		});
+
+		it('preserves unrelated symbol filter focus when background SSE invalidates Open Orders or Brackets confirmation', async () => {
+			let currentOrder = baseOrder();
+			let currentBracket = baseBracket();
+			const { deps, emitSse } = createMockDeps({
+				isOperator: true,
+				initialTab: 'open',
+				initialSseState: { state: 'connected', label: 'Live', reconnected: false, connectionSeq: 1 },
+				responses: {
+					'GET /api/trading/binance/orders/open': () => ({
+						success: true,
+						environment: 'testnet',
+						orders: [{ ...currentOrder }],
+						count: 1,
+						symbolsQueried: ['BTCUSDT'],
+						errors: [],
+					}),
+					'GET /api/trading/binance/brackets': () => ({
+						success: true,
+						environment: 'testnet',
+						brackets: [{ ...currentBracket }],
+						pagination: { hasMore: false, nextCursor: null },
+					}),
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+
+			const openPanel = findOne(view, (el) => el.getAttribute('data-tab-panel') === 'open');
+			const openCancelBtn = findOne(openPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order');
+			await openCancelBtn.emit('click');
+			const openSymbolInput = findOne(openPanel, (el) => el.tagName === 'INPUT' && el.getAttribute('name') === 'open-symbol');
+			expect(openSymbolInput).not.toBeNull();
+			openSymbolInput.focus();
+			expect(activeElement).toBe(openSymbolInput);
+
+			currentOrder = baseOrder({ status: 'PARTIALLY_FILLED', executedQty: '0.005' });
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+
+			expect(findOne(openPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(activeElement).toBe(openSymbolInput);
+
+			const bracketsTabBtn = findOne(view, (el) => el.getAttribute('role') === 'tab' && el.getAttribute('data-tab') === 'brackets');
+			await bracketsTabBtn.emit('click');
+			await flush();
+
+			const bracketsPanel = findOne(view, (el) => el.getAttribute('data-tab-panel') === 'brackets');
+			const bracketCancelBtn = findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Bracket Entry');
+			await bracketCancelBtn.emit('click');
+			const bracketSymbolInput = findOne(bracketsPanel, (el) => el.tagName === 'INPUT' && el.getAttribute('name') === 'bracket-filter-symbol');
+			expect(bracketSymbolInput).not.toBeNull();
+			bracketSymbolInput.focus();
+			expect(activeElement).toBe(bracketSymbolInput);
+
+			currentBracket = baseBracket({
+				status: 'PARTIALLY_FILLED',
+				orderList: { orderReports: [{ orderId: 777, clientOrderId: 'entry-777', type: 'LIMIT', status: 'PARTIALLY_FILLED', side: 'BUY' }] },
+			});
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+
+			expect(findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(activeElement).toBe(bracketSymbolInput);
+		});
+
+		it('preserves unrelated symbol filter focus when background SSE refresh fails on Open Orders or Brackets', async () => {
+			let shouldFailOpen = false;
+			let shouldFailBrackets = false;
+			const { deps, emitSse } = createMockDeps({
+				isOperator: true,
+				initialTab: 'open',
+				initialSseState: { state: 'connected', label: 'Live', reconnected: false, connectionSeq: 1 },
+				responses: {
+					'GET /api/trading/binance/orders/open': () => {
+						if (shouldFailOpen) throw new Error('network down');
+						return {
+							success: true,
+							environment: 'testnet',
+							orders: [baseOrder()],
+							count: 1,
+							symbolsQueried: ['BTCUSDT'],
+							errors: [],
+						};
+					},
+					'GET /api/trading/binance/brackets': () => {
+						if (shouldFailBrackets) throw new Error('network down');
+						return {
+							success: true,
+							environment: 'testnet',
+							brackets: [baseBracket()],
+							pagination: { hasMore: false, nextCursor: null },
+						};
+					},
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+
+			const openPanel = findOne(view, (el) => el.getAttribute('data-tab-panel') === 'open');
+			const openCancelBtn = findOne(openPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order');
+			await openCancelBtn.emit('click');
+			const openSymbolInput = findOne(openPanel, (el) => el.tagName === 'INPUT' && el.getAttribute('name') === 'open-symbol');
+			openSymbolInput.focus();
+			expect(activeElement).toBe(openSymbolInput);
+
+			shouldFailOpen = true;
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			expect(findOne(openPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(activeElement).toBe(openSymbolInput);
+
+			const bracketsTabBtn = findOne(view, (el) => el.getAttribute('role') === 'tab' && el.getAttribute('data-tab') === 'brackets');
+			await bracketsTabBtn.emit('click');
+			await flush();
+
+			const bracketsPanel = findOne(view, (el) => el.getAttribute('data-tab-panel') === 'brackets');
+			const bracketCancelBtn = findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Bracket Entry');
+			await bracketCancelBtn.emit('click');
+			const bracketSymbolInput = findOne(bracketsPanel, (el) => el.tagName === 'INPUT' && el.getAttribute('name') === 'bracket-filter-symbol');
+			bracketSymbolInput.focus();
+			expect(activeElement).toBe(bracketSymbolInput);
+
+			shouldFailBrackets = true;
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			expect(findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(activeElement).toBe(bracketSymbolInput);
+		});
+
+		it('removes the previous confirmation panel when switching targets on Open Orders and Brackets', async () => {
+			const orderA = baseOrder({ orderId: 101, clientOrderId: 'cid-101' });
+			const orderB = baseOrder({ orderId: 102, clientOrderId: 'cid-102' });
+			const bracketA = baseBracket({ orderListId: 901, listClientOrderId: 'list-901' });
+			const bracketB = baseBracket({
+				orderListId: 902,
+				listClientOrderId: 'list-902',
+				orderList: { orderReports: [{ orderId: 778, clientOrderId: 'entry-778', type: 'LIMIT', status: 'NEW', side: 'BUY' }] },
+			});
+			const { deps } = createMockDeps({
+				isOperator: true,
+				initialTab: 'open',
+				responses: {
+					'GET /api/trading/binance/orders/open': {
+						success: true,
+						environment: 'testnet',
+						orders: [orderA, orderB],
+						count: 2,
+						symbolsQueried: ['BTCUSDT'],
+						errors: [],
+					},
+					'GET /api/trading/binance/brackets': {
+						success: true,
+						environment: 'testnet',
+						brackets: [bracketA, bracketB],
+						pagination: { hasMore: false, nextCursor: null },
+					},
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+
+			const openPanel = findOne(view, (el) => el.getAttribute('data-tab-panel') === 'open');
+			const cancelButtons = findAll(openPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order');
+			expect(cancelButtons).toHaveLength(2);
+
+			await cancelButtons[0].emit('click');
+			expect(findAll(openPanel, (el) => String(el.className || '').includes('orders-confirm-panel'))).toHaveLength(1);
+
+			await cancelButtons[1].emit('click');
+			expect(findAll(openPanel, (el) => String(el.className || '').includes('orders-confirm-panel'))).toHaveLength(1);
+
+			const bracketsTabBtn = findOne(view, (el) => el.tagName === 'BUTTON' && el.getAttribute('data-tab') === 'brackets');
+			if (bracketsTabBtn) await bracketsTabBtn.emit('click');
+			await flush();
+			const bracketsPanel = findOne(view, (el) => el.getAttribute('data-tab-panel') === 'brackets');
+			const bracketCancelButtons = findAll(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Bracket Entry');
+			expect(bracketCancelButtons).toHaveLength(2);
+
+			await bracketCancelButtons[0].emit('click');
+			expect(findAll(bracketsPanel, (el) => String(el.className || '').includes('orders-confirm-panel'))).toHaveLength(1);
+
+			await bracketCancelButtons[1].emit('click');
+			expect(findAll(bracketsPanel, (el) => String(el.className || '').includes('orders-confirm-panel'))).toHaveLength(1);
+		});
+
+		it('invalidates confirmation when order disappears, environment changes, role downgrades, refresh fails, or auth resets', async () => {
+			let mode = 'normal';
+			let isOperator = true;
+			const { deps, requests, emitSse } = createMockDeps({
+				isOperator: true,
+				initialTab: 'open',
+				initialSseState: { state: 'connected', label: 'Live', reconnected: false, connectionSeq: 1 },
+				responses: {
+					'GET /api/trading/binance/orders/open': () => {
+						if (mode === 'empty') {
+							return { success: true, environment: 'testnet', orders: [], count: 0, symbolsQueried: ['BTCUSDT'], errors: [] };
+						}
+						if (mode === 'env-live') {
+							return { success: true, environment: 'live', orders: [baseOrder()], count: 1, symbolsQueried: ['BTCUSDT'], errors: [] };
+						}
+						if (mode === 'fail') {
+							throw new Error('upstream timeout');
+						}
+						return { success: true, environment: 'testnet', orders: [baseOrder()], count: 1, symbolsQueried: ['BTCUSDT'], errors: [] };
+					},
+				},
+			});
+			deps.canPerformMutation = () => isOperator;
+
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+
+			// 1. Disappeared order
+			await findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order').emit('click');
+			mode = 'empty';
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			expect(findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			const statusRegion = findOne(view, (el) => el.getAttribute('role') === 'status');
+			expect(statusRegion.textContent.toLowerCase()).toContain('no longer');
+			expect(activeElement).toBe(statusRegion);
+
+			// 2. Environment change
+			mode = 'normal';
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			await findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order').emit('click');
+			mode = 'env-live';
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			expect(findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(statusRegion.textContent.toLowerCase()).toContain('environment');
+
+			// 3. Role downgrade
+			mode = 'normal';
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			await findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order').emit('click');
+			isOperator = false;
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			expect(findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order')).toBeNull();
+			expect(statusRegion.textContent.toLowerCase()).toContain('permission');
+
+			// 4. Refresh failure
+			isOperator = true;
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			await findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order').emit('click');
+			mode = 'fail';
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			expect(findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(statusRegion.textContent.toLowerCase()).toContain('failed');
+
+			// 5. Auth change reset
+			mode = 'normal';
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			await findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order').emit('click');
+			expect(findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).not.toBeNull();
+			view.resetForAuthChange();
+			expect(findOne(view, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(statusRegion.textContent.toLowerCase()).toContain('authentication');
+
+			expect(requests.filter((r) => r.definition.method === 'DELETE')).toHaveLength(0);
+		});
+
+		it('applies identical retention and change/removal invalidation to Brackets tab', async () => {
+			let bracket = baseBracket();
+			let returnEmpty = false;
+			const { deps, requests, emitSse } = createMockDeps({
+				isOperator: true,
+				initialTab: 'brackets',
+				initialSseState: { state: 'connected', label: 'Live', reconnected: false, connectionSeq: 1 },
+				responses: {
+					'GET /api/trading/binance/brackets': () => ({
+						success: true,
+						environment: 'testnet',
+						brackets: returnEmpty ? [] : [{
+							...bracket,
+							request: { ...bracket.request },
+							orderList: { orderReports: [...bracket.orderList.orderReports] },
+						}],
+						pagination: { hasMore: false, nextCursor: null },
+					}),
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+
+			const bracketsPanel = findOne(view, (el) => el.getAttribute('data-tab-panel') === 'brackets');
+			const cancelBtn = findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Bracket Entry');
+			expect(cancelBtn.disabled).toBe(false);
+			await cancelBtn.emit('click');
+			const dismissBtn = findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Dismiss');
+			expect(activeElement).toBe(dismissBtn);
+
+			// Identical refresh retains confirmation and restores focus only after reattaching the card
+			const origSink = FakeElement.activeFocusSink;
+			FakeElement.activeFocusSink = (el) => {
+				if (!view.contains(el)) return;
+				activeElement = el;
+			};
+			activeElement = null;
+			dismissBtn.focus();
+			expect(activeElement).toBe(dismissBtn);
+
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			const confirmAfterRefresh = findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel');
+			const dismissAfterRefresh = findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Dismiss');
+			const cancelAfterRefresh = findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Bracket Entry');
+			expect(confirmAfterRefresh).not.toBeNull();
+			expect(activeElement).toBe(dismissAfterRefresh);
+			expect(view.contains(dismissAfterRefresh)).toBe(true);
+
+			// Dismissing after identical refresh clears current host and focuses current Cancel Bracket Entry button
+			await dismissAfterRefresh.emit('click');
+			expect(findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(activeElement).toBe(cancelAfterRefresh);
+			FakeElement.activeFocusSink = origSink;
+
+			// Re-open, then entry orderReports fill-state change (while list status stays EXECUTING) invalidates confirmation
+			await cancelAfterRefresh.emit('click');
+			expect(findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).not.toBeNull();
+			bracket = baseBracket({
+				orderList: {
+					orderReports: [
+						{ orderId: 777, clientOrderId: 'entry-777', type: 'LIMIT', status: 'PARTIALLY_FILLED', side: 'BUY', executedQty: '0.004' },
+					],
+				},
+			});
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			expect(findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			const statusRegion = findOne(bracketsPanel, (el) => el.getAttribute('role') === 'status');
+			expect(statusRegion.textContent.toLowerCase()).toContain('changed');
+
+			// Re-open, then changed bracket status invalidates confirmation
+			await findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Bracket Entry').emit('click');
+			bracket = baseBracket({ status: 'PARTIALLY_FILLED' });
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			expect(findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(statusRegion.textContent.toLowerCase()).toContain('changed');
+
+			// Re-open and remove bracket
+			await findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Bracket Entry').emit('click');
+			returnEmpty = true;
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			expect(findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(statusRegion.textContent.toLowerCase()).toContain('no longer');
+
+			expect(requests.filter((r) => r.definition.method === 'DELETE')).toHaveLength(0);
+		});
+
+		it('invalidates Reconciliation confirmation when reservation changes or disappears or inputs change', async () => {
+			let res = baseReservation();
+			let returnEmpty = false;
+			let returnDetailMissing = false;
+			let returnDetailUndefined = false;
+			const { deps, requests, emitSse } = createMockDeps({
+				isOperator: true,
+				initialTab: 'reconciliation',
+				initialSseState: { state: 'connected', label: 'Live', reconnected: false, connectionSeq: 1 },
+				responses: {
+					'GET /api/trading/binance/reconciliation': () => ({
+						success: true,
+						ambiguousCount: returnEmpty ? 0 : 1,
+						reservations: returnEmpty ? [] : [{ ...res }],
+					}),
+					'GET /api/trading/binance/reconciliation/res-101': (req) => {
+						if (returnDetailUndefined) return undefined;
+						if (returnDetailMissing) {
+							if (typeof req.captureResponseStatus === 'function') req.captureResponseStatus(404);
+							return undefined;
+						}
+						if (typeof req.captureResponseStatus === 'function') req.captureResponseStatus(200);
+						return { success: true, reservation: { ...res } };
+					},
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+
+			const reconPanel = findOne(view, (el) => el.getAttribute('data-tab-panel') === 'reconciliation');
+			await findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Inspect').emit('click');
+			await flush();
+
+			const resolveForm = findOne(reconPanel, (el) => el.tagName === 'FORM' && String(el.className || '').includes('ticket-form'));
+			await resolveForm.emit('submit');
+			const confirmBtn = findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution');
+			const dismissBtn = findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Dismiss');
+			expect(confirmBtn).not.toBeNull();
+			expect(activeElement).toBe(dismissBtn);
+
+			// Identical queue refresh retains confirmation
+			emitSse('trading-reconciliation-updated', { ambiguousCount: 1 });
+			await flush();
+			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).not.toBeNull();
+
+			// Input change invalidates confirmation without stealing focus from the field being edited
+			const notesInput = findOne(resolveForm, (el) => el.attributes.name === 'resolve-notes');
+			notesInput.focus();
+			expect(activeElement).toBe(notesInput);
+			notesInput.value = 'changed note';
+			await notesInput.emit('input');
+			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).toBeNull();
+			expect(activeElement).toBe(notesInput);
+
+			// Re-open and change reservation in queue while operator focuses unrelated symbol filter
+			await resolveForm.emit('submit');
+			const reconSymbolInput = findOne(reconPanel, (el) => el.attributes.name === 'reconcile-symbol');
+			expect(reconSymbolInput).not.toBeNull();
+			reconSymbolInput.focus();
+			expect(activeElement).toBe(reconSymbolInput);
+			res = baseReservation({ ambiguousReason: 'exchange_5xx' });
+			emitSse('trading-reconciliation-updated', { ambiguousCount: 1 });
+			await flush();
+			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).toBeNull();
+			expect(activeElement).toBe(reconSymbolInput);
+			const statusRegion = findOne(reconPanel, (el) => el.getAttribute('role') === 'status');
+			expect(statusRegion.textContent.toLowerCase()).toContain('changed');
+
+			// Inspect updated, re-open, then omit from bounded/filtered queue while detail remains unchanged
+			await findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Inspect').emit('click');
+			await flush();
+			const resolveForm2 = findOne(reconPanel, (el) => el.tagName === 'FORM' && String(el.className || '').includes('ticket-form'));
+			await resolveForm2.emit('submit');
+			returnEmpty = true;
+			emitSse('trading-reconciliation-updated', { ambiguousCount: 0 });
+			await flush();
+			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).not.toBeNull();
+
+			// Failed/timeout detail revalidation (undefined response) invalidates as refresh_failed, not removed
+			returnDetailUndefined = true;
+			emitSse('trading-reconciliation-updated', { ambiguousCount: 0 });
+			await flush();
+			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).toBeNull();
+			expect(statusRegion.textContent.toLowerCase()).not.toContain('no longer');
+			expect(statusRegion.textContent.toLowerCase()).toMatch(/refresh|stale|failed|confirm/);
+
+			// Re-inspect and re-open, then remove reservation from detail endpoint while symbol filter stays focused
+			returnDetailUndefined = false;
+			await findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Inspect reservation').emit('click');
+			await flush();
+			const resolveForm3 = findOne(reconPanel, (el) => el.tagName === 'FORM' && String(el.className || '').includes('ticket-form'));
+			await resolveForm3.emit('submit');
+			reconSymbolInput.focus();
+			expect(activeElement).toBe(reconSymbolInput);
+			returnDetailMissing = true;
+			emitSse('trading-reconciliation-updated', { ambiguousCount: 0 });
+			await flush();
+			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).toBeNull();
+			expect(activeElement).toBe(reconSymbolInput);
+			expect(statusRegion.textContent.toLowerCase()).toContain('no longer');
+
+			expect(requests.filter((r) => r.definition.method === 'POST')).toHaveLength(0);
 		});
 	});
 

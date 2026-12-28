@@ -1252,30 +1252,237 @@
 		return form;
 	}
 
-	function createConfirmationPanel({ promptText, confirmLabel, cancelLabel, onConfirm, onCancel }, deps = {}) {
+	let confirmPanelSeq = 0;
+
+	const safeFocus = (target) => {
+		if (target && typeof target.focus === 'function' && !target.disabled) {
+			target.focus();
+			return true;
+		}
+		return false;
+	};
+
+	const getActiveDomElement = () => (
+		typeof document !== 'undefined' && document && document.activeElement ? document.activeElement : null
+	);
+
+	const isNodeInside = (container, target) => {
+		let node = target;
+		while (node) {
+			if (node === container) return true;
+			node = node.parentNode || null;
+		}
+		return false;
+	};
+
+	const shouldRestoreInvalidationFocus = (focusedBefore, confirmObj, listEl) => {
+		if (!focusedBefore) return true;
+		if (typeof document !== 'undefined' && focusedBefore === document.body) return true;
+		if (confirmObj && confirmObj.host && isNodeInside(confirmObj.host, focusedBefore)) return true;
+		if (confirmObj && confirmObj.panel && confirmObj.panel.element && isNodeInside(confirmObj.panel.element, focusedBefore)) return true;
+		if (listEl && isNodeInside(listEl, focusedBefore)) return true;
+		return false;
+	};
+
+	const getConfirmInvalidationMessage = (t, reasonKey) => {
+		const defaults = {
+			order_changed: 'Confirmation canceled because the order state changed. Review the updated order and confirm again.',
+			order_removed: 'Confirmation canceled because the order is no longer in the open orders snapshot.',
+			bracket_changed: 'Confirmation canceled because the bracket state changed. Review the updated bracket and confirm again.',
+			bracket_removed: 'Confirmation canceled because the bracket is no longer in the active brackets snapshot.',
+			reservation_changed: 'Confirmation canceled because the reservation state changed. Review the updated reservation and confirm again.',
+			reservation_removed: 'Confirmation canceled because the reservation is no longer awaiting reconciliation.',
+			environment_changed: 'Confirmation canceled because the active execution environment changed.',
+			role_changed: 'Confirmation canceled because your operator permissions changed.',
+			refresh_failed: 'Confirmation canceled because the latest snapshot refresh failed.',
+			snapshot_stale: 'Confirmation canceled because the snapshot became stale. Refresh before confirming.',
+			auth_changed: 'Confirmation canceled because authentication state changed.',
+			inputs_changed: 'Confirmation canceled because the form inputs changed. Review and confirm again.',
+		};
+		const fallback = defaults[reasonKey] || defaults.snapshot_stale;
+		return t(`orders.confirm.invalidated.${reasonKey}`, { default: fallback });
+	};
+
+	const createConfirmStatusRegion = (deps = {}) => {
 		const { element } = deps;
-		const panel = element('div', { className: 'orders-confirm-panel' });
-		panel.append(element('p', { text: promptText }));
+		const t = resolveT(deps);
+		const region = element('p', {
+			className: 'orders-confirm-status',
+			attributes: {
+				role: 'status',
+				'aria-live': 'polite',
+				tabindex: '-1',
+			},
+		});
+		region.hidden = true;
+		return {
+			element: region,
+			announce(reasonKey) {
+				region.textContent = getConfirmInvalidationMessage(t, reasonKey);
+				region.hidden = false;
+			},
+			clear() {
+				region.textContent = '';
+				region.hidden = true;
+			},
+		};
+	};
+
+	const buildOrderConfirmIdentity = (order, environment, cancelPayload, isOperator) => {
+		const env = trimFormValue(environment).toLowerCase();
+		const symbol = trimFormValue(order && order.symbol).toUpperCase();
+		const orderId = order && order.orderId !== undefined && order.orderId !== null ? String(order.orderId) : '';
+		const clientOrderId = trimFormValue(order && (order.origClientOrderId || order.clientOrderId));
+		const idPart = orderId ? `order:${orderId}` : `client:${clientOrderId}`;
+		const key = `${env}|${symbol}|${idPart}`;
+		const fingerprint = JSON.stringify({
+			environment: env,
+			symbol,
+			orderId,
+			clientOrderId,
+			side: trimFormValue(order && order.side).toUpperCase(),
+			type: trimFormValue(order && order.type).toUpperCase(),
+			status: trimFormValue(order && order.status).toUpperCase(),
+			price: order && order.price !== undefined ? String(order.price) : '',
+			stopPrice: order && order.stopPrice !== undefined ? String(order.stopPrice) : '',
+			origQty: order && order.origQty !== undefined ? String(order.origQty) : '',
+			executedQty: order && order.executedQty !== undefined ? String(order.executedQty) : '',
+			cummulativeQuoteQty: order && order.cummulativeQuoteQty !== undefined ? String(order.cummulativeQuoteQty) : '',
+			timeInForce: trimFormValue(order && order.timeInForce).toUpperCase(),
+			isOperator: Boolean(isOperator),
+			cancelPayload: cancelPayload || null,
+		});
+		return { key, fingerprint, environment: env };
+	};
+
+	const buildBracketConfirmIdentity = (bracket, activeEnvironment, cancelTarget, isOperator) => {
+		const activeEnv = trimFormValue(activeEnvironment).toLowerCase();
+		const bracketEnv = trimFormValue(bracket && bracket.environment).toLowerCase();
+		const symbol = trimFormValue(bracket && bracket.symbol).toUpperCase();
+		const orderListId = bracket && bracket.orderListId !== undefined && bracket.orderListId !== null
+			? String(bracket.orderListId)
+			: '';
+		const listClientOrderId = trimFormValue(bracket && bracket.listClientOrderId);
+		const req = defaultAsObject(bracket && bracket.request);
+		const orderList = defaultAsObject(bracket && bracket.orderList);
+		const orderReports = Array.isArray(orderList.orderReports)
+			? orderList.orderReports.map((rep) => {
+				const r = defaultAsObject(rep);
+				return {
+					orderId: r.orderId !== undefined && r.orderId !== null ? String(r.orderId) : '',
+					clientOrderId: trimFormValue(r.clientOrderId || r.origClientOrderId),
+					status: trimFormValue(r.status).toUpperCase(),
+					side: trimFormValue(r.side).toUpperCase(),
+					type: trimFormValue(r.type).toUpperCase(),
+					origQty: r.origQty !== undefined ? String(r.origQty) : '',
+					executedQty: r.executedQty !== undefined ? String(r.executedQty) : '',
+					cummulativeQuoteQty: r.cummulativeQuoteQty !== undefined ? String(r.cummulativeQuoteQty) : '',
+					price: r.price !== undefined ? String(r.price) : '',
+					stopPrice: r.stopPrice !== undefined ? String(r.stopPrice) : '',
+				};
+			})
+			: [];
+		const key = `${bracketEnv}|${symbol}|bracket:${orderListId || listClientOrderId}`;
+		const fingerprint = JSON.stringify({
+			activeEnvironment: activeEnv,
+			bracketEnvironment: bracketEnv,
+			symbol,
+			orderListId,
+			listClientOrderId,
+			status: trimFormValue(bracket && bracket.status).toUpperCase(),
+			pendingFillReconcile: Boolean(bracket && bracket.pendingFillReconcile),
+			request: {
+				side: trimFormValue(req.side).toUpperCase(),
+				quantity: req.quantity !== undefined ? String(req.quantity) : '',
+				price: req.price !== undefined ? String(req.price) : '',
+				takeProfitPrice: req.takeProfitPrice !== undefined ? String(req.takeProfitPrice) : '',
+				stopPrice: req.stopPrice !== undefined ? String(req.stopPrice) : '',
+				stopLimitPrice: req.stopLimitPrice !== undefined ? String(req.stopLimitPrice) : '',
+				entryExpiresAt: req.entryExpiresAt !== undefined ? String(req.entryExpiresAt) : '',
+			},
+			orderReports,
+			cancelTarget: cancelTarget || null,
+			isOperator: Boolean(isOperator),
+		});
+		return { key, fingerprint, environment: activeEnv };
+	};
+
+	const buildReservationSnapshotFingerprint = (reservation) => JSON.stringify({
+		id: trimFormValue(reservation && reservation.id),
+		status: trimFormValue(reservation && reservation.status).toLowerCase(),
+		ambiguousReason: trimFormValue(reservation && reservation.ambiguousReason),
+		updatedAt: trimFormValue(reservation && reservation.updatedAt),
+		symbol: trimFormValue(defaultAsObject(reservation && reservation.signalContext).symbol).toUpperCase(),
+	});
+
+	function createConfirmationPanel({
+		promptText,
+		confirmLabel,
+		cancelLabel,
+		ariaLabel,
+		onConfirm,
+		onCancel,
+		isActive,
+	}, deps = {}) {
+		const { element } = deps;
+		const promptId = `orders-confirm-prompt-${++confirmPanelSeq}`;
+		const panel = element('div', {
+			className: 'orders-confirm-panel',
+			attributes: {
+				role: 'region',
+				'aria-label': ariaLabel || promptText,
+				'aria-describedby': promptId,
+			},
+		});
+		const promptEl = element('p', {
+			text: promptText,
+			attributes: { id: promptId },
+		});
+		panel.append(promptEl);
 		const actions = element('div', { className: 'orders-confirm-actions' });
 		const confirmBtn = element('button', { text: confirmLabel, className: 'status-danger' });
 		confirmBtn.type = 'button';
 		const dismissBtn = element('button', { text: cancelLabel });
 		dismissBtn.type = 'button';
+
+		let deactivated = false;
+		const canAct = () => !deactivated && (typeof isActive !== 'function' || isActive());
+
+		const deactivate = () => {
+			deactivated = true;
+			confirmBtn.disabled = true;
+			dismissBtn.disabled = true;
+		};
+
 		confirmBtn.addEventListener('click', () => {
+			if (!canAct()) return;
 			if (typeof onConfirm === 'function') onConfirm();
 		});
 		dismissBtn.addEventListener('click', () => {
+			if (deactivated) return;
 			if (typeof onCancel === 'function') onCancel();
 		});
+		panel.addEventListener('keydown', (event) => {
+			if (deactivated) return;
+			if (event && event.key === 'Escape') {
+				if (typeof event.preventDefault === 'function') event.preventDefault();
+				if (typeof event.stopPropagation === 'function') event.stopPropagation();
+				if (typeof onCancel === 'function') onCancel();
+			}
+		});
+
 		actions.append(confirmBtn, dismissBtn);
 		panel.append(actions);
+		panel.confirmBtn = confirmBtn;
+		panel.dismissBtn = dismissBtn;
+		panel.deactivate = deactivate;
 		return panel;
 	}
 
 	function createOpenOrdersTab(deps = {}, state = {}) {
 		const { element, addField, sendRequest, showError, createEmptyState, createCopyButton, createTimestamp } = deps;
 		const t = resolveT(deps);
-		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'open' });
+		const panel = element('section', { className: 'orders-panel', attributes: { 'data-tab-panel': 'open' } });
 
 		const toolbar = element('form', { className: 'orders-toolbar' });
 		const symbolField = addField(toolbar, t('orders.filter.symbol', { default: 'Symbol' }), 'open-symbol', {
@@ -1296,28 +1503,81 @@
 		toolbar.append(refreshBtn);
 
 		const envBadge = element('p', { className: 'order-environment', text: 'Environment: —' });
+		const confirmStatus = createConfirmStatusRegion(deps);
 		const errorBanner = element('div', { className: 'orders-partial-errors-host' });
 		const list = element('div', { className: 'form-fields' });
 		const output = element('div', { className: 'response-block', text: 'No request sent.' });
-		panel.append(toolbar, envBadge, errorBanner, list, output);
+		panel.append(toolbar, envBadge, confirmStatus.element, errorBanner, list, output);
 
 		let lastOrders = [];
 		let lastEnvironment = null;
 		let requestVersion = 0;
+		let activeConfirm = null;
 
-		const renderOrders = () => {
+		const clearActiveConfirm = ({ deactivate = true } = {}) => {
+			if (activeConfirm && deactivate && activeConfirm.panel && typeof activeConfirm.panel.deactivate === 'function') {
+				activeConfirm.panel.deactivate();
+			}
+			activeConfirm = null;
+		};
+
+		const invalidateConfirmation = (reasonKey, { focusFallback = true, restoreBtn = null } = {}) => {
+			if (!activeConfirm) return false;
+			const focusedBefore = getActiveDomElement();
+			const restoreFocusOnInvalidate = focusFallback && shouldRestoreInvalidationFocus(focusedBefore, activeConfirm, list);
+			clearActiveConfirm({ deactivate: true });
+			confirmStatus.announce(reasonKey);
+			renderOrders({ preserveConfirm: false });
+			if (restoreFocusOnInvalidate) {
+				if (!safeFocus(restoreBtn)) {
+					safeFocus(confirmStatus.element);
+				}
+			}
+			return true;
+		};
+
+		const renderOrders = ({ preserveConfirm = true } = {}) => {
+			const focusedBefore = getActiveDomElement();
+			const restoreFocusOnInvalidate = shouldRestoreInvalidationFocus(focusedBefore, activeConfirm, list);
+			let prevFocusRole = null;
+			if (activeConfirm && activeConfirm.panel && focusedBefore) {
+				if (focusedBefore === activeConfirm.panel.confirmBtn) prevFocusRole = 'confirm';
+				else if (focusedBefore === activeConfirm.panel.dismissBtn) prevFocusRole = 'dismiss';
+			}
+
+			const priorConfirm = preserveConfirm ? activeConfirm : null;
+			let matchedExistingConfirm = false;
+			let invalidatedReason = null;
+			let restoreCancelBtn = null;
+			let restoredFocusEl = null;
+
 			list.replaceChildren();
 			const sideFilter = trimFormValue(sideField.value).toUpperCase();
 			const filtered = sideFilter
 				? lastOrders.filter((order) => String((order && order.side) || '').toUpperCase() === sideFilter)
 				: lastOrders;
 
+			const isOperator = isOperatorRole(deps);
+
 			if (!filtered.length) {
+				if (priorConfirm) {
+					invalidatedReason = !isOperator ? 'role_changed' : (
+						priorConfirm.environment && lastEnvironment && priorConfirm.environment !== trimFormValue(lastEnvironment).toLowerCase()
+							? 'environment_changed'
+							: 'order_removed'
+					);
+				}
 				list.append(createEmptyState(t('orders.open.empty', { default: 'No open orders found.' })));
+				if (invalidatedReason) {
+					clearActiveConfirm({ deactivate: true });
+					confirmStatus.announce(invalidatedReason);
+					if (restoreFocusOnInvalidate) {
+						safeFocus(confirmStatus.element);
+					}
+				}
 				return;
 			}
 
-			const isOperator = isOperatorRole(deps);
 			filtered.forEach((order) => {
 				const card = createOrderCard(order, { element, createCopyButton, createTimestamp });
 				const progress = computeFillProgress(order);
@@ -1364,24 +1624,42 @@
 				rowActions.append(observeBtn);
 
 				const confirmHost = element('div');
+				const cancelCheck = buildCancelPayload({
+					symbol: order && order.symbol,
+					orderId: order && order.orderId,
+					origClientOrderId: order && order.orderId ? undefined : (order && (order.origClientOrderId || order.clientOrderId)),
+				});
+				const identity = buildOrderConfirmIdentity(order, lastEnvironment, cancelCheck.ok ? cancelCheck.payload : null, isOperator);
+
 				if (isOperator) {
 					const cancelBtn = element('button', { text: t('orders.action.cancel', { default: 'Cancel Order' }) });
 					cancelBtn.type = 'button';
-					const cancelCheck = buildCancelPayload({
-						symbol: order && order.symbol,
-						orderId: order && order.orderId,
-						origClientOrderId: order && order.orderId ? undefined : (order && (order.origClientOrderId || order.clientOrderId)),
-					});
 					if (!cancelCheck.ok) {
 						cancelBtn.disabled = true;
 						cancelBtn.title = t('orders.open.noIdentifier', { default: 'Cannot cancel: missing orderId and clientOrderId.' });
 					}
-					cancelBtn.addEventListener('click', () => {
-						if (!cancelCheck.ok) return;
+
+					const openConfirmForOrder = () => {
+						if (!cancelCheck.ok || !isOperatorRole(deps)) return;
+						confirmStatus.clear();
+						if (activeConfirm) {
+							if (activeConfirm.panel && typeof activeConfirm.panel.deactivate === 'function') {
+								activeConfirm.panel.deactivate();
+							}
+							if (activeConfirm.host && typeof activeConfirm.host.replaceChildren === 'function') {
+								activeConfirm.host.replaceChildren();
+							}
+						}
 						const refLabel = cancelCheck.payload.orderId
 							? `orderId #${cancelCheck.payload.orderId}`
 							: `clientOrderId ${cancelCheck.payload.origClientOrderId}`;
-						confirmHost.replaceChildren(createConfirmationPanel({
+						const currentIdentity = buildOrderConfirmIdentity(order, lastEnvironment, cancelCheck.payload, isOperatorRole(deps));
+						let token = null;
+						const confirmPanel = createConfirmationPanel({
+							ariaLabel: t('orders.confirm.regionLabel', {
+								default: 'Confirm action for {target}',
+								target: `${cancelCheck.payload.symbol} (${refLabel})`,
+							}),
 							promptText: t('orders.cancel.confirmPrompt', {
 								default: 'Cancel {symbol} ({ref})? This sends DELETE /api/trading/binance/orders.',
 								symbol: cancelCheck.payload.symbol,
@@ -1389,30 +1667,96 @@
 							}),
 							confirmLabel: t('orders.action.confirmCancel', { default: 'Confirm Cancel' }),
 							cancelLabel: t('orders.action.dismiss', { default: 'Dismiss' }),
-							onCancel: () => confirmHost.replaceChildren(),
+							isActive: () => activeConfirm === token && isOperatorRole(deps),
+							onCancel: () => {
+								if (activeConfirm !== token) return;
+								const currentHost = token.host || confirmHost;
+								const currentTrigger = token.triggerBtn || cancelBtn;
+								clearActiveConfirm({ deactivate: true });
+								currentHost.replaceChildren();
+								safeFocus(currentTrigger);
+							},
 							onConfirm: async () => {
-								if (!isOperatorRole(deps)) return;
+								if (activeConfirm !== token || !isOperatorRole(deps)) return;
+								const currentHost = token.host || confirmHost;
+								const currentTrigger = token.triggerBtn || cancelBtn;
+								clearActiveConfirm({ deactivate: true });
 								const data = await sendRequest({
 									definition: { method: 'DELETE', path: '/api/trading/binance/orders', label: 'Cancel order', requiredRole: 'admin.operator' },
 									path: '/api/trading/binance/orders',
 									body: cancelCheck.payload,
-									button: cancelBtn,
+									button: currentTrigger,
 									output,
 									formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 								});
-								confirmHost.replaceChildren();
+								currentHost.replaceChildren();
 								if (data && data.success) {
 									load();
 								}
 							},
-						}, deps));
-					});
+						}, deps);
+						token = {
+							key: currentIdentity.key,
+							fingerprint: currentIdentity.fingerprint,
+							environment: currentIdentity.environment,
+							panel: confirmPanel,
+							host: confirmHost,
+							triggerBtn: cancelBtn,
+						};
+						activeConfirm = token;
+						confirmHost.replaceChildren(confirmPanel);
+						safeFocus(confirmPanel.dismissBtn);
+					};
+
+					cancelBtn.addEventListener('click', openConfirmForOrder);
 					rowActions.append(cancelBtn);
+
+					if (priorConfirm && priorConfirm.key === identity.key) {
+						if (priorConfirm.fingerprint === identity.fingerprint && cancelCheck.ok) {
+							matchedExistingConfirm = true;
+							priorConfirm.host = confirmHost;
+							priorConfirm.triggerBtn = cancelBtn;
+							confirmHost.replaceChildren(priorConfirm.panel);
+							if (prevFocusRole === 'confirm') restoredFocusEl = priorConfirm.panel.confirmBtn;
+							else if (prevFocusRole === 'dismiss') restoredFocusEl = priorConfirm.panel.dismissBtn;
+						} else {
+							invalidatedReason = 'order_changed';
+							restoreCancelBtn = cancelBtn;
+						}
+					} else if (priorConfirm) {
+						const priorParts = priorConfirm.key.split('|');
+						const nextParts = identity.key.split('|');
+						if (priorParts.slice(1).join('|') === nextParts.slice(1).join('|') && priorParts[0] !== nextParts[0]) {
+							invalidatedReason = 'environment_changed';
+							restoreCancelBtn = cancelBtn;
+						}
+					}
+				} else if (priorConfirm && priorConfirm.key === identity.key) {
+					invalidatedReason = 'role_changed';
 				}
 
 				card.append(rowActions, confirmHost, observeHost);
 				list.append(card);
 			});
+
+			if (restoredFocusEl) {
+				safeFocus(restoredFocusEl);
+			}
+
+			if (priorConfirm && !matchedExistingConfirm) {
+				const reason = invalidatedReason || (!isOperator ? 'role_changed' : (
+					priorConfirm.environment && lastEnvironment && priorConfirm.environment !== trimFormValue(lastEnvironment).toLowerCase()
+						? 'environment_changed'
+						: 'order_removed'
+				));
+				clearActiveConfirm({ deactivate: true });
+				confirmStatus.announce(reason);
+				if (restoreFocusOnInvalidate) {
+					if (!safeFocus(restoreCancelBtn)) {
+						safeFocus(confirmStatus.element);
+					}
+				}
+			}
 		};
 
 		const load = async () => {
@@ -1488,13 +1832,13 @@
 		});
 		sideField.addEventListener('change', renderOrders);
 
-		return { element: panel, load, cancelInFlight };
+		return { element: panel, load, cancelInFlight, invalidateConfirmation };
 	}
 
 	function createBracketsTab(deps = {}, state = {}) {
 		const { element, addField, sendRequest, showError, createEmptyState, createTimestamp } = deps;
 		const t = resolveT(deps);
-		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'brackets' });
+		const panel = element('section', { className: 'orders-panel', attributes: { 'data-tab-panel': 'brackets' } });
 
 		const toolbar = element('form', { className: 'orders-toolbar' });
 		const symbolField = addField(toolbar, t('orders.filter.symbol', { default: 'Symbol' }), 'bracket-filter-symbol', {
@@ -1511,18 +1855,20 @@
 		toolbar.append(refreshBtn);
 
 		const envBadge = element('p', { className: 'order-environment', text: 'Environment: —' });
+		const confirmStatus = createConfirmStatusRegion(deps);
 		const list = element('div', { className: 'form-fields' });
 		const loadMoreBtn = element('button', { text: t('orders.action.loadMore', { default: 'Load older entries' }) });
 		loadMoreBtn.type = 'button';
 		loadMoreBtn.disabled = true;
 		const output = element('div', { className: 'response-block', text: 'No request sent.' });
-		panel.append(toolbar, envBadge, list, loadMoreBtn, output);
+		panel.append(toolbar, envBadge, confirmStatus.element, list, loadMoreBtn, output);
 
 		let requestVersion = 0;
 		let loadedBrackets = [];
 		let nextCursor = null;
 		let hasMore = false;
 		let activeEnvironment = null;
+		let activeConfirm = null;
 
 		const isEnvironmentMatched = (bracket) => {
 			const bracketEnv = trimFormValue(bracket && bracket.environment).toLowerCase();
@@ -1530,13 +1876,57 @@
 			return bracketEnv === activeEnvironment;
 		};
 
-		const renderBrackets = (brackets) => {
+		const clearActiveConfirm = ({ deactivate = true } = {}) => {
+			if (activeConfirm && deactivate && activeConfirm.panel && typeof activeConfirm.panel.deactivate === 'function') {
+				activeConfirm.panel.deactivate();
+			}
+			activeConfirm = null;
+		};
+
+		const invalidateConfirmation = (reasonKey, { focusFallback = true } = {}) => {
+			if (!activeConfirm) return false;
+			const focusedBefore = getActiveDomElement();
+			const restoreFocusOnInvalidate = focusFallback && shouldRestoreInvalidationFocus(focusedBefore, activeConfirm, list);
+			clearActiveConfirm({ deactivate: true });
+			confirmStatus.announce(reasonKey);
+			renderBrackets(loadedBrackets, { preserveConfirm: false });
+			if (restoreFocusOnInvalidate) {
+				safeFocus(confirmStatus.element);
+			}
+			return true;
+		};
+
+		const renderBrackets = (brackets, { preserveConfirm = true } = {}) => {
+			const focusedBefore = getActiveDomElement();
+			const restoreFocusOnInvalidate = shouldRestoreInvalidationFocus(focusedBefore, activeConfirm, list);
+			let prevFocusRole = null;
+			if (activeConfirm && activeConfirm.panel && focusedBefore) {
+				if (focusedBefore === activeConfirm.panel.confirmBtn) prevFocusRole = 'confirm';
+				else if (focusedBefore === activeConfirm.panel.dismissBtn) prevFocusRole = 'dismiss';
+			}
+
+			const priorConfirm = preserveConfirm ? activeConfirm : null;
+			let matchedExistingConfirm = false;
+			let invalidatedReason = null;
+			let restoreCancelBtn = null;
+			let restoredFocusEl = null;
+
 			list.replaceChildren();
+			const isOperator = isOperatorRole(deps);
 			if (!brackets.length) {
+				if (priorConfirm) {
+					invalidatedReason = !isOperator ? 'role_changed' : 'bracket_removed';
+				}
 				list.append(createEmptyState(t('orders.brackets.empty', { default: 'No active OTOCO brackets found.' })));
+				if (invalidatedReason) {
+					clearActiveConfirm({ deactivate: true });
+					confirmStatus.announce(invalidatedReason);
+					if (restoreFocusOnInvalidate) {
+						safeFocus(confirmStatus.element);
+					}
+				}
 				return;
 			}
-			const isOperator = isOperatorRole(deps);
 			brackets.forEach((bracket) => {
 				const req = defaultAsObject(bracket && bracket.request);
 				const envMatches = isEnvironmentMatched(bracket);
@@ -1627,8 +2017,9 @@
 				rowActions.append(observeBtn);
 
 				const confirmHost = element('div');
+				const cancelTarget = extractCancelTargetFromBracket(bracket);
+				const identity = buildBracketConfirmIdentity(bracket, activeEnvironment, cancelTarget, isOperator);
 				if (isOperator) {
-					const cancelTarget = extractCancelTargetFromBracket(bracket);
 					const cancelBtn = element('button', { text: t('orders.action.cancelBracket', { default: 'Cancel Bracket Entry' }) });
 					cancelBtn.type = 'button';
 					if (!envMatches) {
@@ -1639,13 +2030,28 @@
 						cancelBtn.title = t('orders.brackets.noCancelId', { default: 'No resting entry orderId/clientOrderId available to cancel via DELETE /api/trading/binance/orders.' });
 					}
 					cancelBtn.addEventListener('click', () => {
-						if (!envMatches || !cancelTarget) return;
+						if (!envMatches || !cancelTarget || !isOperatorRole(deps)) return;
 						const built = buildCancelPayload(cancelTarget);
 						if (!built.ok) {
 							showError(output, built.error);
 							return;
 						}
-						confirmHost.replaceChildren(createConfirmationPanel({
+						confirmStatus.clear();
+						if (activeConfirm) {
+							if (activeConfirm.panel && typeof activeConfirm.panel.deactivate === 'function') {
+								activeConfirm.panel.deactivate();
+							}
+							if (activeConfirm.host && typeof activeConfirm.host.replaceChildren === 'function') {
+								activeConfirm.host.replaceChildren();
+							}
+						}
+						const currentIdentity = buildBracketConfirmIdentity(bracket, activeEnvironment, cancelTarget, isOperatorRole(deps));
+						let token = null;
+						const confirmPanel = createConfirmationPanel({
+							ariaLabel: t('orders.confirm.regionLabel', {
+								default: 'Confirm action for {target}',
+								target: `${cancelTarget.symbol} (${cancelTarget.label})`,
+							}),
 							promptText: t('orders.cancel.confirmPrompt', {
 								default: 'Cancel {symbol} ({ref})? This sends DELETE /api/trading/binance/orders.',
 								symbol: cancelTarget.symbol,
@@ -1653,28 +2059,87 @@
 							}),
 							confirmLabel: t('orders.action.confirmCancel', { default: 'Confirm Cancel' }),
 							cancelLabel: t('orders.action.dismiss', { default: 'Dismiss' }),
-							onCancel: () => confirmHost.replaceChildren(),
+							isActive: () => activeConfirm === token && isOperatorRole(deps) && isEnvironmentMatched(bracket),
+							onCancel: () => {
+								if (activeConfirm !== token) return;
+								const currentHost = token.host || confirmHost;
+								const currentTrigger = token.triggerBtn || cancelBtn;
+								clearActiveConfirm({ deactivate: true });
+								currentHost.replaceChildren();
+								safeFocus(currentTrigger);
+							},
 							onConfirm: async () => {
-								if (!isOperatorRole(deps) || !isEnvironmentMatched(bracket)) return;
+								if (activeConfirm !== token || !isOperatorRole(deps) || !isEnvironmentMatched(bracket)) return;
+								const currentHost = token.host || confirmHost;
+								const currentTrigger = token.triggerBtn || cancelBtn;
+								clearActiveConfirm({ deactivate: true });
 								const data = await sendRequest({
 									definition: { method: 'DELETE', path: '/api/trading/binance/orders', label: 'Cancel bracket entry', requiredRole: 'admin.operator' },
 									path: '/api/trading/binance/orders',
 									body: built.payload,
-									button: cancelBtn,
+									button: currentTrigger,
 									output,
 									formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 								});
-								confirmHost.replaceChildren();
+								currentHost.replaceChildren();
 								if (data && data.success) load({ append: false });
 							},
-						}, deps));
+						}, deps);
+						token = {
+							key: currentIdentity.key,
+							fingerprint: currentIdentity.fingerprint,
+							environment: currentIdentity.environment,
+							panel: confirmPanel,
+							host: confirmHost,
+							triggerBtn: cancelBtn,
+						};
+						activeConfirm = token;
+						confirmHost.replaceChildren(confirmPanel);
+						safeFocus(confirmPanel.dismissBtn);
 					});
 					rowActions.append(cancelBtn);
+
+					if (priorConfirm && priorConfirm.key === identity.key) {
+						if (priorConfirm.fingerprint === identity.fingerprint && envMatches && cancelTarget) {
+							matchedExistingConfirm = true;
+							priorConfirm.host = confirmHost;
+							priorConfirm.triggerBtn = cancelBtn;
+							confirmHost.replaceChildren(priorConfirm.panel);
+							if (prevFocusRole === 'confirm') restoredFocusEl = priorConfirm.panel.confirmBtn;
+							else if (prevFocusRole === 'dismiss') restoredFocusEl = priorConfirm.panel.dismissBtn;
+						} else {
+							invalidatedReason = priorConfirm.environment !== identity.environment
+								? 'environment_changed'
+								: 'bracket_changed';
+							restoreCancelBtn = cancelBtn;
+						}
+					}
+				} else if (priorConfirm && priorConfirm.key === identity.key) {
+					invalidatedReason = 'role_changed';
 				}
 
 				card.append(rowActions, confirmHost, observeHost);
 				list.append(card);
 			});
+
+			if (restoredFocusEl) {
+				safeFocus(restoredFocusEl);
+			}
+
+			if (priorConfirm && !matchedExistingConfirm) {
+				const reason = invalidatedReason || (!isOperator ? 'role_changed' : (
+					priorConfirm.environment && activeEnvironment && priorConfirm.environment !== activeEnvironment
+						? 'environment_changed'
+						: 'bracket_removed'
+				));
+				clearActiveConfirm({ deactivate: true });
+				confirmStatus.announce(reason);
+				if (restoreFocusOnInvalidate) {
+					if (!safeFocus(restoreCancelBtn)) {
+						safeFocus(confirmStatus.element);
+					}
+				}
+			}
 		};
 
 		const load = async ({ append = false } = {}) => {
@@ -1746,13 +2211,13 @@
 		});
 		loadMoreBtn.addEventListener('click', () => load({ append: true }));
 
-		return { element: panel, load, cancelInFlight };
+		return { element: panel, load, cancelInFlight, invalidateConfirmation };
 	}
 
 	function createHistoryTab(deps = {}) {
 		const { element, addField, sendRequest, showError, createEmptyState, createTimestamp } = deps;
 		const t = resolveT(deps);
-		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'history' });
+		const panel = element('section', { className: 'orders-panel', attributes: { 'data-tab-panel': 'history' } });
 
 		const ordersSection = element('div', { className: 'orders-panel' });
 		ordersSection.append(element('h3', { text: t('orders.history.sectionOrders', { default: 'Binance order history & single-order lookup' }) }));
@@ -1923,7 +2388,7 @@
 	function createReconciliationTab(deps = {}, state = {}) {
 		const { element, addField, sendRequest, showError, createEmptyState, createTimestamp } = deps;
 		const t = resolveT(deps);
-		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'reconciliation' });
+		const panel = element('section', { className: 'orders-panel', attributes: { 'data-tab-panel': 'reconciliation' } });
 
 		const toolbar = element('form', { className: 'orders-toolbar' });
 		const symbolField = addField(toolbar, t('orders.filter.symbol', { default: 'Symbol' }), 'reconcile-symbol', {
@@ -1950,10 +2415,41 @@
 		detailHost.append(inspectById, detailBody);
 		grid.append(listHost, detailHost);
 
+		const confirmStatus = createConfirmStatusRegion(deps);
 		const output = element('div', { className: 'response-block', text: 'No request sent.' });
-		panel.append(toolbar, grid, output);
+		panel.append(toolbar, confirmStatus.element, grid, output);
 
 		let requestVersion = 0;
+		let activeConfirm = null;
+
+		const clearActiveConfirm = ({ deactivate = true } = {}) => {
+			if (activeConfirm) {
+				if (deactivate && activeConfirm.panel && typeof activeConfirm.panel.deactivate === 'function') {
+					activeConfirm.panel.deactivate();
+				}
+				if (activeConfirm.host && typeof activeConfirm.host.replaceChildren === 'function') {
+					activeConfirm.host.replaceChildren();
+				}
+			}
+			activeConfirm = null;
+		};
+
+		const invalidateConfirmation = (reasonKey, { focusFallback = true, restoreBtn = null } = {}) => {
+			if (!activeConfirm) return false;
+			const focusedBefore = getActiveDomElement();
+			const restoreFocusOnInvalidate = focusFallback && shouldRestoreInvalidationFocus(focusedBefore, activeConfirm, listHost);
+			const targetBtn = restoreBtn || activeConfirm.triggerBtn || null;
+			clearActiveConfirm({ deactivate: true });
+			confirmStatus.announce(reasonKey);
+			if (restoreFocusOnInvalidate) {
+				if (reasonKey === 'role_changed' || reasonKey === 'reservation_removed' || reasonKey === 'auth_changed') {
+					safeFocus(confirmStatus.element);
+				} else if (!safeFocus(targetBtn)) {
+					safeFocus(confirmStatus.element);
+				}
+			}
+			return true;
+		};
 
 		const inspectReservation = async (reservationId, triggerButton) => {
 			const encoded = encodeURIComponent(String(reservationId));
@@ -1966,6 +2462,7 @@
 				formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
 			});
 			const reservation = data && data.reservation ? data.reservation : null;
+			clearActiveConfirm({ deactivate: true });
 			detailBody.replaceChildren();
 			if (!reservation) {
 				detailBody.append(createEmptyState('Reservation detail unavailable.'));
@@ -2040,8 +2537,18 @@
 				const confirmHost = element('div');
 				resolveForm.append(resolveBtn, confirmHost);
 
+				const onInputChange = () => {
+					if (activeConfirm && activeConfirm.reservationId === String(reservation.id || reservationId)) {
+						invalidateConfirmation('inputs_changed', { focusFallback: false });
+					}
+				};
+				resolvedAsField.addEventListener('change', onInputChange);
+				orderIdField.addEventListener('input', onInputChange);
+				notesField.addEventListener('input', onInputChange);
+
 				resolveForm.addEventListener('submit', (event) => {
 					event.preventDefault();
+					if (!isOperatorRole(deps)) return;
 					const built = buildResolvePayload({
 						resolvedAs: resolvedAsField.value,
 						orderId: orderIdField.value,
@@ -2051,17 +2558,32 @@
 						showError(output, built.error);
 						return;
 					}
-					confirmHost.replaceChildren(createConfirmationPanel({
+					confirmStatus.clear();
+					clearActiveConfirm({ deactivate: true });
+					const targetId = reservation.id || reservationId;
+					const snapshotFingerprint = buildReservationSnapshotFingerprint(reservation);
+					let token = null;
+					const confirmPanel = createConfirmationPanel({
+						ariaLabel: t('orders.confirm.regionLabel', {
+							default: 'Confirm action for {target}',
+							target: `reservation ${targetId}`,
+						}),
 						promptText: t('orders.reconciliation.confirmPrompt', {
 							default: 'Confirm resolution as "{outcome}" for reservation {id}?',
 							outcome: built.payload.resolvedAs,
-							id: reservation.id || reservationId,
+							id: targetId,
 						}),
 						confirmLabel: t('orders.action.confirmResolve', { default: 'Confirm Resolution' }),
 						cancelLabel: t('orders.action.dismiss', { default: 'Dismiss' }),
-						onCancel: () => confirmHost.replaceChildren(),
+						isActive: () => activeConfirm === token && isOperatorRole(deps),
+						onCancel: () => {
+							if (activeConfirm !== token) return;
+							clearActiveConfirm({ deactivate: true });
+							safeFocus(resolveBtn);
+						},
 						onConfirm: async () => {
-							if (!isOperatorRole(deps)) return;
+							if (activeConfirm !== token || !isOperatorRole(deps)) return;
+							clearActiveConfirm({ deactivate: true });
 							const dataResolve = await sendRequest({
 								definition: { method: 'POST', path: '/api/trading/binance/reconciliation/{reservationId}', label: 'Resolve reservation', requiredRole: 'admin.operator' },
 								path: `/api/trading/binance/reconciliation/${encoded}`,
@@ -2075,7 +2597,17 @@
 								load();
 							}
 						},
-					}, deps));
+					}, deps);
+					token = {
+						reservationId: String(targetId),
+						snapshotFingerprint,
+						panel: confirmPanel,
+						host: confirmHost,
+						triggerBtn: resolveBtn,
+					};
+					activeConfirm = token;
+					confirmHost.replaceChildren(confirmPanel);
+					safeFocus(confirmPanel.dismissBtn);
 				});
 
 				detailBody.append(resolveForm);
@@ -2126,6 +2658,51 @@
 			if (typeof state.onCountUpdate === 'function') {
 				state.onCountUpdate('reconciliation', ambiguousCount);
 			}
+			if (activeConfirm) {
+				if (!isOperatorRole(deps)) {
+					invalidateConfirmation('role_changed');
+				} else {
+					const confirmId = activeConfirm.reservationId;
+					const confirmFingerprint = activeConfirm.snapshotFingerprint;
+					const matching = reservations.find((item) => trimFormValue(item && item.id) === confirmId);
+					if (!matching) {
+						let detailData = null;
+						let detailFailed = false;
+						let detailStatus = null;
+						try {
+							detailData = await sendRequest({
+								definition: { method: 'GET', path: '/api/trading/binance/reconciliation/{reservationId}', label: 'Revalidate reservation', requiredRole: 'admin.viewer' },
+								path: `/api/trading/binance/reconciliation/${encodeURIComponent(String(confirmId))}`,
+								button: element('button', { type: 'button', text: 'Revalidate', hidden: true }),
+								output,
+								isCurrent: () => current === requestVersion,
+								captureResponseStatus: (status) => { detailStatus = status; },
+								formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+							});
+						} catch (_err) {
+							detailFailed = true;
+						}
+						if (current !== requestVersion) return { ok: false, skipped: true };
+						if (activeConfirm && activeConfirm.reservationId === confirmId) {
+							const detailReservation = detailData && detailData.reservation ? detailData.reservation : null;
+							const isConfirmedNotFound = detailStatus === 404;
+							const isRevalidationError = detailFailed || (!isConfirmedNotFound && !detailData);
+							if (!isOperatorRole(deps)) {
+								invalidateConfirmation('role_changed');
+							} else if (isRevalidationError) {
+								invalidateConfirmation('refresh_failed');
+								return { ok: false, stale: true, error: 'Failed to revalidate reservation.' };
+							} else if (isConfirmedNotFound || !detailReservation) {
+								invalidateConfirmation('reservation_removed');
+							} else if (buildReservationSnapshotFingerprint(detailReservation) !== confirmFingerprint) {
+								invalidateConfirmation('reservation_changed');
+							}
+						}
+					} else if (buildReservationSnapshotFingerprint(matching) !== confirmFingerprint) {
+						invalidateConfirmation('reservation_changed');
+					}
+				}
+			}
 			listHost.replaceChildren();
 			if (!reservations.length) {
 				listHost.append(createEmptyState(t('orders.reconciliation.empty', { default: 'No indeterminate reservations awaiting reconciliation.' })));
@@ -2167,12 +2744,12 @@
 			}
 		});
 
-		return { element: panel, load, cancelInFlight };
+		return { element: panel, load, cancelInFlight, invalidateConfirmation };
 	}
 
 	function createTicketTab(deps = {}) {
 		const { element } = deps;
-		const panel = element('section', { className: 'orders-panel', 'data-tab-panel': 'ticket' });
+		const panel = element('section', { className: 'orders-panel', attributes: { 'data-tab-panel': 'ticket' } });
 		const grid = element('div', { className: 'orders-ticket-grid' });
 		grid.append(
 			createTradeTicket({}, deps),
@@ -2326,7 +2903,7 @@
 			syncMeta.textContent = ssePart ? `${getPart} · ${ssePart}` : getPart;
 		};
 
-		const tabBar = element('div', { className: 'orders-tabs', role: 'tablist' });
+		const tabBar = element('div', { className: 'orders-tabs', attributes: { role: 'tablist' } });
 		const tabButtons = {};
 		const tabBadges = {};
 		const tabDefs = [
@@ -2436,6 +3013,9 @@
 						isStale = true;
 						staleReason = 'refresh-failed';
 						lastRefreshError = (result && result.error) || 'Failed to refresh authoritative snapshot.';
+						if (panel && typeof panel.invalidateConfirmation === 'function') {
+							panel.invalidateConfirmation('refresh_failed');
+						}
 					}
 					renderSyncStatus();
 				}
@@ -2445,6 +3025,9 @@
 					isStale = true;
 					staleReason = 'refresh-failed';
 					lastRefreshError = (err && err.message) ? err.message : 'Failed to refresh authoritative snapshot.';
+					if (panel && typeof panel.invalidateConfirmation === 'function') {
+						panel.invalidateConfirmation('refresh_failed');
+					}
 					renderSyncStatus();
 				}
 			} finally {
@@ -2503,9 +3086,11 @@
 		tabDefs.forEach(([key, i18nKey, fallback]) => {
 			const btn = element('button', {
 				className: 'orders-tab',
-				role: 'tab',
-				'data-tab': key,
-				'aria-selected': key === activeTab ? 'true' : 'false',
+				attributes: {
+					role: 'tab',
+					'data-tab': key,
+					'aria-selected': key === activeTab ? 'true' : 'false',
+				},
 			});
 			btn.type = 'button';
 			btn.append(element('span', { text: t(i18nKey, { default: fallback }) }));
@@ -2588,6 +3173,11 @@
 
 		const resetForAuthChange = () => {
 			cancelAllInFlight();
+			Object.values(panels).forEach((panel) => {
+				if (panel && typeof panel.invalidateConfirmation === 'function') {
+					panel.invalidateConfirmation('auth_changed');
+				}
+			});
 			lastSnapshotAt = null;
 			lastSseEvent = null;
 			lastEnvironment = null;

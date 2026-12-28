@@ -632,6 +632,8 @@ cabros-fields, cabros-result { display: block; min-width: 0; }
 .orders-level-value { font-family: var(--font-mono); font-size: .88rem; font-weight: 700; }
 .orders-confirm-panel { border: 1px solid var(--danger, #dc2626); border-radius: var(--radius-sm); padding: .65rem .8rem; background: var(--panel-soft); display: grid; gap: .5rem; }
 .orders-confirm-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.orders-confirm-status { margin: 0; font-size: .84rem; color: var(--warning, #d97706); }
+.orders-confirm-status:focus { outline: 2px solid var(--accent, #62d8ff); outline-offset: 2px; border-radius: var(--radius-sm); }
 .orders-observation-panel { border: 1px solid var(--border-bright); border-radius: var(--radius-sm); padding: .65rem .8rem; background: var(--panel-soft); display: grid; gap: .4rem; }
 .orders-preview-panel { border: 1px dashed var(--border-bright); border-radius: var(--radius-sm); padding: .65rem .8rem; background: var(--panel-soft); display: grid; gap: .4rem; margin-top: .5rem; }
 .orders-payload-details summary { cursor: pointer; font-size: .8rem; color: var(--muted); font-weight: 700; }
