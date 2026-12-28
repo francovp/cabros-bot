@@ -105,7 +105,13 @@ describe('Strategy Research Endpoints', () => {
 				.get('/api/research/strategies?symbol=BTCUSDT&fill_model=next_open')
 				.set('x-api-key', 'test-key')
 				.expect(400);
-			expect(res.body.code).toBe('UNSUPPORTED_FILL_MODEL');
+			expect(res.body).toMatchObject({
+				success: false,
+				code: 'UNSUPPORTED_FILL_MODEL',
+				retryable: false,
+				error: 'The MCP provider cannot guarantee a fill model',
+			});
+			expect(res.body.requestId).toBeTruthy();
 			expect(tradingViewMcpService.callStrategyResearch).not.toHaveBeenCalled();
 		});
 

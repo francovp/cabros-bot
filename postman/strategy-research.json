@@ -157,6 +157,26 @@
 						"code": 200,
 						"body": "{\n  \"success\": true,\n  \"tool\": \"compare_strategies\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"interval\": \"1h\",\n  \"cached\": false,\n  \"result\": {\n    \"supported\": true,\n    \"status\": \"ok\",\n    \"timeframe\": \"1h\",\n    \"execution_assumptions\": {\n      \"version\": 1,\n      \"fill_model\": \"next_open\",\n      \"timeframe\": \"1h\",\n      \"data_cutoff\": \"2026-01-01T12:00:00.000Z\",\n      \"commission_pct\": 0,\n      \"slippage_pct\": 0\n    },\n    \"results\": [],\n    \"best_strategy\": null\n  }\n}"
 					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"exec": [
+								"pm.test(\"status is 200\", function () {",
+								"  pm.expect(pm.response.code).to.eql(200);",
+								"});",
+								"pm.test(\"response exposes next_open execution_assumptions\", function () {",
+								"  const body = pm.response.json();",
+								"  pm.expect(body.success).to.eql(true);",
+								"  pm.expect(body.result).to.be.an(\"object\");",
+								"  pm.expect(body.result.execution_assumptions).to.include({ version: 1, fill_model: \"next_open\" });",
+								"  pm.expect(body.result.execution_assumptions).to.have.all.keys(\"version\", \"fill_model\", \"timeframe\", \"data_cutoff\", \"commission_pct\", \"slippage_pct\");",
+								"});"
+							],
+							"type": "text/javascript"
+						}
+					}
 				]
 			},
 			{
@@ -216,6 +236,25 @@
 						"status": "Bad Request",
 						"code": 400,
 						"body": "{\n  \"success\": false,\n  \"code\": \"INVALID_REQUEST\",\n  \"error\": \"Unsupported fill model\"\n}"
+					}
+				],
+				"event": [
+					{
+						"listen": "test",
+						"script": {
+							"exec": [
+								"pm.test(\"status is 400\", function () {",
+								"  pm.expect(pm.response.code).to.eql(400);",
+								"});",
+								"pm.test(\"response returns validation error envelope\", function () {",
+								"  const body = pm.response.json();",
+								"  pm.expect(body.success).to.eql(false);",
+								"  pm.expect(body.code).to.eql(\"INVALID_REQUEST\");",
+								"  pm.expect(body.error).to.be.a(\"string\").and.not.empty;",
+								"});"
+							],
+							"type": "text/javascript"
+						}
 					}
 				]
 			},
