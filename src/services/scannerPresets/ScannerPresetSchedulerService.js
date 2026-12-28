@@ -18,6 +18,7 @@ const sentryService = require('../monitoring/SentryService');
 const { getRuntimeConfig } = require('../remoteConfig/RemoteConfigService');
 const { applyStartupJitter, resolveStartupJitterMs } = require('../../lib/startupJitter');
 const { resolveScannerPresetRouting } = require('./scannerPresetRouting');
+const { isPreviewEnvironment } = require('../../lib/deploymentEnvironment');
 
 const DEFAULT_SCHEDULER_INTERVAL_MS = 60000;
 const MIN_SCHEDULER_INTERVAL_MS = 1000;
@@ -94,7 +95,8 @@ class ScannerPresetSchedulerService {
 	}
 
 	isEnabled() {
-		return process.env.ENABLE_SCANNER_PRESET_SCHEDULER === 'true';
+		return process.env.ENABLE_SCANNER_PRESET_SCHEDULER === 'true'
+			&& (!isPreviewEnvironment() || Boolean(String(process.env.FIRESTORE_EMULATOR_HOST || '').trim()));
 	}
 
 	getWorkerRole() {
