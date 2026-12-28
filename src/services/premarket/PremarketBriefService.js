@@ -255,27 +255,111 @@ function normalizeBias(raw) {
 	if (lower.includes('bear') || lower.includes('sell') || lower.includes('short') || lower.includes('bajista')) {
 		return 'bearish';
 	}
+	if (lower.includes('mixed')) {
+		return 'mixed';
+	}
 	if (lower.includes('neutral') || lower.includes('sideways') || lower.includes('hold')) {
 		return 'neutral';
 	}
 	return null;
 }
 
-function extractHtfAlignment(mtfPayload, analysis1D, analysis4h) {
+function unavailableHtfDetails(reason = 'no_available_timeframes') {
+	return {
+		status: 'unavailable',
+		source: 'unavailable',
+		confidence: 'unknown',
+		reason,
+		partial: null,
+		coverage: null,
+		evaluated: null,
+		total: null,
+		missing: null,
+		confirmedMultiTimeframe: false,
+	};
+}
+
+function normalizeConfidence(raw) {
+	if (typeof raw !== 'string') return 'unknown';
+	const lower = raw.trim().toLowerCase();
+	if (lower === 'high' || lower === 'medium' || lower === 'low') return lower;
+	return 'unknown';
+}
+
+function toNonNegativeInt(raw) {
+	if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return null;
+	return Number.isInteger(raw) ? raw : null;
+}
+
+function toUnitRatio(raw) {
+	if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0 || raw > 1) return null;
+	return raw;
+}
+
+function extractHtfAlignmentDetails(mtfPayload, analysis1D, analysis4h) {
 	if (mtfPayload && typeof mtfPayload === 'object') {
+		const alignObj = mtfPayload.alignment && typeof mtfPayload.alignment === 'object'
+			? mtfPayload.alignment
+			: null;
+		const summaryObj = mtfPayload.summary && typeof mtfPayload.summary === 'object'
+			? mtfPayload.summary
+			: null;
 		const candidates = [
-			mtfPayload.alignment && typeof mtfPayload.alignment === 'object' ? mtfPayload.alignment.status : mtfPayload.alignment,
+			alignObj ? alignObj.status : mtfPayload.alignment,
 			mtfPayload.overall_trend && typeof mtfPayload.overall_trend === 'object' ? mtfPayload.overall_trend.status : mtfPayload.overall_trend,
 			mtfPayload.trend,
 			mtfPayload.bias,
 			mtfPayload.recommendation && typeof mtfPayload.recommendation === 'object' ? mtfPayload.recommendation.action : mtfPayload.recommendation,
 			mtfPayload.summary,
 		];
+		let status = null;
 		for (const candidate of candidates) {
 			const normalized = normalizeBias(candidate);
-			if (normalized) return normalized;
+			if (normalized) {
+				status = normalized;
+				break;
+			}
+		}
+		if (status) {
+			const evaluated = summaryObj ? toNonNegativeInt(summaryObj.evaluated) : null;
+			const total = summaryObj ? toNonNegativeInt(summaryObj.total) : null;
+			const missing = summaryObj ? toNonNegativeInt(summaryObj.missing) : null;
+			const coverage = toUnitRatio(alignObj?.coverage ?? summaryObj?.coverage);
+			const partial = typeof alignObj?.partial === 'boolean'
+				? alignObj.partial
+				: (evaluated !== null && total !== null && total > 0 ? evaluated > 0 && evaluated < total : null);
+			const confidence = normalizeConfidence(alignObj?.confidence ?? mtfPayload.confidence);
+			const reason = typeof alignObj?.reason === 'string' && alignObj.reason.trim()
+				? alignObj.reason.trim()
+				: null;
+
+			let confirmedMultiTimeframe = typeof alignObj?.confirmedMultiTimeframe === 'boolean'
+				? alignObj.confirmedMultiTimeframe
+				: (typeof mtfPayload.confirmedMultiTimeframe === 'boolean' ? mtfPayload.confirmedMultiTimeframe : null);
+			if (confirmedMultiTimeframe === true) {
+				const hasEnoughEvaluated = evaluated === null || evaluated >= 2;
+				const hasEnoughTotal = total === null || total >= 2;
+				const isDirectional = status === 'bullish' || status === 'bearish';
+				if (!hasEnoughEvaluated || !hasEnoughTotal || !isDirectional) {
+					confirmedMultiTimeframe = false;
+				}
+			}
+
+			return {
+				status,
+				source: 'multi_timeframe',
+				confidence,
+				reason,
+				partial,
+				coverage,
+				evaluated,
+				total,
+				missing,
+				confirmedMultiTimeframe,
+			};
 		}
 	}
+
 	const extractAnalysisBias = (payload) => {
 		if (!payload || typeof payload !== 'object') return null;
 		const rec = payload.recommendation && typeof payload.recommendation === 'object'
@@ -289,9 +373,39 @@ function extractHtfAlignment(mtfPayload, analysis1D, analysis4h) {
 	const bias1D = extractAnalysisBias(analysis1D);
 	const bias4h = extractAnalysisBias(analysis4h);
 	if (bias1D && bias4h) {
-		return bias1D === bias4h ? bias1D : 'neutral';
+		const agreed = bias1D === bias4h;
+		return {
+			status: agreed ? bias1D : 'neutral',
+			source: 'dual_timeframe_fallback',
+			confidence: 'unknown',
+			reason: agreed ? 'dual_timeframe_fallback' : 'conflicting_timeframe_signals',
+			partial: false,
+			coverage: 1,
+			evaluated: 2,
+			total: 2,
+			missing: 0,
+			confirmedMultiTimeframe: null,
+		};
 	}
-	return bias1D || bias4h || 'unavailable';
+	if (bias1D || bias4h) {
+		return {
+			status: bias1D || bias4h,
+			source: 'single_timeframe_fallback',
+			confidence: 'low',
+			reason: 'single_timeframe_fallback',
+			partial: true,
+			coverage: 0.5,
+			evaluated: 1,
+			total: 2,
+			missing: 1,
+			confirmedMultiTimeframe: false,
+		};
+	}
+	return unavailableHtfDetails();
+}
+
+function extractHtfAlignment(mtfPayload, analysis1D, analysis4h) {
+	return extractHtfAlignmentDetails(mtfPayload, analysis1D, analysis4h).status;
 }
 
 function extractExpectedOpeningRange(analysis1D, analysis4h) {
@@ -350,11 +464,13 @@ async function fetchSymbolTradingView(resolved, signal, provider) {
 		return { available: false };
 	}
 
+	const htfDetails = extractHtfAlignmentDetails(mtf, analysis1D, analysis4h);
 	return {
 		available: true,
 		provider: useNative ? 'native-market-analysis' : 'tradingview-mcp',
 		keyLevels: extractKeyLevels(analysis1D, analysis4h),
-		HTFAlignment: extractHtfAlignment(mtf, analysis1D, analysis4h),
+		HTFAlignment: htfDetails.status,
+		HTFAlignmentDetails: htfDetails,
 		expectedOpeningRange: extractExpectedOpeningRange(analysis1D, analysis4h),
 	};
 }
@@ -419,6 +535,7 @@ async function buildSymbolBrief(resolved, signal, provider) {
 			reason: 'No validated economic calendar provider configured.',
 		},
 		HTFAlignment: hasTv ? tv.HTFAlignment : 'unavailable',
+		HTFAlignmentDetails: hasTv ? (tv.HTFAlignmentDetails || unavailableHtfDetails()) : unavailableHtfDetails(),
 	};
 }
 
@@ -567,6 +684,7 @@ class PremarketBriefService {
 			overnightNews: [],
 			macroEvents: { status: 'unavailable', events: [], reason: 'No validated economic calendar provider configured.' },
 			HTFAlignment: 'unavailable',
+			HTFAlignmentDetails: unavailableHtfDetails(),
 		});
 
 		const results = resolvedSymbols.map((r) => unavailableFor(r, 'Deadline exceeded'));
@@ -618,6 +736,39 @@ class PremarketBriefService {
 	}
 }
 
+function formatHtfLineMarkdownV2(item) {
+	const rawStatus = item && item.HTFAlignment ? String(item.HTFAlignment) : 'unavailable';
+	const details = item && item.HTFAlignmentDetails && typeof item.HTFAlignmentDetails === 'object'
+		? item.HTFAlignmentDetails
+		: null;
+	const status = (details && details.status) ? String(details.status) : rawStatus;
+	if (status === 'unavailable') {
+		return '• HTF: `unavailable`';
+	}
+	if (!details) {
+		return `• HTF: \`${escapeMarkdownV2(status)}\` \\(metadata: unknown\\)`;
+	}
+	const parts = [];
+	if (Number.isInteger(details.evaluated) && Number.isInteger(details.total)) {
+		parts.push(`${details.evaluated}/${details.total}`);
+	}
+	if (Number.isFinite(details.coverage)) {
+		parts.push(`${Math.round(details.coverage * 100)}%`);
+	}
+	parts.push(`confidence: ${normalizeConfidence(details.confidence)}`);
+	if (details.partial === true) {
+		parts.push('partial');
+	}
+	if (details.confirmedMultiTimeframe === true) {
+		parts.push('confirmed');
+	} else if (details.confirmedMultiTimeframe === false) {
+		parts.push('unconfirmed');
+	} else {
+		parts.push('confirmation: unknown');
+	}
+	return `• HTF: \`${escapeMarkdownV2(status)}\` \\(${escapeMarkdownV2(parts.join(', '))}\\)`;
+}
+
 function formatSymbolSectionMarkdownV2(item) {
 	const title = escapeMarkdownV2(item.canonical || item.requested);
 	const lines = [`*${title}*`];
@@ -644,7 +795,7 @@ function formatSymbolSectionMarkdownV2(item) {
 		lines.push('• Niveles: `unavailable`');
 	}
 
-	lines.push(`• HTF: \`${escapeMarkdownV2(item.HTFAlignment || 'unavailable')}\``);
+	lines.push(formatHtfLineMarkdownV2(item));
 
 	if (item.expectedOpeningRange && item.expectedOpeningRange.status === 'available' && item.expectedOpeningRange.atr !== undefined) {
 		lines.push(`• Rango esperado \\(ATR\\): ${escapeMarkdownV2(String(item.expectedOpeningRange.atr))}`);
@@ -728,6 +879,8 @@ module.exports = {
 	buildCacheKey,
 	formatPremarketMessages,
 	formatSymbolSectionMarkdownV2,
+	extractHtfAlignment,
+	extractHtfAlignmentDetails,
 	getDailyLimit,
 	COLLECTION_NAME,
 	DEFAULT_TIMEOUT_MS,
