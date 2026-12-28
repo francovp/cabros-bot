@@ -133,6 +133,28 @@ describe('ScannerPresetSchedulerService', () => {
 	});
 
 	describe('configuration and gating', () => {
+		it.each([
+			{ OPENCLAW_PREVIEW: 'true' },
+			{ pm_id: '12', pm_cwd: '/home/ubuntu/cabros-bot-prs/pr-1556' },
+		])('suppresses scheduler in shared-storage previews: %j', (preview) => {
+			Object.assign(process.env, preview);
+			delete process.env.FIRESTORE_EMULATOR_HOST;
+			const schedule = jest.spyOn(scheduler, '_scheduleNextSweep');
+			const fetchDue = jest.spyOn(scheduler, '_fetchDuePresets');
+			scheduler.startWorker();
+			expect(scheduler.getStatus()).toMatchObject({ enabled: false, ready: false, status: 'disabled', running: false });
+			expect(schedule).not.toHaveBeenCalled();
+			expect(fetchDue).not.toHaveBeenCalled();
+		});
+
+		it('permits preview scheduling with an isolated Firestore emulator', () => {
+			process.env.OPENCLAW_PREVIEW = 'true';
+			process.env.FIRESTORE_EMULATOR_HOST = 'localhost:8080';
+			jest.spyOn(scheduler, '_scheduleNextSweep').mockImplementation(() => {});
+			scheduler.startWorker();
+			expect(scheduler.getStatus()).toMatchObject({ enabled: true, ready: true, running: true });
+		});
+
 		it('is disabled when ENABLE_SCANNER_PRESET_SCHEDULER is false or unset', () => {
 			process.env.ENABLE_SCANNER_PRESET_SCHEDULER = 'false';
 			expect(scheduler.isEnabled()).toBe(false);
