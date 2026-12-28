@@ -2662,10 +2662,38 @@
 				if (!isOperatorRole(deps)) {
 					invalidateConfirmation('role_changed');
 				} else {
-					const matching = reservations.find((item) => trimFormValue(item && item.id) === activeConfirm.reservationId);
+					const confirmId = activeConfirm.reservationId;
+					const confirmFingerprint = activeConfirm.snapshotFingerprint;
+					const matching = reservations.find((item) => trimFormValue(item && item.id) === confirmId);
 					if (!matching) {
-						invalidateConfirmation('reservation_removed');
-					} else if (buildReservationSnapshotFingerprint(matching) !== activeConfirm.snapshotFingerprint) {
+						let detailData = null;
+						let detailFailed = false;
+						try {
+							detailData = await sendRequest({
+								definition: { method: 'GET', path: '/api/trading/binance/reconciliation/{reservationId}', label: 'Revalidate reservation', requiredRole: 'admin.viewer' },
+								path: `/api/trading/binance/reconciliation/${encodeURIComponent(String(confirmId))}`,
+								button: element('button', { type: 'button', text: 'Revalidate', hidden: true }),
+								output,
+								isCurrent: () => current === requestVersion,
+								formatResponse: ({ summary, status, elapsed }) => `${summary}\nHTTP ${status} · ${elapsed} ms`,
+							});
+						} catch (_err) {
+							detailFailed = true;
+						}
+						if (current !== requestVersion) return { ok: false, skipped: true };
+						if (activeConfirm && activeConfirm.reservationId === confirmId) {
+							const detailReservation = detailData && detailData.reservation ? detailData.reservation : null;
+							if (!isOperatorRole(deps)) {
+								invalidateConfirmation('role_changed');
+							} else if (detailFailed) {
+								invalidateConfirmation('refresh_failed');
+							} else if (!detailReservation) {
+								invalidateConfirmation('reservation_removed');
+							} else if (buildReservationSnapshotFingerprint(detailReservation) !== confirmFingerprint) {
+								invalidateConfirmation('reservation_changed');
+							}
+						}
+					} else if (buildReservationSnapshotFingerprint(matching) !== confirmFingerprint) {
 						invalidateConfirmation('reservation_changed');
 					}
 				}

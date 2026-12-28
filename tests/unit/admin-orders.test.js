@@ -1720,6 +1720,7 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 		it('invalidates Reconciliation confirmation when reservation changes or disappears or inputs change', async () => {
 			let res = baseReservation();
 			let returnEmpty = false;
+			let returnDetailMissing = false;
 			const { deps, requests, emitSse } = createMockDeps({
 				isOperator: true,
 				initialTab: 'reconciliation',
@@ -1732,7 +1733,7 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 					}),
 					'GET /api/trading/binance/reconciliation/res-101': () => ({
 						success: true,
-						reservation: { ...res },
+						reservation: returnDetailMissing ? null : { ...res },
 					}),
 				},
 			});
@@ -1779,14 +1780,20 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			const statusRegion = findOne(reconPanel, (el) => el.getAttribute('role') === 'status');
 			expect(statusRegion.textContent.toLowerCase()).toContain('changed');
 
-			// Inspect updated, re-open, then remove from queue while symbol filter stays focused
+			// Inspect updated, re-open, then omit from bounded/filtered queue while detail remains unchanged
 			await findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Inspect').emit('click');
 			await flush();
 			const resolveForm2 = findOne(reconPanel, (el) => el.tagName === 'FORM' && String(el.className || '').includes('ticket-form'));
 			await resolveForm2.emit('submit');
+			returnEmpty = true;
+			emitSse('trading-reconciliation-updated', { ambiguousCount: 0 });
+			await flush();
+			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).not.toBeNull();
+
+			// Now remove reservation from detail endpoint too while symbol filter stays focused
 			reconSymbolInput.focus();
 			expect(activeElement).toBe(reconSymbolInput);
-			returnEmpty = true;
+			returnDetailMissing = true;
 			emitSse('trading-reconciliation-updated', { ambiguousCount: 0 });
 			await flush();
 			expect(findOne(reconPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Resolution')).toBeNull();
