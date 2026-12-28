@@ -320,13 +320,21 @@ async function reconcileOrder(client, symbol, clientOrderId) {
 	}
 }
 
+function hasValidNonNegativeExecutedQty(value) {
+	if (typeof value !== 'number' && typeof value !== 'string') return false;
+	if (typeof value === 'number' && !Number.isFinite(value)) return false;
+	const comparison = compareDecimals(value, '0');
+	return comparison !== null && comparison >= 0;
+}
+
 async function hydrateOrderListReports(client, orderList, timeoutMs) {
 	if (!orderList || !Array.isArray(orderList.orders) || orderList.orders.length === 0) {
 		return orderList;
 	}
 	const existingReports = Array.isArray(orderList.orderReports) ? orderList.orderReports : [];
 	const reportsByOrderId = new Map(existingReports.map((r) => [r.orderId, r]));
-	let reportReadUnavailable = false;
+	let reportReadUnavailable = orderList.reportReadUnavailable === true;
+	let reportReadMissing = orderList.reportReadMissing === true;
 
 	const hydratedReports = await Promise.all(
 		orderList.orders.map(async (item) => {
@@ -338,9 +346,17 @@ async function hydrateOrderListReports(client, orderList, timeoutMs) {
 				const reconciled = typeof withTimeout === 'function' && timeoutMs
 					? await withTimeout(reconcileOrder(client, item.symbol || orderList.symbol, item.clientOrderId), timeoutMs)
 					: await reconcileOrder(client, item.symbol || orderList.symbol, item.clientOrderId);
-				return reconciled || existing || item;
+				if (reconciled) {
+					return reconciled;
+				}
+				if (!existing?.status || existing.status === 'PENDING_NEW' || !hasValidNonNegativeExecutedQty(existing.executedQty)) {
+					reportReadMissing = true;
+				}
+				return existing || item;
 			} catch {
-				if (!existing?.status || existing.status === 'PENDING_NEW') reportReadUnavailable = true;
+				if (!existing?.status || existing.status === 'PENDING_NEW' || !hasValidNonNegativeExecutedQty(existing.executedQty)) {
+					reportReadUnavailable = true;
+				}
 				return existing || item;
 			}
 		}),
@@ -350,6 +366,7 @@ async function hydrateOrderListReports(client, orderList, timeoutMs) {
 		...orderList,
 		orderReports: hydratedReports,
 		reportReadUnavailable,
+		...(reportReadMissing ? { reportReadMissing: true } : {}),
 	};
 }
 
@@ -3618,6 +3635,7 @@ module.exports = {
 	binanceOrderService,
 	getConfig,
 	deriveClientOrderId,
+	hydrateOrderListReports,
 	// Reused by the isolated sandbox futures adapter so decimal arithmetic has a
 	// single implementation. Exporting these is additive and does not change any
 	// Spot route or order behavior.

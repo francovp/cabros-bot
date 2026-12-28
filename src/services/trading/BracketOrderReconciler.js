@@ -84,31 +84,75 @@ function hasReportFills(report) {
 }
 
 /**
- * Returns true only when hydration succeeded and every report with positive
- * executedQty carries valid fill records covering the executed quantity.
+ * Returns true only when hydration succeeded, every listed order has a report,
+ * and every report either explicitly declares zero executedQty (with no fills)
+ * or carries valid, unique, positive-priced fills matching executedQty with no
+ * contradictory duplicate trade identities.
  */
 function hasCompleteFillEvidence(orderList) {
 	if (!orderList || typeof orderList !== 'object') return false;
-	if (orderList.reportReadUnavailable === true) return false;
+	if (orderList.reportReadUnavailable === true || orderList.reportReadMissing === true) return false;
 	const reports = Array.isArray(orderList.orderReports) ? orderList.orderReports : [];
 	if (reports.length === 0) return false;
 
+	if (Array.isArray(orderList.orders) && orderList.orders.length > 0) {
+		const reportedOrderIds = new Set();
+		const reportedClientOrderIds = new Set();
+		for (const report of reports) {
+			if (!report || typeof report !== 'object') return false;
+			if (report.orderId !== undefined && report.orderId !== null) {
+				reportedOrderIds.add(String(report.orderId));
+			}
+			if (typeof report.clientOrderId === 'string' && report.clientOrderId.trim() !== '') {
+				reportedClientOrderIds.add(report.clientOrderId.trim());
+			}
+		}
+		for (const order of orderList.orders) {
+			if (!order || typeof order !== 'object') return false;
+			const hasOrderIdMatch = order.orderId !== undefined && order.orderId !== null
+				&& reportedOrderIds.has(String(order.orderId));
+			const hasClientOrderIdMatch = typeof order.clientOrderId === 'string'
+				&& order.clientOrderId.trim() !== ''
+				&& reportedClientOrderIds.has(order.clientOrderId.trim());
+			if (!hasOrderIdMatch && !hasClientOrderIdMatch) return false;
+		}
+	}
+
+	const defaultSymbol = typeof orderList.symbol === 'string' ? orderList.symbol.trim().toUpperCase() : '';
+	const seenTrades = new Map();
+
 	for (const report of reports) {
 		if (!report || typeof report !== 'object') return false;
-		const executedUnits = toUnits(report.executedQty) ?? 0n;
-		if (executedUnits <= 0n) continue;
+		const executedUnits = toUnits(report.executedQty);
+		if (executedUnits === null || executedUnits < 0n) return false;
+		if (executedUnits === 0n) {
+			if (Array.isArray(report.fills) && report.fills.length > 0) return false;
+			continue;
+		}
 		if (!Array.isArray(report.fills) || report.fills.length === 0) return false;
-		let fillUnits = 0n;
+		const symbol = (typeof report.symbol === 'string' ? report.symbol.trim().toUpperCase() : '') || defaultSymbol;
+		let reportFillUnits = 0n;
 		for (const fill of report.fills) {
-			if (!fill || typeof fill !== 'object') continue;
-			const hasTradeId = (fill.tradeId !== undefined && fill.tradeId !== null)
-				|| (fill.id !== undefined && fill.id !== null);
+			if (!fill || typeof fill !== 'object') return false;
+			const rawTradeId = fill.tradeId !== undefined && fill.tradeId !== null ? fill.tradeId : fill.id;
+			const tradeId = rawTradeId !== undefined && rawTradeId !== null ? String(rawTradeId).trim() : '';
+			if (!tradeId) return false;
 			const qtyUnits = toUnits(fill.qty);
 			const priceUnits = toUnits(fill.price);
-			if (!hasTradeId || qtyUnits === null || priceUnits === null) continue;
-			fillUnits += qtyUnits;
+			if (qtyUnits === null || qtyUnits <= 0n || priceUnits === null || priceUnits <= 0n) return false;
+
+			const tradeKey = `${symbol}:${tradeId}`;
+			const existingTrade = seenTrades.get(tradeKey);
+			if (existingTrade) {
+				if (existingTrade.qtyUnits !== qtyUnits || existingTrade.priceUnits !== priceUnits) {
+					return false;
+				}
+				continue;
+			}
+			seenTrades.set(tradeKey, { qtyUnits, priceUnits });
+			reportFillUnits += qtyUnits;
 		}
-		if (fillUnits < executedUnits) return false;
+		if (reportFillUnits !== executedUnits) return false;
 	}
 	return true;
 }
