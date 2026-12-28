@@ -281,12 +281,28 @@ class DeliveryHealthIncidentService {
 						? prev.activeIncidentId
 						: null;
 
-					// Keep observation timestamps monotonic so out-of-order replicas never miss forward cursor polls.
+					// Ignore out-of-order observations older than the last authoritative observation
+					// so delayed evidence never overwrites newer state, emits false transitions, or writes.
+					// For equal timestamps, deduplicate matching retries while still permitting distinct
+					// same-millisecond transitions (e.g., fast fallback recovery or frozen-clock tests).
 					const prevLastObsMs = toMillis(prev.lastObservedAt);
-					const effectiveDate = (prevLastObsMs !== null && observedDate.getTime() < prevLastObsMs)
-						? new Date(prevLastObsMs)
-						: observedDate;
-					const effectiveObservedAtIso = effectiveDate.toISOString();
+					const observedMs = observedDate.getTime();
+					if (prevLastObsMs !== null && observedMs < prevLastObsMs) {
+						return { recorded: false, incidentId: activeIncidentId, ignored: 'stale' };
+					}
+					const nextEvidenceState = observedState === 'unknown' ? 'unknown' : 'fresh';
+					const isSameTsDuplicate = (
+						prevLastObsMs !== null
+						&& observedMs === prevLastObsMs
+						&& prevState === (observedState === 'unknown' ? (activeIncidentId ? prevState : 'unknown') : observedState)
+						&& prev.lastEvidenceState === nextEvidenceState
+						&& (prev.reasonCategory || 'UNKNOWN') === reasonCategory
+					);
+					if (isSameTsDuplicate) {
+						return { recorded: false, incidentId: activeIncidentId, ignored: 'duplicate' };
+					}
+					const effectiveDate = observedDate;
+					const effectiveObservedAtIso = observedAtIso;
 
 					// Unknown evidence must never open an incident or close an active incident as recovered.
 					if (observedState === 'unknown') {
