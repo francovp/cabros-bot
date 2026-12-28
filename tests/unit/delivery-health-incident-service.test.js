@@ -5,6 +5,7 @@ const {
 	resolveRunbookRef,
 } = require('../../src/services/storage/DeliveryHealthIncidentService');
 const AlertStorageService = require('../../src/services/storage/AlertStorageService');
+const { adminSseService } = require('../../src/services/sse/AdminSseService');
 
 function createInMemoryFirestore() {
 	const collections = new Map();
@@ -365,5 +366,242 @@ describe('DeliveryHealthIncidentService', () => {
 			{ success: 100, failure: 20, recentObservations },
 			{ nowMs: baseMs + 20 * 60 * 1000 },
 		)).toBe('unknown');
+	});
+
+	function trackTxSetCount(store) {
+		const origRunTx = store.runTransaction.bind(store);
+		const counter = { count: 0 };
+		jest.spyOn(store, 'runTransaction').mockImplementation(async (fn) => {
+			return origRunTx(async (tx) => {
+				const origSet = tx.set.bind(tx);
+				tx.set = (...args) => {
+					counter.count += 1;
+					return origSet(...args);
+				};
+				return fn(tx);
+			});
+		});
+		return counter;
+	}
+
+	test('ignores delayed older healthy observation after newer failure across replicas without writes or recovery broadcast', async () => {
+		const broadcastSpy = jest.spyOn(adminSseService, 'broadcast').mockImplementation(() => {});
+		const replicaA = new DeliveryHealthIncidentService();
+		const replicaB = new DeliveryHealthIncidentService();
+		const stateDoc = firestore.collection('deliveryHealthComponentStates').doc('delivery_telegram');
+		const txWrites = trackTxSetCount(firestore);
+
+		const newerFailureAt = '2026-12-28T10:05:00.000Z';
+		const olderHealthyAt = '2026-12-28T10:00:00.000Z';
+		const newerHealthyAt = '2026-12-28T10:06:00.000Z';
+
+		const opened = await replicaA.recordObservation({
+			component: 'delivery:telegram',
+			state: 'failing',
+			reasonCategory: 'RATE_LIMITED',
+			observedAt: newerFailureAt,
+		});
+		expect(opened.recorded).toBe(true);
+		expect(opened.transition.transition).toBe('opened');
+		const incidentId = opened.transition.incidentId;
+		const writesAfterOpen = txWrites.count;
+
+		const lateHealthy = await replicaB.recordObservation({
+			component: 'delivery:telegram',
+			state: 'healthy',
+			reasonCategory: 'RECOVERED',
+			observedAt: olderHealthyAt,
+		});
+		expect(lateHealthy).toEqual({
+			recorded: false,
+			incidentId,
+			ignored: 'stale',
+		});
+		expect(txWrites.count).toBe(writesAfterOpen);
+		expect(broadcastSpy).toHaveBeenCalledTimes(1);
+		expect(broadcastSpy).toHaveBeenCalledWith(
+			'delivery_health_incident',
+			expect.objectContaining({ transition: 'opened', incidentId }),
+		);
+
+		const stateAfterLate = (await stateDoc.get()).data();
+		expect(stateAfterLate).toMatchObject({
+			state: 'failing',
+			activeIncidentId: incidentId,
+			lastObservedAt: newerFailureAt,
+		});
+
+		const timelineMid = await replicaB.listIncidents({
+			nowMs: Date.parse('2026-12-28T10:05:30.000Z'),
+		});
+		expect(timelineMid.transitions).toHaveLength(1);
+		expect(timelineMid.activeIncidents).toHaveLength(1);
+		expect(timelineMid.activeIncidents[0]).toMatchObject({
+			incidentId,
+			state: 'failing',
+			lastObservedAt: newerFailureAt,
+		});
+
+		const recovered = await replicaB.recordObservation({
+			component: 'delivery:telegram',
+			state: 'healthy',
+			reasonCategory: 'RECOVERED',
+			observedAt: newerHealthyAt,
+		});
+		expect(recovered.recorded).toBe(true);
+		expect(recovered.transition).toMatchObject({
+			incidentId,
+			transition: 'recovered',
+			observedState: 'healthy',
+			observedAt: newerHealthyAt,
+		});
+		expect(broadcastSpy).toHaveBeenCalledTimes(2);
+		expect(broadcastSpy).toHaveBeenLastCalledWith(
+			'delivery_health_incident',
+			expect.objectContaining({ transition: 'recovered', incidentId }),
+		);
+	});
+
+	test('ignores delayed older failure after newer healthy without opening a spurious incident', async () => {
+		const broadcastSpy = jest.spyOn(adminSseService, 'broadcast').mockImplementation(() => {});
+		const replicaA = new DeliveryHealthIncidentService();
+		const replicaB = new DeliveryHealthIncidentService();
+		const txWrites = trackTxSetCount(firestore);
+
+		const newerHealthyAt = '2026-12-28T10:05:00.000Z';
+		const olderFailureAt = '2026-12-28T10:00:00.000Z';
+
+		await replicaA.recordObservation({
+			component: 'delivery:discord',
+			state: 'healthy',
+			reasonCategory: 'RECOVERED',
+			observedAt: newerHealthyAt,
+		});
+		const writesAfterHealthy = txWrites.count;
+
+		const lateFailure = await replicaB.recordObservation({
+			component: 'delivery:discord',
+			state: 'failing',
+			reasonCategory: 'PROVIDER_ERROR',
+			observedAt: olderFailureAt,
+		});
+		expect(lateFailure).toEqual({
+			recorded: false,
+			incidentId: null,
+			ignored: 'stale',
+		});
+		expect(txWrites.count).toBe(writesAfterHealthy);
+		expect(broadcastSpy).not.toHaveBeenCalled();
+
+		const timeline = await replicaB.listIncidents({
+			nowMs: Date.parse('2026-12-28T10:06:00.000Z'),
+		});
+		expect(timeline.transitions).toHaveLength(0);
+		expect(timeline.activeIncidents).toHaveLength(0);
+
+		const stateDoc = firestore.collection('deliveryHealthComponentStates').doc('delivery_discord');
+		expect((await stateDoc.get()).data()).toMatchObject({
+			state: 'healthy',
+			activeIncidentId: null,
+			lastObservedAt: newerHealthyAt,
+		});
+	});
+
+	test('ignores stale unknown evidence with no writes while newer unknown remains non-recovering', async () => {
+		const service = new DeliveryHealthIncidentService();
+		const stateDoc = firestore.collection('deliveryHealthComponentStates').doc('delivery_whatsapp');
+		const txWrites = trackTxSetCount(firestore);
+
+		const opened = await service.recordObservation({
+			component: 'delivery:whatsapp',
+			state: 'failing',
+			reasonCategory: 'PROVIDER_ERROR',
+			observedAt: '2026-12-28T10:05:00.000Z',
+		});
+		const incidentId = opened.transition.incidentId;
+		const writesAfterOpen = txWrites.count;
+
+		const staleUnknown = await service.recordObservation({
+			component: 'delivery:whatsapp',
+			state: 'unknown',
+			reasonCategory: 'UNKNOWN',
+			observedAt: '2026-12-28T10:00:00.000Z',
+		});
+		expect(staleUnknown).toEqual({
+			recorded: false,
+			incidentId,
+			ignored: 'stale',
+		});
+		expect(txWrites.count).toBe(writesAfterOpen);
+		expect((await stateDoc.get()).data()).toMatchObject({
+			state: 'failing',
+			activeIncidentId: incidentId,
+			lastObservedAt: '2026-12-28T10:05:00.000Z',
+			lastEvidenceState: 'fresh',
+		});
+
+		const newerUnknown = await service.recordObservation({
+			component: 'delivery:whatsapp',
+			state: 'unknown',
+			reasonCategory: 'UNKNOWN',
+			observedAt: '2026-12-28T10:06:00.000Z',
+		});
+		expect(newerUnknown).toEqual({
+			recorded: false,
+			incidentId,
+		});
+		expect(txWrites.count).toBe(writesAfterOpen + 1);
+		expect((await stateDoc.get()).data()).toMatchObject({
+			state: 'failing',
+			activeIncidentId: incidentId,
+			lastObservedAt: '2026-12-28T10:06:00.000Z',
+			lastEvidenceState: 'unknown',
+		});
+	});
+
+	test('deduplicates equal-timestamp identical observations while allowing same-millisecond state transitions', async () => {
+		const broadcastSpy = jest.spyOn(adminSseService, 'broadcast').mockImplementation(() => {});
+		const service = new DeliveryHealthIncidentService();
+		const txWrites = trackTxSetCount(firestore);
+
+		const ts = '2026-12-28T10:05:00.000Z';
+		const opened = await service.recordObservation({
+			component: 'delivery:telegram',
+			state: 'failing',
+			reasonCategory: 'RATE_LIMITED',
+			observedAt: ts,
+		});
+		const incidentId = opened.transition.incidentId;
+		const writesAfterOpen = txWrites.count;
+
+		const dupSameState = await service.recordObservation({
+			component: 'delivery:telegram',
+			state: 'failing',
+			reasonCategory: 'RATE_LIMITED',
+			observedAt: ts,
+		});
+		expect(dupSameState).toEqual({
+			recorded: false,
+			incidentId,
+			ignored: 'duplicate',
+		});
+		expect(txWrites.count).toBe(writesAfterOpen);
+		expect(broadcastSpy).toHaveBeenCalledTimes(1);
+
+		// A legitimate distinct state change within the same millisecond (e.g., fast fallback recovery) still applies.
+		const sameTsHealthy = await service.recordObservation({
+			component: 'delivery:telegram',
+			state: 'healthy',
+			reasonCategory: 'RECOVERED',
+			observedAt: ts,
+		});
+		expect(sameTsHealthy.recorded).toBe(true);
+		expect(sameTsHealthy.transition).toMatchObject({
+			incidentId,
+			transition: 'recovered',
+			observedState: 'healthy',
+			observedAt: ts,
+		});
+		expect(broadcastSpy).toHaveBeenCalledTimes(2);
 	});
 });
