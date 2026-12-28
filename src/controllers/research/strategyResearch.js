@@ -46,13 +46,12 @@ function handleResearchError(error, res, { requestId, startTime, toolName }) {
 	const processingTimeMs = Math.max(0, Date.now() - startTime);
 
 	if (error instanceof StrategyResearchRequestError) {
-		return res.status(400).json({
+		return sendErrorFrom(res, 400, {
 			success: false,
 			error: error.message,
 			code: error.code || 'INVALID_REQUEST',
-			requestId,
 			processingTimeMs,
-		});
+		}, { requestId, retryable: false });
 	}
 
 	const errorMessage = error && typeof error.message === 'string' ? error.message : '';

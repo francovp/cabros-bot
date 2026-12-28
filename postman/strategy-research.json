@@ -235,7 +235,7 @@
 						"name": "400 Invalid fill model",
 						"status": "Bad Request",
 						"code": 400,
-						"body": "{\n  \"success\": false,\n  \"code\": \"INVALID_REQUEST\",\n  \"error\": \"Unsupported fill model\"\n}"
+						"body": "{\n  \"success\": false,\n  \"code\": \"INVALID_REQUEST\",\n  \"error\": \"Unsupported fill model\",\n  \"retryable\": false,\n  \"requestId\": \"req-postman-cmp-bad-fill-1\"\n}"
 					}
 				],
 				"event": [
@@ -250,6 +250,8 @@
 								"  const body = pm.response.json();",
 								"  pm.expect(body.success).to.eql(false);",
 								"  pm.expect(body.code).to.eql(\"INVALID_REQUEST\");",
+								"  pm.expect(body.retryable).to.eql(false);",
+								"  pm.expect(body.requestId).to.be.a(\"string\").and.not.empty;",
 								"  pm.expect(body.error).to.be.a(\"string\").and.not.empty;",
 								"});"
 							],

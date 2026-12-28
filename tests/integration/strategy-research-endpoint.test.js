@@ -100,6 +100,20 @@ describe('Strategy Research Endpoints', () => {
 			expect(tradingViewMcpService.callStrategyResearch).toHaveBeenCalledTimes(1);
 		});
 
+		it('returns the standardized error envelope for an invalid fill model', async () => {
+			const res = await request(app)
+				.get('/api/research/strategies?symbol=BTCUSDT&fill_model=invalid')
+				.set('x-api-key', 'test-key')
+				.expect(400);
+			expect(res.body).toMatchObject({
+				success: false,
+				code: 'INVALID_REQUEST',
+				retryable: false,
+				error: 'Unsupported fill model',
+			});
+			expect(res.body.requestId).toBeTruthy();
+		});
+
 		it('rejects an explicit fill model when MCP cannot enforce it', async () => {
 			const res = await request(app)
 				.get('/api/research/strategies?symbol=BTCUSDT&fill_model=next_open')
