@@ -32455,6 +32455,48 @@
           "reason"
         ]
       },
+      "AutoTradeGateEvidenceSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "verdict",
+          "reason",
+          "policyVersion",
+          "evidenceTime",
+          "recordedAt"
+        ],
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "would-submit",
+              "blocked",
+              "unknown"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "policyVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidenceTime": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recordedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "AutoTradeGateStatus": {
         "type": "object",
         "description": "Scoped, sanitized lifecycle status for one signal ID (issue #1601). Present only after an authorization decision was recorded.",
@@ -32505,6 +32547,26 @@
                   "filled",
                   "rejected",
                   "indeterminate"
+                ]
+              },
+              "authorization": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AutoTradeGateEvidenceSnapshot"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "latestEvaluation": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AutoTradeGateEvidenceSnapshot"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "decision": {
@@ -32605,6 +32667,26 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "authorization": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutoTradeGateEvidenceSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latestEvaluation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutoTradeGateEvidenceSnapshot"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "details": {

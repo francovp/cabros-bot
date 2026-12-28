@@ -558,11 +558,11 @@ Demo verification: keep `BINANCE_TRADING_ENV=testnet` and `AUTO_TRADE_DRY_RUN=tr
 
 ### GET /api/trading/auto-trade/status/:signalId
 
-`GET /api/trading/auto-trade/status/:signalId` returns the scoped, sanitized gate decision and lifecycle state for one signal ID (`blocked`, `reserved`, `submitted`, `partially_filled`, `filled`, `rejected` or `indeterminate` where evidenced), behind `admin.viewer` access. Unknown IDs return `404 SIGNAL_NOT_FOUND`; simulation records no status. The response never contains alert text, chat ids, credentials or provider payloads.
+`GET /api/trading/auto-trade/status/:signalId` returns the scoped, sanitized gate decision and lifecycle state for one signal ID (`blocked`, `reserved`, `submitted`, `partially_filled`, `filled`, `rejected` or `indeterminate` where evidenced), behind `admin.viewer` access. Unknown IDs return `404 SIGNAL_NOT_FOUND`; simulation records no status. In addition to the top-level latest verdict fields, `status` exposes `authorization` (the sanitized evidence snapshot captured at the first preserved reservation/submission/fill lifecycle transition when a prior decision was recorded, or `null` when only a lifecycle record exists) and `latestEvaluation` (the sanitized snapshot of the most recent gate evaluation, or `null`). The response never contains alert text, chat ids, credentials or provider payloads.
 
 ### GET /api/trading/auto-trade/decisions
 
-`GET /api/trading/auto-trade/decisions` returns recent sanitized auto-trade execution-policy gate decisions recorded in this process, sorted newest-first (`updatedAt` descending), behind `admin.viewer` access. Strictly read-only with allow-listed fields (`signalId`, `verdict`, `reason`, `policyVersion`, `evidenceTime`, `state`, `symbol`, `side`, `recordedAt`, `updatedAt`, and optional sanitized `details`), never exposing alert text, chat IDs, credentials, or raw payloads.
+`GET /api/trading/auto-trade/decisions` returns recent sanitized auto-trade execution-policy gate decisions recorded in this process, sorted newest-first (`updatedAt` descending), behind `admin.viewer` access. Strictly read-only with allow-listed fields (`signalId`, `verdict`, `reason`, `policyVersion`, `evidenceTime`, `state`, `symbol`, `side`, `recordedAt`, `updatedAt`, `authorization`, `latestEvaluation`, and optional sanitized `details`), never exposing alert text, chat IDs, credentials, or raw payloads.
 
 Query parameters:
 - `symbol` (optional) — symbol filter matching `/^[A-Z0-9._:-]{1,32}$/` (normalized uppercase).

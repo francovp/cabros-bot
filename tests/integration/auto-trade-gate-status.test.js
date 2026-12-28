@@ -96,9 +96,70 @@ describe('GET /api/trading/auto-trade/status/:signalId (issue #1601)', () => {
 				reason: 'ELIGIBLE',
 				policyVersion: 'operator-v2',
 				state: 'submitted',
+				authorization: {
+					verdict: 'would-submit',
+					reason: 'ELIGIBLE',
+					policyVersion: 'operator-v2',
+					evidenceTime: '2026-12-12T11:59:59.000Z',
+				},
+				latestEvaluation: {
+					verdict: 'would-submit',
+					reason: 'ELIGIBLE',
+					policyVersion: 'operator-v2',
+					evidenceTime: '2026-12-12T11:59:59.000Z',
+				},
 			},
 		});
 		expect(JSON.stringify(res.body)).not.toContain('alertText');
+	});
+
+	it('keeps original authorization evidence distinct from a later blocked/stale retry over HTTP', async () => {
+		gate.recordDecision('gate-signal-retry', {
+			verdict: 'would-submit',
+			reason: 'ELIGIBLE',
+			signalId: 'gate-signal-retry',
+			policyVersion: 'policy-a',
+			evidenceTime: '2026-12-27T10:00:00.000Z',
+			sizingBasis: { symbol: 'BTCUSDT', side: 'BUY', maxNotional: 100 },
+		});
+		gate.recordLifecycle('gate-signal-retry', 'filled', {
+			reservationId: 'res-1',
+			orderId: 'fixture-order',
+		});
+		gate.recordDecision('gate-signal-retry', {
+			verdict: 'blocked',
+			reason: 'STALE_EVIDENCE',
+			signalId: 'gate-signal-retry',
+			policyVersion: 'policy-b',
+			evidenceTime: '2026-12-27T10:05:00.000Z',
+			alertText: 'secret-text',
+		});
+
+		const res = await request(app)
+			.get('/api/trading/auto-trade/status/gate-signal-retry')
+			.set('x-api-key', 'test-key');
+
+		expect(res.status).toBe(200);
+		expect(res.body.status).toMatchObject({
+			state: 'filled',
+			verdict: 'blocked',
+			reason: 'STALE_EVIDENCE',
+			policyVersion: 'policy-b',
+			details: { reservationId: 'res-1', orderId: 'fixture-order' },
+			authorization: {
+				verdict: 'would-submit',
+				reason: 'ELIGIBLE',
+				policyVersion: 'policy-a',
+				evidenceTime: '2026-12-27T10:00:00.000Z',
+			},
+			latestEvaluation: {
+				verdict: 'blocked',
+				reason: 'STALE_EVIDENCE',
+				policyVersion: 'policy-b',
+				evidenceTime: '2026-12-27T10:05:00.000Z',
+			},
+		});
+		expect(JSON.stringify(res.body)).not.toContain('secret-text');
 	});
 
 	it('returns 404 SIGNAL_NOT_FOUND for an unknown signal ID', async () => {
