@@ -5132,13 +5132,23 @@
                                 ]
                               },
                               "confidence": {
-                                "type": "string",
-                                "enum": [
-                                  "high",
-                                  "medium",
-                                  "low",
-                                  "unknown"
-                                ]
+                                "oneOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "high",
+                                      "medium",
+                                      "low",
+                                      "unknown"
+                                    ]
+                                  },
+                                  {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 100
+                                  }
+                                ],
+                                "description": "Qualitative confidence label or numeric score (0-100) when provided by the source; 'unknown' when absent."
                               },
                               "reason": {
                                 "type": [

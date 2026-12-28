@@ -280,9 +280,17 @@ function unavailableHtfDetails(reason = 'no_available_timeframes') {
 }
 
 function normalizeConfidence(raw) {
+	if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw <= 100) {
+		return raw;
+	}
 	if (typeof raw !== 'string') return 'unknown';
-	const lower = raw.trim().toLowerCase();
+	const trimmed = raw.trim();
+	const lower = trimmed.toLowerCase();
 	if (lower === 'high' || lower === 'medium' || lower === 'low') return lower;
+	if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+		const num = Number(trimmed);
+		if (Number.isFinite(num) && num >= 0 && num <= 100) return num;
+	}
 	return 'unknown';
 }
 

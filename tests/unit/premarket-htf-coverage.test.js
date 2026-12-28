@@ -249,6 +249,48 @@ describe('PremarketBriefService HTF coverage and confirmation (#1736)', () => {
 		expect(text).toContain('• HTF: `bullish` \\(confidence: unknown, confirmation: unknown\\)');
 	});
 
+	test('preserves numeric confidence supplied by the MCP provider and rejects out-of-range numbers', async () => {
+		tradingViewMcpService.isBreakerOpen.mockReturnValue(false); // route auto mode to MCP
+		tradingViewMcpService.callCoinAnalysis.mockResolvedValue({ recommendation: 'bullish' });
+		tradingViewMcpService.callMultiTimeframeAnalysis.mockResolvedValue({
+			alignment: { status: 'bullish', confidence: 78 },
+			recommendation: { action: 'BUY' },
+			confluences: ['Weekly and Daily aligned'],
+		});
+
+		const brief = await service.generateBrief({ symbols: 'BINANCE:BTCUSDT', fresh: true });
+		const sym = brief.symbols[0];
+		expect(sym.HTFAlignment).toBe('bullish');
+		expect(sym.HTFAlignmentDetails).toEqual({
+			status: 'bullish',
+			source: 'multi_timeframe',
+			confidence: 78,
+			reason: null,
+			partial: null,
+			coverage: null,
+			evaluated: null,
+			total: null,
+			missing: null,
+			confirmedMultiTimeframe: null,
+		});
+		const text = formatPremarketMessages(brief)[0];
+		expect(text).toContain('• HTF: `bullish` \\(confidence: 78, confirmation: unknown\\)');
+
+		const invalidNum = extractHtfAlignmentDetails(
+			{ alignment: { status: 'bullish', confidence: 150 } },
+			null,
+			null,
+		);
+		expect(invalidNum.confidence).toBe('unknown');
+
+		const stringNum = extractHtfAlignmentDetails(
+			{ alignment: { status: 'bullish', confidence: '64.5' } },
+			null,
+			null,
+		);
+		expect(stringNum.confidence).toBe(64.5);
+	});
+
 	test('never confirms when evaluated < 2 or total < 2 even if source claims confirmedMultiTimeframe=true', () => {
 		const single = extractHtfAlignmentDetails(
 			{
