@@ -5,10 +5,12 @@ const app = require('../../app');
 const { getRoutes } = require('../../src/routes');
 const { tradingViewMcpService } = require('../../src/services/tradingview/TradingViewMcpService');
 const { strategyResearchCache } = require('../../src/services/tradingview/strategyResearchCache');
+const { nativeMarketAnalysisService } = require('../../src/services/marketData/NativeMarketAnalysisService');
 
 jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({
 	tradingViewMcpService: {
 		callStrategyResearch: jest.fn(),
+		shouldFallbackToNative: jest.fn(),
 	},
 }));
 
@@ -96,6 +98,28 @@ describe('Strategy Research Endpoints', () => {
 			expect(res2.body.cached).toBe(true);
 			expect(res2.body.result).toEqual(mockMcpData);
 			expect(tradingViewMcpService.callStrategyResearch).toHaveBeenCalledTimes(1);
+		});
+
+		it('rejects an explicit fill model when MCP cannot enforce it', async () => {
+			const res = await request(app)
+				.get('/api/research/strategies?symbol=BTCUSDT&fill_model=next_open')
+				.set('x-api-key', 'test-key')
+				.expect(400);
+			expect(res.body.code).toBe('UNSUPPORTED_FILL_MODEL');
+			expect(tradingViewMcpService.callStrategyResearch).not.toHaveBeenCalled();
+		});
+
+		it('passes native fill models and caches them separately', async () => {
+			tradingViewMcpService.shouldFallbackToNative.mockReturnValue(true);
+			const native = jest.spyOn(nativeMarketAnalysisService, 'runStrategyResearch').mockImplementation(async (tool, args) => ({ fill_model: args.fill_model }));
+			try {
+				for (const model of ['next_open', 'same_close']) {
+					const res = await request(app).get(`/api/research/strategies?symbol=BTCUSDT&fill_model=${model}`).set('x-api-key', 'test-key').expect(200);
+					expect(res.body.result.fill_model).toBe(model);
+					expect(res.body.cached).toBe(false);
+				}
+				expect(native).toHaveBeenCalledTimes(2);
+			} finally { native.mockRestore(); tradingViewMcpService.shouldFallbackToNative.mockReset(); }
 		});
 
 		it('returns 400 when symbol is missing', async () => {

@@ -86,6 +86,11 @@ describe('strategyResearchRequest', () => {
 			expect(parsed.slippage_pct).toBe(0.05);
 		});
 
+		it('accepts only declared comparison fill models', () => {
+			expect(parseCompareStrategiesRequest({ query: { symbol: 'BTCUSDT', fill_model: 'next_open' } }).fill_model).toBe('next_open');
+			expect(() => parseCompareStrategiesRequest({ query: { symbol: 'BTCUSDT', fill_model: 'typo' } })).toThrow(StrategyResearchRequestError);
+		});
+
 		it('accepts separate symbol and exchange params', () => {
 			const req = {
 				query: {

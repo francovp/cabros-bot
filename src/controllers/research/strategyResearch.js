@@ -118,8 +118,12 @@ function getCompareStrategies() {
 		}
 
 		const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+		if (!useNative && parsed.fill_model !== undefined) {
+			return res.status(400).json({ success: false, code: 'UNSUPPORTED_FILL_MODEL', error: 'The MCP provider cannot guarantee a fill model', requestId, processingTimeMs: Math.max(0, Date.now() - startTime) });
+		}
 		const cacheParams = {
 			provider: useNative ? 'native' : 'mcp',
+			fill_model: parsed.fill_model,
 			symbol: parsed.symbol,
 			exchange: parsed.exchange,
 			interval: parsed.interval,
@@ -153,6 +157,7 @@ function getCompareStrategies() {
 
 		try {
 			const upstreamArgs = {
+				...(parsed.fill_model !== undefined ? { fill_model: parsed.fill_model } : {}),
 				symbol: parsed.symbol,
 				exchange: parsed.exchange,
 				interval: parsed.interval,

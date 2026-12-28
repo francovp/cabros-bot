@@ -1262,6 +1262,13 @@ class NativeMarketAnalysisService {
 		const requestedBars = periodDays
 			? Math.max(30, Math.min(Math.ceil((periodDays * 24 * 60 * 60 * 1000) / tfMs), 10000))
 			: 300;
+		if (toolName === 'compare_strategies' && args.fill_model !== undefined && !['same_close', 'next_open'].includes(args.fill_model)) {
+			return unsupportedPayload({ symbol: normSymbol, exchange: normExchange, capability: toolName, reason: `Unsupported fill model: ${args.fill_model}` });
+		}
+		const causalComparison = toolName === 'compare_strategies' && args.fill_model === 'next_open';
+		if (causalComparison && !CRYPTO_EXCHANGE_SET.has(normExchange)) {
+			return unsupportedPayload({ symbol: normSymbol, exchange: normExchange, capability: toolName, reason: 'unsupported_equity_session_calendar' });
+		}
 		const isUtBot = toolName !== 'compare_strategies'
 			&& String(args.strategy || 'ut_bot').trim().toLowerCase() === 'ut_bot';
 		if (isUtBot && timeframe === '4h' && !CRYPTO_EXCHANGE_SET.has(normExchange)) {
@@ -1295,14 +1302,15 @@ class NativeMarketAnalysisService {
 				reason: feed.reason,
 			});
 		}
-		const nowMs = isUtBot ? requestedAt : this._now();
-		const isClosed = isUtBot
+		const nowMs = (isUtBot || causalComparison) ? requestedAt : this._now();
+		const isClosed = (isUtBot || causalComparison)
 			? (c) => c.closeTime < nowMs
 			: (c) => !Number.isFinite(c.closeTime) || c.closeTime <= nowMs;
 		const closedCandles = (Array.isArray(feed.candles) ? feed.candles : [])
 			.filter(isClosed)
+			.filter((c) => !causalComparison || [c.open, c.high, c.low, c.close].every((price) => Number.isFinite(price) && price > 0))
 			.slice(-requestedBars);
-		if (isUtBot && (feed.timeframe !== timeframe
+		if ((isUtBot || causalComparison) && (feed.timeframe !== timeframe
 			|| closedCandles.some((c) => c.closeTime !== c.openTime + tfMs - 1))) {
 			return unsupportedPayload({
 				symbol: normSymbol,
@@ -1397,7 +1405,7 @@ class NativeMarketAnalysisService {
 			commission_pct: args.commission_pct,
 			slippage_pct: args.slippage_pct,
 			intervalMs: tfMs,
-			useNextOpen: isUtBot,
+			useNextOpen: isUtBot || causalComparison,
 			splitEvents: effectiveSplitEvents,
 		};
 
@@ -1426,6 +1434,14 @@ class NativeMarketAnalysisService {
 				timeframe,
 				coverage,
 				price_basis: priceBasis,
+				execution_assumptions: {
+					version: 1,
+					fill_model: causalComparison ? 'next_open' : 'same_close',
+					timeframe,
+					data_cutoff: new Date(nowMs).toISOString(),
+					commission_pct: Number.isFinite(Number(args.commission_pct)) && Number(args.commission_pct) >= 0 ? Number(args.commission_pct) : 0,
+					slippage_pct: Number.isFinite(Number(args.slippage_pct)) && Number(args.slippage_pct) >= 0 ? Number(args.slippage_pct) : 0,
+				},
 				results: ranked,
 				best_strategy: ranked[0] ? ranked[0].strategy : null,
 			};

@@ -100,6 +100,126 @@
 				]
 			},
 			{
+				"name": "GET Compare Strategies (causal next-open fills)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-research-1",
+							"type": "text"
+						}
+					],
+					"description": "Native comparison using completed candles and next-open fills. Requires the native research provider.",
+					"url": {
+						"raw": "{{baseUrl}}/api/research/strategies?symbol=BTCUSDT&exchange=BINANCE&interval=1h&period=1y&fill_model=next_open",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"research",
+							"strategies"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "exchange",
+								"value": "BINANCE"
+							},
+							{
+								"key": "interval",
+								"value": "1h"
+							},
+							{
+								"key": "period",
+								"value": "1y"
+							},
+							{
+								"key": "fill_model",
+								"value": "next_open"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "200 Causal comparison",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"tool\": \"compare_strategies\",\n  \"symbol\": \"BTCUSDT\",\n  \"exchange\": \"BINANCE\",\n  \"interval\": \"1h\",\n  \"cached\": false,\n  \"result\": {\n    \"supported\": true,\n    \"status\": \"ok\",\n    \"timeframe\": \"1h\",\n    \"execution_assumptions\": {\n      \"version\": 1,\n      \"fill_model\": \"next_open\",\n      \"timeframe\": \"1h\",\n      \"data_cutoff\": \"2026-01-01T12:00:00.000Z\",\n      \"commission_pct\": 0,\n      \"slippage_pct\": 0\n    },\n    \"results\": [],\n    \"best_strategy\": null\n  }\n}"
+					}
+				]
+			},
+			{
+				"name": "GET Compare Strategies (invalid fill model)",
+				"request": {
+					"method": "GET",
+					"header": [
+						{
+							"key": "x-api-key",
+							"value": "{{adminApiKey}}",
+							"type": "text"
+						},
+						{
+							"key": "X-Request-Id",
+							"value": "gh1272-research-1",
+							"type": "text"
+						}
+					],
+					"description": "Invalid fill_model query parameter; returns 400 INVALID_REQUEST.",
+					"url": {
+						"raw": "{{baseUrl}}/api/research/strategies?symbol=BTCUSDT&exchange=BINANCE&interval=1h&period=1y&fill_model=invalid",
+						"host": [
+							"{{baseUrl}}"
+						],
+						"path": [
+							"api",
+							"research",
+							"strategies"
+						],
+						"query": [
+							{
+								"key": "symbol",
+								"value": "BTCUSDT"
+							},
+							{
+								"key": "exchange",
+								"value": "BINANCE"
+							},
+							{
+								"key": "interval",
+								"value": "1h"
+							},
+							{
+								"key": "period",
+								"value": "1y"
+							},
+							{
+								"key": "fill_model",
+								"value": "invalid"
+							}
+						]
+					}
+				},
+				"response": [
+					{
+						"name": "400 Invalid fill model",
+						"status": "Bad Request",
+						"code": 400,
+						"body": "{\n  \"success\": false,\n  \"code\": \"INVALID_REQUEST\",\n  \"error\": \"Unsupported fill model\"\n}"
+					}
+				]
+			},
+			{
 				"name": "GET Compare Strategies (request ID omitted)",
 				"request": {
 					"method": "GET",
