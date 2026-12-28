@@ -5096,6 +5096,103 @@
                               "native-market-analysis",
                               null
                             ]
+                          },
+                          "HTFAlignment": {
+                            "type": "string",
+                            "enum": [
+                              "bullish",
+                              "bearish",
+                              "mixed",
+                              "neutral",
+                              "unavailable"
+                            ],
+                            "description": "Backward-compatible directional higher-timeframe observation."
+                          },
+                          "HTFAlignmentDetails": {
+                            "type": "object",
+                            "description": "Explicit coverage, confidence, and multi-timeframe confirmation evidence when provided by the source.",
+                            "properties": {
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "bullish",
+                                  "bearish",
+                                  "mixed",
+                                  "neutral",
+                                  "unavailable"
+                                ]
+                              },
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "multi_timeframe",
+                                  "dual_timeframe_fallback",
+                                  "single_timeframe_fallback",
+                                  "unavailable"
+                                ]
+                              },
+                              "confidence": {
+                                "oneOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "high",
+                                      "medium",
+                                      "low",
+                                      "unknown"
+                                    ]
+                                  },
+                                  {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 100
+                                  }
+                                ],
+                                "description": "Qualitative confidence label or numeric score (0-100) when provided by the source; 'unknown' when absent."
+                              },
+                              "reason": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "partial": {
+                                "type": [
+                                  "boolean",
+                                  "null"
+                                ]
+                              },
+                              "coverage": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "evaluated": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "total": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "missing": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "confirmedMultiTimeframe": {
+                                "type": [
+                                  "boolean",
+                                  "null"
+                                ]
+                              }
+                            }
                           }
                         }
                       }

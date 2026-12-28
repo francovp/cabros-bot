@@ -13,6 +13,18 @@
 								"pm.test('echoes X-Request-Id header', function () {",
 								"    pm.response.to.have.header('X-Request-Id');",
 								"    pm.expect(pm.response.headers.get('X-Request-Id')).to.eql('gh849-premarket-001');",
+								"});",
+								"pm.test('exposes HTFAlignmentDetails for each symbol', function () {",
+								"    if (pm.response.code === 200) {",
+								"        var json = pm.response.json();",
+								"        pm.expect(json.symbols).to.be.an('array');",
+								"        json.symbols.forEach(function (sym) {",
+								"            pm.expect(sym).to.have.property('HTFAlignment');",
+								"            pm.expect(sym).to.have.property('HTFAlignmentDetails');",
+								"            pm.expect(sym.HTFAlignmentDetails).to.be.an('object');",
+								"            pm.expect(sym.HTFAlignmentDetails).to.have.all.keys('status', 'source', 'confidence', 'reason', 'partial', 'coverage', 'evaluated', 'total', 'missing', 'confirmedMultiTimeframe');",
+								"        });",
+								"    }",
 								"});"
 							],
 							"type": "text/javascript"
@@ -56,10 +68,10 @@
 				},
 				"response": [
 					{
-						"name": "200 Success",
+						"name": "200 Success (confirmed, partial, and unknown metadata)",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"ok\": true,\n  \"cached\": false,\n  \"generatedAt\": \"2026-12-09T12:00:00.000Z\",\n  \"asOf\": \"2026-12-09T12:00:00.000Z\",\n  \"expiresAt\": \"2026-12-10T12:00:00.000Z\",\n  \"durationMs\": 245,\n  \"symbols\": [\n    {\n      \"requested\": \"NVDA\",\n      \"canonical\": \"NASDAQ:NVDA\",\n      \"data\": \"available\",\n      \"analysisProvider\": \"tradingview-mcp\",\n      \"lastPrice\": 142.5,\n      \"HTFAlignment\": \"bullish\"\n    }\n  ]\n}"
+						"body": "{\n  \"ok\": true,\n  \"cached\": false,\n  \"generatedAt\": \"2026-12-28T04:00:00.000Z\",\n  \"asOf\": \"2026-12-28T04:00:00.000Z\",\n  \"expiresAt\": \"2026-12-29T04:00:00.000Z\",\n  \"durationMs\": 245,\n  \"symbols\": [\n    {\n      \"requested\": \"NVDA\",\n      \"canonical\": \"NASDAQ:NVDA\",\n      \"data\": \"available\",\n      \"analysisProvider\": \"native-market-analysis\",\n      \"lastPrice\": 142.5,\n      \"HTFAlignment\": \"bullish\",\n      \"HTFAlignmentDetails\": {\n        \"status\": \"bullish\",\n        \"source\": \"multi_timeframe\",\n        \"confidence\": \"high\",\n        \"reason\": \"full_timeframe_agreement\",\n        \"partial\": false,\n        \"coverage\": 1,\n        \"evaluated\": 4,\n        \"total\": 4,\n        \"missing\": 0,\n        \"confirmedMultiTimeframe\": true\n      }\n    },\n    {\n      \"requested\": \"BINANCE:BTCUSDT\",\n      \"canonical\": \"BINANCE:BTCUSDT\",\n      \"data\": \"available\",\n      \"analysisProvider\": \"native-market-analysis\",\n      \"lastPrice\": 95000,\n      \"HTFAlignment\": \"bullish\",\n      \"HTFAlignmentDetails\": {\n        \"status\": \"bullish\",\n        \"source\": \"multi_timeframe\",\n        \"confidence\": \"low\",\n        \"reason\": \"insufficient_timeframe_coverage\",\n        \"partial\": true,\n        \"coverage\": 0.25,\n        \"evaluated\": 1,\n        \"total\": 4,\n        \"missing\": 3,\n        \"confirmedMultiTimeframe\": false\n      }\n    },\n    {\n      \"requested\": \"XAUUSD\",\n      \"canonical\": \"TVC:GOLD\",\n      \"data\": \"available\",\n      \"analysisProvider\": \"tradingview-mcp\",\n      \"lastPrice\": 2650,\n      \"HTFAlignment\": \"bullish\",\n      \"HTFAlignmentDetails\": {\n        \"status\": \"bullish\",\n        \"source\": \"multi_timeframe\",\n        \"confidence\": 78,\n        \"reason\": null,\n        \"partial\": null,\n        \"coverage\": null,\n        \"evaluated\": null,\n        \"total\": null,\n        \"missing\": null,\n        \"confirmedMultiTimeframe\": null\n      }\n    }\n  ]\n}"
 					},
 					{
 						"name": "400 Invalid Symbols",
