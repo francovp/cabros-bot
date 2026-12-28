@@ -1,6 +1,6 @@
 'use strict';
 
-/* global module, window, globalThis */
+/* global document, module, window, globalThis */
 
 (function exposeOrders(root, factory) {
 	const api = factory();

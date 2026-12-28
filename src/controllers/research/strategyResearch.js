@@ -17,6 +17,7 @@ const {
 const { strategyResearchCache } = require('../../services/tradingview/strategyResearchCache');
 const { strategyResearchStorageService } = require('../../services/storage/StrategyResearchStorageService');
 const sentryService = require('../../services/monitoring/SentryService');
+const { sendErrorFrom } = require('../../lib/errorEnvelope');
 
 const DEFAULT_RESEARCH_TIMEOUT_MS = 30000;
 
@@ -45,13 +46,12 @@ function handleResearchError(error, res, { requestId, startTime, toolName }) {
 	const processingTimeMs = Math.max(0, Date.now() - startTime);
 
 	if (error instanceof StrategyResearchRequestError) {
-		return res.status(400).json({
+		return sendErrorFrom(res, 400, {
 			success: false,
 			error: error.message,
 			code: error.code || 'INVALID_REQUEST',
-			requestId,
 			processingTimeMs,
-		});
+		}, { requestId, retryable: false });
 	}
 
 	const errorMessage = error && typeof error.message === 'string' ? error.message : '';
@@ -118,8 +118,17 @@ function getCompareStrategies() {
 		}
 
 		const useNative = Boolean(tradingViewMcpService.shouldFallbackToNative?.());
+		if (!useNative && parsed.fill_model !== undefined) {
+			return sendErrorFrom(res, 400, {
+				success: false,
+				code: 'UNSUPPORTED_FILL_MODEL',
+				error: 'The MCP provider cannot guarantee a fill model',
+				processingTimeMs: Math.max(0, Date.now() - startTime),
+			}, { req, requestId, retryable: false });
+		}
 		const cacheParams = {
 			provider: useNative ? 'native' : 'mcp',
+			fill_model: parsed.fill_model,
 			symbol: parsed.symbol,
 			exchange: parsed.exchange,
 			interval: parsed.interval,
@@ -153,6 +162,7 @@ function getCompareStrategies() {
 
 		try {
 			const upstreamArgs = {
+				...(parsed.fill_model !== undefined ? { fill_model: parsed.fill_model } : {}),
 				symbol: parsed.symbol,
 				exchange: parsed.exchange,
 				interval: parsed.interval,

@@ -10286,7 +10286,7 @@
           "Research"
         ],
         "summary": "Compare multiple technical strategies using TradingView MCP",
-        "description": "Evaluates multiple strategies across historical data for a given asset and returns comparative performance metrics.",
+        "description": "Evaluates multiple strategies across historical data. Native comparisons default to legacy same-close fills; next_open uses completed candles at request start and the next contiguous candle open. Explicit fill_model requires the native provider and is rejected by MCP. Causal comparison currently supports crypto only; equity market-session continuity is not verified.",
         "operationId": "getCompareStrategies",
         "parameters": [
           {
@@ -10359,6 +10359,16 @@
             }
           },
           {
+            "name": "fill_model",
+            "in": "query",
+            "required": false,
+            "description": "Native comparison fill convention. Omit for legacy same_close; next_open selects causal execution.",
+            "schema": {
+              "type": "string",
+              "enum": ["same_close", "next_open"]
+            }
+          },
+          {
             "$ref": "#/components/parameters/XRequestIdHeader"
           }
         ],
@@ -10409,6 +10419,18 @@
                     "result": {
                       "type": "object",
                       "properties": {
+                        "execution_assumptions": {
+                          "type": "object",
+                          "description": "Versioned assumptions returned for supported native comparisons.",
+                          "properties": {
+                            "version": { "type": "integer", "const": 1 },
+                            "fill_model": { "type": "string", "enum": ["same_close", "next_open"] },
+                            "timeframe": { "type": "string" },
+                            "data_cutoff": { "type": "string", "format": "date-time", "description": "Cutoff used to generate this result; cached responses retain the original cutoff. For next_open, this is the generation request start." },
+                            "commission_pct": { "type": "number" },
+                            "slippage_pct": { "type": "number" }
+                          }
+                        },
                         "price_basis": {
                           "$ref": "#/components/schemas/ResearchPriceBasis"
                         },

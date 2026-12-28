@@ -464,6 +464,7 @@ describe('NativeMarketAnalysisService', () => {
 		expect(cmp.supported).toBe(true);
 		expect(cmp.timeframe).toBe('1D');
 		expect(cmp.results).toHaveLength(2);
+		expect(cmp.execution_assumptions).toMatchObject({ version: 1, fill_model: 'same_close', timeframe: '1D', commission_pct: 0, slippage_pct: 0 });
 		expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('interval=1d') && String(c[0]).includes('limit=366'))).toBe(true);
 
 		const unsupported = await service.runStrategyResearch('backtest_strategy', {
@@ -483,9 +484,18 @@ describe('NativeMarketAnalysisService', () => {
 		['still-open next bar', 0, 0, 3, 0, 9.09],
 		['walk-forward training boundary', 0, 0, 4, 0, 0],
 		['compare retains close fills', 0, 0, 5, 1, 20],
+		['causal comparison uses next open', 0, 0, 6, 1, -4.55],
+		['causal comparison with costs', 1, 2, 10, 1, -10.1],
+		['causal mixed strategies', 0, 0, 11, 1, -4.55],
+		['causal comparison missing next open price', 0, 0, 12, 0, 9.09],
+		['causal comparison missing next close price', 0, 0, 13, 0, 9.09],
+		['causal comparison missing next bar', 0, 0, 7, 0, -9.09],
+		['causal comparison final signal', 0, 0, 8, 0, 9.09],
+		['causal comparison in-flight candle', 0, 0, 9, 0, 9.09],
 	])('UT Bot fill uses closed, contiguous candles: %s', async (_case, commission, slippage, variant, trades, returnPct) => {
 		const isWalkForward = variant === 4;
-		const isCompare = variant === 5;
+		const isCompare = variant >= 5;
+		const candleVariant = variant >= 7 && variant <= 9 ? variant - 6 : variant;
 		const history = makeBinanceKlines(isWalkForward ? 68 : 34, 100, 0, 4 * 3600_000);
 		// The dip warms the stop into a short state. The last four bars then
 		// signal long at 100 and short at 120, with next opens at 110 and 105.
@@ -494,10 +504,12 @@ describe('NativeMarketAnalysisService', () => {
 			const [open, close] = prices[index - (isWalkForward ? 22 : 29)] || [100, 100];
 			return [row[0], String(open), String(Math.max(open, close) + 1), String(Math.min(open, close) - 1), String(close), row[5], row[6]];
 		});
+		if (variant === 12) klines.at(-1)[1] = null;
+		if (variant === 13) klines.at(-1)[4] = null;
 		const lastClose = klines.at(-1)[6];
-		let now = variant === 3 ? lastClose - 1 : lastClose + 1;
-		const rows = klines.filter((_row, index) => index !== 33 || (variant !== 1 && variant !== 2));
-		if (variant === 1) {
+		let now = candleVariant === 3 ? lastClose - 1 : lastClose + 1;
+		const rows = klines.filter((_row, index) => index !== 33 || (candleVariant !== 1 && candleVariant !== 2));
+		if (candleVariant === 1) {
 			const later = rows.length * 4 * 3600_000 + 4 * 3600_000;
 			rows.push([history[0][0] + later, '105', '106', '99', '100', '100', history[0][0] + later + 4 * 3600_000 - 1]);
 			now = rows[33][6] + 1;
@@ -507,7 +519,7 @@ describe('NativeMarketAnalysisService', () => {
 			fetchImpl: async (url) => {
 				expect(new URL(url).searchParams.get('interval')).toBe('4h');
 				// The response can arrive after its still-open snapshot crosses the closing boundary.
-				if (variant === 3) now += 2;
+				if (candleVariant === 3) now += 2;
 				return { ok: true, json: async () => rows };
 			},
 		});
@@ -515,7 +527,8 @@ describe('NativeMarketAnalysisService', () => {
 		const result = await service.runStrategyResearch(tool, {
 			symbol: 'BTCUSDT',
 			strategy: 'ut_bot',
-			strategies: ['ut_bot'],
+			strategies: variant === 11 ? ['ut_bot', 'rsi_reversion'] : ['ut_bot'],
+			...(variant >= 6 ? { fill_model: 'next_open' } : {}),
 			interval: '4h',
 			commission_pct: commission,
 			slippage_pct: slippage,
@@ -523,7 +536,11 @@ describe('NativeMarketAnalysisService', () => {
 			train_ratio: 0.75,
 		});
 		expect(result.timeframe).toBe('4h');
-		const metrics = isWalkForward ? result.folds[0].out_of_sample : isCompare ? result.results[0] : result;
+		const metrics = isWalkForward ? result.folds[0].out_of_sample : isCompare ? result.results.find((entry) => entry.strategy === 'ut_bot') : result;
+		if (variant === 11) {
+			expect(result.results.map((entry) => entry.strategy).sort()).toEqual(['rsi_reversion', 'ut_bot']);
+			expect(result.execution_assumptions.fill_model).toBe('next_open');
+		}
 		expect(metrics).toMatchObject({ trades_count: trades, total_return_pct: returnPct });
 		if (isWalkForward) {
 			expect(result.folds[0].in_sample).toMatchObject({ trades_count: 0, total_return_pct: 0 });
@@ -535,6 +552,18 @@ describe('NativeMarketAnalysisService', () => {
 				returnPct,
 			}]);
 		}
+	});
+
+	test('causal equity comparison refuses unverified market-session gaps', async () => {
+		const service = new NativeMarketAnalysisService({ fetchImpl: jest.fn() });
+		const result = await service.runStrategyResearch('compare_strategies', { symbol: 'AAPL', exchange: 'NASDAQ', interval: '1D', fill_model: 'next_open' });
+		expect(result).toMatchObject({ supported: false, status: 'unsupported', reason: 'unsupported_equity_session_calendar' });
+	});
+
+	test('comparison rejects unknown fill models', async () => {
+		const service = new NativeMarketAnalysisService();
+		const result = await service.runStrategyResearch('compare_strategies', { symbol: 'BTCUSDT', fill_model: 'typo' });
+		expect(result).toMatchObject({ supported: false, status: 'unsupported', reason: 'Unsupported fill model: typo' });
 	});
 
 	test('fetchCandles forwards AbortSignal to equity historical-data adapter', async () => {

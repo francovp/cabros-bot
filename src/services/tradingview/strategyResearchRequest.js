@@ -168,6 +168,9 @@ function parseCompareStrategiesRequest(req = {}) {
 	const defaultExchange = (typeof source.exchange === 'string' && source.exchange.trim().toUpperCase()) || 'BINANCE';
 	const symbolInfo = parseResearchSymbolIdentifier(source.symbol, defaultExchange);
 
+	if (source.fill_model !== undefined && !['same_close', 'next_open'].includes(source.fill_model)) {
+		throw new StrategyResearchRequestError('Unsupported fill model', 'INVALID_REQUEST');
+	}
 	const interval = normalizeResearchInterval(source.interval);
 	const period = parsePeriod(source.period);
 	const initial_capital = parseOptionalNumber(source.initial_capital, 'initial_capital', { min: 1 });
@@ -178,6 +181,7 @@ function parseCompareStrategiesRequest(req = {}) {
 		symbol: symbolInfo.symbol,
 		exchange: symbolInfo.exchange,
 		rawSymbol: symbolInfo.raw,
+		...(source.fill_model !== undefined ? { fill_model: source.fill_model } : {}),
 		interval,
 		period,
 		...(initial_capital !== undefined ? { initial_capital } : {}),
