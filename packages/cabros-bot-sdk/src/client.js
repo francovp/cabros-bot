@@ -1,12 +1,9 @@
 'use strict';
 
-const {
-	CabrosBotError,
-	CabrosBotTimeoutError,
-	CabrosBotNetworkError,
-} = require('./errors');
+const { CabrosBotError, CabrosBotTimeoutError, CabrosBotNetworkError } = require('./errors');
 
 const DEFAULT_TIMEOUT_MS = 30000;
+const EMPTY_BODY = Symbol('empty response body');
 
 /**
  * @template T
@@ -73,7 +70,7 @@ async function parseResponseBody(response) {
 	}
 	const contentType = (readHeader(response.headers, 'content-type') || '').toLowerCase();
 	const text = typeof response.text === 'function' ? await response.text() : '';
-	if (!text) return null;
+	if (!text) return EMPTY_BODY;
 	const trimmed = text.trimStart();
 	if (
 		contentType.includes('application/json') ||
@@ -202,22 +199,30 @@ class CabrosBotClient {
 					cause: error,
 				});
 			}
-			throw new CabrosBotNetworkError(
-				error && error.message ? error.message : 'Network request failed',
-				{
-					requestId: options.requestId || null,
-					cause: error,
-				},
-			);
+			throw new CabrosBotNetworkError(error && error.message ? error.message : 'Network request failed', {
+				requestId: options.requestId || null,
+				cause: error,
+			});
 		} finally {
 			clearTimeout(timer);
 		}
+		const emptyBody = parsedBody === EMPTY_BODY;
+		if (emptyBody) parsedBody = null;
 
+		const mediaType = (readHeader(response.headers, 'content-type') || '').split(';')[0].trim().toLowerCase();
+		const errorEnvelope =
+			(mediaType === 'application/json' || mediaType.endsWith('+json')) &&
+			parsedBody &&
+			typeof parsedBody === 'object' &&
+			!Array.isArray(parsedBody) &&
+			(typeof parsedBody.error === 'string' ||
+				typeof parsedBody.message === 'string' ||
+				typeof parsedBody.code === 'string')
+				? parsedBody
+				: null;
 		const responseRequestId =
 			readHeader(response.headers, 'x-request-id') ||
-			(parsedBody && typeof parsedBody === 'object' && typeof parsedBody.requestId === 'string'
-				? parsedBody.requestId
-				: null);
+			(errorEnvelope && typeof errorEnvelope.requestId === 'string' ? errorEnvelope.requestId : null);
 
 		if (
 			response.type === 'opaqueredirect' ||
@@ -233,15 +238,12 @@ class CabrosBotClient {
 
 		if (!response.ok && response.status !== 304) {
 			const errorMessage =
-				(parsedBody && typeof parsedBody === 'object' && (parsedBody.error || parsedBody.message)) ||
+				(errorEnvelope && (errorEnvelope.error || errorEnvelope.message)) ||
 				`Cabros Bot API error (HTTP ${response.status})`;
-			const errorCode =
-				parsedBody && typeof parsedBody === 'object' && typeof parsedBody.code === 'string'
-					? parsedBody.code
-					: null;
+			const errorCode = errorEnvelope && typeof errorEnvelope.code === 'string' ? errorEnvelope.code : null;
 			const retryable =
-				parsedBody && typeof parsedBody === 'object' && typeof parsedBody.retryable === 'boolean'
-					? parsedBody.retryable
+				errorEnvelope && typeof errorEnvelope.retryable === 'boolean'
+					? errorEnvelope.retryable
 					: response.status >= 500 || response.status === 429;
 
 			throw new CabrosBotError(String(errorMessage), {
@@ -249,8 +251,28 @@ class CabrosBotClient {
 				code: errorCode,
 				requestId: responseRequestId,
 				retryable,
-				details: parsedBody,
+				details:
+					errorEnvelope &&
+					Number.isFinite(errorEnvelope.retryAfterSeconds) &&
+					errorEnvelope.retryAfterSeconds >= 0
+						? { retryAfterSeconds: errorEnvelope.retryAfterSeconds }
+						: undefined,
 			});
+		}
+
+		if (response.status !== 204 && response.status !== 304 && !(response.status === 205 && emptyBody)) {
+			if (
+				!(mediaType === 'application/json' || mediaType.endsWith('+json')) ||
+				!parsedBody ||
+				typeof parsedBody !== 'object' ||
+				Array.isArray(parsedBody)
+			) {
+				throw new CabrosBotError('Invalid JSON object response from Cabros Bot API', {
+					status: response.status,
+					code: 'INVALID_RESPONSE',
+					retryable: false,
+				});
+			}
 		}
 
 		const replayHeader = readHeader(response.headers, 'idempotency-replay');
@@ -281,17 +303,21 @@ class CabrosBotClient {
 				{ code: 'INVALID_ARGUMENT', retryable: false },
 			);
 		}
-		const hasBodyAutoTrade = Boolean(input && typeof input === 'object'
-			&& Object.prototype.hasOwnProperty.call(input, 'autoTrade'));
+		const hasBodyAutoTrade = Boolean(
+			input && typeof input === 'object' && Object.prototype.hasOwnProperty.call(input, 'autoTrade'),
+		);
 		const hasOptionAutoTrade = options.autoTrade !== undefined;
-		if (hasBodyAutoTrade && hasOptionAutoTrade
-			&& typeof input.autoTrade === 'boolean'
-			&& typeof options.autoTrade === 'boolean'
-			&& input.autoTrade !== options.autoTrade) {
-			throw new CabrosBotError(
-				'sendAlert received conflicting autoTrade values in input body and options',
-				{ code: 'INVALID_ARGUMENT', retryable: false },
-			);
+		if (
+			hasBodyAutoTrade &&
+			hasOptionAutoTrade &&
+			typeof input.autoTrade === 'boolean' &&
+			typeof options.autoTrade === 'boolean' &&
+			input.autoTrade !== options.autoTrade
+		) {
+			throw new CabrosBotError('sendAlert received conflicting autoTrade values in input body and options', {
+				code: 'INVALID_ARGUMENT',
+				retryable: false,
+			});
 		}
 		const isPlainText = typeof input === 'string';
 		const query = {

@@ -82,3 +82,15 @@ if (alertRes.idempotencyReplay) {
 pnpm --filter cabros-bot-sdk build
 pnpm --filter cabros-bot-sdk test
 ```
+
+# Response protocol errors
+
+SDK methods return JSON objects on successful responses. If a success response
+has an incompatible content type, malformed JSON, or a non-object JSON value,
+the client throws `CabrosBotError` with code `INVALID_RESPONSE`, the HTTP
+status, and `retryable: false`. The error does not retain the response body.
+HTTP 204, 205 without a body, and 304 still return `data: null`; non-success responses remain HTTP
+errors.
+
+HTTP error `details` contains only the numeric `retryAfterSeconds` when present;
+other response fields are not retained there.
