@@ -201,7 +201,55 @@ describe('WhatsAppService', () => {
 			expect(result.category).toBe('CLIENT_ERROR');
 			expect(result.statusCode).toBe(400);
 			expect(result.attemptCount).toBe(1);
+			expect(result.ambiguous).toBeUndefined();
 			expect(global.fetch).toHaveBeenCalledTimes(1);
+		});
+
+		it('should preserve ambiguous: true when an earlier retry times out before a later 400 rejection (#1729)', async () => {
+			jest.spyOn(service, '_sleep').mockResolvedValue();
+			const timeoutError = new Error('Request timed out');
+			timeoutError.name = 'AbortError';
+			global.fetch = jest
+				.fn()
+				.mockRejectedValueOnce(timeoutError)
+				.mockResolvedValueOnce({
+					ok: false,
+					status: 400,
+					headers: { get: () => null },
+					text: async () => 'Bad chatId',
+				});
+
+			const result = await service.send({ text: 'Test alert' });
+
+			expect(result.success).toBe(false);
+			expect(result.statusCode).toBe(400);
+			expect(result.attemptCount).toBe(2);
+			expect(result.ambiguous).toBe(true);
+		});
+
+		it('should preserve ambiguous: true when an earlier retry returns 5xx before a later 401 rejection (#1729)', async () => {
+			jest.spyOn(service, '_sleep').mockResolvedValue();
+			global.fetch = jest
+				.fn()
+				.mockResolvedValueOnce({
+					ok: false,
+					status: 500,
+					headers: { get: () => null },
+					text: async () => 'Internal server error',
+				})
+				.mockResolvedValueOnce({
+					ok: false,
+					status: 401,
+					headers: { get: () => null },
+					text: async () => 'Unauthorized',
+				});
+
+			const result = await service.send({ text: 'Test alert' });
+
+			expect(result.success).toBe(false);
+			expect(result.statusCode).toBe(401);
+			expect(result.attemptCount).toBe(2);
+			expect(result.ambiguous).toBe(true);
 		});
 
 		it('should NOT retry on AMBIGUOUS_OUTCOME (200 with no idMessage)', async () => {
