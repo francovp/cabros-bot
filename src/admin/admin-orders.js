@@ -1523,10 +1523,12 @@
 
 		const invalidateConfirmation = (reasonKey, { focusFallback = true, restoreBtn = null } = {}) => {
 			if (!activeConfirm) return false;
+			const focusedBefore = getActiveDomElement();
+			const restoreFocusOnInvalidate = focusFallback && shouldRestoreInvalidationFocus(focusedBefore, activeConfirm, list);
 			clearActiveConfirm({ deactivate: true });
 			confirmStatus.announce(reasonKey);
 			renderOrders({ preserveConfirm: false });
-			if (focusFallback) {
+			if (restoreFocusOnInvalidate) {
 				if (!safeFocus(restoreBtn)) {
 					safeFocus(confirmStatus.element);
 				}
@@ -1883,10 +1885,12 @@
 
 		const invalidateConfirmation = (reasonKey, { focusFallback = true } = {}) => {
 			if (!activeConfirm) return false;
+			const focusedBefore = getActiveDomElement();
+			const restoreFocusOnInvalidate = focusFallback && shouldRestoreInvalidationFocus(focusedBefore, activeConfirm, list);
 			clearActiveConfirm({ deactivate: true });
 			confirmStatus.announce(reasonKey);
 			renderBrackets(loadedBrackets, { preserveConfirm: false });
-			if (focusFallback) {
+			if (restoreFocusOnInvalidate) {
 				safeFocus(confirmStatus.element);
 			}
 			return true;

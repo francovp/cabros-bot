@@ -1420,6 +1420,71 @@ describe('admin-orders Orders & Execution Desk (#1688)', () => {
 			expect(activeElement).toBe(bracketSymbolInput);
 		});
 
+		it('preserves unrelated symbol filter focus when background SSE refresh fails on Open Orders or Brackets', async () => {
+			let shouldFailOpen = false;
+			let shouldFailBrackets = false;
+			const { deps, emitSse } = createMockDeps({
+				isOperator: true,
+				initialTab: 'open',
+				initialSseState: { state: 'connected', label: 'Live', reconnected: false, connectionSeq: 1 },
+				responses: {
+					'GET /api/trading/binance/orders/open': () => {
+						if (shouldFailOpen) throw new Error('network down');
+						return {
+							success: true,
+							environment: 'testnet',
+							orders: [baseOrder()],
+							count: 1,
+							symbolsQueried: ['BTCUSDT'],
+							errors: [],
+						};
+					},
+					'GET /api/trading/binance/brackets': () => {
+						if (shouldFailBrackets) throw new Error('network down');
+						return {
+							success: true,
+							environment: 'testnet',
+							brackets: [baseBracket()],
+							pagination: { hasMore: false, nextCursor: null },
+						};
+					},
+				},
+			});
+
+			const view = adminOrders.createOrdersView(deps);
+			await flush();
+
+			const openPanel = findOne(view, (el) => el.getAttribute('data-tab-panel') === 'open');
+			const openCancelBtn = findOne(openPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Order');
+			await openCancelBtn.emit('click');
+			const openSymbolInput = findOne(openPanel, (el) => el.tagName === 'INPUT' && el.getAttribute('name') === 'open-symbol');
+			openSymbolInput.focus();
+			expect(activeElement).toBe(openSymbolInput);
+
+			shouldFailOpen = true;
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			expect(findOne(openPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(activeElement).toBe(openSymbolInput);
+
+			const bracketsTabBtn = findOne(view, (el) => el.getAttribute('role') === 'tab' && el.getAttribute('data-tab') === 'brackets');
+			await bracketsTabBtn.emit('click');
+			await flush();
+
+			const bracketsPanel = findOne(view, (el) => el.getAttribute('data-tab-panel') === 'brackets');
+			const bracketCancelBtn = findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Cancel Bracket Entry');
+			await bracketCancelBtn.emit('click');
+			const bracketSymbolInput = findOne(bracketsPanel, (el) => el.tagName === 'INPUT' && el.getAttribute('name') === 'bracket-filter-symbol');
+			bracketSymbolInput.focus();
+			expect(activeElement).toBe(bracketSymbolInput);
+
+			shouldFailBrackets = true;
+			emitSse('trading-order-updated', { symbol: 'BTCUSDT' });
+			await flush();
+			expect(findOne(bracketsPanel, (el) => el.tagName === 'BUTTON' && el.textContent === 'Confirm Cancel')).toBeNull();
+			expect(activeElement).toBe(bracketSymbolInput);
+		});
+
 		it('removes the previous confirmation panel when switching targets on Open Orders and Brackets', async () => {
 			const orderA = baseOrder({ orderId: 101, clientOrderId: 'cid-101' });
 			const orderB = baseOrder({ orderId: 102, clientOrderId: 'cid-102' });
