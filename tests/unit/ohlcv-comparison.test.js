@@ -203,6 +203,230 @@ describe('ohlcvComparison helper (#1625)', () => {
 
 		expect(text).toContain('OHLCV Comparison Status: discrepancy');
 		expect(text).toContain('sameCloseDifferentOhlcv=1');
+		expect(text).toContain('Observed pair coverage');
+		expect(text).toContain('Expected coverage: unassessed');
+	});
+
+	test('distinguishes observed parity from expected coverage on a common missing candle (#1705)', () => {
+		const candles = [
+			{
+				symbol: 'TESTUSDT',
+				interval: '1h',
+				openTime: '2026-01-01T10:00:00Z',
+				closeTime: '2026-01-01T11:00:00Z',
+				open: 100,
+				high: 102,
+				low: 99,
+				close: 101,
+				volume: 10,
+				volumeUnit: 'base',
+			},
+			{
+				symbol: 'TESTUSDT',
+				interval: '1h',
+				openTime: '2026-01-01T12:00:00Z',
+				closeTime: '2026-01-01T13:00:00Z',
+				open: 101,
+				high: 104,
+				low: 100,
+				close: 103,
+				volume: 15,
+				volumeUnit: 'base',
+			},
+		];
+
+		const report = compareOhlcvSeries(candles, candles, {
+			asOf: '2026-01-01T13:00:00Z',
+			symbol: 'TESTUSDT',
+			interval: '1h',
+			expectedRange: {
+				start: '2026-01-01T10:00:00Z',
+				end: '2026-01-01T13:00:00Z',
+				cadence: 'continuous',
+			},
+		});
+
+		// Observed pair agreement remains 100%
+		expect(report.parityStatus).toBe('full_parity');
+		expect(report.summary.pairedCount).toBe(2);
+		expect(report.summary.unionKeysCount).toBe(2);
+		expect(report.summary.coverageRatio).toBe(1);
+		expect(report.summary.observedCoverageRatio).toBe(1);
+		expect(report.summary.fullParityCount).toBe(2);
+		expect(report.missing.onlyLeft).toHaveLength(0);
+		expect(report.missing.onlyRight).toHaveLength(0);
+
+		// Expected coverage reports 2/3 and missing-on-both
+		const missingKey = `TESTUSDT|1h|${Date.parse('2026-01-01T11:00:00Z')}|${Date.parse('2026-01-01T12:00:00Z')}`;
+		expect(report.expectedCoverage).toMatchObject({
+			status: 'incomplete',
+			source: 'expected_range',
+			isComplete: false,
+			expectedClosedCount: 3,
+			excludedAfterAsOfCount: 0,
+			pairedCount: 2,
+			missingOnBothCount: 1,
+			onlyLeftInExpectedCount: 0,
+			onlyRightInExpectedCount: 0,
+			coverageRatio: 0.666667,
+		});
+		expect(report.expectedCoverage.missingOnBoth.map((m) => m.key)).toEqual([missingKey]);
+		expect(report.missing.both.map((m) => m.key)).toEqual([missingKey]);
+		expect(report.summary).toMatchObject({
+			completenessStatus: 'incomplete',
+			expectedClosedCount: 3,
+			expectedPairedCount: 2,
+			expectedCoverageRatio: 0.666667,
+			missingOnBothCount: 1,
+			isExpectedCoverageComplete: false,
+		});
+
+		const text = formatComparisonText(report);
+		expect(text).toContain('Observed pair coverage (union): 2/2 (1)');
+		expect(text).toContain('Expected coverage (expected_range): 2/3 (0.666667)');
+		expect(text).toContain('status=incomplete');
+	});
+
+	test('detects leading and trailing missing closed bars and excludes open buckets after asOf (#1705)', () => {
+		const candles = [
+			{
+				symbol: 'TESTUSDT',
+				interval: '1h',
+				openTime: '2026-01-01T11:00:00Z',
+				closeTime: '2026-01-01T12:00:00Z',
+				open: 100,
+				high: 102,
+				low: 99,
+				close: 101,
+				volume: 10,
+				volumeUnit: 'base',
+			},
+		];
+
+		const report = compareOhlcvSeries(candles, candles, {
+			asOf: '2026-01-01T13:00:00Z',
+			symbol: 'TESTUSDT',
+			interval: '1h',
+			expectedRange: {
+				start: '2026-01-01T10:00:00Z',
+				end: '2026-01-01T15:00:00Z',
+				cadence: 'continuous',
+			},
+		});
+
+		// Closed expected buckets: 10-11 (leading miss), 11-12 (present), 12-13 (trailing miss)
+		// Excluded after asOf (13:00): 13-14, 14-15 (2 buckets)
+		expect(report.expectedCoverage).toMatchObject({
+			status: 'incomplete',
+			isComplete: false,
+			expectedClosedCount: 3,
+			excludedAfterAsOfCount: 2,
+			pairedCount: 1,
+			missingOnBothCount: 2,
+			coverageRatio: 0.333333,
+		});
+		expect(report.expectedCoverage.missingOnBoth.map((m) => m.openTime)).toEqual([
+			'2026-01-01T10:00:00.000Z',
+			'2026-01-01T12:00:00.000Z',
+		]);
+	});
+
+	test('marks completeness unassessed when neither expectedKeys nor expectedRange is supplied (#1705)', () => {
+		const fx = fixtures.metadataDifferenceValidPair;
+		const report = compareOhlcvSeries(fx.left, fx.right, { asOf: fx.asOf });
+
+		expect(report.parityStatus).toBe('full_parity');
+		expect(report.summary.coverageRatio).toBe(1);
+		expect(report.expectedCoverage).toMatchObject({
+			status: 'unassessed',
+			source: null,
+			isComplete: null,
+			expectedClosedCount: null,
+			coverageRatio: null,
+			missingOnBothCount: null,
+		});
+		expect(report.summary.completenessStatus).toBe('unassessed');
+		expect(report.summary.isExpectedCoverageComplete).toBeNull();
+	});
+
+	test('supports session-aware expectedKeys excluding weekends and holidays without assuming 24/7 (#1705)', () => {
+		// Synthetic equity bars: Thursday regular session and Friday half-day/early-close;
+		// weekend (Sat/Sun) and holiday are omitted from expectedKeys and must NOT be flagged missing.
+		const sessionBars = [
+			{
+				symbol: 'TESTEQ',
+				interval: '1d',
+				openTime: '2026-01-02T14:30:00Z',
+				closeTime: '2026-01-02T21:00:00Z',
+				open: 50,
+				high: 52,
+				low: 49,
+				close: 51,
+				volume: 1000,
+				volumeUnit: 'shares',
+			},
+			{
+				symbol: 'TESTEQ',
+				interval: '1d',
+				openTime: '2026-01-05T14:30:00Z',
+				closeTime: '2026-01-05T21:00:00Z',
+				open: 51,
+				high: 53,
+				low: 50,
+				close: 52,
+				volume: 1200,
+				volumeUnit: 'shares',
+			},
+		];
+
+		const report = compareOhlcvSeries(sessionBars, sessionBars, {
+			asOf: '2026-01-06T22:00:00Z',
+			symbol: 'TESTEQ',
+			interval: '1d',
+			expectedKeys: [
+				{ openTime: '2026-01-02T14:30:00Z', closeTime: '2026-01-02T21:00:00Z' },
+				{ openTime: '2026-01-05T14:30:00Z', closeTime: '2026-01-05T21:00:00Z' },
+				// Future/unclosed bucket after asOf must be excluded
+				{ openTime: '2026-01-06T14:30:00Z', closeTime: '2026-01-07T21:00:00Z' },
+			],
+		});
+
+		expect(report.parityStatus).toBe('full_parity');
+		expect(report.expectedCoverage).toMatchObject({
+			status: 'complete',
+			source: 'expected_keys',
+			isComplete: true,
+			expectedClosedCount: 2,
+			excludedAfterAsOfCount: 1,
+			pairedCount: 2,
+			missingOnBothCount: 0,
+			coverageRatio: 1,
+		});
+		expect(report.missing.both).toEqual([]);
+	});
+
+	test('bounds expectedRange computation and rejects conflicting expected options (#1705)', () => {
+		expect(() => compareOhlcvSeries([], [], {
+			asOf: '2026-01-10T00:00:00Z',
+			symbol: 'TESTUSDT',
+			interval: '1h',
+			maxBars: 5,
+			expectedRange: {
+				start: '2026-01-01T00:00:00Z',
+				end: '2026-01-02T00:00:00Z',
+			},
+		})).toThrow(RangeError);
+
+		expect(() => compareOhlcvSeries([], [], {
+			asOf: '2026-01-02T00:00:00Z',
+			symbol: 'TESTUSDT',
+			interval: '1h',
+			expectedKeys: [],
+			expectedRange: {
+				start: '2026-01-01T00:00:00Z',
+				end: '2026-01-01T02:00:00Z',
+			},
+		})).toThrow(TypeError);
 	});
 });
 
@@ -276,5 +500,36 @@ describe('scripts/compare-ohlcv.js offline CLI (#1625)', () => {
 		const res = spawnSync(process.execPath, [CLI_PATH], { encoding: 'utf8' });
 		expect(res.status).toBe(1);
 		expect(res.stderr).toContain('--left, --right, and --as-of are required');
+	});
+
+	test('exits 2 when expected range reveals missing-on-both candle despite full observed parity (#1705)', () => {
+		const series = {
+			meta: { source: 'synth', symbol: 'TESTUSDT', interval: '1h', volumeUnit: 'base' },
+			candles: [
+				{ openTime: '2026-01-01T10:00:00Z', closeTime: '2026-01-01T11:00:00Z', open: 100, high: 101, low: 99, close: 100, volume: 10 },
+				{ openTime: '2026-01-01T12:00:00Z', closeTime: '2026-01-01T13:00:00Z', open: 100, high: 102, low: 99, close: 101, volume: 12 },
+			],
+		};
+		const leftPath = writeTempFixture(tmpDir, 'left.json', series);
+		const rightPath = writeTempFixture(tmpDir, 'right.json', series);
+
+		const res = spawnSync(process.execPath, [
+			CLI_PATH,
+			'--left', leftPath,
+			'--right', rightPath,
+			'--as-of', '2026-01-01T13:00:00Z',
+			'--symbol', 'TESTUSDT',
+			'--interval', '1h',
+			'--expected-start', '2026-01-01T10:00:00Z',
+			'--expected-end', '2026-01-01T13:00:00Z',
+			'--format', 'json',
+		], { encoding: 'utf8' });
+
+		expect(res.status).toBe(2);
+		const parsed = JSON.parse(res.stdout);
+		expect(parsed.parityStatus).toBe('full_parity');
+		expect(parsed.expectedCoverage.status).toBe('incomplete');
+		expect(parsed.expectedCoverage.expectedClosedCount).toBe(3);
+		expect(parsed.expectedCoverage.missingOnBothCount).toBe(1);
 	});
 });
