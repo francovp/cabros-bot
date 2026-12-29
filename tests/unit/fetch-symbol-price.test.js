@@ -365,6 +365,12 @@ describe('fetchPriceCryptoSymbol and /precio command', () => {
 				symbol: 'BTCUSDT',
 				price: 65432.1,
 				assetClass: 'crypto',
+				source: 'binance',
+				measurementType: 'average_price',
+				observedAt: null,
+				observedAtRaw: null,
+				fetchedAt: expect.any(String),
+				changePeriod: null,
 				message: 'Precio de BTCUSDT es 65432.1',
 			});
 			expect(mockGetAvgPrice).toHaveBeenCalledWith({ symbol: 'BTCUSDT' });
@@ -413,6 +419,12 @@ describe('fetchPriceCryptoSymbol and /precio command', () => {
 				symbol: 'PEPEUSDT',
 				price: 0.00001234,
 				assetClass: 'crypto',
+				source: 'binance',
+				measurementType: 'average_price',
+				observedAt: null,
+				observedAtRaw: null,
+				fetchedAt: expect.any(String),
+				changePeriod: null,
 				message: 'Precio de PEPEUSDT es 0.00001234',
 			});
 		});
@@ -548,6 +560,13 @@ describe('fetchPriceCryptoSymbol and /precio command', () => {
 				change: 2.85,
 				percentChange: 2.32,
 				assetClass: 'equity',
+				source: 'twelve-data',
+				measurementType: 'quote',
+				observedAt: null,
+				observedAtRaw: '2026-08-24 16:00:00',
+				fetchedAt: expect.any(String),
+				isMarketOpen: true,
+				changePeriod: null,
 				message: 'Precio de NVDA es 125.5 (+2.32%)',
 			});
 			expect(equityMarketDataService.getQuote).toHaveBeenCalledWith({
@@ -555,6 +574,71 @@ describe('fetchPriceCryptoSymbol and /precio command', () => {
 				exchange: null,
 				timeoutMs: undefined,
 			});
+		});
+
+		it('retains closed-market status and raw datetime without inferring timezone', async () => {
+			equityMarketDataService.getQuote.mockResolvedValueOnce({
+				symbol: 'AAPL',
+				name: 'Apple Inc',
+				exchange: 'NASDAQ',
+				currency: 'USD',
+				price: 230.5,
+				change: -1.25,
+				percentChange: -0.54,
+				isMarketOpen: false,
+				datetime: '2026-12-26',
+			});
+
+			const result = await fetchEquityPrice('AAPL', 'NASDAQ');
+			expect(result.source).toBe('twelve-data');
+			expect(result.measurementType).toBe('quote');
+			expect(result.isMarketOpen).toBe(false);
+			expect(result.observedAtRaw).toBe('2026-12-26');
+			expect(result.observedAt).toBeNull();
+			expect(result.changePeriod).toBeNull();
+			expect(result.fetchedAt).toEqual(expect.any(String));
+		});
+
+		it('parses observedAt only when equity datetime includes explicit timezone', async () => {
+			equityMarketDataService.getQuote.mockResolvedValueOnce({
+				symbol: 'MSFT',
+				name: 'Microsoft Corp',
+				exchange: 'NASDAQ',
+				currency: 'USD',
+				price: 420.1,
+				change: 2.1,
+				percentChange: 0.5,
+				isMarketOpen: false,
+				datetime: '2026-12-26T21:00:00Z',
+			});
+
+			const result = await fetchEquityPrice('MSFT', 'NASDAQ');
+			expect(result.observedAt).toBe('2026-12-26T21:00:00.000Z');
+			expect(result.observedAtRaw).toBe('2026-12-26T21:00:00Z');
+			expect(result.isMarketOpen).toBe(false);
+		});
+
+		it('preserves Binance avgPrice mins and closeTime when returned', async () => {
+			mockGetAvgPrice.mockResolvedValueOnce({
+				mins: 5,
+				price: '95000.25',
+				closeTime: 1735246800000,
+			});
+			mockGet24hrChangeStatistics.mockResolvedValueOnce({
+				priceChangePercent: '2.10',
+				highPrice: '96000',
+				lowPrice: '93000',
+				quoteVolume: '1000000',
+			});
+
+			const result = await fetchCryptoPrice('BTCUSDT');
+			expect(result.source).toBe('binance');
+			expect(result.measurementType).toBe('average_price');
+			expect(result.intervalMinutes).toBe(5);
+			expect(result.observedAt).toBe('2024-12-26T21:00:00.000Z');
+			expect(result.observedAtRaw).toBe('1735246800000');
+			expect(result.changePeriod).toBe('24h');
+			expect(result.fetchedAt).toEqual(expect.any(String));
 		});
 
 		it('returns clear not-enabled message when equity market data is disabled', async () => {

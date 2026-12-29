@@ -82,15 +82,35 @@ async function loadPrice(parsedSymbol) {
 				assetClass: 'equity',
 				symbol: result.symbol,
 				exchange: result.exchange,
+				source: result.source || 'twelve-data',
+				measurementType: result.measurementType || 'quote',
+				observedAt: result.observedAt !== undefined ? result.observedAt : null,
+				observedAtRaw: result.observedAtRaw !== undefined ? result.observedAtRaw : null,
+				fetchedAt: result.fetchedAt !== undefined ? result.fetchedAt : null,
+				isMarketOpen: typeof result.isMarketOpen === 'boolean' ? result.isMarketOpen : null,
+				changePeriod: result.changePeriod !== undefined ? result.changePeriod : null,
 			};
 		}
 		const result = await fetchCryptoPrice(parsedSymbol.symbol);
+		const has24hChange = Number.isFinite(result.changePercent24h);
+		const changePeriod = result.changePeriod !== undefined
+			? result.changePeriod
+			: (has24hChange ? '24h' : null);
 		return {
 			available: true,
 			price: result.price,
-			percentChange: Number.isFinite(result.changePercent24h) ? result.changePercent24h : undefined,
+			percentChange: has24hChange ? result.changePercent24h : undefined,
 			assetClass: 'crypto',
 			symbol: result.symbol,
+			source: result.source || 'binance',
+			measurementType: result.measurementType || 'average_price',
+			observedAt: result.observedAt !== undefined ? result.observedAt : null,
+			observedAtRaw: result.observedAtRaw !== undefined ? result.observedAtRaw : null,
+			fetchedAt: result.fetchedAt !== undefined ? result.fetchedAt : null,
+			...(Number.isInteger(result.intervalMinutes) && result.intervalMinutes > 0
+				? { intervalMinutes: result.intervalMinutes }
+				: {}),
+			changePeriod,
 		};
 	} catch (error) {
 		const reason = (error && error.userMessage) ? error.userMessage : 'No price data available.';
@@ -156,10 +176,38 @@ function formatPretradeCheckMessage(payload) {
 
 	if (payload.price && payload.price.available) {
 		const priceStr = Number.isFinite(payload.price.price) ? `$${payload.price.price}` : 'n/d';
-		const changeLine = Number.isFinite(payload.price.percentChange)
-			? ` \\(${payload.price.percentChange >= 0 ? '\\+' : ''}${escapeMarkdownV2(payload.price.percentChange.toFixed(2))}% 24h\\)`
+		const periodLabel = payload.price.changePeriod
+			? ` ${escapeMarkdownV2(payload.price.changePeriod)}`
 			: '';
-		lines.push(`Precio: ${escapeMarkdownV2(priceStr)}${changeLine}`);
+		const changeLine = Number.isFinite(payload.price.percentChange)
+			? ` \\(${payload.price.percentChange >= 0 ? '\\+' : ''}${escapeMarkdownV2(payload.price.percentChange.toFixed(2))}%${periodLabel}\\)`
+			: '';
+		const metaParts = [];
+		if (payload.price.measurementType === 'average_price') {
+			const avgLabel = Number.isInteger(payload.price.intervalMinutes) && payload.price.intervalMinutes > 0
+				? `promedio ${payload.price.intervalMinutes}m`
+				: 'promedio móvil';
+			metaParts.push(`${payload.price.source || 'binance'} ${avgLabel}`);
+		} else if (payload.price.measurementType === 'quote') {
+			metaParts.push(`${payload.price.source || 'twelve-data'} cotización`);
+		} else if (payload.price.source) {
+			metaParts.push(payload.price.source);
+		}
+		if (payload.price.isMarketOpen === false) {
+			metaParts.push('mercado cerrado');
+		} else if (payload.price.isMarketOpen === true) {
+			metaParts.push('mercado abierto');
+		}
+		const asOf = payload.price.observedAt || payload.price.observedAtRaw;
+		if (asOf) {
+			metaParts.push(`obs: ${asOf}`);
+		} else if (payload.price.source) {
+			metaParts.push('obs: desconocida');
+		}
+		const metaSuffix = metaParts.length > 0
+			? ` \\[${escapeMarkdownV2(metaParts.join(' · '))}\\]`
+			: '';
+		lines.push(`Precio: ${escapeMarkdownV2(priceStr)}${changeLine}${metaSuffix}`);
 	} else if (payload.price) {
 		lines.push(`Precio: ${escapeMarkdownV2(payload.price.reason || 'No disponible')}`);
 	}
