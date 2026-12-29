@@ -21404,6 +21404,60 @@
                   "exchange": {
                     "type": "string"
                   },
+                  "source": {
+                    "type": "string",
+                    "description": "Upstream market-data provider identity (e.g. binance, twelve-data)."
+                  },
+                  "measurementType": {
+                    "type": "string",
+                    "enum": [
+                      "average_price",
+                      "quote"
+                    ],
+                    "description": "Basis of the returned price (Binance rolling average price vs. equity quote)."
+                  },
+                  "observedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time",
+                    "description": "ISO-8601 observation timestamp only when provider semantics include verified timezone/epoch; otherwise null."
+                  },
+                  "observedAtRaw": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Raw provider observation timestamp string as returned by the upstream source, without inferred timezone."
+                  },
+                  "fetchedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time",
+                    "description": "ISO-8601 timestamp when the quote was fetched from the upstream provider (distinct from generatedAt and observedAt)."
+                  },
+                  "isMarketOpen": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "description": "Equity market open status when provided by the upstream source."
+                  },
+                  "intervalMinutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Averaging window in minutes when returned by Binance getAvgPrice."
+                  },
+                  "changePeriod": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Period label for percentChange (e.g. '24h' for Binance 24h ticker); null when unknown."
+                  },
                   "reason": {
                     "type": "string"
                   }

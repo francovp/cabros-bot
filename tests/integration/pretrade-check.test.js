@@ -37,8 +37,31 @@ describe('pretradeCheck controller', () => {
 			}
 			return { valid: true, assetClass: 'crypto', exchange: 'BINANCE', symbol: value.replace('BINANCE:', '').toUpperCase() };
 		});
-		fetchPrice.fetchCryptoPrice.mockResolvedValue({ symbol: 'BTCUSDT', price: 50000 });
-		fetchPrice.fetchEquityPrice.mockResolvedValue({ symbol: 'NVDA', price: 450.12, percentChange: 1.5, currency: 'USD', exchange: 'NASDAQ' });
+		fetchPrice.fetchCryptoPrice.mockResolvedValue({
+			symbol: 'BTCUSDT',
+			price: 50000,
+			source: 'binance',
+			measurementType: 'average_price',
+			observedAt: null,
+			observedAtRaw: null,
+			fetchedAt: '2026-12-29T04:00:00.000Z',
+			intervalMinutes: 5,
+			changePeriod: null,
+		});
+		fetchPrice.fetchEquityPrice.mockResolvedValue({
+			symbol: 'NVDA',
+			price: 450.12,
+			percentChange: 1.5,
+			currency: 'USD',
+			exchange: 'NASDAQ',
+			source: 'twelve-data',
+			measurementType: 'quote',
+			observedAt: null,
+			observedAtRaw: '2026-12-26',
+			fetchedAt: '2026-12-29T04:00:00.000Z',
+			isMarketOpen: false,
+			changePeriod: null,
+		});
 		signalOutcomeService.isEnabled.mockReturnValue(true);
 		signalOutcomeService.listOutcomes.mockResolvedValue({
 			outcomes: [
@@ -80,6 +103,11 @@ describe('pretradeCheck controller', () => {
 		expect(res.body.pretradeCheck.symbol).toBe('BTCUSDT');
 		expect(res.body.pretradeCheck.price.available).toBe(true);
 		expect(res.body.pretradeCheck.price.price).toBe(50000);
+		expect(res.body.pretradeCheck.price.source).toBe('binance');
+		expect(res.body.pretradeCheck.price.measurementType).toBe('average_price');
+		expect(res.body.pretradeCheck.price.observedAt).toBeNull();
+		expect(res.body.pretradeCheck.price.fetchedAt).toBe('2026-12-29T04:00:00.000Z');
+		expect(res.body.pretradeCheck.price.intervalMinutes).toBe(5);
 		expect(res.body.pretradeCheck.hitRate.available).toBe(true);
 		expect(res.body.pretradeCheck.hitRate.hitRatePercent).toBe(66.67);
 		expect(res.body.pretradeCheck.hitRate.winWindows).toBe(2);
@@ -114,6 +142,12 @@ describe('pretradeCheck controller', () => {
 		expect(res.body.pretradeCheck.price.available).toBe(true);
 		expect(res.body.pretradeCheck.price.price).toBe(450.12);
 		expect(res.body.pretradeCheck.price.percentChange).toBe(1.5);
+		expect(res.body.pretradeCheck.price.source).toBe('twelve-data');
+		expect(res.body.pretradeCheck.price.measurementType).toBe('quote');
+		expect(res.body.pretradeCheck.price.isMarketOpen).toBe(false);
+		expect(res.body.pretradeCheck.price.observedAt).toBeNull();
+		expect(res.body.pretradeCheck.price.observedAtRaw).toBe('2026-12-26');
+		expect(res.body.pretradeCheck.price.changePeriod).toBeNull();
 		expect(fetchPrice.fetchEquityPrice).toHaveBeenCalled();
 	});
 

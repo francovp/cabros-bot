@@ -150,6 +150,64 @@ describe('pretradeCheck helpers', () => {
 			expect(payload.hitRate.available).toBe(false);
 			expect(payload.hitRate.reason).toMatch(/disabled/i);
 		});
+
+		it('preserves equity provenance, closed-market status, and distinct timestamps', async () => {
+			fetchPrice.fetchEquityPrice.mockResolvedValueOnce({
+				symbol: 'NVDA',
+				exchange: 'NASDAQ',
+				currency: 'USD',
+				price: 450.12,
+				change: 6.55,
+				percentChange: 1.5,
+				source: 'twelve-data',
+				measurementType: 'quote',
+				observedAt: null,
+				observedAtRaw: '2026-12-26',
+				fetchedAt: '2026-12-29T04:00:00.000Z',
+				isMarketOpen: false,
+				changePeriod: null,
+			});
+			signalOutcomeService.isEnabled.mockReturnValueOnce(false);
+			const payload = await composePretradeCheck({
+				parsedSymbol: { raw: 'NASDAQ:NVDA', symbol: 'NVDA', exchange: 'NASDAQ', assetClass: 'equity' },
+				limit: 100,
+				requestId: 'req-eq',
+			});
+			expect(payload.price.source).toBe('twelve-data');
+			expect(payload.price.measurementType).toBe('quote');
+			expect(payload.price.isMarketOpen).toBe(false);
+			expect(payload.price.observedAt).toBeNull();
+			expect(payload.price.observedAtRaw).toBe('2026-12-26');
+			expect(payload.price.fetchedAt).toBe('2026-12-29T04:00:00.000Z');
+			expect(payload.price.changePeriod).toBeNull();
+			expect(payload.generatedAt).not.toBe(payload.price.fetchedAt);
+		});
+
+		it('preserves crypto average price provenance and optional interval/observation time', async () => {
+			fetchPrice.fetchCryptoPrice.mockResolvedValueOnce({
+				symbol: 'BTCUSDT',
+				price: 95000,
+				changePercent24h: 2.1,
+				source: 'binance',
+				measurementType: 'average_price',
+				intervalMinutes: 5,
+				observedAt: '2026-12-29T03:59:00.000Z',
+				observedAtRaw: '1798516740000',
+				fetchedAt: '2026-12-29T04:00:00.000Z',
+				changePeriod: '24h',
+			});
+			signalOutcomeService.isEnabled.mockReturnValueOnce(false);
+			const payload = await composePretradeCheck({
+				parsedSymbol: { raw: 'BINANCE:BTCUSDT', symbol: 'BTCUSDT', exchange: 'BINANCE', assetClass: 'crypto' },
+				limit: 100,
+				requestId: 'req-cr',
+			});
+			expect(payload.price.source).toBe('binance');
+			expect(payload.price.measurementType).toBe('average_price');
+			expect(payload.price.intervalMinutes).toBe(5);
+			expect(payload.price.observedAt).toBe('2026-12-29T03:59:00.000Z');
+			expect(payload.price.changePeriod).toBe('24h');
+		});
 	});
 
 	describe('formatPretradeCheckMessage', () => {
@@ -182,10 +240,47 @@ describe('pretradeCheck helpers', () => {
 			const { findPotentialInvalidLines } = require('../../src/services/notification/formatters/markdownV2Formatter');
 			const message = formatPretradeCheckMessage({
 				symbol: 'BINANCE:BTCUSDT',
-				price: { available: true, price: 50000.5, percentChange: 1.25, assetClass: 'crypto' },
+				price: {
+					available: true,
+					price: 50000.5,
+					percentChange: 1.25,
+					assetClass: 'crypto',
+					source: 'binance',
+					measurementType: 'average_price',
+					intervalMinutes: 5,
+					observedAt: '2026-12-29T03:59:00.000Z',
+					changePeriod: '24h',
+				},
 				hitRate: { available: true, hitRatePercent: 75.5, winWindows: 3, evaluatedWindows: 4, windowDays: 7 },
 				durationMs: 42,
 			});
+			expect(message).toContain('24h');
+			expect(message).toContain('promedio 5m');
+			expect(findPotentialInvalidLines(message)).toEqual([]);
+		});
+
+		it('does not label equity percent change as 24h when changePeriod is unknown', () => {
+			const { findPotentialInvalidLines } = require('../../src/services/notification/formatters/markdownV2Formatter');
+			const message = formatPretradeCheckMessage({
+				symbol: 'NASDAQ:NVDA',
+				price: {
+					available: true,
+					price: 450.12,
+					percentChange: 1.5,
+					assetClass: 'equity',
+					source: 'twelve-data',
+					measurementType: 'quote',
+					isMarketOpen: false,
+					observedAt: null,
+					observedAtRaw: '2026-12-26',
+					changePeriod: null,
+				},
+				hitRate: { available: false, reason: 'Tracking disabled' },
+				durationMs: 12,
+			});
+			expect(message).not.toContain('24h');
+			expect(message).toContain('mercado cerrado');
+			expect(message).toContain('2026\\-12\\-26');
 			expect(findPotentialInvalidLines(message)).toEqual([]);
 		});
 	});

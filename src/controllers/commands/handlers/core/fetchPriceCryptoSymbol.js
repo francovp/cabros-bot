@@ -254,6 +254,34 @@ function classifyPriceQuery(rawInput) {
 	return { valid: true, assetClass: 'crypto', exchange: 'BINANCE', symbol };
 }
 
+function parseVerifiedObservedAt(value) {
+	if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+		const ms = value < 1e12 ? value * 1000 : value;
+		const date = new Date(ms);
+		return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+	}
+	if (typeof value === 'string') {
+		const trimmed = value.trim();
+		if (trimmed && /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(trimmed)) {
+			const normalized = trimmed.includes('T') ? trimmed : trimmed.replace(' ', 'T');
+			const date = new Date(normalized);
+			return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+		}
+	}
+	return null;
+}
+
+function normalizeObservedAtRaw(value) {
+	if (typeof value === 'string') {
+		const trimmed = value.trim();
+		return trimmed || null;
+	}
+	if (typeof value === 'number' && Number.isFinite(value)) {
+		return String(value);
+	}
+	return null;
+}
+
 async function fetchCryptoPrice(symbol, options = {}) {
 	const { parentSpan } = options;
 
@@ -281,6 +309,10 @@ async function fetchCryptoPrice(symbol, options = {}) {
 			? getPriceClient(options.timeoutMs)
 			: getPriceClient();
 		const data = await avgPriceClient.getAvgPrice({ symbol });
+		const fetchedAt = new Date().toISOString();
+		const intervalMinutes = Number.isInteger(data.mins) && data.mins > 0 ? data.mins : null;
+		const observedAt = parseVerifiedObservedAt(data.closeTime);
+		const observedAtRaw = normalizeObservedAtRaw(data.closeTime);
 		const price = data.price >= 1 ? round10(data.price, -2) : data.price;
 		let ticker;
 		const configuredTickerTimeoutMs = getRuntimeConfig().BINANCE_FETCH_TIMEOUT_MS;
@@ -324,12 +356,21 @@ async function fetchCryptoPrice(symbol, options = {}) {
 			symbol,
 			price,
 			assetClass: 'crypto',
+			source: 'binance',
+			measurementType: 'average_price',
+			observedAt,
+			observedAtRaw,
+			fetchedAt,
+			...(intervalMinutes !== null ? { intervalMinutes } : {}),
 			...(ticker ? {
+				changePeriod: '24h',
 				changePercent24h: ticker.changePercent,
 				highPrice24h: ticker.highPrice,
 				lowPrice24h: ticker.lowPrice,
 				quoteVolume24h: ticker.quoteVolume,
-			} : {}),
+			} : {
+				changePeriod: null,
+			}),
 			message: ticker ? `${baseMessage}\n${ticker.message}` : baseMessage,
 		};
 		if (options.useCache === true) priceQuoteCache.set(priceQuoteCache.PROVIDERS.CRYPTO, symbol, quote);
@@ -395,6 +436,10 @@ async function fetchEquityPrice(symbol, exchange, options = {}) {
 			timeoutMs,
 			...(signal ? { signal } : {}),
 		});
+		const fetchedAt = new Date().toISOString();
+		const isMarketOpen = typeof quote.isMarketOpen === 'boolean' ? quote.isMarketOpen : null;
+		const observedAtRaw = normalizeObservedAtRaw(quote.datetime);
+		const observedAt = parseVerifiedObservedAt(quote.datetime);
 		const price = quote.price >= 1 ? round10(quote.price, -2) : quote.price;
 		let changeStr = '';
 		if (quote.percentChange !== null && quote.percentChange !== undefined) {
@@ -411,6 +456,13 @@ async function fetchEquityPrice(symbol, exchange, options = {}) {
 			change: quote.change,
 			percentChange: quote.percentChange,
 			assetClass: 'equity',
+			source: 'twelve-data',
+			measurementType: 'quote',
+			observedAt,
+			observedAtRaw,
+			fetchedAt,
+			isMarketOpen,
+			changePeriod: null,
 			message,
 		};
 		if (options.useCache === true) priceQuoteCache.set(priceQuoteCache.PROVIDERS.EQUITY, cacheKey, result);

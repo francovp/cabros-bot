@@ -43,7 +43,7 @@
 						"name": "200 Success",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"pretradeCheck\": {\n    \"symbol\": \"BINANCE:BTCUSDT\",\n    \"normalized\": {\n      \"symbol\": \"BTCUSDT\",\n      \"exchange\": \"BINANCE\",\n      \"assetClass\": \"crypto\"\n    },\n    \"price\": {\n      \"available\": true,\n      \"price\": 65000,\n      \"assetClass\": \"crypto\",\n      \"symbol\": \"BTCUSDT\"\n    },\n    \"hitRate\": {\n      \"available\": true,\n      \"hitRatePercent\": 66.67,\n      \"winWindows\": 2,\n      \"evaluatedWindows\": 3,\n      \"sampleSize\": 5,\n      \"windowDays\": 7\n    },\n    \"requestId\": null,\n    \"generatedAt\": \"2026-08-30T12:00:00.000Z\",\n    \"durationMs\": 142\n  }\n}"
+						"body": "{\n  \"success\": true,\n  \"pretradeCheck\": {\n    \"symbol\": \"BINANCE:BTCUSDT\",\n    \"normalized\": {\n      \"symbol\": \"BTCUSDT\",\n      \"exchange\": \"BINANCE\",\n      \"assetClass\": \"crypto\"\n    },\n    \"price\": {\n      \"available\": true,\n      \"price\": 65000,\n      \"assetClass\": \"crypto\",\n      \"symbol\": \"BTCUSDT\",\n      \"source\": \"binance\",\n      \"measurementType\": \"average_price\",\n      \"observedAt\": null,\n      \"observedAtRaw\": null,\n      \"fetchedAt\": \"2026-08-30T11:59:59.900Z\",\n      \"intervalMinutes\": 5,\n      \"changePeriod\": \"24h\"\n    },\n    \"hitRate\": {\n      \"available\": true,\n      \"hitRatePercent\": 66.67,\n      \"winWindows\": 2,\n      \"evaluatedWindows\": 3,\n      \"sampleSize\": 5,\n      \"windowDays\": 7\n    },\n    \"requestId\": null,\n    \"generatedAt\": \"2026-08-30T12:00:00.000Z\",\n    \"durationMs\": 142\n  }\n}"
 					},
 					{
 						"name": "400 Invalid Symbol",
@@ -111,7 +111,7 @@
 						"name": "200 Success",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"pretradeCheck\": {\n    \"symbol\": \"NASDAQ:NVDA\",\n    \"normalized\": {\n      \"symbol\": \"NVDA\",\n      \"exchange\": \"NASDAQ\",\n      \"assetClass\": \"equity\"\n    },\n    \"price\": {\n      \"available\": true,\n      \"price\": 450.12,\n      \"change\": 6.55,\n      \"percentChange\": 1.5,\n      \"currency\": \"USD\",\n      \"assetClass\": \"equity\",\n      \"symbol\": \"NVDA\",\n      \"exchange\": \"NASDAQ\"\n    },\n    \"hitRate\": {\n      \"available\": false,\n      \"reason\": \"Signal outcome tracking is disabled.\"\n    },\n    \"requestId\": null,\n    \"generatedAt\": \"2026-08-30T12:00:00.000Z\",\n    \"durationMs\": 87\n  }\n}"
+						"body": "{\n  \"success\": true,\n  \"pretradeCheck\": {\n    \"symbol\": \"NASDAQ:NVDA\",\n    \"normalized\": {\n      \"symbol\": \"NVDA\",\n      \"exchange\": \"NASDAQ\",\n      \"assetClass\": \"equity\"\n    },\n    \"price\": {\n      \"available\": true,\n      \"price\": 450.12,\n      \"change\": 6.55,\n      \"percentChange\": 1.5,\n      \"currency\": \"USD\",\n      \"assetClass\": \"equity\",\n      \"symbol\": \"NVDA\",\n      \"exchange\": \"NASDAQ\",\n      \"source\": \"twelve-data\",\n      \"measurementType\": \"quote\",\n      \"observedAt\": null,\n      \"observedAtRaw\": \"2026-08-29\",\n      \"fetchedAt\": \"2026-08-30T11:59:59.950Z\",\n      \"isMarketOpen\": false,\n      \"changePeriod\": null\n    },\n    \"hitRate\": {\n      \"available\": false,\n      \"reason\": \"Signal outcome tracking is disabled.\"\n    },\n    \"requestId\": null,\n    \"generatedAt\": \"2026-08-30T12:00:00.000Z\",\n    \"durationMs\": 87\n  }\n}"
 					}
 				],
 				"event": [
