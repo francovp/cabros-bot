@@ -3,8 +3,12 @@
 const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 class StrategyResearchCache {
-	constructor() {
+	constructor({ maxEntries = 256 } = {}) {
+		if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) throw new RangeError('maxEntries must be a positive integer');
+		this.maxEntries = maxEntries;
 		this.cache = new Map();
+		this.expired = 0;
+		this.evicted = 0;
 	}
 
 	buildKey(toolName, params = {}) {
@@ -27,6 +31,7 @@ class StrategyResearchCache {
 		const entry = this.cache.get(key);
 		if (Date.now() > entry.expiresAt) {
 			this.cache.delete(key);
+			this.expired = Math.min(Number.MAX_SAFE_INTEGER, this.expired + 1);
 			return null;
 		}
 
@@ -34,8 +39,23 @@ class StrategyResearchCache {
 	}
 
 	set(key, data, ttlMs = DEFAULT_CACHE_TTL_MS) {
-		const expiresAt = Date.now() + ttlMs;
-		this.cache.set(key, { data, expiresAt });
+		const now = Date.now();
+		for (const [cachedKey, entry] of this.cache) {
+			if (now > entry.expiresAt) {
+				this.cache.delete(cachedKey);
+				this.expired = Math.min(Number.MAX_SAFE_INTEGER, this.expired + 1);
+			}
+		}
+		this.cache.delete(key);
+		if (this.cache.size >= this.maxEntries) {
+			this.cache.delete(this.cache.keys().next().value);
+			this.evicted = Math.min(Number.MAX_SAFE_INTEGER, this.evicted + 1);
+		}
+		this.cache.set(key, { data, expiresAt: now + ttlMs });
+	}
+
+	metrics() {
+		return { retained: this.cache.size, expired: this.expired, evicted: this.evicted };
 	}
 
 	delete(key) {
@@ -52,6 +72,7 @@ class StrategyResearchCache {
 		for (const [key, entry] of this.cache.entries()) {
 			if (now > entry.expiresAt) {
 				this.cache.delete(key);
+				this.expired = Math.min(Number.MAX_SAFE_INTEGER, this.expired + 1);
 			} else {
 				count += 1;
 			}
