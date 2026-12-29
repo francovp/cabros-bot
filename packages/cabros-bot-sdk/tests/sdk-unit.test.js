@@ -33,6 +33,22 @@ function createMockResponse({ status = 200, body = {}, headers = {} } = {}) {
 }
 
 describe('CabrosBotClient unit tests', () => {
+	test('round trips response validators across conditional polling', async () => {
+		const unchanged = createMockResponse({ status: 304, headers: { etag: '"v2"' } });
+		unchanged.text = jest.fn(() => { throw new Error('304 body must not be read'); });
+		const fetchImpl = jest.fn()
+			.mockResolvedValueOnce(createMockResponse({ body: { status: 'ok' }, headers: { etag: 'W/"v1"' } }))
+			.mockResolvedValueOnce(unchanged)
+			.mockResolvedValueOnce(createMockResponse({ body: { status: 'ok' } }));
+		const client = new CabrosBotClient({ baseUrl: 'https://bot.test', apiKey: 'key', fetchImpl });
+		const first = await client.getStatus();
+		expect(first.etag).toBe('W/"v1"');
+		const second = await client.getStatus({ ifNoneMatch: first.etag });
+		expect(fetchImpl.mock.calls[1][1].headers['If-None-Match']).toBe('W/"v1"');
+		expect(second).toMatchObject({ data: null, status: 304, etag: '"v2"', idempotencyReplay: false });
+		expect(unchanged.text).not.toHaveBeenCalled();
+		expect((await client.getStatus()).etag).toBeNull();
+	});
 	test.each([
 		['truncated JSON', '{"status":', 'application/json'],
 		['HTML proxy response', '<html>secret-body</html>', 'text/html'],
@@ -153,6 +169,7 @@ describe('CabrosBotClient unit tests', () => {
 			data: { success: true, idempotencyReplayed: true },
 			status: 200,
 			idempotencyReplay: true,
+			etag: null,
 		});
 	});
 
