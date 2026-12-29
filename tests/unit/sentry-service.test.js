@@ -1168,7 +1168,7 @@ describe('SentryService', () => {
 			service.captureFirestoreWriteMetric({ domain: 'alerts', status: 'success' });
 
 			expect(Sentry.metrics.count).toHaveBeenCalledWith('firestore_writes', 1, {
-				tags: {
+				attributes: {
 					domain: 'alerts',
 					status: 'success',
 				},
@@ -1183,7 +1183,7 @@ describe('SentryService', () => {
 			service.captureFirestoreWriteMetric({ domain: '', status: 'failure' });
 
 			expect(Sentry.metrics.count).toHaveBeenCalledWith('firestore_writes', 1, {
-				tags: {
+				attributes: {
 					domain: 'unknown',
 					status: 'failure',
 				},

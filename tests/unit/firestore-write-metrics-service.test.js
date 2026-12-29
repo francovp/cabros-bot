@@ -138,6 +138,31 @@ describe('FirestoreWriteMetricsService', () => {
 	// while every read query was rejected. Read health needs its own snapshot so
 	// it can drive `dependencies.firestore.ready` to false.
 	describe('read metrics', () => {
+		it('exports a read failure separately from genuine write metrics', () => {
+			const Sentry = require('@sentry/node');
+			const originalMetrics = Sentry.metrics;
+			const originalEnabled = sentryService.state.enabled;
+			const count = jest.fn();
+			Sentry.metrics = { count };
+			sentryService.state.enabled = true;
+			try {
+				service.recordReadFailure('alerts', 'unavailable');
+				expect(service.getSnapshot()).toBeNull();
+				expect(count).toHaveBeenCalledWith('firestore_read_failures', 1, { attributes: { domain: 'alerts' } });
+				service.recordReadFailure('untrusted-domain', 'unavailable');
+				expect(count).toHaveBeenCalledWith('firestore_read_failures', 1, { attributes: { domain: 'other' } });
+				service.recordReadSuccess('alerts');
+				service.recordWriteSuccess('alerts');
+				service.recordWriteFailure('alerts');
+				expect(count.mock.calls.filter(([name]) => name === 'firestore_writes')).toEqual([
+					['firestore_writes', 1, { attributes: { domain: 'alerts', status: 'success' } }],
+					['firestore_writes', 1, { attributes: { domain: 'alerts', status: 'failure' } }],
+				]);
+			} finally {
+				Sentry.metrics = originalMetrics;
+				sentryService.state.enabled = originalEnabled;
+			}
+		});
 		it('returns null until a read is recorded so an empty history is never evidence', () => {
 			expect(service.getReadSnapshot()).toBeNull();
 		});

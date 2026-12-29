@@ -369,7 +369,7 @@ class FirestoreWriteMetricsService {
 			this.lastReadErrorCategory = isFirestoreErrorCategory(category)
 				? category
 				: FIRESTORE_ERROR_CATEGORIES.UNKNOWN;
-			sentryService.captureFirestoreWriteMetric({ domain, status: 'read_failure' });
+			sentryService.captureFirestoreReadFailureMetric({ domain });
 		} catch (error) {
 			console.warn('[FirestoreWriteMetricsService] recordReadFailure failed:', error.message);
 		}
