@@ -398,3 +398,7 @@ pm2 restart deploy-watchdog --interpreter "$PREV_NODE" --update-env
 pm2 save
 ```
 Then confirm `GET /healthcheck` returns HTTP `200` and document the failure reason on issue #1638.
+
+## Firestore Sentry metrics
+
+`firestore_writes` counts instrumented write successes and failures. `firestore_read_failures` counts instrumented read failures only; successful reads are not exported, so it cannot measure a read failure rate. Its domain tag is allowlisted, with other values grouped as `other`. These are application observations, not Firestore billing or quota counts; an observation may include an unavailable or uninitialized client without a network operation.

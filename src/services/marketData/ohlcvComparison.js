@@ -300,7 +300,7 @@ function buildExpectedSet({
 	}
 	const cadence = expectedRange.cadence === undefined ? 'continuous' : expectedRange.cadence;
 	if (cadence !== 'continuous') {
-		throw new TypeError("options.expectedRange.cadence must be 'continuous'; use options.expectedKeys for session-aware markets");
+		throw new TypeError('options.expectedRange.cadence must be \'continuous\'; use options.expectedKeys for session-aware markets');
 	}
 	const symbol = normalizeSymbol(expectedRange.symbol !== undefined ? expectedRange.symbol : defaultSymbol);
 	const interval = normalizeInterval(expectedRange.interval !== undefined ? expectedRange.interval : defaultInterval);

@@ -995,12 +995,12 @@ class SentryService {
 	captureFirestoreWriteMetric({ domain, status }) {
 		if (!this.state.enabled) return;
 		try {
-			const tags = {
+			const attributes = {
 				domain: domain || 'unknown',
 				status: status === 'success' ? 'success' : 'failure',
 			};
 			if (Sentry.metrics && typeof Sentry.metrics.count === 'function') {
-				Sentry.metrics.count('firestore_writes', 1, { tags });
+				Sentry.metrics.count('firestore_writes', 1, { attributes });
 			}
 		} catch (error) {
 			// Never throw - monitoring failures should not affect application behavior
@@ -1008,6 +1008,22 @@ class SentryService {
 		}
 	}
 
+
+	/** Count instrumented read failures without mixing them into write metrics. */
+	captureFirestoreReadFailureMetric({ domain }) {
+		if (!this.state.enabled) return;
+		try {
+			const domains = new Set(['alerts', 'alertReplays', 'watchlistFeed', 'chatSubscriptions',
+				'binanceBracketOrders', 'trades', 'promptDrift', 'signalOutcomes', 'chatEnrollments',
+				'newsAnalysis', 'symbolAnalysis']);
+			const attributes = { domain: domains.has(domain) ? domain : 'other' };
+			if (Sentry.metrics && typeof Sentry.metrics.count === 'function') {
+				Sentry.metrics.count('firestore_read_failures', 1, { attributes });
+			}
+		} catch (error) {
+			console.warn(`[SentryService] Failed to capture Firestore read metric: ${error.message}`);
+		}
+	}
 
 	/**
 	 * Flush pending events (for graceful shutdown)
