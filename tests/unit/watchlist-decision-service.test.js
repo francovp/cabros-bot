@@ -62,6 +62,15 @@ function blockingCodes(item) {
 }
 
 describe('watchlist decision service', () => {
+	it.each([undefined, 'invalid', '2026-09-01T13:00:00.000Z'])('waits for a quote with unsafe observation time %s', async (observedAt) => {
+		const service = createWatchlistDecisionService(okProviders({
+			quoteProvider: async () => ({ price: 102, source: 'test', observedAt }),
+		}));
+		const { decisions: [item] } = await service.explainDecisions({ signals: [buySignal()] }, { nowMs: NOW_MS });
+		expect(item.decision).toBe('wait');
+		expect(blockingCodes(item)).toContain('QUOTE_TIME_UNTRUSTED');
+		if (observedAt !== '2026-09-01T13:00:00.000Z') expect(item.quote.observedAt).toBeNull();
+	});
 	it('explains an entry review for a supported BUY with observed levels', async () => {
 		const providers = okProviders();
 		const service = createWatchlistDecisionService(providers);
@@ -749,5 +758,184 @@ describe('default watchlist providers', () => {
 		await expect(providers.accountProvider()).resolves.toEqual({
 			BTC: { available: '0.5', locked: '0', ledgerQuantity: null, discrepancy: null },
 		});
+	});
+});
+
+describe('watchlist decision quote timestamp provenance (#1772)', () => {
+	it.each([
+		[undefined, null],
+		[null, null],
+		['', null],
+		['invalid', 'invalid'],
+		['2026-09-01 12:00:00', '2026-09-01 12:00:00'],
+	])('blocks missing, invalid, or timezone-naive observedAt (%s) without fabricating observedAt', async (observedAt, expectedRaw) => {
+		const service = createWatchlistDecisionService(okProviders({
+			quoteProvider: async () => ({ price: 102, source: 'twelve-data', observedAt }),
+		}));
+		const { decisions: [item] } = await service.explainDecisions({ signals: [buySignal({ exchange: 'NASDAQ', symbol: 'AAPL' })] }, { nowMs: NOW_MS });
+		expect(item.decision).toBe('wait');
+		expect(blockingCodes(item)).toContain('QUOTE_TIME_UNTRUSTED');
+		expect(item.quote.observedAt).toBeNull();
+		expect(item.evidence.quoteObservedAt).toBeNull();
+		expect(item.quote.observedAtRaw).toBe(expectedRaw);
+		expect(item.quote.timestampSource).toBe('unknown');
+	});
+
+	it('blocks quotes dated beyond acceptable future clock skew (> 60s)', async () => {
+		const futureIso = new Date(NOW_MS + 61 * 1000).toISOString();
+		const service = createWatchlistDecisionService(okProviders({
+			quoteProvider: async () => ({ price: 102, source: 'test', observedAt: futureIso }),
+		}));
+		const { decisions: [item] } = await service.explainDecisions({ signals: [buySignal()] }, { nowMs: NOW_MS });
+		expect(item.decision).toBe('wait');
+		expect(blockingCodes(item)).toContain('QUOTE_TIME_UNTRUSTED');
+		expect(item.quote.observedAt).toBe(futureIso);
+	});
+
+	it('allows quotes within acceptable future clock skew (<= 60s)', async () => {
+		const slightFutureIso = new Date(NOW_MS + 30 * 1000).toISOString();
+		const service = createWatchlistDecisionService(okProviders({
+			quoteProvider: async () => ({ price: 102, source: 'test', observedAt: slightFutureIso }),
+		}));
+		const { decisions: [item] } = await service.explainDecisions({ signals: [buySignal()] }, { nowMs: NOW_MS });
+		expect(item.decision).toBe('entry-review');
+		expect(blockingCodes(item)).toEqual([]);
+		expect(item.quote.observedAt).toBe(slightFutureIso);
+	});
+
+	it('labels default Binance mark-price receipt time without fabricating observedAt', async () => {
+		const providers = createDefaultProviders({
+			fetchMarkPrices: jest.fn(async () => ({ BTCUSDT: '102.50' })),
+		});
+		const quote = await providers.quoteProvider({ symbol: 'BTCUSDT', exchange: 'BINANCE' });
+		expect(quote.price).toBe(102.5);
+		expect(quote.observedAt).toBeNull();
+		expect(quote.observedAtRaw).toBeNull();
+		expect(quote.timestampSource).toBe('receipt');
+		expect(quote.source).toBe('binance');
+		expect(quote.isMarketOpen).toBeNull();
+		expect(Number.isFinite(Date.parse(quote.fetchedAt))).toBe(true);
+
+		const service = createWatchlistDecisionService(okProviders({
+			quoteProvider: async () => ({ ...quote, fetchedAt: NOW_ISO }),
+		}));
+		const { decisions: [item] } = await service.explainDecisions({ signals: [buySignal()] }, { nowMs: NOW_MS });
+		expect(item.decision).toBe('entry-review');
+		expect(item.quote.observedAt).toBeNull();
+		expect(item.evidence.quoteObservedAt).toBeNull();
+		expect(item.quote.fetchedAt).toBe(NOW_ISO);
+		expect(item.quote.timestampSource).toBe('receipt');
+	});
+
+	it('blocks stale or future-dated receipt timestamps on receipt-sourced quotes', async () => {
+		const staleReceipt = createWatchlistDecisionService(okProviders({
+			quoteProvider: async () => ({
+				price: 102,
+				source: 'binance',
+				observedAt: null,
+				fetchedAt: new Date(NOW_MS - 6 * 60 * 1000).toISOString(),
+				timestampSource: 'receipt',
+			}),
+		}));
+		const { decisions: [staleItem] } = await staleReceipt.explainDecisions({ signals: [buySignal()] }, { nowMs: NOW_MS });
+		expect(staleItem.decision).toBe('wait');
+		expect(blockingCodes(staleItem)).toContain('STALE_QUOTE');
+
+		const futureReceipt = createWatchlistDecisionService(okProviders({
+			quoteProvider: async () => ({
+				price: 102,
+				source: 'binance',
+				observedAt: null,
+				fetchedAt: new Date(NOW_MS + 2 * 60 * 1000).toISOString(),
+				timestampSource: 'receipt',
+			}),
+		}));
+		const { decisions: [futureItem] } = await futureReceipt.explainDecisions({ signals: [buySignal()] }, { nowMs: NOW_MS });
+		expect(futureItem.decision).toBe('wait');
+		expect(blockingCodes(futureItem)).toContain('QUOTE_TIME_UNTRUSTED');
+	});
+
+	it('preserves equity provenance, market state, and unknown/naive datetime handling in default adapter', async () => {
+		const getEquityQuote = jest.fn()
+			.mockResolvedValueOnce({ price: 180.5, datetime: null, isMarketOpen: false })
+			.mockResolvedValueOnce({ price: 181, datetime: '2026-09-01 11:59:00', isMarketOpen: true })
+			.mockResolvedValueOnce({ price: 182, datetime: '2026-09-01T08:00:00-04:00', isMarketOpen: true });
+		const providers = createDefaultProviders({
+			isSupportedEquityExchange: () => true,
+			getEquityQuote,
+		});
+
+		const undated = await providers.quoteProvider({ symbol: 'AAPL', exchange: 'NASDAQ' });
+		expect(undated).toEqual(expect.objectContaining({
+			price: 180.5,
+			observedAt: null,
+			observedAtRaw: null,
+			timestampSource: 'unknown',
+			source: 'twelve-data',
+			isMarketOpen: false,
+		}));
+
+		const naive = await providers.quoteProvider({ symbol: 'AAPL', exchange: 'NASDAQ' });
+		expect(naive).toEqual(expect.objectContaining({
+			price: 181,
+			observedAt: null,
+			observedAtRaw: '2026-09-01 11:59:00',
+			timestampSource: 'unknown',
+			source: 'twelve-data',
+			isMarketOpen: true,
+		}));
+
+		const explicit = await providers.quoteProvider({ symbol: 'AAPL', exchange: 'NASDAQ' });
+		expect(explicit).toEqual(expect.objectContaining({
+			price: 182,
+			observedAt: '2026-09-01T12:00:00.000Z',
+			observedAtRaw: '2026-09-01T08:00:00-04:00',
+			timestampSource: 'provider',
+			source: 'twelve-data',
+			isMarketOpen: true,
+		}));
+	});
+
+	it('respects explicit unknown/malformed receipt timestampSource and preserves observedAtRaw on invalid Date', async () => {
+		const explicitUnknown = createWatchlistDecisionService(okProviders({
+			quoteProvider: async () => ({
+				price: 102,
+				source: 'test',
+				observedAt: NOW_ISO,
+				timestampSource: 'unknown',
+			}),
+		}));
+		const { decisions: [unknownItem] } = await explicitUnknown.explainDecisions({ signals: [buySignal()] }, { nowMs: NOW_MS });
+		expect(unknownItem.decision).toBe('wait');
+		expect(unknownItem.quote.timestampSource).toBe('unknown');
+		expect(blockingCodes(unknownItem)).toContain('QUOTE_TIME_UNTRUSTED');
+
+		const malformedReceipt = createWatchlistDecisionService(okProviders({
+			quoteProvider: async () => ({
+				price: 102,
+				source: 'binance',
+				observedAt: NOW_ISO,
+				fetchedAt: null,
+				timestampSource: 'receipt',
+			}),
+		}));
+		const { decisions: [receiptItem] } = await malformedReceipt.explainDecisions({ signals: [buySignal()] }, { nowMs: NOW_MS });
+		expect(receiptItem.decision).toBe('wait');
+		expect(receiptItem.quote.timestampSource).toBe('unknown');
+		expect(blockingCodes(receiptItem)).toContain('QUOTE_TIME_UNTRUSTED');
+
+		const invalidDateWithRaw = createWatchlistDecisionService(okProviders({
+			quoteProvider: async () => ({
+				price: 102,
+				source: 'test',
+				observedAt: new Date('invalid'),
+				observedAtRaw: '2026-09-01 12:00:00',
+			}),
+		}));
+		const { decisions: [rawItem] } = await invalidDateWithRaw.explainDecisions({ signals: [buySignal()] }, { nowMs: NOW_MS });
+		expect(rawItem.decision).toBe('wait');
+		expect(rawItem.quote.observedAt).toBeNull();
+		expect(rawItem.quote.observedAtRaw).toBe('2026-09-01 12:00:00');
+		expect(blockingCodes(rawItem)).toContain('QUOTE_TIME_UNTRUSTED');
 	});
 });

@@ -25,10 +25,15 @@ const { tradeLedgerService, ENVIRONMENTS } = require('../trading/TradeLedgerServ
 const { binanceOrderService, deriveSymbolAssets } = require('../trading/BinanceOrderService');
 const SignalOutcomeService = require('../storage/SignalOutcomeService');
 const equityMarketDataService = require('../storage/EquityMarketDataService');
+const {
+	parseVerifiedObservedAt,
+	normalizeObservedAtRaw,
+} = require('../../controllers/commands/handlers/core/fetchPriceCryptoSymbol');
 
 const MAX_SIGNALS = 20;
 const MIN_SUPPORTED_HISTORY_SAMPLE = 10;
 const QUOTE_STALE_MS = 5 * 60 * 1000;
+const QUOTE_MAX_FUTURE_SKEW_MS = 60 * 1000;
 const SIGNAL_STALE_MS = 24 * 60 * 60 * 1000;
 const PRICE_MOVE_BAND_PERCENT = 0.5;
 
@@ -61,6 +66,7 @@ const OBSERVED_LEVEL_SOURCES = new Set([
 const REASON_PRECEDENCE = [
 	'QUOTE_UNAVAILABLE',
 	'STALE_QUOTE',
+	'QUOTE_TIME_UNTRUSTED',
 	'EXPIRED',
 	'STALE_SIGNAL',
 	'MISSING_DETECTED_AT',
@@ -338,7 +344,7 @@ function createWatchlistDecisionService(providers) {
 			await Promise.all([...new Set(signals.map((s) => `${s.exchange || ''}:${s.symbol}`))].map(async (key) => {
 				const signal = signals.find((s) => `${s.exchange || ''}:${s.symbol}` === key);
 				const raw = await callProviderSafely(quoteProvider, { symbol: signal.symbol, exchange: signal.exchange, signal: deadlineSignal });
-				quoteByKey.set(key, normalizeQuote(raw, nowMs));
+				quoteByKey.set(key, normalizeQuote(raw));
 			}));
 		}
 
@@ -380,7 +386,7 @@ function createWatchlistDecisionService(providers) {
 			accountMode,
 			accountFailed,
 			accountByAsset,
-			quote: quoteByKey.get(`${signal.exchange || ''}:${signal.symbol}`) || normalizeQuote(null, nowMs),
+			quote: quoteByKey.get(`${signal.exchange || ''}:${signal.symbol}`) || normalizeQuote(null),
 			history: historyByKey.get(JSON.stringify([signal.symbol, signal.exchange, signal.setupType, signal.side, horizon]))
 				|| normalizeHistory(null, horizon),
 			conflicting: conflictingKeys.has(`${signal.exchange || ''}:${signal.symbol}:${signal.timeframe || ''}`),
@@ -413,17 +419,57 @@ function createWatchlistDecisionService(providers) {
 	return { explainDecisions };
 }
 
-function normalizeQuote(raw, nowMs) {
-	if (!raw || typeof raw !== 'object') return { price: null, source: null, observedAt: null, observedAtMs: null };
+function parseVerifiedTimestampIso(value) {
+	if (value instanceof Date) {
+		const ms = value.getTime();
+		return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+	}
+	return parseVerifiedObservedAt(value);
+}
+
+function normalizeQuote(raw) {
+	const empty = {
+		price: null,
+		source: null,
+		observedAt: null,
+		observedAtMs: null,
+		observedAtRaw: null,
+		fetchedAt: null,
+		fetchedAtMs: null,
+		timestampSource: 'unknown',
+		isMarketOpen: null,
+	};
+	if (!raw || typeof raw !== 'object') return empty;
 	const price = positiveFiniteOrNull(raw.price);
-	if (price === null) return { price: null, source: null, observedAt: null, observedAtMs: null };
-	const parsed = raw.observedAt ? new Date(raw.observedAt).getTime() : NaN;
-	const observedAtMs = Number.isFinite(parsed) ? parsed : nowMs;
+	if (price === null) return empty;
+	const observedAt = parseVerifiedTimestampIso(raw.observedAt);
+	const observedAtMs = observedAt !== null ? Date.parse(observedAt) : null;
+	const observedAtRaw = raw.observedAtRaw !== undefined
+		? normalizeObservedAtRaw(raw.observedAtRaw)
+		: (raw.observedAt instanceof Date
+			? (Number.isFinite(raw.observedAt.getTime()) ? raw.observedAt.toISOString() : null)
+			: normalizeObservedAtRaw(raw.observedAt));
+	const fetchedAt = parseVerifiedTimestampIso(raw.fetchedAt);
+	const fetchedAtMs = fetchedAt !== null ? Date.parse(fetchedAt) : null;
+	let timestampSource = 'unknown';
+	if (raw.timestampSource === 'receipt') {
+		if (fetchedAtMs !== null) timestampSource = 'receipt';
+	} else if (raw.timestampSource === 'unknown') {
+		timestampSource = 'unknown';
+	} else if ((raw.timestampSource === undefined || raw.timestampSource === 'provider') && observedAtMs !== null) {
+		timestampSource = 'provider';
+	}
+	const isMarketOpen = typeof raw.isMarketOpen === 'boolean' ? raw.isMarketOpen : null;
 	return {
 		price,
 		source: optionalString(raw.source, 64),
-		observedAt: new Date(observedAtMs).toISOString(),
+		observedAt,
 		observedAtMs,
+		observedAtRaw,
+		fetchedAt,
+		fetchedAtMs,
+		timestampSource,
+		isMarketOpen,
 	};
 }
 
@@ -474,8 +520,17 @@ function buildDecision({ signal, nowMs, evaluatedAt, horizon, accountMode, accou
 	// Quote freshness.
 	if (quote.price === null) {
 		add('QUOTE_UNAVAILABLE', true, 'No current quote is available for this symbol.');
-	} else if (nowMs - quote.observedAtMs > QUOTE_STALE_MS) {
-		add('STALE_QUOTE', true, 'Current quote is older than the freshness limit.');
+	} else {
+		const freshnessTimeMs = quote.timestampSource === 'receipt'
+			? quote.fetchedAtMs
+			: (quote.timestampSource === 'provider' ? quote.observedAtMs : null);
+		if (freshnessTimeMs === null) {
+			add('QUOTE_TIME_UNTRUSTED', true, 'Quote observation time is missing, invalid, or lacks an explicit timezone; freshness cannot be verified.');
+		} else if (freshnessTimeMs - nowMs > QUOTE_MAX_FUTURE_SKEW_MS) {
+			add('QUOTE_TIME_UNTRUSTED', true, `Quote timestamp is more than ${QUOTE_MAX_FUTURE_SKEW_MS / 1000} seconds in the future; freshness cannot be verified.`);
+		} else if (nowMs - freshnessTimeMs > QUOTE_STALE_MS) {
+			add('STALE_QUOTE', true, 'Current quote is older than the freshness limit.');
+		}
 	}
 
 	// Levels.
@@ -569,7 +624,15 @@ function buildDecision({ signal, nowMs, evaluatedAt, horizon, accountMode, accou
 			quoteObservedAt: quote.observedAt,
 			evaluatedAt,
 		},
-		quote: { price: quote.price, source: quote.source, observedAt: quote.observedAt },
+		quote: {
+			price: quote.price,
+			source: quote.source,
+			observedAt: quote.observedAt,
+			observedAtRaw: quote.observedAtRaw,
+			fetchedAt: quote.fetchedAt,
+			timestampSource: quote.timestampSource,
+			isMarketOpen: quote.isMarketOpen,
+		},
 		priceMovement,
 		levels,
 		history: {
@@ -752,13 +815,32 @@ function createDefaultProviders(deps = {}) {
 			const prices = await fetchMarkPrices([symbol], resolveTraderEnvironment());
 			const price = positiveFiniteOrNull(prices && prices[symbol]);
 			if (price === null) return null;
-			return { price, observedAt: new Date().toISOString(), source: 'binance' };
+			return {
+				price,
+				observedAt: null,
+				observedAtRaw: null,
+				fetchedAt: new Date().toISOString(),
+				timestampSource: 'receipt',
+				source: 'binance',
+				isMarketOpen: null,
+			};
 		}
 		if (venue && isSupportedEquityExchange(venue)) {
 			const quote = await getEquityQuote({ symbol, exchange: venue });
 			const price = positiveFiniteOrNull(quote && quote.price);
 			if (price === null) return null;
-			return { price, observedAt: (quote && quote.datetime) || new Date().toISOString(), source: 'twelve-data' };
+			const fetchedAt = new Date().toISOString();
+			const observedAtRaw = normalizeObservedAtRaw(quote && quote.datetime);
+			const observedAt = parseVerifiedObservedAt(quote && quote.datetime);
+			return {
+				price,
+				observedAt,
+				observedAtRaw,
+				fetchedAt,
+				timestampSource: observedAt !== null ? 'provider' : 'unknown',
+				source: 'twelve-data',
+				isMarketOpen: typeof (quote && quote.isMarketOpen) === 'boolean' ? quote.isMarketOpen : null,
+			};
 		}
 		return null;
 	}
@@ -901,6 +983,8 @@ module.exports = {
 	WatchlistDecisionValidationError,
 	MAX_SIGNALS,
 	MIN_SUPPORTED_HISTORY_SAMPLE,
+	QUOTE_STALE_MS,
+	QUOTE_MAX_FUTURE_SKEW_MS,
 	VALID_HORIZONS,
 	ORDERING_EXPLANATION,
 };

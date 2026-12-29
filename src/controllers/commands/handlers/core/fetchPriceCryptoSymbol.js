@@ -699,6 +699,8 @@ module.exports = {
 	fetchSymbolPrice,
 	fetchSymbolsPrices,
 	parseSymbolList,
+	parseVerifiedObservedAt,
+	normalizeObservedAtRaw,
 	MAX_BATCH_SYMBOLS,
 	MAX_BATCH_DEADLINE_MS,
 };

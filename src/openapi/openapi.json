@@ -5968,13 +5968,17 @@
                           "evidence": {
                             "detectedAt": "2026-09-01T11:00:00.000Z",
                             "expiresAt": "2026-09-01T18:00:00.000Z",
-                            "quoteObservedAt": "2026-09-01T12:00:00.000Z",
+                            "quoteObservedAt": null,
                             "evaluatedAt": "2026-09-01T12:00:00.000Z"
                           },
                           "quote": {
                             "price": 102,
                             "source": "binance",
-                            "observedAt": "2026-09-01T12:00:00.000Z"
+                            "observedAt": null,
+                            "observedAtRaw": null,
+                            "fetchedAt": "2026-09-01T12:00:00.000Z",
+                            "timestampSource": "receipt",
+                            "isMarketOpen": null
                           },
                           "priceMovement": {
                             "referencePrice": 100,
@@ -6053,13 +6057,17 @@
                           "evidence": {
                             "detectedAt": "2026-09-01T11:00:00.000Z",
                             "expiresAt": "2026-09-01T18:00:00.000Z",
-                            "quoteObservedAt": "2026-09-01T12:00:00.000Z",
+                            "quoteObservedAt": null,
                             "evaluatedAt": "2026-09-01T12:00:00.000Z"
                           },
                           "quote": {
                             "price": 98,
                             "source": "binance",
-                            "observedAt": "2026-09-01T12:00:00.000Z"
+                            "observedAt": null,
+                            "observedAtRaw": null,
+                            "fetchedAt": "2026-09-01T12:00:00.000Z",
+                            "timestampSource": "receipt",
+                            "isMarketOpen": null
                           },
                           "priceMovement": {
                             "referencePrice": 100,
@@ -6155,7 +6163,11 @@
                           "quote": {
                             "price": null,
                             "source": null,
-                            "observedAt": null
+                            "observedAt": null,
+                            "observedAtRaw": null,
+                            "fetchedAt": null,
+                            "timestampSource": "unknown",
+                            "isMarketOpen": null
                           },
                           "priceMovement": {
                             "referencePrice": 100,
@@ -36655,6 +36667,7 @@
             "enum": [
               "QUOTE_UNAVAILABLE",
               "STALE_QUOTE",
+              "QUOTE_TIME_UNTRUSTED",
               "EXPIRED",
               "STALE_SIGNAL",
               "MISSING_DETECTED_AT",
@@ -36935,7 +36948,11 @@
         "required": [
           "price",
           "source",
-          "observedAt"
+          "observedAt",
+          "observedAtRaw",
+          "fetchedAt",
+          "timestampSource",
+          "isMarketOpen"
         ],
         "additionalProperties": false,
         "properties": {
@@ -36952,7 +36969,33 @@
           "observedAt": {
             "type": "string",
             "format": "date-time",
-            "nullable": true
+            "nullable": true,
+            "description": "Verified provider observation timestamp in ISO-8601 UTC. Null when missing, invalid, timezone-naive, or when only receipt time is available."
+          },
+          "observedAtRaw": {
+            "type": "string",
+            "nullable": true,
+            "description": "Raw provider observation timestamp string before timezone verification, or null when absent."
+          },
+          "fetchedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "UTC timestamp when the service received the quote response; distinct from provider observation time."
+          },
+          "timestampSource": {
+            "type": "string",
+            "enum": [
+              "provider",
+              "receipt",
+              "unknown"
+            ],
+            "description": "Provenance of the timestamp used for freshness validation (max future clock skew: 60s, max age: 300s). Unknown timestamps produce QUOTE_TIME_UNTRUSTED."
+          },
+          "isMarketOpen": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Provider-reported market open status when available (for example equities from Twelve Data); otherwise null."
           }
         }
       },
