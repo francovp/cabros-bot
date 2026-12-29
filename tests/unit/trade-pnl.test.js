@@ -227,5 +227,84 @@ describe('summarize', () => {
 		expect(summary.roiPct).toBeNull();
 		expect(summary.profitFactor).toBeNull();
 		expect(summary.winRate).toBeNull();
+		expect(summary.quoteAsset).toBeNull();
+		expect(summary.quoteAssets).toEqual([]);
+		expect(summary.mixedQuoteAssets).toBe(false);
+		expect(summary.quoteAssetComplete).toBe(true);
+		expect(summary.totalsByQuote).toEqual({});
+	});
+
+	it('separates mixed quote currencies (ETHUSDT + ETHBTC) and suppresses combined totals', () => {
+		const mixedQuoteFills = [
+			fill({ environment: 'demo', symbol: 'ETHUSDT', baseAsset: 'ETH', quoteAsset: 'USDT', side: 'BUY', price: '100', qty: '1', quoteQty: '100', commission: '0', commissionQuote: '0', binanceOrderId: '1', tradeId: 1 }),
+			fill({ environment: 'demo', symbol: 'ETHUSDT', baseAsset: 'ETH', quoteAsset: 'USDT', side: 'SELL', price: '110', qty: '1', quoteQty: '110', commission: '0', commissionQuote: '0', binanceOrderId: '2', tradeId: 2, filledAt: '2026-10-01T01:00:00.000Z' }),
+			fill({ environment: 'demo', symbol: 'ETHBTC', baseAsset: 'ETH', quoteAsset: 'BTC', side: 'BUY', price: '0.020', qty: '1', quoteQty: '0.020', commission: '0', commissionAsset: 'BTC', commissionQuote: '0', binanceOrderId: '3', tradeId: 3, filledAt: '2026-10-01T02:00:00.000Z' }),
+			fill({ environment: 'demo', symbol: 'ETHBTC', baseAsset: 'ETH', quoteAsset: 'BTC', side: 'SELL', price: '0.021', qty: '1', quoteQty: '0.021', commission: '0', commissionAsset: 'BTC', commissionQuote: '0', binanceOrderId: '4', tradeId: 4, filledAt: '2026-10-01T03:00:00.000Z' }),
+		];
+		const { roundTrips } = matchFifo(mixedQuoteFills);
+		expect(roundTrips).toHaveLength(2);
+		expect(roundTrips.find((r) => r.symbol === 'ETHUSDT').quoteAsset).toBe('USDT');
+		expect(roundTrips.find((r) => r.symbol === 'ETHBTC').quoteAsset).toBe('BTC');
+
+		const summary = summarize({ roundTrips, positions: [], groupBy: 'day' });
+		expect(summary.quoteAsset).toBeNull();
+		expect(summary.quoteAssets).toEqual(['BTC', 'USDT']);
+		expect(summary.mixedQuoteAssets).toBe(true);
+		expect(summary.quoteAssetComplete).toBe(true);
+		expect(summary.realizedPnl).toBeNull();
+		expect(summary.costBasisClosed).toBeNull();
+		expect(summary.roiPct).toBeNull();
+		expect(summary.totalFees).toBeNull();
+		expect(summary.unrealizedPnl).toBeNull();
+		expect(summary.profitFactor).toBeNull();
+		expect(summary.maxDrawdown).toBeNull();
+		expect(summary.equitySeries).toEqual([]);
+		expect(summary.tradeCount).toBe(2);
+		expect(summary.winRate).toBe(1);
+
+		expect(summary.totalsByQuote.USDT).toMatchObject({
+			quoteAsset: 'USDT',
+			quoteAssetComplete: true,
+			realizedPnl: '10',
+			costBasisClosed: '100',
+			roiPct: '10',
+		});
+		expect(summary.totalsByQuote.BTC).toMatchObject({
+			quoteAsset: 'BTC',
+			quoteAssetComplete: true,
+			realizedPnl: '0.001',
+			costBasisClosed: '0.02',
+			roiPct: '5',
+		});
+		expect(summary.groups).toHaveLength(1);
+		expect(summary.groups[0].mixedQuoteAssets).toBe(true);
+		expect(summary.groups[0].realizedPnl).toBeNull();
+		expect(summary.groups[0].byQuote.USDT.realizedPnl).toBe('10');
+		expect(summary.groups[0].byQuote.BTC.realizedPnl).toBe('0.001');
+	});
+
+	it('reports legacy fills with unresolved quoteAsset explicitly and suppresses combined totals', () => {
+		const legacyFills = [
+			fill({ symbol: 'ETHUSDT', quoteAsset: 'USDT', side: 'BUY', price: '100', qty: '1', quoteQty: '100', binanceOrderId: '1', tradeId: 1 }),
+			fill({ symbol: 'ETHUSDT', quoteAsset: 'USDT', side: 'SELL', price: '110', qty: '1', quoteQty: '110', binanceOrderId: '2', tradeId: 2, filledAt: '2026-10-01T01:00:00.000Z' }),
+			fill({ symbol: 'LEGACYPAIR', quoteAsset: null, side: 'BUY', price: '50', qty: '1', quoteQty: '50', binanceOrderId: '3', tradeId: 3, filledAt: '2026-10-01T02:00:00.000Z' }),
+		];
+		const { roundTrips, openLots } = matchFifo(legacyFills);
+		const positions = buildPositions(openLots, { LEGACYPAIR: '60' });
+		expect(positions[0].quoteAsset).toBeNull();
+
+		const summary = summarize({ roundTrips, positions });
+		expect(summary.quoteAsset).toBeNull();
+		expect(summary.quoteAssetComplete).toBe(false);
+		expect(summary.unresolvedQuotePositionCount).toBe(1);
+		expect(summary.realizedPnl).toBeNull();
+		expect(summary.unrealizedPnl).toBeNull();
+		expect(summary.totalsByQuote.USDT.realizedPnl).toBe('10');
+		expect(summary.totalsByQuote.UNKNOWN).toMatchObject({
+			quoteAsset: null,
+			quoteAssetComplete: false,
+			unrealizedPnl: null,
+			openPositionCount: 1,
+		});
 	});
 });

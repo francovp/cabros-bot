@@ -17,6 +17,10 @@
 			all: 'all dates',
 			incomplete: 'Fees incomplete',
 			truncated: 'Data truncated',
+			mixedQuote: 'Mixed quote currencies — combined totals suppressed; see per-currency breakdown below.',
+			unresolvedQuote: 'Some fills lack a resolved quote currency — combined totals suppressed.',
+			quote: 'Quote',
+			byQuote: 'Totals by quote currency',
 			net: 'Net P&L',
 			realized: 'Realized P&L',
 			unrealized: 'Unrealized P&L',
@@ -69,6 +73,10 @@
 			all: 'todas las fechas',
 			incomplete: 'Comisiones incompletas',
 			truncated: 'Datos truncados',
+			mixedQuote: 'Monedas de cotización mixtas — totales combinados omitidos; revise el desglose por moneda.',
+			unresolvedQuote: 'Algunos fills no tienen moneda de cotización resuelta — totales combinados omitidos.',
+			quote: 'Moneda',
+			byQuote: 'Totales por moneda de cotización',
 			net: 'P&L neto',
 			realized: 'P&L realizado',
 			unrealized: 'P&L no realizado',
@@ -210,6 +218,15 @@
 			wrap.append(node('p', `${t.empty} ${scope}`, 'empty-state'));
 			return wrap;
 		}
+		if (summary.quoteAsset) {
+			wrap.children[wrap.children.length - 1].textContent = `${state.environment} · ${summary.quoteAsset} · ${state.from || t.all} – ${state.to || t.all}`;
+		}
+		if (summary.mixedQuoteAssets) {
+			wrap.append(node('p', t.mixedQuote, 'selftest-notice'));
+		}
+		if (summary.quoteAssetComplete === false) {
+			wrap.append(node('p', t.unresolvedQuote, 'selftest-notice'));
+		}
 		if (!summary.feesComplete || (state.trades?.trades || []).some((trade) => trade.feesComplete === false)
 			|| (state.positions?.positions || []).some((position) => position.feesComplete === false)) {
 			wrap.append(node('p', t.incomplete, 'selftest-notice'));
@@ -240,6 +257,15 @@
 			dl.append(dt, dd);
 		});
 		wrap.append(dl);
+
+		const quoteBuckets = summary.totalsByQuote && typeof summary.totalsByQuote === 'object'
+			? Object.entries(summary.totalsByQuote).map(([key, bucket]) => ({
+				key,
+				...bucket,
+				quoteLabel: bucket.quoteAsset || key,
+			}))
+			: [];
+		const showQuoteBreakdown = quoteBuckets.length > 0 && (summary.mixedQuoteAssets || summary.quoteAssetComplete === false || quoteBuckets.length > 1);
 
 		const table = (title, rows, columns, sort, onSort) => {
 			const section = node('section', undefined, 'measured-table-section');
@@ -282,6 +308,23 @@
 			return section;
 		};
 
+		if (showQuoteBreakdown) {
+			wrap.append(table(
+				t.byQuote,
+				quoteBuckets,
+				[
+					[t.quote, 'quoteLabel'],
+					[t.tradeCount, 'tradeCount'],
+					[t.realized, 'realizedPnl'],
+					[t.unrealized, 'unrealizedPnl'],
+					[t.net, 'netPnl'],
+					[t.roi, 'roiPct'],
+					[t.win, 'winRate'],
+					[t.fees, 'totalFees'],
+				],
+			));
+		}
+
 		[['equity', 'equityChart', 'equity'], ['daily', 'columnChart', 'daily'], ['underwater', 'drawdownChart', 'drawdown']].forEach(([title, method, key]) => {
 			const section = table(t[title], series, [[t.date, 'date'], [t.value, key]]);
 			if (series.length && typeof charts?.[method] === 'function') {
@@ -294,7 +337,7 @@
 		const attribution = table(
 			t.attribution,
 			groups,
-			[[t.symbol, 'key'], [t.tradeCount, 'tradeCount'], [t.pnl, 'realizedPnl'], [t.roi, 'roiPct'], [t.win, 'winRate'], [t.fees, 'totalFees']],
+			[[t.symbol, 'key'], [t.quote, 'quoteAsset'], [t.tradeCount, 'tradeCount'], [t.pnl, 'realizedPnl'], [t.roi, 'roiPct'], [t.win, 'winRate'], [t.fees, 'totalFees']],
 			attributionSort,
 			onAttributionSort,
 		);
@@ -311,14 +354,14 @@
 			});
 			attribution.append(tabs);
 		}
-		if (groups.length && typeof charts?.barChart === 'function') {
+		if (groups.length && !summary.mixedQuoteAssets && summary.quoteAssetComplete !== false && typeof charts?.barChart === 'function') {
 			attribution.append(node('p', t.approx, 'trading-panel-note'), charts.barChart(groups.map((group) => ({ label: group.key, value: group.realizedPnl })), { label: t.attribution }));
 		}
 		wrap.append(attribution);
 
 		const positions = state.positions?.positions || [];
-		const exposure = table(t.positions, positions, [[t.symbol, 'symbol'], [t.qty, 'qty'], [t.cost, 'costBasis'], [t.mark, 'markPrice'], [t.unrealized, 'unrealizedPnl']]);
-		if (positions.length && typeof charts?.donutChart === 'function') {
+		const exposure = table(t.positions, positions, [[t.symbol, 'symbol'], [t.quote, 'quoteAsset'], [t.qty, 'qty'], [t.cost, 'costBasis'], [t.mark, 'markPrice'], [t.unrealized, 'unrealizedPnl']]);
+		if (positions.length && !summary.mixedQuoteAssets && summary.quoteAssetComplete !== false && typeof charts?.donutChart === 'function') {
 			exposure.append(node('p', t.approx, 'trading-panel-note'), charts.donutChart(positions.map((position) => ({ label: position.symbol, value: position.costBasis })), { label: t.positions }));
 		}
 		wrap.append(exposure);
@@ -329,6 +372,7 @@
 			[
 				[t.exit, 'exitAt'],
 				[t.symbol, 'symbol'],
+				[t.quote, 'quoteAsset'],
 				[t.origin, 'origin'],
 				[t.setup, 'setupType'],
 				[t.qty, 'qty'],
@@ -423,7 +467,7 @@
 		});
 		button('CSV', () => {
 			if (!latest || !download || !csv) return;
-			const columns = ['exitAt', 'symbol', 'origin', 'setupType', 'qty', 'entryPrice', 'exitPrice', 'realizedPnl', 'roiPct', 'rMultiple', 'fees', 'feesComplete', 'holdMs', 'alertIds']
+			const columns = ['exitAt', 'symbol', 'quoteAsset', 'origin', 'setupType', 'qty', 'entryPrice', 'exitPrice', 'realizedPnl', 'roiPct', 'rMultiple', 'fees', 'feesComplete', 'holdMs', 'alertIds']
 				.map((key) => ({ key, label: key }));
 			download('trades.csv', csv(latest.trades?.trades || [], columns), 'text/csv');
 		});
