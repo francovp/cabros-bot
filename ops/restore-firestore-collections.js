@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const { createHash } = require('crypto');
 const path = require('path');
 const readline = require('readline');
 const admin = require('firebase-admin');
@@ -579,7 +580,7 @@ async function assertCollectionsEmpty(firestore, collectionNames) {
 	}
 }
 
-async function validateManifest(inputDir) {
+async function validateManifest(inputDir, selectedCollections = null) {
 	const manifestPath = path.join(inputDir, 'manifest.json');
 	if (!fs.existsSync(manifestPath)) {
 		throw new Error(`Completed manifest.json is required for auto-discovered restores: ${manifestPath}`);
@@ -596,6 +597,9 @@ async function validateManifest(inputDir) {
 		throw new Error('Invalid manifest.json: collections must be an object');
 	}
 
+	if (manifest.version !== undefined && manifest.version !== 2) {
+		throw new Error('Unsupported manifest version');
+	}
 	const entries = Object.entries(manifest.collections);
 	if (entries.length === 0) {
 		throw new Error('Invalid manifest.json: collections must not be empty');
@@ -614,9 +618,20 @@ async function validateManifest(inputDir) {
 			throw new Error(`Invalid manifest document count for ${collectionName}`);
 		}
 
+		if (manifest.version === 2 && !/^[a-f0-9]{64}$/.test(metadata?.sha256 || '')) {
+			throw new Error(`Invalid SHA256 digest for ${collectionName}`);
+		}
+		expectedTotal += expectedCount;
+		if (selectedCollections && !selectedCollections.includes(collectionName)) continue;
 		const filePath = path.join(inputDir, `${collectionName}.jsonl`);
 		if (!fs.existsSync(filePath)) {
 			throw new Error(`Manifest collection file not found: ${filePath}`);
+		}
+
+		if (manifest.version === 2) {
+			const hash = createHash('sha256');
+			for await (const chunk of fs.createReadStream(filePath)) hash.update(chunk);
+			if (hash.digest('hex') !== metadata.sha256) throw new Error(`SHA256 digest mismatch for ${collectionName}`);
 		}
 
 		let actualCount = 0;
@@ -640,14 +655,16 @@ async function validateManifest(inputDir) {
 		if (actualCount !== expectedCount) {
 			throw new Error(`Manifest document count mismatch for ${collectionName}: expected ${expectedCount}, found ${actualCount}`);
 		}
-		expectedTotal += expectedCount;
 	}
 
 	if (!Number.isSafeInteger(manifest.totalDocuments) || manifest.totalDocuments !== expectedTotal) {
 		throw new Error(`Manifest document count mismatch: expected total ${manifest.totalDocuments}, found ${expectedTotal}`);
 	}
 
-	return collectionNames;
+	if (selectedCollections && selectedCollections.some((name) => !collectionNames.includes(name))) {
+		throw new Error('Requested collection missing from manifest');
+	}
+	return { collectionNames, integrity: manifest.version === 2 ? 'sha256' : 'count-only' };
 }
 
 async function refreshCollectionTtls(firestore, collectionNames, options = {}) {
@@ -763,16 +780,23 @@ async function runRestore(options = {}) {
 	const hasExplicitCollections = Array.isArray(options.collections) && options.collections.length > 0;
 
 	let targetCollections = options.collections;
+	let integrity = 'unverified';
 	if (hasExplicitCollections) {
 		targetCollections = normalizeCollectionList(options.collections);
+		if (fs.existsSync(path.join(inputDir, 'manifest.json'))) {
+			({ integrity } = await validateManifest(inputDir, targetCollections));
+		}
 	} else {
-		targetCollections = await validateManifest(inputDir);
+		const validated = await validateManifest(inputDir);
+		targetCollections = validated.collectionNames;
+		integrity = validated.integrity;
 	}
 
 	const results = {
 		restoredAt: new Date().toISOString(),
 		inputDir,
 		dryRun: isDryRun,
+		integrity,
 		collections: {},
 		totalDocuments: 0,
 	};
@@ -830,6 +854,7 @@ async function main() {
 
 	console.log(JSON.stringify({
 		event: 'firestore_restore_completed',
+		integrity: results.integrity,
 		totalDocuments: results.totalDocuments,
 		collections: Object.keys(results.collections).map((k) => ({
 			name: k,

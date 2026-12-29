@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const { createHash } = require('crypto');
 const path = require('path');
 const admin = require('firebase-admin');
 
@@ -206,6 +207,7 @@ async function exportCollection(firestore, collectionName, options = {}) {
 	let count = 0;
 	let lastDocument = null;
 	let writeStream = null;
+	const hash = createHash('sha256');
 
 	if (!isDryRun && outputFilePath) {
 		const dir = path.dirname(outputFilePath);
@@ -231,7 +233,9 @@ async function exportCollection(firestore, collectionName, options = {}) {
 				count += 1;
 				if (writeStream) {
 					const record = serializeDocument(doc);
-					if (!writeStream.write(JSON.stringify(record) + '\n')) {
+					const line = JSON.stringify(record) + '\n';
+					hash.update(line, 'utf8');
+					if (!writeStream.write(line)) {
 						await new Promise((resolve, reject) => {
 							const onDrain = () => {
 								writeStream.removeListener('error', onError);
@@ -263,6 +267,7 @@ async function exportCollection(firestore, collectionName, options = {}) {
 		collection: collectionName,
 		documentCount: count,
 		file: outputFilePath || null,
+		...(writeStream ? { sha256: hash.digest('hex') } : {}),
 	};
 }
 
@@ -312,6 +317,7 @@ async function runExport(options = {}) {
 
 	const firestore = opts.firestore || initializeFirestore(opts.projectId);
 	const results = {
+		version: 2,
 		exportedAt: new Date().toISOString(),
 		projectId: opts.projectId || process.env.FIREBASE_PROJECT_ID || 'unknown',
 		dryRun: opts.dryRun,

@@ -120,7 +120,7 @@ Managed restores fail closed unless `FIRESTORE_RESTORE_TARGET_MODE` is `dedicate
 
 Restores documents from local JSONL export files with automatic batching (up to 400 items and a conservative estimated 8 MiB request-size budget per commit) and type deserialization:
 
-When `--collections` is omitted, `manifest.json` is required. The restore validates every listed JSONL file, its parseability, and its document count before writing any document. Use `--collections` explicitly to restore a deliberately selected file without manifest discovery.
+When `--collections` is omitted, `manifest.json` is required. Version 2 manifests include a SHA-256 digest of the exact bytes of each JSONL file. Restore verifies every selected file against the manifest, checks document counts and validates records before any write, including when `--collections` is specified. A version 2 manifest with a missing or invalid digest is rejected. Legacy manifests remain supported and are reported as `count-only`; explicit files without a manifest are reported as `unverified`. The digest detects accidental changes only when the manifest is trusted; it is not a signature and cannot authenticate a backup. Keep backup files and their manifest unchanged throughout validation and restore.
 
 ```bash
 # Validate input files and document count without modifying Firestore (Dry Run)
