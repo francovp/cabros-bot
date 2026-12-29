@@ -411,7 +411,7 @@ function createBinanceBracketOrderStorageService({
 				recordReadSuccess();
 				const existing = existingSnap?.exists ? (existingSnap.data() || {}) : {};
 				const terminal = existing.terminalAt !== undefined || isTerminalOrderList(existing.orderList || {});
-				if (terminal) {
+				if (terminal && existing.pendingCancelReconcile !== true) {
 					update.expiresAt = new Date(timestamp.getTime() + TERMINAL_RETENTION_MS);
 				}
 			}

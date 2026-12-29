@@ -113,6 +113,25 @@ function sanitizeErrorCode(error, fallback = 'cancel_failed') {
 	return String(raw).trim().slice(0, 80) || fallback;
 }
 
+function resolveWorkingEntryReport(orderList, record) {
+	const reports = Array.isArray(orderList?.orderReports) ? orderList.orderReports : [];
+	const expectedOrderId = record?.cancelReconciliation?.workingOrderId ?? null;
+	const expectedClientOrderId = record?.cancelReconciliation?.workingClientOrderId || null;
+	if (expectedOrderId !== null || expectedClientOrderId) {
+		const matched = reports.find((report) => (
+			(expectedOrderId !== null && report?.orderId !== undefined && report?.orderId !== null && String(report.orderId) === String(expectedOrderId))
+			|| (expectedClientOrderId && typeof report?.clientOrderId === 'string' && report.clientOrderId === expectedClientOrderId)
+		)) || null;
+		if (matched) return matched;
+	}
+	const entrySide = String(record?.request?.side || 'BUY').toUpperCase();
+	const candidates = reports.filter((report) => (
+		String(report?.type || '').toUpperCase() === 'LIMIT'
+		&& String(report?.side || '').toUpperCase() === entrySide
+	));
+	return candidates.length === 1 ? candidates[0] : null;
+}
+
 /**
  * Returns true only when the authoritative order list is terminal, hydrated,
  * has zero fills across every report, and the working entry order is in a
@@ -131,26 +150,28 @@ function isConfirmedCancelledEntry(orderList, record) {
 		if (executedUnits === null || executedUnits > 0n) return false;
 	}
 
-	const expectedOrderId = record?.cancelReconciliation?.workingOrderId ?? null;
-	const expectedClientOrderId = record?.cancelReconciliation?.workingClientOrderId || null;
-	let workingReport = null;
-	if (expectedOrderId !== null || expectedClientOrderId) {
-		workingReport = reports.find((report) => (
-			(expectedOrderId !== null && report?.orderId !== undefined && report?.orderId !== null && String(report.orderId) === String(expectedOrderId))
-			|| (expectedClientOrderId && typeof report?.clientOrderId === 'string' && report.clientOrderId === expectedClientOrderId)
-		)) || null;
-	}
-	if (!workingReport) {
-		const entrySide = String(record?.request?.side || 'BUY').toUpperCase();
-		const candidates = reports.filter((report) => (
-			String(report?.type || '').toUpperCase() === 'LIMIT'
-			&& String(report?.side || '').toUpperCase() === entrySide
-		));
-		if (candidates.length !== 1) return false;
-		workingReport = candidates[0];
-	}
+	const workingReport = resolveWorkingEntryReport(orderList, record);
+	if (!workingReport) return false;
 
 	return CANCELLED_ORDER_STATUSES.has(String(workingReport?.status || '').toUpperCase());
+}
+
+/**
+ * Returns true only when an order list provides authoritative evidence that
+ * the working entry was NOT cancelled (observed fills or hydrated terminal
+ * FILLED/REJECTED working report with valid executedQty).
+ */
+function isConfirmedNotCancelledEntry(orderList, record) {
+	if (!orderList || typeof orderList !== 'object') return false;
+	if (hasAnyOrderListFills(orderList)) return true;
+	if (orderList.reportReadUnavailable === true || orderList.reportReadMissing === true) return false;
+	const reports = Array.isArray(orderList.orderReports) ? orderList.orderReports : [];
+	if (reports.length === 0) return false;
+	const workingReport = resolveWorkingEntryReport(orderList, record);
+	if (!workingReport) return false;
+	if (toUnits(workingReport?.executedQty) === null) return false;
+	const status = String(workingReport?.status || '').toUpperCase();
+	return status === 'FILLED' || status === 'REJECTED';
 }
 
 /**
@@ -721,7 +742,7 @@ function createBracketOrderReconciler({
 									expiresAtMs: record?.cancelReconciliation?.expiresAtMs ?? null,
 									baseMeta: record?.cancelReconciliation || null,
 								});
-							} else {
+							} else if (isConfirmedNotCancelledEntry(orderList, record)) {
 								const notCancelledMeta = {
 									...(record?.cancelReconciliation || {}),
 									state: CANCEL_RECONCILE_STATES.NOT_CANCELLED,
@@ -733,6 +754,11 @@ function createBracketOrderReconciler({
 									pendingCancelReconcile: false,
 									cancelReconciliation: notCancelledMeta,
 								});
+							} else {
+								// Terminal header without sufficient hydrated report evidence: keep
+								// cancellation pending until authoritative reports confirm outcome.
+								summary.expiredCancelPending += 1;
+								stats.ordersExpiredCancelPending += 1;
 							}
 						} else if (hasAnyOrderListFills(orderList)) {
 							const notCancelledMeta = {

@@ -996,5 +996,118 @@ describe('BRACKET_LIMIT opt-in entry TTL expiry (#1647)', () => {
 				lastErrorCode: 'BINANCE_QUERY_FAILED',
 			});
 		});
+
+		test('keeps cancellation pending when terminal list has unavailable report hydration', async () => {
+			enableTtlEnv();
+			const openList = makeOpenBracketOrderList();
+			const unhydratedTerminalList = {
+				...makeCancelledBracketOrderList(),
+				reportReadUnavailable: true,
+			};
+			const cancelledList = makeCancelledBracketOrderList();
+			const { storage } = makeInMemoryBracketStorage();
+			await storage.recordOrderList({
+				environment: 'demo',
+				symbol: 'BTCUSDT',
+				request: { origin: 'auto_trade', side: 'BUY', entryExpiresAt: new Date(1_700_005_000_000).toISOString() },
+				orderList: openList,
+			});
+
+			const cancelOrderIfNew = jest.fn().mockResolvedValue({
+				success: true,
+				cancelled: true,
+				order: { orderId: 101, status: 'CANCELED' },
+			});
+			const getOrders = jest.fn()
+				// Sweep 1: ack + unhydrated terminal response
+				.mockResolvedValueOnce({ origin: 'auto_trade', orderList: openList })
+				.mockResolvedValueOnce({ origin: 'auto_trade', orderList: unhydratedTerminalList })
+				// Sweep 2: still unhydrated terminal list -> must stay pending
+				.mockResolvedValueOnce({ origin: 'auto_trade', orderList: unhydratedTerminalList })
+				// Sweep 3: hydrated terminal cancelled list -> now confirm
+				.mockResolvedValueOnce({ origin: 'auto_trade', orderList: cancelledList });
+			const onStaleEntryCancelled = jest.fn().mockResolvedValue();
+
+			const reconciler = createBracketOrderReconciler({
+				orderService: { getOrders, cancelOrderIfNew },
+				bracketStorage: storage,
+				tradeLedger: { isEnabled: () => false, isConfigured: () => false },
+				portfolioRiskGuard: { refreshStatus: jest.fn().mockResolvedValue({}) },
+				onStaleEntryCancelled,
+				getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+				now: () => 1_700_010_000_000,
+				log: { info: jest.fn(), warn: jest.fn() },
+			});
+
+			const sweep1 = await reconciler.runSweep({ currentTime: 1_700_010_000_000 });
+			expect(sweep1.expiredCancelled).toBe(0);
+			expect(sweep1.expiredCancelPending).toBe(1);
+
+			const sweep2 = await reconciler.runSweep({ currentTime: 1_700_010_060_000 });
+			expect(cancelOrderIfNew).toHaveBeenCalledTimes(1);
+			expect(sweep2.expiredCancelled).toBe(0);
+			expect(sweep2.expiredCancelPending).toBe(1);
+			expect(onStaleEntryCancelled).not.toHaveBeenCalled();
+
+			const stillPending = await storage.getBracketOrder({ environment: 'demo', listClientOrderId: 'list-ttl-1' });
+			expect(stillPending.pendingCancelReconcile).toBe(true);
+			expect(stillPending.expiresAt).toBeNull();
+			expect(stillPending.cancelReconciliation.state).toBe('PENDING_CONFIRMATION');
+
+			const sweep3 = await reconciler.runSweep({ currentTime: 1_700_010_120_000 });
+			expect(cancelOrderIfNew).toHaveBeenCalledTimes(1);
+			expect(sweep3.expiredCancelled).toBe(1);
+			expect(sweep3.expiredCancelPending).toBe(0);
+			expect(onStaleEntryCancelled).toHaveBeenCalledTimes(1);
+		});
+
+		test('preserves expiresAt null when fill reconciliation completes while cancel reconciliation is still pending', async () => {
+			enableTtlEnv();
+			const openList = makeOpenBracketOrderList();
+			// Terminal header with zero fills, but entry status is still NEW (unconfirmed cancel)
+			const unconfirmedTerminalList = makeCancelledBracketOrderList({
+				workingStatus: 'NEW',
+				workingExecutedQty: '0.00000000',
+			});
+			const { storage } = makeInMemoryBracketStorage();
+			await storage.recordOrderList({
+				environment: 'demo',
+				symbol: 'BTCUSDT',
+				request: { origin: 'auto_trade', side: 'BUY', entryExpiresAt: new Date(1_700_005_000_000).toISOString() },
+				orderList: openList,
+			});
+
+			const cancelOrderIfNew = jest.fn().mockResolvedValue({
+				success: true,
+				cancelled: true,
+				order: { orderId: 101, status: 'CANCELED' },
+			});
+			const getOrders = jest.fn()
+				.mockResolvedValueOnce({ origin: 'auto_trade', orderList: openList })
+				.mockResolvedValueOnce({ origin: 'auto_trade', orderList: unconfirmedTerminalList });
+			const reconciler = createBracketOrderReconciler({
+				orderService: { getOrders, cancelOrderIfNew },
+				bracketStorage: storage,
+				tradeLedger: {
+					isEnabled: () => true,
+					isConfigured: () => true,
+					recordOrderFills: jest.fn(),
+				},
+				portfolioRiskGuard: { refreshStatus: jest.fn().mockResolvedValue({}) },
+				onStaleEntryCancelled: jest.fn(),
+				getBinanceConfig: () => ({ enabled: true, environment: 'demo' }),
+				now: () => 1_700_010_000_000,
+				log: { info: jest.fn(), warn: jest.fn() },
+			});
+
+			const summary = await reconciler.runSweep({ currentTime: 1_700_010_000_000 });
+			expect(summary.expiredCancelled).toBe(0);
+			expect(summary.expiredCancelPending).toBe(1);
+
+			const stored = await storage.getBracketOrder({ environment: 'demo', listClientOrderId: 'list-ttl-1' });
+			expect(stored.pendingFillReconcile).toBe(false);
+			expect(stored.pendingCancelReconcile).toBe(true);
+			expect(stored.expiresAt).toBeNull();
+		});
 	});
 });
