@@ -579,6 +579,10 @@ describe('Firestore Backup & Export Tooling', () => {
 			const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 			expect(manifest.totalDocuments).toBe(2);
 			expect(manifest.collections.alerts).toBeDefined();
+			expect(manifest.version).toBe(2);
+			expect(manifest.collections.alerts.sha256).toBe(require('crypto').createHash('sha256').update(fs.readFileSync(path.join(tempDir, 'alerts.jsonl'))).digest('hex'));
+			const restored = await runRestore({ inputDir: tempDir, dryRun: true, collections: ['alerts'] });
+			expect(restored.integrity).toBe('sha256');
 		});
 	});
 
@@ -948,6 +952,66 @@ describe('Firestore Backup & Export Tooling', () => {
 			const saved = mockBatch.set.mock.calls[0][1];
 			expect(saved.retentionPolicy).toBe('archive');
 			expect(saved).not.toHaveProperty('expiresAt');
+		});
+
+		it('rejects altered JSONL against a versioned manifest even with explicit selection', async () => {
+			const original = '{"__id":"a","data":{"close":100}}\n';
+			const altered = '{"__id":"a","data":{"close":900}}\n';
+			const digest = require('crypto').createHash('sha256').update(original).digest('hex');
+			fs.writeFileSync(path.join(tempDir, 'alerts.jsonl'), altered);
+			fs.writeFileSync(path.join(tempDir, 'manifest.json'), JSON.stringify({
+				version: 2, totalDocuments: 1, collections: { alerts: { documentCount: 1, sha256: digest } },
+			}));
+			await expect(runRestore({ inputDir: tempDir, collections: ['alerts'], dryRun: true })).rejects.toThrow(/digest|sha256|integrity/i);
+		});
+
+		it.each([
+			['truncated', Buffer.from('{"__id":"a"')],
+			['corrupted bytes', Buffer.from([0xff, 0xfe, 0x0a])],
+		])('rejects %s versioned backup before writing', async (_description, altered) => {
+			const original = '{"__id":"a","data":{}}\n';
+			const sha256 = require('crypto').createHash('sha256').update(original).digest('hex');
+			fs.writeFileSync(path.join(tempDir, 'alerts.jsonl'), altered);
+			fs.writeFileSync(path.join(tempDir, 'manifest.json'), JSON.stringify({ version: 2, totalDocuments: 1, collections: { alerts: { documentCount: 1, sha256 } } }));
+			const firestore = { batch: jest.fn(), collection: jest.fn() };
+			await expect(runRestore({ inputDir: tempDir, firestore })).rejects.toThrow(/digest/i);
+			expect(firestore.batch).not.toHaveBeenCalled();
+		});
+
+		it('fails closed on missing versioned digests before any restore writes', async () => {
+			fs.writeFileSync(path.join(tempDir, 'alerts.jsonl'), '{"__id":"a","data":{}}\n');
+			fs.writeFileSync(path.join(tempDir, 'manifest.json'), JSON.stringify({ version: 2, totalDocuments: 1, collections: { alerts: { documentCount: 1 } } }));
+			const firestore = { batch: jest.fn(), collection: jest.fn() };
+			await expect(runRestore({ inputDir: tempDir, firestore, collections: ['alerts'] })).rejects.toThrow(/digest/i);
+			expect(firestore.batch).not.toHaveBeenCalled();
+		});
+
+		it('preflights every selected digest before writing any collection', async () => {
+			const valid = '{"__id":"a","data":{}}\n';
+			const digest = require('crypto').createHash('sha256').update(valid).digest('hex');
+			fs.writeFileSync(path.join(tempDir, 'alerts.jsonl'), valid);
+			fs.writeFileSync(path.join(tempDir, 'scannerPresets.jsonl'), '{"__id":"b","data":{}}\n');
+			fs.writeFileSync(path.join(tempDir, 'manifest.json'), JSON.stringify({ version: 2, totalDocuments: 2, collections: {
+				alerts: { documentCount: 1, sha256: digest }, scannerPresets: { documentCount: 1, sha256: digest },
+			} }));
+			const firestore = { batch: jest.fn(), collection: jest.fn() };
+			await expect(runRestore({ inputDir: tempDir, firestore, collections: ['alerts', 'scannerPresets'] })).rejects.toThrow(/digest/i);
+			expect(firestore.batch).not.toHaveBeenCalled();
+		});
+
+		it('reports legacy integrity status in the CLI completion event', () => {
+			fs.writeFileSync(path.join(tempDir, 'alerts.jsonl'), '{"__id":"a","data":{}}\n');
+			fs.writeFileSync(path.join(tempDir, 'manifest.json'), JSON.stringify({ totalDocuments: 1, collections: { alerts: { documentCount: 1 } } }));
+			const output = require('child_process').execFileSync(process.execPath, [path.resolve(__dirname, '../../ops/restore-firestore-collections.js'), `--input-dir=${tempDir}`, '--dry-run'], { encoding: 'utf8' });
+			const completed = output.trim().split('\n').map(JSON.parse).find((line) => line.event === 'firestore_restore_completed');
+			expect(completed.integrity).toBe('count-only');
+		});
+
+		it('reports legacy manifests as count-only integrity', async () => {
+			fs.writeFileSync(path.join(tempDir, 'alerts.jsonl'), '{"__id":"a","data":{}}\n');
+			fs.writeFileSync(path.join(tempDir, 'manifest.json'), JSON.stringify({ totalDocuments: 1, collections: { alerts: { documentCount: 1 } } }));
+			const result = await runRestore({ inputDir: tempDir, dryRun: true });
+			expect(result.integrity).toBe('count-only');
 		});
 
 		it('runRestore throws when an explicitly requested collection file is missing', async () => {
