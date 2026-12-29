@@ -10106,7 +10106,7 @@
           "Portfolio analytics"
         ],
         "summary": "Build the implied-paper portfolio snapshot from recent alerts",
-        "description": "Aggregates the bot's own emitted alerts within the configured window (default 168h) into an implied-paper portfolio snapshot. No real broker/position integration. The response is always labeled `mode: \"implied_paper\"`. Requires ENABLE_PORTFOLIO_ANALYTICS=true and ENABLE_FIRESTORE_ALERT_STORAGE=true.",
+        "description": "Aggregates the bot's own emitted alerts within the configured window (default 168h) into an implied-paper portfolio snapshot using deterministic FIFO offsetting of opposing BUY/SELL signals. Flat symbols (`openCount: 0`) contribute zero open `notional`, are excluded from `concentrationIndex`, and report `null` unrealized P&L; historical activity volume is preserved separately in `grossNotional`. No real broker/position integration. The response is always labeled `mode: \"implied_paper\"` and `matchingModel: \"fifo\"`. Requires ENABLE_PORTFOLIO_ANALYTICS=true and ENABLE_FIRESTORE_ALERT_STORAGE=true.",
         "operationId": "getPortfolioSnapshot",
         "responses": {
           "200": {
@@ -10123,6 +10123,7 @@
                       "success": true,
                       "snapshot": {
                         "mode": "implied_paper",
+                        "matchingModel": "fifo",
                         "window": {
                           "from": "2026-08-26T00:00:00Z",
                           "to": "2026-09-02T00:00:00Z",
@@ -10139,6 +10140,7 @@
                           "openCount": 5,
                           "netSide": "long",
                           "notional": 5000,
+                          "grossNotional": 7000,
                           "unrealizedPnl": 250,
                           "concentrationIndex": 0.4
                         },
@@ -10151,10 +10153,12 @@
                             "sellCount": 1,
                             "netSide": "long",
                             "notional": 3000,
+                            "grossNotional": 5000,
                             "averageEntry": 50500,
                             "currentPrice": 55000,
                             "unrealizedReturnPct": 8.91,
                             "unrealizedPnl": 267,
+                            "unrealizedPnlUnavailableReason": null,
                             "setupTypeBreakdown": {
                               "breakout": 4
                             },
@@ -10177,6 +10181,7 @@
                       "success": true,
                       "snapshot": {
                         "mode": "implied_paper",
+                        "matchingModel": "fifo",
                         "window": {
                           "from": "2026-08-26T00:00:00Z",
                           "to": "2026-09-02T00:00:00Z",
@@ -10193,6 +10198,7 @@
                           "openCount": 0,
                           "netSide": "neutral",
                           "notional": 0,
+                          "grossNotional": 0,
                           "unrealizedPnl": 0,
                           "concentrationIndex": 0
                         },
@@ -34672,6 +34678,13 @@
             ],
             "description": "Always `implied_paper`; this endpoint never reads real broker positions."
           },
+          "matchingModel": {
+            "type": "string",
+            "enum": [
+              "fifo"
+            ],
+            "description": "Deterministic offsetting model for opposing BUY/SELL signal legs."
+          },
           "window": {
             "type": "object",
             "required": [
@@ -34754,7 +34767,13 @@
               },
               "notional": {
                 "type": "number",
-                "minimum": 0
+                "minimum": 0,
+                "description": "Open implied-paper notional after FIFO offsetting of opposing signals."
+              },
+              "grossNotional": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Historical gross signal activity notional before offsetting."
               },
               "unrealizedPnl": {
                 "type": "number"
@@ -34762,7 +34781,8 @@
               "concentrationIndex": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1
+                "maximum": 1,
+                "description": "HHI computed over open notional only; flat symbols are excluded."
               }
             }
           },
@@ -34836,13 +34856,20 @@
           },
           "notional": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Open implied-paper notional after FIFO offsetting (0 when flat)."
+          },
+          "grossNotional": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Total historical signal activity notional for this symbol."
           },
           "averageEntry": {
             "type": [
               "number",
               "null"
-            ]
+            ],
+            "description": "Quantity-weighted average entry of remaining open FIFO lots; null when flat or when any residual lot lacks an entry price."
           },
           "currentPrice": {
             "type": [
@@ -34860,6 +34887,17 @@
             "type": [
               "number",
               "null"
+            ]
+          },
+          "unrealizedPnlUnavailableReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "missing_entry_price",
+              "missing_market_price",
+              null
             ]
           },
           "setupTypeBreakdown": {

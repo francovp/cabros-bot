@@ -11,10 +11,12 @@
  *
  * Data flow (fail-open, never blocks delivery):
  *   1. Read recent alerts from AlertStorageService within the configured window
- *   2. Aggregate per-symbol BUY/SELL counts, weighted average entry, and notional
- *   3. Optional current-price resolver maps to unrealized P&L (fan-out bounded)
- *   4. Emit a structured snapshot with risk flags (HHI concentration, side tilt,
- *      missing market data, etc.)
+ *   2. Order alerts chronologically and offset opposing BUY/SELL signals FIFO per symbol
+ *   3. Compute open implied notional, gross signal activity notional, and residual
+ *      lot-weighted entry (null when flat or when any residual lot lacks an entry price)
+ *   4. Optional current-price resolver maps open symbols only to unrealized P&L
+ *   5. Emit a structured snapshot with risk flags (HHI concentration on open notional,
+ *      side tilt, missing market data, etc.)
  */
 
 const alertStorageService = require('../storage/AlertStorageService');
@@ -44,6 +46,7 @@ const MAX_MAX_SYMBOLS = 100;
 const SIDE_BUY = 'BUY';
 const SIDE_SELL = 'SELL';
 const SIDE_NEUTRAL = 'NEUTRAL';
+const MATCHING_MODEL_FIFO = 'fifo';
 
 const RISK_FLAGS = Object.freeze({
 	CONCENTRATION_HIGH: 'concentration_high',
@@ -308,8 +311,58 @@ function emptyTotals() {
 		openCount: 0,
 		netSide: 'neutral',
 		notional: 0,
+		grossNotional: 0,
 		unrealizedPnl: 0,
 		concentrationIndex: 0,
+	};
+}
+
+function getAlertTimestampMs(alert) {
+	const receivedAt = alert && alert.receivedAt ? new Date(alert.receivedAt) : null;
+	if (!receivedAt || Number.isNaN(receivedAt.getTime())) {
+		return null;
+	}
+	return receivedAt.getTime();
+}
+
+function compareAlertsChronologically(a, b) {
+	const tsDiff = getAlertTimestampMs(a) - getAlertTimestampMs(b);
+	if (tsDiff !== 0) {
+		return tsDiff;
+	}
+	const idA = a && a.id !== undefined && a.id !== null ? String(a.id) : '';
+	const idB = b && b.id !== undefined && b.id !== null ? String(b.id) : '';
+	return idA.localeCompare(idB);
+}
+
+function computeResidualMetrics(openLots, openNotional) {
+	if (!Array.isArray(openLots) || openLots.length === 0 || openNotional <= 0) {
+		return {
+			averageEntry: null,
+			totalQty: 0,
+			missingEntryCount: 0,
+		};
+	}
+	let totalQty = 0;
+	let missingEntryCount = 0;
+	for (const lot of openLots) {
+		if (lot.entryPrice === null || !Number.isFinite(lot.entryPrice) || lot.entryPrice <= 0) {
+			missingEntryCount += 1;
+			continue;
+		}
+		totalQty += lot.notional / lot.entryPrice;
+	}
+	if (missingEntryCount > 0 || totalQty <= 0) {
+		return {
+			averageEntry: null,
+			totalQty: 0,
+			missingEntryCount,
+		};
+	}
+	return {
+		averageEntry: openNotional / totalQty,
+		totalQty,
+		missingEntryCount: 0,
 	};
 }
 
@@ -356,12 +409,12 @@ async function buildPortfolioSnapshot(options = {}) {
 	const fetchResult = await storage.listAlerts({ limit: config.maxAlerts, before: to.toISOString() });
 	const alerts = Array.isArray(fetchResult && fetchResult.alerts) ? fetchResult.alerts : [];
 	const filtered = alerts.filter((alert) => {
-		const receivedAt = alert && alert.receivedAt ? new Date(alert.receivedAt) : null;
-		if (!receivedAt || Number.isNaN(receivedAt.getTime())) {
+		const ts = getAlertTimestampMs(alert);
+		if (ts === null) {
 			return false;
 		}
-		return receivedAt >= from && receivedAt <= to;
-	});
+		return ts >= from.getTime() && ts <= to.getTime();
+	}).sort(compareAlertsChronologically);
 
 	const symbolMap = new Map();
 	let processedAlerts = 0;
@@ -385,10 +438,8 @@ async function buildPortfolioSnapshot(options = {}) {
 				openCount: 0,
 				buyCount: 0,
 				sellCount: 0,
-				notional: 0,
-				notionalWeightedPriceSum: 0,
-				notionalWeightTotal: 0,
-				priceSamples: 0,
+				grossNotional: 0,
+				openLots: [],
 				setupTypeBreakdown: {},
 				lastSignalAt: null,
 			};
@@ -397,13 +448,18 @@ async function buildPortfolioSnapshot(options = {}) {
 		entry.buyCount += side === SIDE_BUY ? 1 : 0;
 		entry.sellCount += side === SIDE_SELL ? 1 : 0;
 		entry.openCount = entry.buyCount - entry.sellCount;
-		entry.notional += config.paperNotional;
+		entry.grossNotional += config.paperNotional;
 
 		const price = extractEntryPrice(alert);
-		if (price !== null) {
-			entry.notionalWeightedPriceSum += price * config.paperNotional;
-			entry.notionalWeightTotal += config.paperNotional;
-			entry.priceSamples += 1;
+		if (entry.openLots.length > 0 && entry.openLots[0].side !== side) {
+			// Deterministic FIFO offset: cancel the oldest opposing signal leg.
+			entry.openLots.shift();
+		} else {
+			entry.openLots.push({
+				side,
+				entryPrice: price,
+				notional: config.paperNotional,
+			});
 		}
 
 		const setupType = extractSetupType(alert);
@@ -419,29 +475,49 @@ async function buildPortfolioSnapshot(options = {}) {
 		}
 	}
 
+	const symbolLots = new Map();
 	const symbols = [];
 	for (const entry of symbolMap.values()) {
-		const averageEntry = entry.notionalWeightTotal > 0
-			? entry.notionalWeightedPriceSum / entry.notionalWeightTotal
-			: null;
-		symbols.push({
+		const openNotional = Math.abs(entry.openCount) * config.paperNotional;
+		const residual = computeResidualMetrics(entry.openLots, openNotional);
+		const symObj = {
 			symbol: entry.symbol,
 			exchange: entry.exchange,
 			openCount: entry.openCount,
 			buyCount: entry.buyCount,
 			sellCount: entry.sellCount,
 			netSide: computeNetSide(entry.buyCount, entry.sellCount),
-			notional: roundToFinite(entry.notional),
-			averageEntry: averageEntry === null ? null : roundToFinite(averageEntry),
+			notional: roundToFinite(openNotional),
+			grossNotional: roundToFinite(entry.grossNotional),
+			averageEntry: residual.averageEntry === null ? null : roundToFinite(residual.averageEntry),
 			currentPrice: null,
 			unrealizedReturnPct: null,
 			unrealizedPnl: null,
+			unrealizedPnlUnavailableReason: entry.openCount !== 0 && residual.missingEntryCount > 0
+				? 'missing_entry_price'
+				: null,
 			setupTypeBreakdown: entry.setupTypeBreakdown,
 			lastSignalAt: entry.lastSignalAt ? entry.lastSignalAt.toISOString() : null,
+		};
+		symbols.push(symObj);
+		symbolLots.set(symObj, {
+			openLots: entry.openLots,
+			openNotional,
+			residual,
 		});
 	}
 
-	symbols.sort((a, b) => Math.abs(b.notional) - Math.abs(a.notional));
+	symbols.sort((a, b) => {
+		const openDiff = Math.abs(b.notional) - Math.abs(a.notional);
+		if (openDiff !== 0) {
+			return openDiff;
+		}
+		const grossDiff = Math.abs(b.grossNotional) - Math.abs(a.grossNotional);
+		if (grossDiff !== 0) {
+			return grossDiff;
+		}
+		return a.symbol.localeCompare(b.symbol);
+	});
 
 	const topSymbols = symbols.slice(0, config.maxSymbols);
 	const truncated = symbols.length > topSymbols.length;
@@ -456,6 +532,7 @@ async function buildPortfolioSnapshot(options = {}) {
 	const totalSells = topSymbols.reduce((acc, sym) => acc + sym.sellCount, 0);
 	totals.netSide = computeNetSide(totalBuys, totalSells);
 	totals.notional = roundToFinite(topSymbols.reduce((acc, sym) => acc + sym.notional, 0));
+	totals.grossNotional = roundToFinite(topSymbols.reduce((acc, sym) => acc + sym.grossNotional, 0));
 	totals.concentrationIndex = roundToFinite(
 		computeHerfindahlIndex(topSymbols.map((sym) => Math.max(0, sym.notional))),
 		4,
@@ -469,27 +546,35 @@ async function buildPortfolioSnapshot(options = {}) {
 		riskFlags.push(RISK_FLAGS.OPEN_SELLS_OVERWEIGHT);
 	}
 
+	const openSymbols = topSymbols.filter((sym) => sym.openCount !== 0);
 	let noMarketDataSeen = false;
-	if (topSymbols.length > 0) {
+	if (openSymbols.length > 0) {
 		if (typeof options.fetchCurrentPrice === 'function') {
-			await Promise.all(topSymbols.map(async (sym) => {
+			await Promise.all(openSymbols.map(async (sym) => {
 				try {
 					const quote = await options.fetchCurrentPrice(sym.symbol, sym.exchange);
 					if (quote && Number.isFinite(Number(quote.price)) && Number(quote.price) > 0) {
 						const currentPrice = Number(quote.price);
 						sym.currentPrice = roundToFinite(currentPrice);
-						if (sym.averageEntry && sym.averageEntry > 0) {
-							const signedReturn = (currentPrice - sym.averageEntry) / sym.averageEntry;
-							sym.unrealizedReturnPct = roundToFinite(signedReturn * 100, 4);
-							// Long-only P&L for the implied book: sign by open count direction.
-							const direction = sym.openCount >= 0 ? 1 : -1;
-							sym.unrealizedPnl = roundToFinite(signedReturn * direction * sym.notional, 2);
+						const meta = symbolLots.get(sym);
+						if (meta && meta.residual.averageEntry !== null && meta.residual.totalQty > 0 && meta.openNotional > 0) {
+							const direction = sym.openCount > 0 ? 1 : -1;
+							const exactPnl = direction * (meta.residual.totalQty * currentPrice - meta.openNotional);
+							sym.unrealizedReturnPct = roundToFinite((exactPnl / meta.openNotional) * 100, 4);
+							sym.unrealizedPnl = roundToFinite(exactPnl, 2);
+							sym.unrealizedPnlUnavailableReason = null;
 						}
 					} else {
 						noMarketDataSeen = true;
+						if (!sym.unrealizedPnlUnavailableReason) {
+							sym.unrealizedPnlUnavailableReason = 'missing_market_price';
+						}
 					}
 				} catch (error) {
 					noMarketDataSeen = true;
+					if (!sym.unrealizedPnlUnavailableReason) {
+						sym.unrealizedPnlUnavailableReason = 'missing_market_price';
+					}
 				}
 			}));
 			if (noMarketDataSeen) {
@@ -501,6 +586,11 @@ async function buildPortfolioSnapshot(options = {}) {
 			);
 		} else {
 			riskFlags.push(RISK_FLAGS.NO_MARKET_DATA);
+			for (const sym of openSymbols) {
+				if (!sym.unrealizedPnlUnavailableReason) {
+					sym.unrealizedPnlUnavailableReason = 'missing_market_price';
+				}
+			}
 		}
 	}
 
@@ -510,6 +600,7 @@ async function buildPortfolioSnapshot(options = {}) {
 
 	return {
 		mode: 'implied_paper',
+		matchingModel: MATCHING_MODEL_FIFO,
 		window: {
 			from: from.toISOString(),
 			to: to.toISOString(),
@@ -565,8 +656,13 @@ function formatMarkdownSnapshot(snapshot) {
 	}
 
 	const lines = [];
-	lines.push('*Portafolio implícito* (sin dinero real)');
-	lines.push(`Ventana: ${snapshot.window.hours}h · Señales: ${snapshot.totals.totalAlerts} · Notional: $${formatNumber(snapshot.totals.notional, 2)}`);
+	const grossTotal = snapshot.totals && snapshot.totals.grossNotional !== undefined
+		? snapshot.totals.grossNotional
+		: snapshot.totals.notional;
+	const matchingLabel = snapshot.matchingModel ? escapeMarkdownV2(snapshot.matchingModel.toUpperCase()) : 'FIFO';
+	lines.push('*Portafolio implícito* \\(sin dinero real\\)');
+	lines.push(`Ventana: ${snapshot.window.hours}h · Modelo: ${matchingLabel} · Señales: ${snapshot.totals.totalAlerts}`);
+	lines.push(`Notional abierto: $${formatNumber(snapshot.totals.notional, 2)} · Actividad bruta: $${formatNumber(grossTotal, 2)}`);
 	lines.push(`Lado neto: ${escapeMarkdownV2(snapshot.totals.netSide)} · P\\&L no realizado: $${formatNumber(snapshot.totals.unrealizedPnl, 2)}`);
 
 	if (Array.isArray(snapshot.riskFlags) && snapshot.riskFlags.length > 0) {
@@ -580,9 +676,16 @@ function formatMarkdownSnapshot(snapshot) {
 	for (const sym of snapshot.symbols) {
 		const sideMarker = sym.openCount > 0 ? '🟢' : sym.openCount < 0 ? '🔴' : '⚪';
 		const exchangeTag = sym.exchange ? ` \\(${escapeMarkdownV2(sym.exchange)}\\)` : '';
-		lines.push(
-			`${sideMarker} ${escapeMarkdownV2(sym.symbol)}${exchangeTag} · net ${sym.openCount} · $${formatNumber(sym.notional, 2)} · entry ${formatNumber(sym.averageEntry)} · now ${formatNumber(sym.currentPrice)} · PnL $${formatNumber(sym.unrealizedPnl)}`,
-		);
+		const grossSym = sym.grossNotional !== undefined ? sym.grossNotional : sym.notional;
+		if (sym.openCount === 0) {
+			lines.push(
+				`${sideMarker} ${escapeMarkdownV2(sym.symbol)}${exchangeTag} · net 0 \\(plano\\) · abierto $0\\.00 · bruto $${formatNumber(grossSym, 2)} · PnL —`,
+			);
+		} else {
+			lines.push(
+				`${sideMarker} ${escapeMarkdownV2(sym.symbol)}${exchangeTag} · net ${sym.openCount} · abierto $${formatNumber(sym.notional, 2)} · bruto $${formatNumber(grossSym, 2)} · entry ${formatNumber(sym.averageEntry)} · now ${formatNumber(sym.currentPrice)} · PnL ${sym.unrealizedPnl === null || sym.unrealizedPnl === undefined ? '—' : `$${formatNumber(sym.unrealizedPnl)}`}`,
+			);
+		}
 	}
 
 	return lines.join('\n');

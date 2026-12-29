@@ -230,7 +230,7 @@ Webhook ingest uses `WEBHOOK_API_KEY`. Admin/operator routes accept Firebase ID 
 | `POST` | `/api/watchlist/decisions` | Read-only entry-review / exit-review / wait explanations for a bounded watchlist signal list | [OpenAPI Spec](/openapi.json) |
 | `GET` | `/api/pretrade-check` | Pre-trade decision-support snapshot (price + outcome hit-rate) for one symbol | [OpenAPI Spec](/openapi.json) |
 | `POST` | `/api/premarket` | Combined pre-market brief (price, levels, HTF alignment, 24h news, 24h cache) for one or more symbols | [OpenAPI Spec](/openapi.json) |
-| `GET` | `/api/portfolio/snapshot` | Implied-paper portfolio snapshot from recent alerts | [OpenAPI Spec](/openapi.json) |
+| `GET` | `/api/portfolio/snapshot` | Implied-paper portfolio snapshot from recent alerts (`matchingModel: "fifo"` offsets opposing `BUY`/`SELL` signals chronologically; `notional` is residual open exposure with flat symbols at `0` and excluded from `concentrationIndex`, while `grossNotional` preserves historical signal activity; `averageEntry`/`unrealizedPnl` are `null` when flat or missing entry/market prices, reported via `unrealizedPnlUnavailableReason`; separate from the measured Binance trade ledger) | [OpenAPI Spec](/openapi.json) |
 | `GET`/`POST` | `/api/alert-subscribers` | Manage outbound alert subscriber webhooks with HMAC and SSRF guards | [OpenAPI Spec](/openapi.json) |
 | `GET` | `/api/research/strategies` | Compare 6 TradingView MCP strategies (RSI, Bollinger, MACD, EMA Cross, Supertrend, Donchian) for one symbol | [OpenAPI Spec](/openapi.json) |
 | `POST` | `/api/research/walk-forward` | Run out-of-sample walk-forward validation for a strategy to detect overfitting | [OpenAPI Spec](/openapi.json) |

@@ -178,19 +178,163 @@ describe('PortfolioAnalyticsService', () => {
 			});
 
 			const result = await buildPortfolioSnapshot({ paperNotional: 1000 });
+			expect(result.matchingModel).toBe('fifo');
 			expect(result.symbols).toHaveLength(2);
 			const btc = result.symbols.find((s) => s.symbol === 'BTCUSDT');
 			expect(btc.openCount).toBe(0);
 			expect(btc.netSide).toBe('neutral');
 			expect(btc.buyCount).toBe(1);
 			expect(btc.sellCount).toBe(1);
+			expect(btc.notional).toBe(0);
+			expect(btc.grossNotional).toBe(2000);
 			expect(btc.setupTypeBreakdown.breakout).toBe(2);
-			expect(btc.averageEntry).toBe(50500);
+			expect(btc.averageEntry).toBeNull();
+			expect(btc.unrealizedReturnPct).toBeNull();
+			expect(btc.unrealizedPnl).toBeNull();
+			expect(btc.unrealizedPnlUnavailableReason).toBeNull();
 			const eth = result.symbols.find((s) => s.symbol === 'ETHUSDT');
 			expect(eth.openCount).toBe(1);
 			expect(eth.netSide).toBe('long');
 			expect(eth.buyCount).toBe(1);
 			expect(eth.sellCount).toBe(0);
+			expect(eth.notional).toBe(1000);
+			expect(eth.grossNotional).toBe(1000);
+			expect(result.totals.notional).toBe(1000);
+			expect(result.totals.grossNotional).toBe(3000);
+			expect(result.totals.concentrationIndex).toBe(1);
+		});
+
+		it('does not report open notional, unrealized P&L, or concentration for a flat implied book', async () => {
+			const now = Date.now();
+			const fetchCurrentPrice = jest.fn(async () => ({ price: 110, source: 'binance' }));
+			alertStorageService.listAlerts.mockResolvedValue({
+				alerts: [
+					buildAlert({ id: 'a2', symbol: 'BTCUSDT', exchange: 'BINANCE', side: 'SELL', price: 100, setupType: 'reversal', timestamp: now - 500 }),
+					buildAlert({ id: 'a1', symbol: 'BTCUSDT', exchange: 'BINANCE', side: 'BUY', price: 100, setupType: 'breakout', timestamp: now - 1000 }),
+				],
+				hasMore: false,
+				nextBefore: null,
+			});
+
+			const result = await buildPortfolioSnapshot({ paperNotional: 1000, fetchCurrentPrice });
+			const btc = result.symbols[0];
+			expect(btc.openCount).toBe(0);
+			expect(btc.netSide).toBe('neutral');
+			expect(btc.notional).toBe(0);
+			expect(btc.grossNotional).toBe(2000);
+			expect(btc.averageEntry).toBeNull();
+			expect(btc.unrealizedReturnPct).toBeNull();
+			expect(btc.unrealizedPnl).toBeNull();
+			expect(result.totals.openCount).toBe(0);
+			expect(result.totals.netSide).toBe('neutral');
+			expect(result.totals.notional).toBe(0);
+			expect(result.totals.grossNotional).toBe(2000);
+			expect(result.totals.unrealizedPnl).toBe(0);
+			expect(result.totals.concentrationIndex).toBe(0);
+			expect(result.riskFlags).not.toContain('concentration_high');
+			expect(result.riskFlags).not.toContain('no_market_data');
+			expect(fetchCurrentPrice).not.toHaveBeenCalled();
+		});
+
+		it('excludes flat symbols from open-position concentration', async () => {
+			const now = Date.now();
+			alertStorageService.listAlerts.mockResolvedValue({
+				alerts: [
+					buildAlert({ id: 'b1', symbol: 'BTCUSDT', exchange: 'BINANCE', side: 'BUY', price: 100, setupType: 'breakout', timestamp: now - 3000 }),
+					buildAlert({ id: 'b2', symbol: 'BTCUSDT', exchange: 'BINANCE', side: 'SELL', price: 100, setupType: 'reversal', timestamp: now - 2000 }),
+					buildAlert({ id: 'e1', symbol: 'ETHUSDT', exchange: 'BINANCE', side: 'BUY', price: 100, setupType: 'breakout', timestamp: now - 1000 }),
+					buildAlert({ id: 's1', symbol: 'SOLUSDT', exchange: 'BINANCE', side: 'BUY', price: 100, setupType: 'breakout', timestamp: now - 500 }),
+				],
+				hasMore: false,
+				nextBefore: null,
+			});
+
+			const result = await buildPortfolioSnapshot({ paperNotional: 1000 });
+			expect(result.totals.notional).toBe(2000);
+			expect(result.totals.grossNotional).toBe(4000);
+			expect(result.totals.concentrationIndex).toBeCloseTo(0.5);
+		});
+
+		it('computes FIFO residual long unrealized P&L and quantity-weighted entry', async () => {
+			const now = Date.now();
+			alertStorageService.listAlerts.mockResolvedValue({
+				alerts: [
+					// Out-of-order input to verify chronological FIFO sorting.
+					buildAlert({ id: 'a3', symbol: 'BTCUSDT', exchange: 'BINANCE', side: 'BUY', price: 200, setupType: 'breakout', timestamp: now - 100 }),
+					buildAlert({ id: 'a1', symbol: 'BTCUSDT', exchange: 'BINANCE', side: 'BUY', price: 50, setupType: 'breakout', timestamp: now - 300 }),
+					buildAlert({ id: 'a2', symbol: 'BTCUSDT', exchange: 'BINANCE', side: 'SELL', price: 60, setupType: 'reversal', timestamp: now - 200 }),
+					buildAlert({ id: 'a4', symbol: 'BTCUSDT', exchange: 'BINANCE', side: 'BUY', price: 100, setupType: 'breakout', timestamp: now - 50 }),
+				],
+				hasMore: false,
+				nextBefore: null,
+			});
+
+			const result = await buildPortfolioSnapshot({
+				paperNotional: 1000,
+				fetchCurrentPrice: async () => ({ price: 150, source: 'binance' }),
+			});
+			const btc = result.symbols[0];
+			// a1 BUY@50 is offset by a2 SELL@60; residual open lots are a3 BUY@200 and a4 BUY@100.
+			expect(btc.openCount).toBe(2);
+			expect(btc.netSide).toBe('long');
+			expect(btc.notional).toBe(2000);
+			expect(btc.grossNotional).toBe(4000);
+			expect(btc.averageEntry).toBeCloseTo(133.33, 2);
+			expect(btc.unrealizedReturnPct).toBeCloseTo(12.5, 4);
+			expect(btc.unrealizedPnl).toBeCloseTo(250, 2);
+			expect(result.totals.unrealizedPnl).toBeCloseTo(250, 2);
+		});
+
+		it('computes FIFO residual short unrealized P&L', async () => {
+			const now = Date.now();
+			alertStorageService.listAlerts.mockResolvedValue({
+				alerts: [
+					buildAlert({ id: 'a1', symbol: 'BTCUSDT', exchange: 'BINANCE', side: 'SELL', price: 100, setupType: 'reversal', timestamp: now - 300 }),
+					buildAlert({ id: 'a2', symbol: 'BTCUSDT', exchange: 'BINANCE', side: 'BUY', price: 95, setupType: 'breakout', timestamp: now - 200 }),
+					buildAlert({ id: 'a3', symbol: 'BTCUSDT', exchange: 'BINANCE', side: 'SELL', price: 120, setupType: 'reversal', timestamp: now - 100 }),
+				],
+				hasMore: false,
+				nextBefore: null,
+			});
+
+			const result = await buildPortfolioSnapshot({
+				paperNotional: 1000,
+				fetchCurrentPrice: async () => ({ price: 108, source: 'binance' }),
+			});
+			const btc = result.symbols[0];
+			// a1 SELL@100 offset by a2 BUY@95; residual open lot is a3 SELL@120.
+			expect(btc.openCount).toBe(-1);
+			expect(btc.netSide).toBe('short');
+			expect(btc.notional).toBe(1000);
+			expect(btc.grossNotional).toBe(3000);
+			expect(btc.averageEntry).toBe(120);
+			expect(btc.unrealizedReturnPct).toBeCloseTo(10, 4);
+			expect(btc.unrealizedPnl).toBeCloseTo(100, 2);
+		});
+
+		it('marks unrealized P&L unavailable when any residual open lot lacks an entry price', async () => {
+			const now = Date.now();
+			alertStorageService.listAlerts.mockResolvedValue({
+				alerts: [
+					buildAlert({ id: 'a1', symbol: 'BTCUSDT', exchange: 'BINANCE', side: 'BUY', price: 100, setupType: 'breakout', timestamp: now - 200 }),
+					buildAlert({ id: 'a2', symbol: 'BTCUSDT', exchange: 'BINANCE', side: 'BUY', price: null, setupType: 'breakout', timestamp: now - 100 }),
+				],
+				hasMore: false,
+				nextBefore: null,
+			});
+
+			const result = await buildPortfolioSnapshot({
+				paperNotional: 1000,
+				fetchCurrentPrice: async () => ({ price: 120, source: 'binance' }),
+			});
+			const btc = result.symbols[0];
+			expect(btc.openCount).toBe(2);
+			expect(btc.notional).toBe(2000);
+			expect(btc.averageEntry).toBeNull();
+			expect(btc.unrealizedReturnPct).toBeNull();
+			expect(btc.unrealizedPnl).toBeNull();
+			expect(btc.unrealizedPnlUnavailableReason).toBe('missing_entry_price');
+			expect(result.totals.unrealizedPnl).toBe(0);
 		});
 
 		it('emits concentration_high risk flag when HHI exceeds threshold', async () => {
@@ -342,18 +486,20 @@ describe('PortfolioAnalyticsService', () => {
 		it('returns a stable Spanish snapshot for top symbols and risk flags', () => {
 			const snapshot = {
 				mode: 'implied_paper',
+				matchingModel: 'fifo',
 				window: { from: '2026-08-26T00:00:00Z', to: '2026-09-02T00:00:00Z', hours: 168 },
 				totals: {
 					totalAlerts: 50,
 					openCount: 5,
 					netSide: 'long',
 					notional: 5000,
+					grossNotional: 7000,
 					unrealizedPnl: 250,
 					concentrationIndex: 0.4,
 				},
 				symbols: [
-					{ symbol: 'BTCUSDT', exchange: 'BINANCE', openCount: 3, netSide: 'long', notional: 3000, unrealizedPnl: 150, unrealizedReturnPct: 5 },
-					{ symbol: 'ETHUSDT', exchange: 'BINANCE', openCount: 2, netSide: 'long', notional: 2000, unrealizedPnl: 100, unrealizedReturnPct: 5 },
+					{ symbol: 'BTCUSDT', exchange: 'BINANCE', openCount: 3, netSide: 'long', notional: 3000, grossNotional: 5000, unrealizedPnl: 150, unrealizedReturnPct: 5 },
+					{ symbol: 'ETHUSDT', exchange: 'BINANCE', openCount: 0, netSide: 'neutral', notional: 0, grossNotional: 2000, unrealizedPnl: null, unrealizedReturnPct: null },
 				],
 				topSymbols: ['BTCUSDT', 'ETHUSDT'],
 				riskFlags: ['concentration_high'],
@@ -363,6 +509,10 @@ describe('PortfolioAnalyticsService', () => {
 			expect(text).toContain('BTCUSDT');
 			expect(text).toContain('ETHUSDT');
 			expect(text).toContain('Portafolio implícito');
+			expect(text).toContain('Modelo: FIFO');
+			expect(text).toContain('Notional abierto: $5000.00');
+			expect(text).toContain('Actividad bruta: $7000.00');
+			expect(text).toContain('plano');
 			expect(text).toContain('concentration\\_high');
 		});
 
