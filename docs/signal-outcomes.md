@@ -216,7 +216,8 @@ Rank signal outcome cohorts (`setupType`, `symbol`, `exchange`, `side`, `promptS
 - **Statistical intervals**:
   - `hitRateCI95`: two-sided Wilson score 95% interval (`z = 1.96`).
   - `expectancyRCI95`: normal-approximation 95% confidence interval (`expectancyR ± 1.96 * sampleStdDevR / sqrt(n)`); `null` when fewer than 2 trades have finite `rMultiple`.
-  - `isStatisticallyReliable`: `true` iff `trades >= 30` and `expectancyRCI95` excludes zero (`lower > 0` or `upper < 0`), surfacing both reliably net-positive and reliably net-negative cohorts.
+  - `rSampleCount` and `missingRCount`: finite R observations used for expectancy and evaluated trades without a finite R observation, respectively.
+  - `isStatisticallyReliable`: `true` iff `rSampleCount >= 30` and `expectancyRCI95` excludes zero (`lower > 0` or `upper < 0`). This threshold does not guarantee statistical significance in markets. Wilson hit-rate intervals continue to use all evaluated trades.
 - **Feature gate**: requires `ENABLE_SIGNAL_OUTCOME_TRACKING=true` and Remote Config `ENABLE_OUTCOMES_LEADERBOARD !== false` (reflected in `GET /api/status` under `featureFlags.outcomesLeaderboard`). Returns `403 FEATURE_DISABLED` when disabled, `400 INVALID_REQUEST` on bad params, and `503 STORAGE_UNAVAILABLE` when Firestore cannot be read.
 
 #### GET /api/outcomes/cooccurrence
