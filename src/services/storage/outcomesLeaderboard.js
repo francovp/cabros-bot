@@ -282,44 +282,44 @@ function computeExpectancyNormalCI95(rValues, z = Z_95) {
 }
 
 /**
- * Evaluate whether a cohort meets statistical reliability (`trades >= 30` and zero-excluding R CI).
+ * Evaluate reliability using the finite R sample and a zero-excluding R CI.
  * @param {number} trades
  * @param {Object} rStats
  * @returns {{ isStatisticallyReliable: boolean, reliabilityNote: string }}
  */
 function evaluateStatisticalReliability(trades, rStats) {
 	const rCI = rStats.expectancyRCI95;
-	if (trades < MIN_RELIABLE_TRADES) {
+	if (rStats.count < MIN_RELIABLE_TRADES) {
 		return {
 			isStatisticallyReliable: false,
-			reliabilityNote: `n=${trades} < ${MIN_RELIABLE_TRADES} minimum reliable sample.`,
+			reliabilityNote: `insufficient R-multiple data: rCount=${rStats.count} < ${MIN_RELIABLE_TRADES} minimum reliable sample (trades=${trades}).`,
 		};
 	}
 
 	if (rCI === null) {
 		return {
 			isStatisticallyReliable: false,
-			reliabilityNote: `n=${trades} >= ${MIN_RELIABLE_TRADES}, but insufficient R-multiple data (rCount=${rStats.count}).`,
+			reliabilityNote: `rCount=${rStats.count}, but insufficient R-multiple data.`,
 		};
 	}
 
 	if (rCI.lower > 0) {
 		return {
 			isStatisticallyReliable: true,
-			reliabilityNote: `n=${trades} >= ${MIN_RELIABLE_TRADES}; normal 95% CI excludes zero (net-positive).`,
+			reliabilityNote: `rCount=${rStats.count} >= ${MIN_RELIABLE_TRADES}; normal 95% CI excludes zero (net-positive).`,
 		};
 	}
 
 	if (rCI.upper < 0) {
 		return {
 			isStatisticallyReliable: true,
-			reliabilityNote: `n=${trades} >= ${MIN_RELIABLE_TRADES}; normal 95% CI excludes zero (net-negative).`,
+			reliabilityNote: `rCount=${rStats.count} >= ${MIN_RELIABLE_TRADES}; normal 95% CI excludes zero (net-negative).`,
 		};
 	}
 
 	return {
 		isStatisticallyReliable: false,
-		reliabilityNote: `n=${trades} >= ${MIN_RELIABLE_TRADES}, but normal 95% CI crosses zero (${rCI.lower} to ${rCI.upper}).`,
+		reliabilityNote: `rCount=${rStats.count} >= ${MIN_RELIABLE_TRADES}, but normal 95% CI crosses zero (${rCI.lower} to ${rCI.upper}).`,
 	};
 }
 
@@ -475,6 +475,8 @@ function finalizeCohortBucket(bucket) {
 		hitRate,
 		hitRateCI95,
 		expectancyR: rStats.expectancyR,
+		rSampleCount: rStats.count,
+		missingRCount: bucket.trades - rStats.count,
 		expectancyRCI95: rStats.expectancyRCI95,
 		averageMAEPercent: computeMean(bucket.maes),
 		averageMFEPercent: computeMean(bucket.mfes),

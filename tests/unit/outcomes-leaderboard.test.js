@@ -157,6 +157,22 @@ describe('Outcomes Leaderboard (#826)', () => {
 		});
 	});
 
+	it.each([0, 1, 2, 29, 30, 35])('uses finite R sample count %i for reliability', (count) => {
+		const docs = Array.from({ length: 35 }, (_, i) => ({
+			symbol: 'BTCUSDT', exchange: 'BINANCE', setupType: 'pullback', side: 'BUY',
+			outcomes: { '1D': { status: 'evaluated', return: 1, targetHit: true,
+				rMultiple: i < count ? 1 : (i % 2 ? NaN : null) } },
+		}));
+		const options = normalizeLeaderboardOptions({ groupBy: 'setupType', window: '1d', minTrades: 1 }, Date.parse('2026-08-28T00:00:00Z'));
+		const row = buildOutcomesLeaderboardFromDocs(docs, options, 'sample').ranked[0];
+		expect(row.trades).toBe(35);
+		expect(row.rSampleCount).toBe(count);
+		expect(row.missingRCount).toBe(35 - count);
+		expect(row.isStatisticallyReliable).toBe(count >= 30);
+		expect(row.reliabilityNote).toContain(`rCount=${count}`);
+		expect(row.hitRateCI95).toEqual(computeWilsonCI95(35, 35));
+	});
+
 	describe('Grouping, Partitioning, Ranking & Coverage', () => {
 		it('aggregates worked cohort dataset, ranks by expectancy, and surfaces below-minTrades cohorts', () => {
 			const nowMs = Date.parse('2026-08-28T00:00:00.000Z');

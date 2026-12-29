@@ -21005,6 +21005,8 @@
           "hitRate",
           "hitRateCI95",
           "expectancyR",
+          "rSampleCount",
+          "missingRCount",
           "expectancyRCI95",
           "averageMAEPercent",
           "averageMFEPercent",
@@ -21063,6 +21065,16 @@
               "null"
             ]
           },
+          "rSampleCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Number of finite R-multiple observations used for expectancy."
+          },
+          "missingRCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Evaluated trades without a finite R-multiple."
+          },
           "expectancyRCI95": {
             "description": "Normal-approximation 95% confidence interval (`expectancyR ± 1.96 * s / sqrt(n)`). Null when fewer than 2 trades have finite R-multiples.",
             "oneOf": [
@@ -21115,7 +21127,8 @@
             }
           },
           "isStatisticallyReliable": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Requires at least 30 finite R observations and a confidence interval excluding zero; not a guarantee of trading significance."
           },
           "reliabilityNote": {
             "type": "string"
