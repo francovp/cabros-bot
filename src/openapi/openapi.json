@@ -28049,6 +28049,12 @@
             "type": "string",
             "example": "BTCUSDT"
           },
+          "quoteAsset": {
+            "type": "string",
+            "nullable": true,
+            "description": "Resolved quote currency for this position (null when legacy fills omit quoteAsset).",
+            "example": "USDT"
+          },
           "qty": {
             "type": "string",
             "example": "0.001"
@@ -28178,10 +28184,12 @@
           },
           "realizedPnl": {
             "type": "string",
+            "nullable": true,
             "example": "10"
           },
           "costBasisClosed": {
             "type": "string",
+            "nullable": true,
             "example": "200"
           },
           "roiPct": {
@@ -28196,7 +28204,38 @@
           },
           "totalFees": {
             "type": "string",
+            "nullable": true,
             "example": "0.2"
+          },
+          "quoteAsset": {
+            "type": "string",
+            "nullable": true,
+            "example": "USDT"
+          },
+          "quoteAssets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mixedQuoteAssets": {
+            "type": "boolean",
+            "example": false
+          },
+          "quoteAssetComplete": {
+            "type": "boolean",
+            "example": true
+          },
+          "unresolvedQuoteTradeCount": {
+            "type": "integer",
+            "example": 0
+          },
+          "byQuote": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": true
+            }
           }
         },
         "additionalProperties": false
@@ -28218,12 +28257,48 @@
             "type": "integer",
             "example": 2
           },
+          "quoteAsset": {
+            "type": "string",
+            "nullable": true,
+            "example": "USDT"
+          },
+          "quoteAssets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mixedQuoteAssets": {
+            "type": "boolean",
+            "example": false
+          },
+          "quoteAssetComplete": {
+            "type": "boolean",
+            "example": true
+          },
+          "unresolvedQuoteTradeCount": {
+            "type": "integer",
+            "example": 0
+          },
+          "unresolvedQuotePositionCount": {
+            "type": "integer",
+            "example": 0
+          },
+          "totalsByQuote": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
           "realizedPnl": {
             "type": "string",
+            "nullable": true,
             "example": "10"
           },
           "costBasisClosed": {
             "type": "string",
+            "nullable": true,
             "example": "200"
           },
           "roiPct": {
@@ -28238,6 +28313,7 @@
           },
           "totalFees": {
             "type": "string",
+            "nullable": true,
             "example": "0.2"
           },
           "unrealizedPnl": {
@@ -28257,6 +28333,7 @@
           },
           "maxDrawdown": {
             "type": "string",
+            "nullable": true,
             "example": "10"
           },
           "feesComplete": {
@@ -28317,12 +28394,48 @@
             "type": "integer",
             "example": 2
           },
+          "quoteAsset": {
+            "type": "string",
+            "nullable": true,
+            "example": "USDT"
+          },
+          "quoteAssets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mixedQuoteAssets": {
+            "type": "boolean",
+            "example": false
+          },
+          "quoteAssetComplete": {
+            "type": "boolean",
+            "example": true
+          },
+          "unresolvedQuoteTradeCount": {
+            "type": "integer",
+            "example": 0
+          },
+          "unresolvedQuotePositionCount": {
+            "type": "integer",
+            "example": 0
+          },
+          "totalsByQuote": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
           "realizedPnl": {
             "type": "string",
+            "nullable": true,
             "example": "10"
           },
           "costBasisClosed": {
             "type": "string",
+            "nullable": true,
             "example": "200"
           },
           "roiPct": {
@@ -28337,6 +28450,7 @@
           },
           "totalFees": {
             "type": "string",
+            "nullable": true,
             "example": "0.2"
           },
           "unrealizedPnl": {
@@ -28356,6 +28470,7 @@
           },
           "maxDrawdown": {
             "type": "string",
+            "nullable": true,
             "example": "10"
           },
           "feesComplete": {
@@ -28435,6 +28550,12 @@
           "symbol": {
             "type": "string",
             "example": "BTCUSDT"
+          },
+          "quoteAsset": {
+            "type": "string",
+            "nullable": true,
+            "description": "Resolved quote currency for this round-trip trade (null when legacy fills omit quoteAsset).",
+            "example": "USDT"
           },
           "origin": {
             "type": "string",

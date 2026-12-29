@@ -76,4 +76,40 @@ describe('measured P&L adapter', () => {
 		expect(unsubscribe).toHaveBeenCalledTimes(1);
 		jest.useRealTimers();
 	});
+
+	it('suppresses combined netPnl and equity series for mixed quote summaries while mapping totalsByQuote', () => {
+		const result = mapSummary({
+			summary: {
+				quoteAsset: null,
+				quoteAssets: ['BTC', 'USDT'],
+				mixedQuoteAssets: true,
+				quoteAssetComplete: true,
+				realizedPnl: null,
+				unrealizedPnl: null,
+				equitySeries: [{ date: '2026-10-01', realizedPnl: '10.001', cumulativePnl: '10.001' }],
+				totalsByQuote: {
+					USDT: {
+						quoteAsset: 'USDT',
+						quoteAssetComplete: true,
+						realizedPnl: '10',
+						unrealizedPnl: '2',
+						equitySeries: [{ date: '2026-10-01', realizedPnl: '10', cumulativePnl: '10' }],
+					},
+					BTC: {
+						quoteAsset: 'BTC',
+						quoteAssetComplete: true,
+						realizedPnl: '0.001',
+						unrealizedPnl: '0',
+						equitySeries: [{ date: '2026-10-01', realizedPnl: '0.001', cumulativePnl: '0.001' }],
+					},
+				},
+			},
+		});
+		expect(result.netPnl).toBeNull();
+		expect(result.equity).toEqual([]);
+		expect(result.totalsByQuote.USDT.netPnl).toBe('12');
+		expect(result.totalsByQuote.BTC.netPnl).toBe('0.001');
+		expect(result.totalsByQuote.USDT.equity[0].equity).toBe('10');
+		expect(result.totalsByQuote.BTC.equity[0].equity).toBe('0.001');
+	});
 });

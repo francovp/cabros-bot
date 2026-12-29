@@ -14,6 +14,36 @@ const SCALE = 10n ** BigInt(DECIMALS);
 const RATIO_DP = 8;
 const PCT_DP = 4;
 const DECIMAL_PATTERN = /^-?\d+(\.\d+)?$/;
+const UNKNOWN_QUOTE_KEY = 'UNKNOWN';
+
+function normalizeQuoteAsset(value) {
+	if (typeof value !== 'string') return null;
+	const normalized = value.trim().toUpperCase();
+	if (!normalized || normalized === UNKNOWN_QUOTE_KEY) return null;
+	return normalized;
+}
+
+function resolveQuoteContext(items = []) {
+	const assets = new Set();
+	let unresolvedCount = 0;
+	for (const item of items) {
+		const quoteAsset = normalizeQuoteAsset(item?.quoteAsset);
+		if (quoteAsset) assets.add(quoteAsset);
+		else unresolvedCount += 1;
+	}
+	const quoteAssets = [...assets].sort();
+	const mixed = quoteAssets.length > 1;
+	const incomplete = unresolvedCount > 0;
+	const singleQuote = !mixed && !incomplete && quoteAssets.length === 1;
+	return {
+		quoteAsset: singleQuote ? quoteAssets[0] : null,
+		quoteAssets,
+		unresolvedCount,
+		mixed,
+		incomplete,
+		singleQuote,
+	};
+}
 
 function toUnits(value) {
 	if (typeof value === 'number') {
@@ -85,6 +115,7 @@ function matchFifo(fills = []) {
 		const feeQuote = feeKnown ? toUnits(f.commissionQuote) : 0n;
 		const feeInBase = Boolean(f.baseAsset) && f.commissionAsset === f.baseAsset;
 		const filledMs = toMs(f.filledAt);
+		const quoteAsset = normalizeQuoteAsset(f.quoteAsset);
 		if (qty <= 0n) continue;
 
 		if (!lotsBySymbol.has(f.symbol)) lotsBySymbol.set(f.symbol, []);
@@ -95,6 +126,7 @@ function matchFifo(fills = []) {
 			if (lotQty <= 0n) continue;
 			lots.push({
 				symbol: f.symbol,
+				quoteAsset,
 				qty: lotQty,
 				cost: feeInBase ? gross : gross + feeQuote,
 				gross,
@@ -146,6 +178,8 @@ function matchFifo(fills = []) {
 				id: tripKey,
 				symbol: f.symbol,
 				environment: f.environment,
+				quoteAssets: new Set(),
+				hasUnknownQuoteAsset: false,
 				exitOrderId: f.binanceOrderId ?? null,
 				exitOrigin: f.origin || 'manual',
 				qty: 0n,
@@ -173,6 +207,8 @@ function matchFifo(fills = []) {
 		trip.fees += exitFee;
 		trip.feesComplete = trip.feesComplete && feeKnown;
 		trip.exitMs = Math.max(trip.exitMs, filledMs);
+		if (quoteAsset) trip.quoteAssets.add(quoteAsset);
+		else trip.hasUnknownQuoteAsset = true;
 		if (f.alertId) trip.alertIds.add(f.alertId);
 		for (const piece of pieces) {
 			trip.costBasis += piece.cost;
@@ -180,6 +216,8 @@ function matchFifo(fills = []) {
 			trip.fees += piece.fee;
 			trip.feesComplete = trip.feesComplete && piece.lot.feesComplete;
 			trip.entryMs = Math.min(trip.entryMs, piece.lot.filledMs);
+			if (piece.lot.quoteAsset) trip.quoteAssets.add(piece.lot.quoteAsset);
+			else trip.hasUnknownQuoteAsset = true;
 			if (piece.lot.alertId) trip.alertIds.add(piece.lot.alertId);
 			if (piece.lot.origin) trip.origins.add(piece.lot.origin);
 			if (piece.lot.setupType) trip.setupTypes.add(piece.lot.setupType);
@@ -193,6 +231,7 @@ function matchFifo(fills = []) {
 		for (const lot of lots) {
 			openLots.push({
 				symbol: lot.symbol,
+				quoteAsset: lot.quoteAsset ?? null,
 				qty: fromUnits(lot.qty),
 				cost: fromUnits(lot.cost),
 				entryGross: fromUnits(lot.gross),
@@ -234,10 +273,13 @@ function formatTrip(trip) {
 	if (invalidation !== null && entryPrice > invalidation) {
 		rMultiple = fromUnits(div(exitPrice - entryPrice, entryPrice - invalidation), PCT_DP);
 	}
+	const quoteAssets = trip.quoteAssets ? [...trip.quoteAssets].sort() : [];
+	const quoteAsset = !trip.hasUnknownQuoteAsset && quoteAssets.length === 1 ? quoteAssets[0] : null;
 	return {
 		id: trip.id,
 		environment: trip.environment,
 		symbol: trip.symbol,
+		quoteAsset,
 		origin,
 		setupType,
 		exitOrderId: trip.exitOrderId,
@@ -263,9 +305,22 @@ function buildPositions(openLots = [], markPrices = {}) {
 	for (const lot of openLots) {
 		let pos = bySymbol.get(lot.symbol);
 		if (!pos) {
-			pos = { symbol: lot.symbol, qty: 0n, cost: 0n, gross: 0n, lots: 0, alertIds: new Set(), feesComplete: true };
+			pos = {
+				symbol: lot.symbol,
+				quoteAssets: new Set(),
+				hasUnknownQuoteAsset: false,
+				qty: 0n,
+				cost: 0n,
+				gross: 0n,
+				lots: 0,
+				alertIds: new Set(),
+				feesComplete: true,
+			};
 			bySymbol.set(lot.symbol, pos);
 		}
+		const quoteAsset = normalizeQuoteAsset(lot.quoteAsset);
+		if (quoteAsset) pos.quoteAssets.add(quoteAsset);
+		else pos.hasUnknownQuoteAsset = true;
 		pos.qty += units(lot.qty);
 		pos.cost += units(lot.cost);
 		pos.gross += units(lot.entryGross);
@@ -278,8 +333,11 @@ function buildPositions(openLots = [], markPrices = {}) {
 		.sort((a, b) => a.symbol.localeCompare(b.symbol))
 		.map((pos) => {
 			const mark = toUnits(markPrices[pos.symbol]);
+			const quoteAssets = [...pos.quoteAssets].sort();
+			const quoteAsset = !pos.hasUnknownQuoteAsset && quoteAssets.length === 1 ? quoteAssets[0] : null;
 			return {
 				symbol: pos.symbol,
+				quoteAsset,
 				qty: fromUnits(pos.qty),
 				lotCount: pos.lots,
 				costBasis: fromUnits(pos.cost),
@@ -320,10 +378,8 @@ function aggregate(trips) {
 	};
 }
 
-function summarize({ roundTrips = [], positions = [], groupBy = null } = {}) {
-	const trips = [...roundTrips].sort((a, b) => toMs(a.exitAt) - toMs(b.exitAt));
+function summarizeSingleQuote(trips, positions, quoteAsset, quoteAssetComplete = true) {
 	const base = aggregate(trips);
-
 	let grossProfit = 0n;
 	let grossLoss = 0n;
 	let cumulative = 0n;
@@ -351,15 +407,147 @@ function summarize({ roundTrips = [], positions = [], groupBy = null } = {}) {
 		? fromUnits(positions.reduce((sum, p) => sum + units(p.unrealizedPnl), 0n))
 		: null;
 
-	const summary = {
-		...base,
-		unrealizedPnl,
-		profitFactor: grossLoss > 0n ? fromUnits(div(grossProfit, grossLoss), PCT_DP) : null,
+	return {
+		quoteAsset,
+		quoteAssetComplete,
+		...(quoteAssetComplete ? base : {
+			tradeCount: trips.length,
+			realizedPnl: null,
+			costBasisClosed: null,
+			roiPct: null,
+			winRate: base.winRate,
+			totalFees: null,
+		}),
+		unrealizedPnl: quoteAssetComplete ? unrealizedPnl : null,
+		profitFactor: quoteAssetComplete && grossLoss > 0n ? fromUnits(div(grossProfit, grossLoss), PCT_DP) : null,
 		avgHoldMs: trips.length ? Math.round(trips.reduce((s, t) => s + t.holdMs, 0) / trips.length) : null,
-		maxDrawdown: fromUnits(maxDrawdown),
+		maxDrawdown: quoteAssetComplete ? fromUnits(maxDrawdown) : null,
 		feesComplete: trips.every((t) => t.feesComplete !== false),
 		openPositionCount: positions.length,
-		equitySeries,
+		equitySeries: quoteAssetComplete ? equitySeries : [],
+	};
+}
+
+function summarizeGroup(groupTrips) {
+	const quoteCtx = resolveQuoteContext(groupTrips);
+	const base = aggregate(groupTrips);
+	if (quoteCtx.singleQuote || groupTrips.length === 0) {
+		return {
+			...base,
+			quoteAsset: quoteCtx.quoteAsset,
+			quoteAssets: quoteCtx.quoteAssets,
+			mixedQuoteAssets: false,
+			quoteAssetComplete: true,
+			unresolvedQuoteTradeCount: 0,
+		};
+	}
+
+	const byQuote = {};
+	const buckets = new Map();
+	for (const t of groupTrips) {
+		const asset = normalizeQuoteAsset(t.quoteAsset) || UNKNOWN_QUOTE_KEY;
+		if (!buckets.has(asset)) buckets.set(asset, []);
+		buckets.get(asset).push(t);
+	}
+	for (const asset of [...buckets.keys()].sort()) {
+		const bucketTrips = buckets.get(asset);
+		const isResolved = asset !== UNKNOWN_QUOTE_KEY;
+		const agg = aggregate(bucketTrips);
+		byQuote[asset] = {
+			quoteAsset: isResolved ? asset : null,
+			quoteAssetComplete: isResolved,
+			...(isResolved ? agg : {
+				tradeCount: bucketTrips.length,
+				realizedPnl: null,
+				costBasisClosed: null,
+				roiPct: null,
+				winRate: agg.winRate,
+				totalFees: null,
+			}),
+		};
+	}
+
+	return {
+		tradeCount: groupTrips.length,
+		realizedPnl: null,
+		costBasisClosed: null,
+		roiPct: null,
+		winRate: base.winRate,
+		totalFees: null,
+		quoteAsset: null,
+		quoteAssets: quoteCtx.quoteAssets,
+		mixedQuoteAssets: quoteCtx.mixed,
+		quoteAssetComplete: !quoteCtx.incomplete,
+		unresolvedQuoteTradeCount: quoteCtx.unresolvedCount,
+		byQuote,
+	};
+}
+
+function summarize({ roundTrips = [], positions = [], groupBy = null } = {}) {
+	const trips = [...roundTrips].sort((a, b) => toMs(a.exitAt) - toMs(b.exitAt));
+	const tripQuoteCtx = resolveQuoteContext(trips);
+	const posQuoteCtx = resolveQuoteContext(positions);
+	const overallAssets = [...new Set([...tripQuoteCtx.quoteAssets, ...posQuoteCtx.quoteAssets])].sort();
+	const mixedQuoteAssets = overallAssets.length > 1;
+	const quoteAssetComplete = !tripQuoteCtx.incomplete && !posQuoteCtx.incomplete;
+	const singleQuote = !mixedQuoteAssets && quoteAssetComplete && overallAssets.length === 1;
+	const resolvedQuoteAsset = singleQuote ? overallAssets[0] : null;
+	const canAggregateTopLevel = singleQuote || (trips.length === 0 && positions.length === 0);
+
+	const tripsByQuote = new Map();
+	for (const t of trips) {
+		const asset = normalizeQuoteAsset(t.quoteAsset) || UNKNOWN_QUOTE_KEY;
+		if (!tripsByQuote.has(asset)) tripsByQuote.set(asset, []);
+		tripsByQuote.get(asset).push(t);
+	}
+	const positionsByQuote = new Map();
+	for (const p of positions) {
+		const asset = normalizeQuoteAsset(p.quoteAsset) || UNKNOWN_QUOTE_KEY;
+		if (!positionsByQuote.has(asset)) positionsByQuote.set(asset, []);
+		positionsByQuote.get(asset).push(p);
+	}
+
+	const totalsByQuote = {};
+	const allBucketKeys = [...new Set([...tripsByQuote.keys(), ...positionsByQuote.keys()])].sort();
+	for (const key of allBucketKeys) {
+		const isResolved = key !== UNKNOWN_QUOTE_KEY;
+		totalsByQuote[key] = summarizeSingleQuote(
+			tripsByQuote.get(key) || [],
+			positionsByQuote.get(key) || [],
+			isResolved ? key : null,
+			isResolved,
+		);
+	}
+
+	const base = canAggregateTopLevel
+		? summarizeSingleQuote(trips, positions, resolvedQuoteAsset, true)
+		: {
+			quoteAsset: null,
+			quoteAssetComplete,
+			tradeCount: trips.length,
+			realizedPnl: null,
+			costBasisClosed: null,
+			roiPct: null,
+			winRate: aggregate(trips).winRate,
+			totalFees: null,
+			unrealizedPnl: null,
+			profitFactor: null,
+			avgHoldMs: trips.length ? Math.round(trips.reduce((s, t) => s + t.holdMs, 0) / trips.length) : null,
+			maxDrawdown: null,
+			feesComplete: trips.every((t) => t.feesComplete !== false),
+			openPositionCount: positions.length,
+			equitySeries: [],
+		};
+
+	const summary = {
+		...base,
+		quoteAsset: resolvedQuoteAsset,
+		quoteAssets: overallAssets,
+		mixedQuoteAssets,
+		quoteAssetComplete,
+		unresolvedQuoteTradeCount: tripQuoteCtx.unresolvedCount,
+		unresolvedQuotePositionCount: posQuoteCtx.unresolvedCount,
+		totalsByQuote,
 	};
 
 	if (groupBy && GROUP_KEYS[groupBy]) {
@@ -372,7 +560,7 @@ function summarize({ roundTrips = [], positions = [], groupBy = null } = {}) {
 		summary.groupBy = groupBy;
 		summary.groups = [...buckets.entries()]
 			.sort(([a], [b]) => a.localeCompare(b))
-			.map(([key, group]) => ({ key, ...aggregate(group) }));
+			.map(([key, group]) => ({ key, ...summarizeGroup(group) }));
 	}
 	return summary;
 }

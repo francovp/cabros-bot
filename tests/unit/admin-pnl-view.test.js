@@ -452,3 +452,39 @@ test('measured P&L dashboard continues refreshing after legacy Trading loadAll a
 	expect(measuredGets.length).toBe(countAfterDetach);
 	jest.useRealTimers();
 });
+
+test('renders mixed-quote notice and per-currency breakdown while suppressing cross-currency charts', () => {
+	const document = { createElement: (tag) => new Node(tag) };
+	const charts = { barChart: jest.fn(() => new Node('figure')), donutChart: jest.fn(() => new Node('figure')) };
+	const panel = view.renderMeasured({
+		document,
+		charts,
+		locale: 'en',
+		state: {
+			environment: 'demo',
+			status: 'ready',
+			summary: {
+				quoteAsset: null,
+				quoteAssets: ['BTC', 'USDT'],
+				mixedQuoteAssets: true,
+				quoteAssetComplete: true,
+				feesComplete: true,
+				equity: [],
+				totalsByQuote: {
+					BTC: { quoteAsset: 'BTC', tradeCount: 1, realizedPnl: '0.001', unrealizedPnl: '0', netPnl: '0.001', roiPct: '5', winRate: 1, totalFees: '0' },
+					USDT: { quoteAsset: 'USDT', tradeCount: 1, realizedPnl: '10', unrealizedPnl: '0', netPnl: '10', roiPct: '10', winRate: 1, totalFees: '0' },
+				},
+			},
+			attribution: { groups: [{ key: 'manual', quoteAsset: null, tradeCount: 2, realizedPnl: null }] },
+			positions: { positions: [{ symbol: 'ETHBTC', quoteAsset: 'BTC', costBasis: '0.02' }, { symbol: 'ETHUSDT', quoteAsset: 'USDT', costBasis: '100' }] },
+			trades: { trades: [], pagination: {} },
+		},
+	});
+	const text = contents(panel);
+	expect(text).toContain('Mixed quote currencies');
+	expect(text).toContain('Totals by quote currency');
+	expect(text).toContain('0.001');
+	expect(text).toContain('10');
+	expect(charts.barChart).not.toHaveBeenCalled();
+	expect(charts.donutChart).not.toHaveBeenCalled();
+});

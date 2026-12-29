@@ -43,18 +43,41 @@
 		return difference === '0' ? 0 : difference.startsWith('-') ? -1 : 1;
 	}
 
-	function mapSummary(response) {
-		const summary = response.summary || response;
+	function mapEquitySeries(series = []) {
 		let peak = '0';
-		const equity = (summary.equitySeries || []).map((point) => {
+		return (series || []).map((point) => {
 			const value = point.cumulativePnl;
 			if (compareDecimal(value, peak) > 0) peak = value;
 			return { date: point.date, equity: value, daily: point.realizedPnl, drawdown: addDecimal(value, peak, true) };
 		});
+	}
+
+	function mapSummary(response) {
+		const summary = response.summary || response;
+		const mixedQuoteAssets = summary.mixedQuoteAssets === true;
+		const quoteAssetComplete = summary.quoteAssetComplete !== false;
+		const suppressCombined = mixedQuoteAssets || !quoteAssetComplete;
+		const equity = suppressCombined ? [] : mapEquitySeries(summary.equitySeries);
+		const totalsByQuote = {};
+		if (summary.totalsByQuote && typeof summary.totalsByQuote === 'object') {
+			Object.entries(summary.totalsByQuote).forEach(([key, bucket]) => {
+				if (!bucket || typeof bucket !== 'object') return;
+				const bucketComplete = bucket.quoteAssetComplete !== false;
+				totalsByQuote[key] = {
+					...bucket,
+					netPnl: bucketComplete ? addDecimal(bucket.realizedPnl, bucket.unrealizedPnl) : null,
+					equity: bucketComplete ? mapEquitySeries(bucket.equitySeries) : [],
+					feesComplete: bucket.feesComplete !== false,
+				};
+			});
+		}
 		return {
 			...summary,
-			netPnl: addDecimal(summary.realizedPnl, summary.unrealizedPnl),
+			netPnl: suppressCombined ? null : addDecimal(summary.realizedPnl, summary.unrealizedPnl),
 			equity,
+			mixedQuoteAssets,
+			quoteAssetComplete,
+			totalsByQuote,
 			scanTruncated: response.scanTruncated === true,
 			feesComplete: summary.feesComplete !== false,
 		};

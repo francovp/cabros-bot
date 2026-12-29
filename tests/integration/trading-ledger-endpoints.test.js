@@ -242,6 +242,105 @@ describe('Trade Ledger Endpoints (Integration)', () => {
 			expect(res.body.code).toBe('INVALID_REQUEST');
 			expect(res.body.error).toMatch(/from date must be earlier than or equal to to date/);
 		});
+
+		it('suppresses combined monetary totals when fills span mixed quote currencies', async () => {
+			mockFills.push(
+				{
+					environment: 'demo',
+					symbol: 'ETHUSDT',
+					baseAsset: 'ETH',
+					quoteAsset: 'USDT',
+					side: 'BUY',
+					price: '100',
+					qty: '1',
+					quoteQty: '100',
+					commission: '0',
+					commissionAsset: 'USDT',
+					commissionQuote: '0',
+					binanceOrderId: '201',
+					clientOrderId: 'd1',
+					alertId: null,
+					origin: 'manual',
+					tradeId: 1,
+					filledAt: '2026-10-01T10:00:00.000Z',
+				},
+				{
+					environment: 'demo',
+					symbol: 'ETHUSDT',
+					baseAsset: 'ETH',
+					quoteAsset: 'USDT',
+					side: 'SELL',
+					price: '110',
+					qty: '1',
+					quoteQty: '110',
+					commission: '0',
+					commissionAsset: 'USDT',
+					commissionQuote: '0',
+					binanceOrderId: '202',
+					clientOrderId: 'd2',
+					alertId: null,
+					origin: 'manual',
+					tradeId: 2,
+					filledAt: '2026-10-01T11:00:00.000Z',
+				},
+				{
+					environment: 'demo',
+					symbol: 'ETHBTC',
+					baseAsset: 'ETH',
+					quoteAsset: 'BTC',
+					side: 'BUY',
+					price: '0.020',
+					qty: '1',
+					quoteQty: '0.020',
+					commission: '0',
+					commissionAsset: 'BTC',
+					commissionQuote: '0',
+					binanceOrderId: '203',
+					clientOrderId: 'd3',
+					alertId: null,
+					origin: 'manual',
+					tradeId: 3,
+					filledAt: '2026-10-01T12:00:00.000Z',
+				},
+				{
+					environment: 'demo',
+					symbol: 'ETHBTC',
+					baseAsset: 'ETH',
+					quoteAsset: 'BTC',
+					side: 'SELL',
+					price: '0.021',
+					qty: '1',
+					quoteQty: '0.021',
+					commission: '0',
+					commissionAsset: 'BTC',
+					commissionQuote: '0',
+					binanceOrderId: '204',
+					clientOrderId: 'd4',
+					alertId: null,
+					origin: 'manual',
+					tradeId: 4,
+					filledAt: '2026-10-01T13:00:00.000Z',
+				},
+			);
+
+			const res = await request(app)
+				.get('/api/trading/pnl/summary?environment=demo&groupBy=origin')
+				.set('x-api-key', 'test-api-key');
+
+			expect(res.status).toBe(200);
+			expect(res.body.mixedQuoteAssets).toBe(true);
+			expect(res.body.quoteAssets).toEqual(['BTC', 'USDT']);
+			expect(res.body.realizedPnl).toBeNull();
+			expect(res.body.costBasisClosed).toBeNull();
+			expect(res.body.roiPct).toBeNull();
+			expect(res.body.totalFees).toBeNull();
+			expect(res.body.unrealizedPnl).toBeNull();
+			expect(res.body.equitySeries).toEqual([]);
+			expect(res.body.totalsByQuote.USDT.realizedPnl).toBe('10');
+			expect(res.body.totalsByQuote.BTC.realizedPnl).toBe('0.001');
+			expect(res.body.summary.groups[0].mixedQuoteAssets).toBe(true);
+			expect(res.body.summary.groups[0].realizedPnl).toBeNull();
+		});
 	});
 
 	describe('GET /api/trading/trades', () => {
