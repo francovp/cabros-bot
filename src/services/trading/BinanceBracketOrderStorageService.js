@@ -16,6 +16,58 @@ const TERMINAL_ORDER_STATUSES = new Set([
 	'EXPIRED_IN_MATCH',
 ]);
 const SENSITIVE_FIELD_PATTERN = /(password|secret|token|api[-_]?key|authorization|cookie|dsn|webhookUrl|private[-_]?key|idempotencyKey)/i;
+const CANCEL_RECONCILE_ALLOWED_STATES = new Set([
+	'PENDING_CONFIRMATION',
+	'AMBIGUOUS',
+	'CONFIRMED',
+	'NOT_CANCELLED',
+]);
+
+function sanitizeCancelReconciliation(value) {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+	const state = typeof value.state === 'string' && CANCEL_RECONCILE_ALLOWED_STATES.has(value.state.trim().toUpperCase())
+		? value.state.trim().toUpperCase()
+		: null;
+	if (!state) return undefined;
+	const safeString = (input, maxLen = 80) => (
+		typeof input === 'string' && input.trim()
+			? input.trim().slice(0, maxLen)
+			: null
+	);
+	const safeOrderId = (input) => {
+		if (typeof input === 'number' && Number.isSafeInteger(input) && input >= 0) return input;
+		if (typeof input === 'string' && /^[A-Za-z0-9._:-]{1,64}$/.test(input.trim())) return input.trim();
+		return null;
+	};
+	const safeTimestamp = (input) => {
+		if (input instanceof Date && Number.isFinite(input.getTime())) return input.toISOString();
+		if (typeof input === 'string' && input.trim() && Number.isFinite(Date.parse(input.trim()))) return input.trim();
+		return null;
+	};
+	const result = { state };
+	const workingOrderId = safeOrderId(value.workingOrderId);
+	if (workingOrderId !== null) result.workingOrderId = workingOrderId;
+	const workingClientOrderId = safeString(value.workingClientOrderId, 64);
+	if (workingClientOrderId !== null) result.workingClientOrderId = workingClientOrderId;
+	const ackStatus = safeString(value.ackStatus, 40);
+	if (ackStatus !== null) result.ackStatus = ackStatus;
+	const acknowledgedAt = safeTimestamp(value.acknowledgedAt);
+	if (acknowledgedAt !== null) result.acknowledgedAt = acknowledgedAt;
+	const attemptedAt = safeTimestamp(value.attemptedAt);
+	if (attemptedAt !== null) result.attemptedAt = attemptedAt;
+	if (typeof value.expiresAtMs === 'number' && Number.isFinite(value.expiresAtMs) && value.expiresAtMs > 0) {
+		result.expiresAtMs = value.expiresAtMs;
+	}
+	const lastErrorCode = safeString(value.lastErrorCode, 80);
+	if (lastErrorCode !== null) result.lastErrorCode = lastErrorCode;
+	const reason = safeString(value.reason, 80);
+	if (reason !== null) result.reason = reason;
+	const resolvedAt = safeTimestamp(value.resolvedAt);
+	if (resolvedAt !== null) result.resolvedAt = resolvedAt;
+	const notifiedAt = safeTimestamp(value.notifiedAt);
+	if (notifiedAt !== null) result.notifiedAt = notifiedAt;
+	return sanitizeFirestoreValue(result);
+}
 
 class BinanceBracketStorageError extends Error {
 	constructor(message, code = 'STORAGE_UNAVAILABLE', statusCode = 503) {
@@ -233,6 +285,8 @@ function createBinanceBracketOrderStorageService({
 		orderList,
 		cancelReason,
 		cancelledAt,
+		pendingCancelReconcile,
+		cancelReconciliation,
 	} = {}) {
 		if ((keyHash !== undefined && !/^[a-f0-9]{64}$/i.test(String(keyHash || ''))) || !orderList || typeof orderList !== 'object') {
 			throw new BinanceBracketStorageError('Bracket order-list record is invalid', 'INVALID_ORDER_REQUEST', 400);
@@ -280,9 +334,15 @@ function createBinanceBracketOrderStorageService({
 				const terminalAtMs = typeof terminalAt?.toMillis === 'function'
 					? terminalAt.toMillis()
 					: terminalAt instanceof Date ? terminalAt.getTime() : Date.parse(terminalAt);
-				// Keep Firestore TTL suspended while background fill reconciliation is pending.
+				// Keep Firestore TTL suspended while background fill or cancel reconciliation is pending.
 				const pendingFillReconcile = existing.pendingFillReconcile === true;
-				const expiresAt = pendingFillReconcile
+				const resolvedPendingCancel = typeof pendingCancelReconcile === 'boolean'
+					? pendingCancelReconcile
+					: existing.pendingCancelReconcile === true;
+				const sanitizedCancelReconciliation = cancelReconciliation !== undefined
+					? sanitizeCancelReconciliation(cancelReconciliation)
+					: existing.cancelReconciliation;
+				const expiresAt = (pendingFillReconcile || resolvedPendingCancel)
 					? null
 					: (existing.expiresAt || reservation.expiresAt || (Number.isFinite(terminalAtMs)
 						? new Date(terminalAtMs + TERMINAL_RETENTION_MS)
@@ -302,6 +362,8 @@ function createBinanceBracketOrderStorageService({
 					expiresAt,
 					cancelReason: cancelReason !== undefined ? cancelReason : existing.cancelReason,
 					cancelledAt: cancelledAt !== undefined ? cancelledAt : existing.cancelledAt,
+					...(typeof pendingCancelReconcile === 'boolean' ? { pendingCancelReconcile } : {}),
+					...(sanitizedCancelReconciliation !== undefined ? { cancelReconciliation: sanitizedCancelReconciliation } : {}),
 				});
 				transaction.set(detailRef, detail, { merge: true });
 				if (reservationRef) {
@@ -360,6 +422,53 @@ function createBinanceBracketOrderStorageService({
 		}
 	}
 
+	async function setReconciliationCancelState({
+		environment,
+		listClientOrderId,
+		pendingCancelReconcile,
+		cancelReconciliation,
+	} = {}) {
+		if (typeof listClientOrderId !== 'string' || !listClientOrderId.trim()) {
+			return null;
+		}
+		const firestore = requireFirestore();
+		const detailRef = firestore.collection(ORDER_COLLECTION).doc(makeDocumentId(environment, { listClientOrderId: listClientOrderId.trim() }));
+		const timestamp = new Date(now());
+		const isPending = Boolean(pendingCancelReconcile);
+		const update = {
+			pendingCancelReconcile: isPending,
+			updatedAt: timestamp,
+		};
+		const sanitizedMeta = sanitizeCancelReconciliation(cancelReconciliation);
+		if (sanitizedMeta !== undefined) {
+			update.cancelReconciliation = sanitizedMeta;
+		}
+		try {
+			if (isPending) {
+				// Setting expiresAt to null suspends Firestore TTL while cancel reconciliation remains pending.
+				update.expiresAt = null;
+			} else {
+				let existingSnap;
+				try {
+					existingSnap = await detailRef.get();
+				} catch (readError) {
+					recordReadFailure(readError);
+					throw readError;
+				}
+				recordReadSuccess();
+				const existing = existingSnap?.exists ? (existingSnap.data() || {}) : {};
+				const terminal = existing.terminalAt !== undefined || isTerminalOrderList(existing.orderList || {});
+				if (terminal && existing.pendingFillReconcile !== true) {
+					update.expiresAt = new Date(timestamp.getTime() + TERMINAL_RETENTION_MS);
+				}
+			}
+			await detailRef.set(update, { merge: true });
+			return update;
+		} catch {
+			throw new BinanceBracketStorageError('Bracket cancel reconciliation state could not be updated');
+		}
+	}
+
 	async function listNonTerminalOrderLists({ environment, limit = 10, afterDoc = null, afterId = null } = {}) {
 		if (typeof environment !== 'string' || !environment.trim()) {
 			return { orders: [], nextCursor: null, nextCursorId: null };
@@ -414,8 +523,9 @@ function createBinanceBracketOrderStorageService({
 					const orderList = data.orderList || {};
 					const status = String(data.status || orderList.listOrderStatus || orderList.listStatusType || '').toUpperCase();
 					const pendingFill = data.pendingFillReconcile === true;
+					const pendingCancel = data.pendingCancelReconcile === true;
 					const terminal = status === 'ALL_DONE' || isTerminalOrderList(orderList);
-					if (terminal && !pendingFill) continue;
+					if (terminal && !pendingFill && !pendingCancel) continue;
 					if (!orderList.listClientOrderId && orderList.orderListId === undefined) continue;
 					const updatedAtRaw = data.updatedAt;
 					const updatedAtMs = typeof updatedAtRaw?.toMillis === 'function'
@@ -433,7 +543,10 @@ function createBinanceBracketOrderStorageService({
 						orderListId: orderList.orderListId ?? null,
 						status: status || 'UNKNOWN',
 						pendingFillReconcile: pendingFill,
+						pendingCancelReconcile: pendingCancel,
+						cancelReconciliation: data.cancelReconciliation || null,
 						cancelReason: data.cancelReason || null,
+						cancelledAt: data.cancelledAt || null,
 						request: data.request || null,
 						orderList,
 						createdAtMs,
@@ -474,6 +587,7 @@ function createBinanceBracketOrderStorageService({
 		getBracketOrder,
 		recordOrderList,
 		setReconciliationFillState,
+		setReconciliationCancelState,
 		listNonTerminalOrderLists,
 	};
 }
