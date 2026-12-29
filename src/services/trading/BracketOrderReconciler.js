@@ -29,6 +29,22 @@ const { isPreviewEnvironment } = require('../../lib/deploymentEnvironment');
 const { adminSseService } = require('../sse/AdminSseService');
 
 const STALE_ENTRY_TTL_CANCEL_REASON = 'STALE_ENTRY_TTL_EXPIRED';
+const CANCEL_RECONCILE_STATES = Object.freeze({
+	PENDING_CONFIRMATION: 'PENDING_CONFIRMATION',
+	AMBIGUOUS: 'AMBIGUOUS',
+	CONFIRMED: 'CONFIRMED',
+	NOT_CANCELLED: 'NOT_CANCELLED',
+});
+const CANCELLED_ORDER_STATUSES = new Set(['CANCELED', 'EXPIRED', 'EXPIRED_IN_MATCH']);
+const DEFINITIVE_CANCEL_NON_AMBIGUOUS_CODES = new Set([
+	'CANCEL_RESTRICTIONS_NOT_MET',
+	'ORDER_NOT_FOUND',
+	'BINANCE_REQUEST_REJECTED',
+	'INVALID_ORDER_REQUEST',
+	'FEATURE_DISABLED',
+	'BINANCE_TRADING_UNAVAILABLE',
+	'BINANCE_CLIENT_UNAVAILABLE',
+]);
 const DEFAULT_ENTRY_TTL_BARS = 0;
 const MAX_ENTRY_TTL_BARS = 100;
 const DEFAULT_ENTRY_TTL_MS = 0;
@@ -81,6 +97,81 @@ function hasReportFills(report) {
 	if (Array.isArray(report.fills) && report.fills.length > 0) return true;
 	const executedQty = Number(report.executedQty);
 	return Number.isFinite(executedQty) && executedQty > 0;
+}
+
+function hasAnyOrderListFills(orderList) {
+	const reports = Array.isArray(orderList?.orderReports) ? orderList.orderReports : [];
+	return reports.some((report) => {
+		if (hasReportFills(report)) return true;
+		const executedUnits = toUnits(report?.executedQty);
+		return executedUnits !== null && executedUnits > 0n;
+	});
+}
+
+function sanitizeErrorCode(error, fallback = 'cancel_failed') {
+	const raw = error?.code || error?.message || fallback;
+	return String(raw).trim().slice(0, 80) || fallback;
+}
+
+function resolveWorkingEntryReport(orderList, record) {
+	const reports = Array.isArray(orderList?.orderReports) ? orderList.orderReports : [];
+	const expectedOrderId = record?.cancelReconciliation?.workingOrderId ?? null;
+	const expectedClientOrderId = record?.cancelReconciliation?.workingClientOrderId || null;
+	if (expectedOrderId !== null || expectedClientOrderId) {
+		const matched = reports.find((report) => (
+			(expectedOrderId !== null && report?.orderId !== undefined && report?.orderId !== null && String(report.orderId) === String(expectedOrderId))
+			|| (expectedClientOrderId && typeof report?.clientOrderId === 'string' && report.clientOrderId === expectedClientOrderId)
+		)) || null;
+		if (matched) return matched;
+	}
+	const entrySide = String(record?.request?.side || 'BUY').toUpperCase();
+	const candidates = reports.filter((report) => (
+		String(report?.type || '').toUpperCase() === 'LIMIT'
+		&& String(report?.side || '').toUpperCase() === entrySide
+	));
+	return candidates.length === 1 ? candidates[0] : null;
+}
+
+/**
+ * Returns true only when the authoritative order list is terminal, hydrated,
+ * has zero fills across every report, and the working entry order is in a
+ * cancelled/expired terminal state.
+ */
+function isConfirmedCancelledEntry(orderList, record) {
+	if (!orderList || typeof orderList !== 'object') return false;
+	if (orderList.reportReadUnavailable === true || orderList.reportReadMissing === true) return false;
+	if (!isTerminalOrderList(orderList)) return false;
+	const reports = Array.isArray(orderList.orderReports) ? orderList.orderReports : [];
+	if (reports.length === 0) return false;
+
+	for (const report of reports) {
+		if (hasReportFills(report)) return false;
+		const executedUnits = toUnits(report?.executedQty);
+		if (executedUnits === null || executedUnits > 0n) return false;
+	}
+
+	const workingReport = resolveWorkingEntryReport(orderList, record);
+	if (!workingReport) return false;
+
+	return CANCELLED_ORDER_STATUSES.has(String(workingReport?.status || '').toUpperCase());
+}
+
+/**
+ * Returns true only when an order list provides authoritative evidence that
+ * the working entry was NOT cancelled (observed fills or hydrated terminal
+ * FILLED/REJECTED working report with valid executedQty).
+ */
+function isConfirmedNotCancelledEntry(orderList, record) {
+	if (!orderList || typeof orderList !== 'object') return false;
+	if (hasAnyOrderListFills(orderList)) return true;
+	if (orderList.reportReadUnavailable === true || orderList.reportReadMissing === true) return false;
+	const reports = Array.isArray(orderList.orderReports) ? orderList.orderReports : [];
+	if (reports.length === 0) return false;
+	const workingReport = resolveWorkingEntryReport(orderList, record);
+	if (!workingReport) return false;
+	if (toUnits(workingReport?.executedQty) === null) return false;
+	const status = String(workingReport?.status || '').toUpperCase();
+	return status === 'FILLED' || status === 'REJECTED';
 }
 
 /**
@@ -338,6 +429,7 @@ function createBracketOrderReconciler({
 		ordersChecked: 0,
 		ordersTransitionedTerminal: 0,
 		ordersExpiredCancelled: 0,
+		ordersExpiredCancelPending: 0,
 		fillsWritten: 0,
 		fillsDuplicate: 0,
 		fillsFailed: 0,
@@ -371,6 +463,7 @@ function createBracketOrderReconciler({
 			checked: 0,
 			terminal: 0,
 			expiredCancelled: 0,
+			expiredCancelPending: 0,
 			fillsWritten: 0,
 			fillsDuplicate: 0,
 			fillsFailed: 0,
@@ -446,7 +539,119 @@ function createBracketOrderReconciler({
 			const ledgerEnabled = Boolean(tradeLedger && typeof tradeLedger.isEnabled === 'function' && tradeLedger.isEnabled());
 			const ledgerConfigured = Boolean(tradeLedger && typeof tradeLedger.isConfigured === 'function' && tradeLedger.isConfigured());
 			const canPersistFillState = typeof bracketStorage?.setReconciliationFillState === 'function';
+			const canPersistCancelState = typeof bracketStorage?.setReconciliationCancelState === 'function';
 			const entryTtlConfig = getEntryTtlConfig();
+
+			async function persistCancelState({ listClientOrderId, pendingCancelReconcile, cancelReconciliation }) {
+				if (!canPersistCancelState || !listClientOrderId) return;
+				try {
+					await withAbortSignal(
+						trackOperation(bracketStorage.setReconciliationCancelState({
+							environment: config.environment,
+							listClientOrderId,
+							pendingCancelReconcile,
+							cancelReconciliation,
+						})),
+						sweepController.signal,
+						'Bracket reconciliation cancel-state update aborted',
+					);
+				} catch (stateError) {
+					if (stateError?.name === 'AbortError' && sweepController.signal.aborted) throw stateError;
+					log.warn?.('[BracketOrderReconciler] pendingCancelReconcile update failed (fail-open):', stateError?.message || stateError);
+				}
+			}
+
+			async function finalizeConfirmedStaleCancel({
+				record,
+				result,
+				symbol,
+				orderListId,
+				listClientOrderId,
+				orderList,
+				workingOrderId,
+				workingClientOrderId,
+				expiresAtMs,
+				baseMeta,
+			}) {
+				const alreadyConfirmed = record?.cancelReconciliation?.state === CANCEL_RECONCILE_STATES.CONFIRMED
+					|| (record?.cancelReason === STALE_ENTRY_TTL_CANCEL_REASON && Boolean(record?.cancelledAt));
+				if (alreadyConfirmed) {
+					await persistCancelState({
+						listClientOrderId,
+						pendingCancelReconcile: false,
+						cancelReconciliation: {
+							...(baseMeta || record?.cancelReconciliation || {}),
+							state: CANCEL_RECONCILE_STATES.CONFIRMED,
+							resolvedAt: record?.cancelReconciliation?.resolvedAt || new Date(currentTime).toISOString(),
+						},
+					});
+					return;
+				}
+				const resolvedAtIso = new Date(currentTime).toISOString();
+				const confirmedMeta = {
+					...(baseMeta || record?.cancelReconciliation || {}),
+					state: CANCEL_RECONCILE_STATES.CONFIRMED,
+					workingOrderId: workingOrderId ?? baseMeta?.workingOrderId ?? record?.cancelReconciliation?.workingOrderId ?? null,
+					workingClientOrderId: workingClientOrderId || baseMeta?.workingClientOrderId || record?.cancelReconciliation?.workingClientOrderId || null,
+					expiresAtMs: expiresAtMs ?? baseMeta?.expiresAtMs ?? record?.cancelReconciliation?.expiresAtMs ?? null,
+					reason: STALE_ENTRY_TTL_CANCEL_REASON,
+					resolvedAt: resolvedAtIso,
+					notifiedAt: resolvedAtIso,
+				};
+				summary.expiredCancelled += 1;
+				stats.ordersExpiredCancelled += 1;
+				shouldRefreshRiskGuard = true;
+				if (typeof bracketStorage?.recordOrderList === 'function') {
+					try {
+						await withAbortSignal(
+							trackOperation(bracketStorage.recordOrderList({
+								environment: config.environment,
+								symbol,
+								request: result.request || record?.request || undefined,
+								orderList,
+								cancelReason: STALE_ENTRY_TTL_CANCEL_REASON,
+								cancelledAt: new Date(currentTime),
+								pendingCancelReconcile: false,
+								cancelReconciliation: confirmedMeta,
+							})),
+							sweepController.signal,
+							'Bracket stale-entry cancellation record aborted',
+						);
+					} catch (persistError) {
+						if (persistError?.name === 'AbortError' && sweepController.signal.aborted) throw persistError;
+						log.warn?.('[BracketOrderReconciler] failed to persist stale-entry cancelReason (fail-open):', persistError?.message || persistError);
+					}
+				} else {
+					await persistCancelState({
+						listClientOrderId,
+						pendingCancelReconcile: false,
+						cancelReconciliation: confirmedMeta,
+					});
+				}
+				log.info?.('[BracketOrderReconciler] cancelled stale unfilled entry', {
+					symbol,
+					orderListId: orderListId ?? null,
+					orderId: confirmedMeta.workingOrderId,
+					reason: STALE_ENTRY_TTL_CANCEL_REASON,
+					expiresAt: confirmedMeta.expiresAtMs ? new Date(confirmedMeta.expiresAtMs).toISOString() : null,
+				});
+				if (typeof onStaleEntryCancelled === 'function') {
+					try {
+						await Promise.resolve(onStaleEntryCancelled({
+							environment: config.environment,
+							symbol,
+							orderListId: orderListId ?? null,
+							listClientOrderId: listClientOrderId || null,
+							orderId: confirmedMeta.workingOrderId,
+							expiresAtMs: confirmedMeta.expiresAtMs,
+							reason: STALE_ENTRY_TTL_CANCEL_REASON,
+							orderList,
+						}));
+					} catch (notifyError) {
+						log.warn?.('[BracketOrderReconciler] stale-entry cancel notification failed (fail-open):', notifyError?.message || notifyError);
+					}
+				}
+			}
 
 			let attemptedCount = 0;
 			let lastAttemptedRecord = null;
@@ -518,8 +723,60 @@ function createBracketOrderReconciler({
 					// manual orders submitted without an origin field are never cancelled.
 					const explicitOrigin = result.origin || record?.request?.origin || null;
 					const ledgerOrigin = explicitOrigin || 'auto_trade';
+					const hasPendingCancel = record?.pendingCancelReconcile === true;
 
-					if (!terminal && entryTtlConfig.enabled && typeof orderService.cancelOrderIfNew === 'function') {
+					if (hasPendingCancel) {
+						// Read-only reconciliation for a previously acknowledged or ambiguous TTL
+						// cancel. Never issue another cancelOrderIfNew request here.
+						if (terminal) {
+							if (isConfirmedCancelledEntry(orderList, record)) {
+								await finalizeConfirmedStaleCancel({
+									record,
+									result,
+									symbol,
+									orderListId,
+									listClientOrderId,
+									orderList,
+									workingOrderId: record?.cancelReconciliation?.workingOrderId ?? null,
+									workingClientOrderId: record?.cancelReconciliation?.workingClientOrderId || null,
+									expiresAtMs: record?.cancelReconciliation?.expiresAtMs ?? null,
+									baseMeta: record?.cancelReconciliation || null,
+								});
+							} else if (isConfirmedNotCancelledEntry(orderList, record)) {
+								const notCancelledMeta = {
+									...(record?.cancelReconciliation || {}),
+									state: CANCEL_RECONCILE_STATES.NOT_CANCELLED,
+									resolvedAt: new Date(currentTime).toISOString(),
+									reason: hasAnyOrderListFills(orderList) ? 'entry_or_leg_has_fills' : 'terminal_non_cancelled',
+								};
+								await persistCancelState({
+									listClientOrderId,
+									pendingCancelReconcile: false,
+									cancelReconciliation: notCancelledMeta,
+								});
+							} else {
+								// Terminal header without sufficient hydrated report evidence: keep
+								// cancellation pending until authoritative reports confirm outcome.
+								summary.expiredCancelPending += 1;
+								stats.ordersExpiredCancelPending += 1;
+							}
+						} else if (hasAnyOrderListFills(orderList)) {
+							const notCancelledMeta = {
+								...(record?.cancelReconciliation || {}),
+								state: CANCEL_RECONCILE_STATES.NOT_CANCELLED,
+								resolvedAt: new Date(currentTime).toISOString(),
+								reason: 'entry_or_leg_has_fills',
+							};
+							await persistCancelState({
+								listClientOrderId,
+								pendingCancelReconcile: false,
+								cancelReconciliation: notCancelledMeta,
+							});
+						} else {
+							summary.expiredCancelPending += 1;
+							stats.ordersExpiredCancelPending += 1;
+						}
+					} else if (!terminal && entryTtlConfig.enabled && typeof orderService.cancelOrderIfNew === 'function') {
 						const expiryDecision = evaluateStaleEntryExpiry({
 							record,
 							orderList,
@@ -531,7 +788,7 @@ function createBracketOrderReconciler({
 						const workingClientOrderId = expiryDecision.workingOrder?.clientOrderId || null;
 						if (expiryDecision.cancel && (workingOrderId !== null || workingClientOrderId !== null)) {
 							try {
-								await withAbortSignal(
+								const cancelAck = await withAbortSignal(
 									trackOperation(orderService.cancelOrderIfNew({
 										symbol,
 										...(workingOrderId !== null
@@ -541,7 +798,21 @@ function createBracketOrderReconciler({
 									sweepController.signal,
 									'Bracket stale-entry conditional cancellation aborted',
 								);
+								const attemptedAtIso = new Date(currentTime).toISOString();
+								const pendingCancelMeta = {
+									state: CANCEL_RECONCILE_STATES.PENDING_CONFIRMATION,
+									workingOrderId,
+									workingClientOrderId,
+									ackStatus: cancelAck?.order?.status || null,
+									acknowledgedAt: attemptedAtIso,
+									attemptedAt: attemptedAtIso,
+									expiresAtMs: expiryDecision.expiresAtMs,
+									lastErrorCode: null,
+									reason: STALE_ENTRY_TTL_CANCEL_REASON,
+								};
 								// Re-fetch authoritative order-list state after atomic ONLY_NEW cancellation.
+								let refreshFailed = false;
+								let refreshMissing = false;
 								try {
 									const refreshed = await withAbortSignal(
 										trackOperation(orderService.getOrders(query)),
@@ -550,56 +821,60 @@ function createBracketOrderReconciler({
 									);
 									if (refreshed?.orderList) {
 										orderList = refreshed.orderList;
+									} else {
+										refreshMissing = true;
+										pendingCancelMeta.lastErrorCode = 'ORDER_LIST_MISSING';
 									}
 								} catch (refreshError) {
 									if (refreshError?.name === 'AbortError' && sweepController.signal.aborted) throw refreshError;
-									log.warn?.('[BracketOrderReconciler] post-cancel reconciliation lookup failed (fail-open):', refreshError?.message || refreshError);
+									refreshFailed = true;
+									pendingCancelMeta.lastErrorCode = sanitizeErrorCode(refreshError, 'refresh_failed');
+									log.warn?.('[BracketOrderReconciler] post-cancel reconciliation lookup failed (keeping pending):', refreshError?.message || refreshError);
 								}
 								terminal = isTerminalOrderList(orderList);
-								summary.expiredCancelled += 1;
-								stats.ordersExpiredCancelled += 1;
-								shouldRefreshRiskGuard = true;
-								if (typeof bracketStorage?.recordOrderList === 'function') {
-									try {
-										await withAbortSignal(
-											trackOperation(bracketStorage.recordOrderList({
-												environment: config.environment,
-												symbol,
-												request: result.request || record?.request || undefined,
-												orderList,
-												cancelReason: STALE_ENTRY_TTL_CANCEL_REASON,
-												cancelledAt: new Date(currentTime),
-											})),
-											sweepController.signal,
-											'Bracket stale-entry cancellation record aborted',
-										);
-									} catch (persistError) {
-										if (persistError?.name === 'AbortError' && sweepController.signal.aborted) throw persistError;
-										log.warn?.('[BracketOrderReconciler] failed to persist stale-entry cancelReason (fail-open):', persistError?.message || persistError);
-									}
-								}
-								log.info?.('[BracketOrderReconciler] cancelled stale unfilled entry', {
-									symbol,
-									orderListId: orderListId ?? null,
-									orderId: workingOrderId,
-									reason: STALE_ENTRY_TTL_CANCEL_REASON,
-									expiresAt: new Date(expiryDecision.expiresAtMs).toISOString(),
-								});
-								if (typeof onStaleEntryCancelled === 'function') {
-									try {
-										await Promise.resolve(onStaleEntryCancelled({
-											environment: config.environment,
-											symbol,
-											orderListId: orderListId ?? null,
-											listClientOrderId: listClientOrderId || null,
-											orderId: workingOrderId,
-											expiresAtMs: expiryDecision.expiresAtMs,
-											reason: STALE_ENTRY_TTL_CANCEL_REASON,
-											orderList,
-										}));
-									} catch (notifyError) {
-										log.warn?.('[BracketOrderReconciler] stale-entry cancel notification failed (fail-open):', notifyError?.message || notifyError);
-									}
+								if (!refreshFailed && !refreshMissing && isConfirmedCancelledEntry(orderList, { ...record, cancelReconciliation: pendingCancelMeta })) {
+									await finalizeConfirmedStaleCancel({
+										record,
+										result,
+										symbol,
+										orderListId,
+										listClientOrderId,
+										orderList,
+										workingOrderId,
+										workingClientOrderId,
+										expiresAtMs: expiryDecision.expiresAtMs,
+										baseMeta: pendingCancelMeta,
+									});
+								} else if (!refreshFailed && !refreshMissing && hasAnyOrderListFills(orderList)) {
+									// Authoritative order list shows fills despite cancel acknowledgment;
+									// do not record a stale-entry cancellation or suppress fill reconciliation.
+									await persistCancelState({
+										listClientOrderId,
+										pendingCancelReconcile: false,
+										cancelReconciliation: {
+											...pendingCancelMeta,
+											state: CANCEL_RECONCILE_STATES.NOT_CANCELLED,
+											resolvedAt: attemptedAtIso,
+											reason: 'entry_or_leg_has_fills',
+										},
+									});
+								} else {
+									summary.expiredCancelPending += 1;
+									stats.ordersExpiredCancelPending += 1;
+									await persistCancelState({
+										listClientOrderId,
+										pendingCancelReconcile: true,
+										cancelReconciliation: pendingCancelMeta,
+									});
+									log.info?.('[BracketOrderReconciler] stale-entry cancel acknowledged; awaiting authoritative reconciliation', {
+										symbol,
+										orderListId: orderListId ?? null,
+										orderId: workingOrderId,
+										refreshFailed,
+										refreshMissing,
+										terminal,
+										lastErrorCode: pendingCancelMeta.lastErrorCode,
+									});
 								}
 							} catch (cancelError) {
 								if (cancelError?.name === 'AbortError' && sweepController.signal.aborted) {
@@ -634,7 +909,7 @@ function createBracketOrderReconciler({
 										stats.lastError = String(refreshError?.code || refreshError?.message || 'reconcile_after_reject_failed').slice(0, 120);
 										log.warn?.('[BracketOrderReconciler] reconcile after ONLY_NEW reject failed (fail-open):', stats.lastError);
 									}
-								} else {
+								} else if (DEFINITIVE_CANCEL_NON_AMBIGUOUS_CODES.has(code)) {
 									summary.errors += 1;
 									stats.errors += 1;
 									stats.lastError = String(code || cancelError?.message || 'cancel_failed').slice(0, 120);
@@ -642,6 +917,36 @@ function createBracketOrderReconciler({
 										symbol,
 										code,
 										message: String(cancelError?.message || cancelError).slice(0, 120),
+									});
+								} else {
+									// Ambiguous transport/timeout failure: keep pending until exchange truth
+									// resolves it without repeating cancelOrderIfNew blindly.
+									const ambiguousCode = sanitizeErrorCode(cancelError, 'cancel_ambiguous');
+									summary.errors += 1;
+									stats.errors += 1;
+									summary.expiredCancelPending += 1;
+									stats.ordersExpiredCancelPending += 1;
+									stats.lastError = ambiguousCode.slice(0, 120);
+									await persistCancelState({
+										listClientOrderId,
+										pendingCancelReconcile: true,
+										cancelReconciliation: {
+											state: CANCEL_RECONCILE_STATES.AMBIGUOUS,
+											workingOrderId,
+											workingClientOrderId,
+											ackStatus: null,
+											acknowledgedAt: null,
+											attemptedAt: new Date(currentTime).toISOString(),
+											expiresAtMs: expiryDecision.expiresAtMs,
+											lastErrorCode: ambiguousCode,
+											reason: STALE_ENTRY_TTL_CANCEL_REASON,
+										},
+									});
+									log.warn?.('[BracketOrderReconciler] stale-entry cancel outcome ambiguous; awaiting read-only reconciliation', {
+										symbol,
+										orderListId: orderListId ?? null,
+										orderId: workingOrderId,
+										code: ambiguousCode,
 									});
 								}
 							}
@@ -912,6 +1217,7 @@ function createBracketOrderReconciler({
 		stats.ordersChecked = 0;
 		stats.ordersTransitionedTerminal = 0;
 		stats.ordersExpiredCancelled = 0;
+		stats.ordersExpiredCancelPending = 0;
 		stats.fillsWritten = 0;
 		stats.fillsDuplicate = 0;
 		stats.fillsFailed = 0;
@@ -938,6 +1244,8 @@ module.exports = {
 	DEFAULT_BATCH_SIZE,
 	DEFAULT_SWEEP_TIMEOUT_MS,
 	STALE_ENTRY_TTL_CANCEL_REASON,
+	CANCEL_RECONCILE_STATES,
+	isConfirmedCancelledEntry,
 	hasCompleteFillEvidence,
 	getEntryTtlConfig,
 	resolveEntryTtlMs,
