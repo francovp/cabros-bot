@@ -28,6 +28,21 @@
 const DEFAULT_MAX_BARS = 10000;
 const HARD_MAX_BARS = 100000;
 
+const CONTINUOUS_INTERVAL_MS = Object.freeze({
+	'1m': 60 * 1000,
+	'3m': 3 * 60 * 1000,
+	'5m': 5 * 60 * 1000,
+	'15m': 15 * 60 * 1000,
+	'30m': 30 * 60 * 1000,
+	'1h': 60 * 60 * 1000,
+	'2h': 2 * 60 * 60 * 1000,
+	'4h': 4 * 60 * 60 * 1000,
+	'6h': 6 * 60 * 60 * 1000,
+	'8h': 8 * 60 * 60 * 1000,
+	'12h': 12 * 60 * 60 * 1000,
+	'1d': 24 * 60 * 60 * 1000,
+});
+
 const DEFAULT_TOLERANCES = Object.freeze({
 	priceAbs: 0,
 	priceRel: 0,
@@ -161,6 +176,276 @@ function compareNumericField(leftVal, rightVal, tolAbs, tolRel) {
 
 function buildBarKey(symbol, interval, openTimeMs, closeTimeMs) {
 	return `${symbol}|${interval}|${openTimeMs}|${closeTimeMs}`;
+}
+
+function parseCanonicalBarKey(rawKey) {
+	if (typeof rawKey !== 'string') return null;
+	const parts = rawKey.split('|');
+	if (parts.length !== 4) return null;
+	const symbol = normalizeSymbol(parts[0]);
+	const interval = normalizeInterval(parts[1]);
+	if (!symbol || !interval || !/^\d+$/.test(parts[2]) || !/^\d+$/.test(parts[3])) {
+		return null;
+	}
+	const openTimeMs = Number(parts[2]);
+	const closeTimeMs = Number(parts[3]);
+	if (!Number.isSafeInteger(openTimeMs) || !Number.isSafeInteger(closeTimeMs) || closeTimeMs <= openTimeMs) {
+		return null;
+	}
+	return { symbol, interval, openTimeMs, closeTimeMs };
+}
+
+function resolveExpectedEntry(entry, defaultSymbol, defaultInterval, index) {
+	if (typeof entry === 'string') {
+		const parsed = parseCanonicalBarKey(entry);
+		if (!parsed) {
+			throw new TypeError(`options.expectedKeys[${index}] is not a valid canonical bar key`);
+		}
+		if (defaultSymbol && parsed.symbol !== defaultSymbol) {
+			throw new TypeError(`options.expectedKeys[${index}] symbol (${parsed.symbol}) does not match options.symbol (${defaultSymbol})`);
+		}
+		if (defaultInterval && parsed.interval !== defaultInterval) {
+			throw new TypeError(`options.expectedKeys[${index}] interval (${parsed.interval}) does not match options.interval (${defaultInterval})`);
+		}
+		return parsed;
+	}
+	if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+		throw new TypeError(`options.expectedKeys[${index}] must be a canonical bar key string or object`);
+	}
+	const symbol = normalizeSymbol(entry.symbol !== undefined ? entry.symbol : defaultSymbol);
+	const interval = normalizeInterval(entry.interval !== undefined ? entry.interval : defaultInterval);
+	if (!symbol) {
+		throw new TypeError(`options.expectedKeys[${index}] requires a symbol (entry.symbol or options.symbol)`);
+	}
+	if (!interval) {
+		throw new TypeError(`options.expectedKeys[${index}] requires an interval (entry.interval or options.interval)`);
+	}
+	if (defaultSymbol && symbol !== defaultSymbol) {
+		throw new TypeError(`options.expectedKeys[${index}] symbol (${symbol}) does not match options.symbol (${defaultSymbol})`);
+	}
+	if (defaultInterval && interval !== defaultInterval) {
+		throw new TypeError(`options.expectedKeys[${index}] interval (${interval}) does not match options.interval (${defaultInterval})`);
+	}
+	const openTimeMs = parseUtcTimestampMs(entry.openTime);
+	const closeTimeMs = parseUtcTimestampMs(entry.closeTime);
+	if (openTimeMs === null || closeTimeMs === null) {
+		throw new TypeError(`options.expectedKeys[${index}] must include valid UTC openTime and closeTime`);
+	}
+	if (closeTimeMs <= openTimeMs) {
+		throw new TypeError(`options.expectedKeys[${index}] closeTime must be after openTime`);
+	}
+	return { symbol, interval, openTimeMs, closeTimeMs };
+}
+
+function buildExpectedSet({
+	expectedKeys,
+	expectedRange,
+	asOfMs,
+	defaultSymbol,
+	defaultInterval,
+	maxBars,
+}) {
+	const hasKeys = expectedKeys !== undefined && expectedKeys !== null;
+	const hasRange = expectedRange !== undefined && expectedRange !== null;
+	if (hasKeys && hasRange) {
+		throw new TypeError('options.expectedKeys and options.expectedRange cannot both be specified');
+	}
+	if (!hasKeys && !hasRange) {
+		return null;
+	}
+
+	const closedByKey = new Map();
+	let excludedAfterAsOfCount = 0;
+
+	if (hasKeys) {
+		if (!Array.isArray(expectedKeys)) {
+			throw new TypeError('options.expectedKeys must be an array');
+		}
+		if (expectedKeys.length > maxBars) {
+			throw new RangeError(`options.expectedKeys exceeds maxBars (${expectedKeys.length} > ${maxBars})`);
+		}
+		const seen = new Set();
+		for (let i = 0; i < expectedKeys.length; i += 1) {
+			const parsed = resolveExpectedEntry(expectedKeys[i], defaultSymbol, defaultInterval, i);
+			const key = buildBarKey(parsed.symbol, parsed.interval, parsed.openTimeMs, parsed.closeTimeMs);
+			if (seen.has(key)) continue;
+			seen.add(key);
+			if (parsed.closeTimeMs > asOfMs) {
+				excludedAfterAsOfCount += 1;
+				continue;
+			}
+			closedByKey.set(key, {
+				key,
+				symbol: parsed.symbol,
+				interval: parsed.interval,
+				openTime: toIsoUtc(parsed.openTimeMs),
+				closeTime: toIsoUtc(parsed.closeTimeMs),
+			});
+		}
+		return {
+			source: 'expected_keys',
+			config: {
+				source: 'expected_keys',
+				inputCount: expectedKeys.length,
+				uniqueClosedCount: closedByKey.size,
+				excludedAfterAsOfCount,
+			},
+			closedByKey,
+			excludedAfterAsOfCount,
+		};
+	}
+
+	if (typeof expectedRange !== 'object' || Array.isArray(expectedRange)) {
+		throw new TypeError('options.expectedRange must be an object');
+	}
+	const cadence = expectedRange.cadence === undefined ? 'continuous' : expectedRange.cadence;
+	if (cadence !== 'continuous') {
+		throw new TypeError("options.expectedRange.cadence must be 'continuous'; use options.expectedKeys for session-aware markets");
+	}
+	const symbol = normalizeSymbol(expectedRange.symbol !== undefined ? expectedRange.symbol : defaultSymbol);
+	const interval = normalizeInterval(expectedRange.interval !== undefined ? expectedRange.interval : defaultInterval);
+	if (!symbol) {
+		throw new TypeError('options.expectedRange requires a symbol (expectedRange.symbol or options.symbol)');
+	}
+	if (!interval) {
+		throw new TypeError('options.expectedRange requires an interval (expectedRange.interval or options.interval)');
+	}
+	const startMs = parseUtcTimestampMs(expectedRange.start);
+	const endMs = parseUtcTimestampMs(expectedRange.end);
+	if (startMs === null || endMs === null) {
+		throw new TypeError('options.expectedRange.start and end must be explicit UTC timestamps');
+	}
+	if (endMs <= startMs) {
+		throw new TypeError('options.expectedRange.end must be after start');
+	}
+
+	let intervalMs;
+	if (expectedRange.intervalMs !== undefined && expectedRange.intervalMs !== null) {
+		intervalMs = normalizePositiveInt(
+			expectedRange.intervalMs,
+			null,
+			'options.expectedRange.intervalMs',
+		);
+	} else {
+		intervalMs = CONTINUOUS_INTERVAL_MS[interval] || null;
+		if (!intervalMs) {
+			throw new TypeError(`options.expectedRange requires intervalMs for unsupported interval '${interval}'`);
+		}
+	}
+
+	const totalBuckets = Math.floor((endMs - startMs) / intervalMs);
+	if (totalBuckets > maxBars) {
+		throw new RangeError(`options.expectedRange generates ${totalBuckets} buckets, exceeding maxBars (${maxBars})`);
+	}
+
+	for (let i = 0; i < totalBuckets; i += 1) {
+		const openTimeMs = startMs + (i * intervalMs);
+		const closeTimeMs = openTimeMs + intervalMs;
+		if (closeTimeMs > asOfMs) {
+			excludedAfterAsOfCount += 1;
+			continue;
+		}
+		const key = buildBarKey(symbol, interval, openTimeMs, closeTimeMs);
+		closedByKey.set(key, {
+			key,
+			symbol,
+			interval,
+			openTime: toIsoUtc(openTimeMs),
+			closeTime: toIsoUtc(closeTimeMs),
+		});
+	}
+
+	return {
+		source: 'expected_range',
+		config: {
+			source: 'expected_range',
+			cadence,
+			symbol,
+			interval,
+			intervalMs,
+			start: toIsoUtc(startMs),
+			end: toIsoUtc(endMs),
+			uniqueClosedCount: closedByKey.size,
+			excludedAfterAsOfCount,
+		},
+		closedByKey,
+		excludedAfterAsOfCount,
+	};
+}
+
+function evaluateExpectedCoverage(expectedSet, leftValid, rightValid, observedPairedCount) {
+	if (!expectedSet) {
+		return {
+			status: 'unassessed',
+			source: null,
+			isComplete: null,
+			expectedClosedCount: null,
+			excludedAfterAsOfCount: 0,
+			pairedCount: observedPairedCount,
+			missingOnBothCount: null,
+			onlyLeftInExpectedCount: null,
+			onlyRightInExpectedCount: null,
+			unexpectedLeftCount: null,
+			unexpectedRightCount: null,
+			coverageRatio: null,
+			missingOnBoth: [],
+		};
+	}
+
+	const sortedExpectedKeys = Array.from(expectedSet.closedByKey.keys()).sort();
+	const missingOnBoth = [];
+	let pairedInExpectedCount = 0;
+	let onlyLeftInExpectedCount = 0;
+	let onlyRightInExpectedCount = 0;
+
+	for (const key of sortedExpectedKeys) {
+		const hasLeft = leftValid.has(key);
+		const hasRight = rightValid.has(key);
+		if (hasLeft && hasRight) {
+			pairedInExpectedCount += 1;
+		} else if (hasLeft) {
+			onlyLeftInExpectedCount += 1;
+		} else if (hasRight) {
+			onlyRightInExpectedCount += 1;
+		} else {
+			missingOnBoth.push(expectedSet.closedByKey.get(key));
+		}
+	}
+
+	let unexpectedLeftCount = 0;
+	for (const key of leftValid.keys()) {
+		if (!expectedSet.closedByKey.has(key)) unexpectedLeftCount += 1;
+	}
+	let unexpectedRightCount = 0;
+	for (const key of rightValid.keys()) {
+		if (!expectedSet.closedByKey.has(key)) unexpectedRightCount += 1;
+	}
+
+	const expectedClosedCount = sortedExpectedKeys.length;
+	const isComplete = expectedClosedCount > 0
+		&& pairedInExpectedCount === expectedClosedCount
+		&& missingOnBoth.length === 0
+		&& onlyLeftInExpectedCount === 0
+		&& onlyRightInExpectedCount === 0;
+	const status = expectedClosedCount === 0
+		? 'unassessed'
+		: (isComplete ? 'complete' : 'incomplete');
+
+	return {
+		status,
+		source: expectedSet.source,
+		isComplete: expectedClosedCount === 0 ? null : isComplete,
+		expectedClosedCount,
+		excludedAfterAsOfCount: expectedSet.excludedAfterAsOfCount,
+		pairedCount: pairedInExpectedCount,
+		missingOnBothCount: missingOnBoth.length,
+		onlyLeftInExpectedCount,
+		onlyRightInExpectedCount,
+		unexpectedLeftCount,
+		unexpectedRightCount,
+		coverageRatio: expectedClosedCount === 0 ? null : roundRatio(pairedInExpectedCount, expectedClosedCount),
+		missingOnBoth,
+	};
 }
 
 function validateAndBucketSide({
@@ -393,6 +678,15 @@ function compareOhlcvSeries(leftInput, rightInput, options = {}) {
 		throw new TypeError('options.interval must be a non-empty string');
 	}
 
+	const expectedSet = buildExpectedSet({
+		expectedKeys: options.expectedKeys,
+		expectedRange: options.expectedRange,
+		asOfMs,
+		defaultSymbol: expectedSymbol,
+		defaultInterval: expectedInterval,
+		maxBars,
+	});
+
 	const leftSeries = unwrapSeries(leftInput, 'left');
 	const rightSeries = unwrapSeries(rightInput, 'right');
 
@@ -552,6 +846,13 @@ function compareOhlcvSeries(leftInput, rightInput, options = {}) {
 	}
 
 	const unionKeysCount = pairs.length + onlyLeft.length + onlyRight.length;
+	const observedCoverageRatio = roundRatio(pairs.length, unionKeysCount);
+	const expectedCoverage = evaluateExpectedCoverage(
+		expectedSet,
+		leftBucket.validUnique,
+		rightBucket.validUnique,
+		pairs.length,
+	);
 	const hasAnyDiscrepancy = pairs.length > 0 && (
 		fullParityCount !== pairs.length
 		|| onlyLeft.length > 0
@@ -586,6 +887,7 @@ function compareOhlcvSeries(leftInput, rightInput, options = {}) {
 			symbolFilter: expectedSymbol,
 			intervalFilter: expectedInterval,
 			maxBars,
+			expectedCoverage: expectedSet ? expectedSet.config : null,
 		},
 		provenance: {
 			left: leftMetaProv,
@@ -595,6 +897,7 @@ function compareOhlcvSeries(leftInput, rightInput, options = {}) {
 			metadataDifferences: computeMetadataDifferences(leftMetaProv, rightMetaProv),
 		},
 		parityStatus,
+		expectedCoverage,
 		summary: {
 			leftTotalRows: leftSeries.candles.length,
 			rightTotalRows: rightSeries.candles.length,
@@ -602,7 +905,14 @@ function compareOhlcvSeries(leftInput, rightInput, options = {}) {
 			rightClosedValidUnique: rightBucket.validUnique.size,
 			pairedCount: pairs.length,
 			unionKeysCount,
-			coverageRatio: roundRatio(pairs.length, unionKeysCount),
+			coverageRatio: observedCoverageRatio,
+			observedCoverageRatio,
+			completenessStatus: expectedCoverage.status,
+			expectedClosedCount: expectedCoverage.expectedClosedCount,
+			expectedPairedCount: expectedCoverage.pairedCount,
+			expectedCoverageRatio: expectedCoverage.coverageRatio,
+			missingOnBothCount: expectedCoverage.missingOnBothCount,
+			isExpectedCoverageComplete: expectedCoverage.isComplete,
 			fullParityCount,
 			ohlcParityCount,
 			ohlcMismatchCount,
@@ -624,6 +934,7 @@ function compareOhlcvSeries(leftInput, rightInput, options = {}) {
 		missing: {
 			onlyLeft,
 			onlyRight,
+			both: expectedCoverage.missingOnBoth,
 		},
 		incomplete: {
 			left: leftBucket.incomplete,
@@ -641,13 +952,17 @@ function compareOhlcvSeries(leftInput, rightInput, options = {}) {
 }
 
 function formatComparisonText(report) {
-	const { summary, comparisonConfig, provenance, parityStatus } = report;
+	const { summary, comparisonConfig, provenance, parityStatus, expectedCoverage } = report;
+	const expectedLine = !expectedCoverage || expectedCoverage.expectedClosedCount === null
+		? 'Expected coverage: unassessed (no expected window/keys supplied)'
+		: `Expected coverage (${expectedCoverage.source}): ${expectedCoverage.pairedCount}/${expectedCoverage.expectedClosedCount} (${expectedCoverage.coverageRatio}) | status=${expectedCoverage.status} | missingOnBoth=${expectedCoverage.missingOnBothCount} | excludedAfterAsOf=${expectedCoverage.excludedAfterAsOfCount}`;
 	const lines = [
 		`OHLCV Comparison Status: ${parityStatus}`,
 		`Mode: ${comparisonConfig.mode} | As-of (UTC): ${comparisonConfig.asOf}`,
 		`Left: ${provenance.left.label} (source=${provenance.left.source || 'n/a'}, venue=${provenance.left.venue || 'n/a'})`,
 		`Right: ${provenance.right.label} (source=${provenance.right.source || 'n/a'}, venue=${provenance.right.venue || 'n/a'})`,
-		`Coverage: ${summary.pairedCount}/${summary.unionKeysCount} (${summary.coverageRatio})`,
+		`Observed pair coverage (union): ${summary.pairedCount}/${summary.unionKeysCount} (${summary.coverageRatio})`,
+		expectedLine,
 		`Parity: full=${summary.fullParityCount}, ohlc=${summary.ohlcParityCount}, closeEqual=${summary.closeEqualCount}, sameCloseDifferentOhlcv=${summary.sameCloseDifferentOhlcvCount}`,
 		`Volume: compared=${summary.volumeComparedCount}, mismatch=${summary.volumeMismatchCount}, incompatibleUnits=${summary.volumeIncompatibleUnitsCount}`,
 		`Unmatched: onlyLeft=${summary.onlyLeftCount}, onlyRight=${summary.onlyRightCount}`,

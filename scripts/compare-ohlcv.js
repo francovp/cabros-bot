@@ -6,8 +6,8 @@
  * containing already-normalized synthetic or permitted OHLCV candles (#1625).
  *
  * Exit codes:
- *   0 — comparison completed with full_parity
- *   2 — comparison completed with discrepancy or no_comparable_bars
+ *   0 — comparison completed with full_parity and expected coverage not incomplete
+ *   2 — comparison completed with discrepancy, no_comparable_bars, or incomplete expected coverage
  *   1 — usage, file read, JSON parse, or validation error
  */
 
@@ -34,6 +34,10 @@ Options:
   --volume-rel <number>  Relative tolerance for volume (default 0)
   --symbol <symbol>      Optional symbol filter
   --interval <interval>  Optional interval filter
+  --expected-keys <path> Optional JSON file with expected candle keys (array or { keys })
+  --expected-start <iso> Optional continuous UTC range start (first bar openTime)
+  --expected-end <iso>   Optional continuous UTC range end (last bar closeTime)
+  --expected-interval-ms <int> Optional explicit interval duration in ms for expected range
   --max-bars <int>       Max rows per side (default ${DEFAULT_MAX_BARS})
   --left-label <label>   Optional provenance label for left series
   --right-label <label>  Optional provenance label for right series
@@ -123,11 +127,37 @@ function main(argv = process.argv.slice(2)) {
 		const leftInput = readJsonFileBounded(args.left, 'left');
 		const rightInput = readJsonFileBounded(args.right, 'right');
 
+		let expectedKeys;
+		if (args['expected-keys']) {
+			const rawExpected = readJsonFileBounded(args['expected-keys'], 'expected-keys');
+			expectedKeys = Array.isArray(rawExpected)
+				? rawExpected
+				: (rawExpected && Array.isArray(rawExpected.keys) ? rawExpected.keys : rawExpected);
+		}
+
+		let expectedRange;
+		const hasExpectedStart = args['expected-start'] !== undefined;
+		const hasExpectedEnd = args['expected-end'] !== undefined;
+		const hasExpectedIntervalMs = args['expected-interval-ms'] !== undefined;
+		if (hasExpectedStart || hasExpectedEnd || hasExpectedIntervalMs) {
+			if (!hasExpectedStart || !hasExpectedEnd) {
+				throw new Error('--expected-start and --expected-end must both be supplied for an expected range');
+			}
+			expectedRange = {
+				start: args['expected-start'],
+				end: args['expected-end'],
+				cadence: 'continuous',
+				intervalMs: parseIntOption(args['expected-interval-ms'], 'expected-interval-ms'),
+			};
+		}
+
 		const report = compareOhlcvSeries(leftInput, rightInput, {
 			asOf: args['as-of'],
 			mode: args.mode,
 			symbol: args.symbol,
 			interval: args.interval,
+			expectedKeys,
+			expectedRange,
 			maxBars: parseIntOption(args['max-bars'], 'max-bars'),
 			leftLabel: args['left-label'],
 			rightLabel: args['right-label'],
@@ -144,7 +174,8 @@ function main(argv = process.argv.slice(2)) {
 		} else {
 			process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 		}
-		return report.parityStatus === 'full_parity' ? 0 : 2;
+		const expectedIncomplete = report.expectedCoverage && report.expectedCoverage.status === 'incomplete';
+		return report.parityStatus === 'full_parity' && !expectedIncomplete ? 0 : 2;
 	} catch (err) {
 		process.stderr.write(`Error: ${err.message}\n`);
 		return 1;
