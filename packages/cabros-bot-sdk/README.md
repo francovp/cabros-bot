@@ -4,7 +4,7 @@ Official thin Node.js client SDK for the Cabros Bot HTTP API.
 
 - Native `fetch` with `AbortController` timeouts (zero runtime dependencies)
 - Automatic `x-api-key` header authentication (never placed in URL query strings)
-- First-class `Idempotency-Key` pass-through and `{ data, status, idempotencyReplay }` response envelope
+- First-class `Idempotency-Key` pass-through and `{ data, status, idempotencyReplay, etag }` response envelope
 - JSDoc-typed for IDE autocomplete in plain JavaScript and TypeScript projects
 - Contract-aligned with the bot's [OpenAPI 3.1 specification](../../src/openapi/openapi.json)
 
@@ -55,7 +55,16 @@ const alertRes = await client.sendAlert(
 
 ### 4. Handle Replay
 
-Every method resolves to `{ data, status, idempotencyReplay }`, where `idempotencyReplay` is derived strictly from the server's `Idempotency-Replay` response header:
+Every method resolves to `{ data, status, idempotencyReplay, etag }`. `etag` is the exact server validator, or `null` if absent. `idempotencyReplay` is derived strictly from the server's `Idempotency-Replay` response header:
+
+For conditional polling, retain the previous data when the server returns 304 (unchanged):
+
+```js
+const first = await client.getStatus();
+const next = await client.getStatus({ ifNoneMatch: first.etag ?? undefined });
+const currentData = next.status === 304 ? first.data : next.data;
+// Retain next.etag when present for the following poll.
+```
 
 ```js
 if (alertRes.idempotencyReplay) {

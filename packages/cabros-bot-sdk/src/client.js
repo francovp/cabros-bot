@@ -11,6 +11,7 @@ const EMPTY_BODY = Symbol('empty response body');
  * @property {T} data Parsed response body (or null for empty/304 responses).
  * @property {number} status HTTP status code.
  * @property {boolean} idempotencyReplay True only when the server returns `Idempotency-Replay: true`.
+ * @property {string|null} etag Server response ETag, or null when absent.
  */
 
 /**
@@ -282,6 +283,7 @@ class CabrosBotClient {
 			data: /** @type {T} */ (parsedBody),
 			status: response.status,
 			idempotencyReplay,
+			etag: readHeader(response.headers, 'etag') ?? null,
 		};
 	}
 
