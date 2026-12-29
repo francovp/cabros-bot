@@ -4648,7 +4648,7 @@
             "name": "cursor",
             "in": "query",
             "required": false,
-            "description": "Opaque cursor returned by a previous page. Omit for a fresh active-only snapshot.",
+            "description": "Opaque cursor returned by a previous page. Encodes a publication position only, not a symbol subscription or server identity; do not reuse across different backends or changed effective symbol sets. Omit (or pass reset=true) for a fresh active-only snapshot.",
             "schema": {
               "type": "string"
             }
@@ -19455,6 +19455,7 @@
           },
           "symbols": {
             "type": "array",
+            "description": "Effective symbol filter applied to the page (requested symbols or server-enforced WATCHLIST_FEED_SYMBOLS scope). Clients that omit symbols should compare this array against their persisted checkpoint scope and retry with reset=true when it changes.",
             "items": {
               "type": "string"
             }
