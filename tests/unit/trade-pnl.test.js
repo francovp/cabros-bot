@@ -46,6 +46,43 @@ describe('tradePnl decimal helpers', () => {
 });
 
 describe('matchFifo', () => {
+	it.each([['90', '70'], ['70', '90']])('uses all lot risks for stops %s and %s', (first, second) => {
+		const { roundTrips } = matchFifo([
+			fill({ invalidationLevel: first }),
+			fill({ tradeId: 2, invalidationLevel: second }),
+			fill({ side: 'SELL', tradeId: 3, binanceOrderId: '9', qty: '2', quoteQty: '240' }),
+		]);
+		expect(roundTrips[0].rMultiple).toBe('1');
+	});
+	it('does not report R when one matched lot lacks a valid stop', () => {
+		const { roundTrips } = matchFifo([
+			fill({ invalidationLevel: '90' }), fill({ tradeId: 2 }),
+			fill({ side: 'SELL', tradeId: 3, binanceOrderId: '9', qty: '2', quoteQty: '240' }),
+		]);
+		expect(roundTrips[0].rMultiple).toBeNull();
+	});
+
+
+	it.each(['0', '100', 'bad', null])('rejects invalid stop %s', (invalidationLevel) => {
+		const { roundTrips } = matchFifo([fill({ invalidationLevel }),
+			fill({ side: 'SELL', tradeId: 2, binanceOrderId: '2', quoteQty: '120' })]);
+		expect(roundTrips[0].rMultiple).toBeNull();
+	});
+	it('keeps gross single-lot R despite fees', () => {
+		const { roundTrips } = matchFifo([fill({ invalidationLevel: '90', commissionQuote: '1' }),
+			fill({ side: 'SELL', tradeId: 2, binanceOrderId: '2', quoteQty: '120', commissionQuote: '1' })]);
+		expect(roundTrips[0]).toMatchObject({ rMultiple: '2', realizedPnl: '18' });
+	});
+	it('weights partial lots across fills of the same sell order', () => {
+		const { roundTrips, openLots } = matchFifo([
+			fill({ invalidationLevel: '90' }), fill({ tradeId: 2, invalidationLevel: '70' }),
+			fill({ side: 'SELL', tradeId: 3, binanceOrderId: '9', qty: '1', quoteQty: '120' }),
+			fill({ side: 'SELL', tradeId: 4, binanceOrderId: '9', qty: '0.5', quoteQty: '60' }),
+		]);
+		expect(roundTrips[0]).toMatchObject({ qty: '1.5', realizedPnl: '30', rMultiple: '1.2' });
+		expect(openLots[0].qty).toBe('0.5');
+	});
+
 	it('turns a MARKET BUY then SELL into one round-trip with realized P&L net of fees', () => {
 		const { roundTrips, openLots } = matchFifo([
 			fill({ side: 'BUY', price: '100', qty: '1', quoteQty: '100', commission: '0.1', commissionQuote: '0.1', binanceOrderId: '1', tradeId: 1 }),
