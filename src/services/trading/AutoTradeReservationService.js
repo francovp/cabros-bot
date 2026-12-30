@@ -60,18 +60,30 @@ async function refreshAmbiguousCount() {
 	const firestore = getFirestore();
 	if (!firestore) return cachedDurableCount ?? activeAmbiguousIds.size;
 	try {
-		const docsMap = new Map();
-		const [ambSnap, unkSnap] = await Promise.all([
-			(firestore.collection(COLLECTION).where('ambiguous', '==', true).get ? firestore.collection(COLLECTION).where('ambiguous', '==', true).get() : Promise.resolve(null)).catch(() => null),
-			(firestore.collection(COLLECTION).where('status', '==', 'unknown').get ? firestore.collection(COLLECTION).where('status', '==', 'unknown').get() : Promise.resolve(null)).catch(() => null),
+		const collection = firestore.collection(COLLECTION);
+		const ambQuery = collection.where('ambiguous', '==', true);
+		const unkQuery = collection.where('status', '==', 'unknown');
+		if (typeof ambQuery?.get !== 'function' || typeof unkQuery?.get !== 'function') {
+			return cachedDurableCount ?? activeAmbiguousIds.size;
+		}
+		const [ambResult, unkResult] = await Promise.allSettled([
+			ambQuery.get(),
+			unkQuery.get(),
 		]);
+		if (ambResult.status !== 'fulfilled' || unkResult.status !== 'fulfilled') {
+			return cachedDurableCount ?? activeAmbiguousIds.size;
+		}
+		const ambSnap = ambResult.value;
+		const unkSnap = unkResult.value;
+		if (!ambSnap || !Array.isArray(ambSnap.docs) || !unkSnap || !Array.isArray(unkSnap.docs)) {
+			return cachedDurableCount ?? activeAmbiguousIds.size;
+		}
+		const docsMap = new Map();
 		for (const snap of [ambSnap, unkSnap]) {
-			if (snap && Array.isArray(snap.docs)) {
-				for (const doc of snap.docs) {
-					const data = typeof doc.data === 'function' ? doc.data() : doc;
-					if (data.ambiguous === true || (data.status === 'unknown' && data.ambiguous !== false)) {
-						docsMap.set(doc.id, true);
-					}
+			for (const doc of snap.docs) {
+				const data = typeof doc.data === 'function' ? doc.data() : doc;
+				if (data.ambiguous === true || (data.status === 'unknown' && data.ambiguous !== false)) {
+					docsMap.set(doc.id, true);
 				}
 			}
 		}
