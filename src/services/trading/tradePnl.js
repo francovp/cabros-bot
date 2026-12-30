@@ -195,7 +195,8 @@ function matchFifo(fills = []) {
 				origins: new Set(),
 				setupTypes: new Set(),
 				setupType: null,
-				invalidationLevel: null,
+				initialRisk: 0n,
+				riskComplete: true,
 			};
 			tripsByKey.set(tripKey, trip);
 		}
@@ -221,7 +222,11 @@ function matchFifo(fills = []) {
 			if (piece.lot.alertId) trip.alertIds.add(piece.lot.alertId);
 			if (piece.lot.origin) trip.origins.add(piece.lot.origin);
 			if (piece.lot.setupType) trip.setupTypes.add(piece.lot.setupType);
-			trip.invalidationLevel = trip.invalidationLevel ?? piece.lot.invalidationLevel;
+			// R uses gross prices, excluding fees, consistent with single-lot history.
+			const stop = toUnits(piece.lot.invalidationLevel);
+			const stopValue = stop === null ? null : mul(stop, piece.qty);
+			if (stop === null || stop <= 0n || stopValue >= piece.gross) trip.riskComplete = false;
+			else trip.initialRisk += piece.gross - stopValue;
 		}
 	}
 
@@ -269,9 +274,8 @@ function formatTrip(trip) {
 	const entryPrice = div(trip.entryGross, trip.qty);
 	const exitPrice = div(trip.exitGross, trip.qty);
 	let rMultiple = null;
-	const invalidation = toUnits(trip.invalidationLevel);
-	if (invalidation !== null && entryPrice > invalidation) {
-		rMultiple = fromUnits(div(exitPrice - entryPrice, entryPrice - invalidation), PCT_DP);
+	if (trip.riskComplete && trip.initialRisk > 0n) {
+		rMultiple = fromUnits(div(trip.exitGross - trip.entryGross, trip.initialRisk), PCT_DP);
 	}
 	const quoteAssets = trip.quoteAssets ? [...trip.quoteAssets].sort() : [];
 	const quoteAsset = !trip.hasUnknownQuoteAsset && quoteAssets.length === 1 ? quoteAssets[0] : null;

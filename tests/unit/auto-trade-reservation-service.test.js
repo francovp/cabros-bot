@@ -109,6 +109,7 @@ const {
 	listAmbiguousReservations,
 	getAmbiguousReservation,
 	resolveAmbiguousReservation,
+	refreshAmbiguousCount,
 	getAmbiguousCount,
 	notifyAdminOfAmbiguousReservation,
 	getDurableHtfState,
@@ -413,6 +414,117 @@ describe('ambiguous reservations and reconciliation (#1466)', () => {
 		const filtered = await listAmbiguousReservations({ limit: 50, symbol: 'NONEXISTENT' });
 		expect(filtered.count).toBe(0);
 		expect(getAmbiguousCount()).toBe(globalCountBefore);
+	});
+
+	it('retains last known ambiguous count when both Firestore queries fail (#1742)', async () => {
+		const clock = jest.spyOn(Date, 'now').mockReturnValue(100_000);
+		try {
+			mockRecords.set('autoTradeReservations/fixture', {
+				ambiguous: true,
+				status: 'unknown',
+			});
+			expect(await refreshAmbiguousCount()).toBe(1);
+			expect(getAmbiguousCount()).toBe(1);
+
+			clock.mockReturnValue(140_000);
+			const collectionSpy = jest.spyOn(mockFirestore, 'collection').mockImplementation(() => ({
+				where: () => ({
+					get: async () => {
+						throw Object.assign(new Error('UNAVAILABLE'), { code: 'UNAVAILABLE' });
+					},
+				}),
+			}));
+			try {
+				expect(await refreshAmbiguousCount()).toBe(1);
+				expect(getAmbiguousCount()).toBe(1);
+			} finally {
+				collectionSpy.mockRestore();
+			}
+
+			// A later complete empty refresh replaces the snapshot with 0.
+			mockRecords.clear();
+			expect(await refreshAmbiguousCount()).toBe(0);
+			expect(getAmbiguousCount()).toBe(0);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it('retains last known ambiguous count when one query fails and avoids unhandled rejection (#1742)', async () => {
+		const clock = jest.spyOn(Date, 'now').mockReturnValue(200_000);
+		try {
+			mockRecords.set('autoTradeReservations/fixture', {
+				ambiguous: true,
+				status: 'unknown',
+			});
+			expect(await refreshAmbiguousCount()).toBe(1);
+			expect(getAmbiguousCount()).toBe(1);
+
+			// Advance past 30s TTL so getAmbiguousCount triggers a refresh;
+			// if lastCountRefreshedAt was wrongly advanced, a subsequent call within 30s wouldn't retry.
+			clock.mockReturnValue(240_000);
+			const collectionSpy = jest.spyOn(mockFirestore, 'collection').mockImplementation(() => ({
+				where: (field) => ({
+					get: async () => {
+						if (field === 'ambiguous') {
+							throw Object.assign(new Error('UNAVAILABLE'), { code: 'UNAVAILABLE' });
+						}
+						return { docs: [] };
+					},
+				}),
+			}));
+			try {
+				expect(await refreshAmbiguousCount()).toBe(1);
+				expect(getAmbiguousCount()).toBe(1);
+			} finally {
+				collectionSpy.mockRestore();
+			}
+
+			// Because the incomplete refresh did NOT advance lastCountRefreshedAt,
+			// calling getAmbiguousCount() at the same timestamp immediately retries refresh.
+			const retrySpy = jest.spyOn(mockFirestore, 'collection');
+			try {
+				mockRecords.clear();
+				getAmbiguousCount();
+				expect(retrySpy).toHaveBeenCalled();
+				await new Promise((resolve) => setImmediate(resolve));
+				expect(getAmbiguousCount()).toBe(0);
+			} finally {
+				retrySpy.mockRestore();
+			}
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
+	it('retains last known ambiguous count when a query snapshot is malformed or missing get (#1742)', async () => {
+		mockRecords.set('autoTradeReservations/fixture', {
+			ambiguous: true,
+			status: 'unknown',
+		});
+		expect(await refreshAmbiguousCount()).toBe(1);
+
+		const malformedSpy = jest.spyOn(mockFirestore, 'collection').mockImplementation(() => ({
+			where: (field) => ({
+				get: async () => (field === 'ambiguous' ? null : { docs: [] }),
+			}),
+		}));
+		try {
+			expect(await refreshAmbiguousCount()).toBe(1);
+			expect(getAmbiguousCount()).toBe(1);
+		} finally {
+			malformedSpy.mockRestore();
+		}
+
+		const missingGetSpy = jest.spyOn(mockFirestore, 'collection').mockImplementation(() => ({
+			where: () => ({}),
+		}));
+		try {
+			expect(await refreshAmbiguousCount()).toBe(1);
+			expect(getAmbiguousCount()).toBe(1);
+		} finally {
+			missingGetSpy.mockRestore();
+		}
 	});
 });
 
