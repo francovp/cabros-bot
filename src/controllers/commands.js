@@ -978,6 +978,7 @@ const outcomesCommand = async (context) => {
 					ackFooter = {
 						took: ackSummary.breakdown ? (ackSummary.breakdown.took_trade || 0) : 0,
 						total: ackSummary.total,
+						incomplete: Boolean(ackSummary.coverage && ackSummary.coverage.complete === false),
 					};
 				}
 			}
@@ -1411,7 +1412,8 @@ function formatOutcomesMessage(symbol, outcomes, ackFooter = null) {
 		'',
 	];
 	if (ackFooter && typeof ackFooter.took === 'number' && typeof ackFooter.total === 'number' && ackFooter.total > 0) {
-		lines.push(`✅ Tú tomaste ${ackFooter.took} de ${ackFooter.total} señales con acknowledgment para ${escapeOutcomeText(symbol)}`);
+		const partialSuffix = ackFooter.incomplete ? ' \\(conteo parcial\\)' : '';
+		lines.push(`✅ Tú tomaste ${ackFooter.took} de ${ackFooter.total} señales con acknowledgment para ${escapeOutcomeText(symbol)}${partialSuffix}`);
 		lines.push('');
 	}
 	const configuredLabels = typeof signalOutcomeService.getOutcomeWindowLabels === 'function'

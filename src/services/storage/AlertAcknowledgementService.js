@@ -315,62 +315,179 @@ async function getAcknowledgement({ alertId, chatId }) {
 	};
 }
 
+function buildCoverage({
+	complete = true,
+	truncated = false,
+	degraded = false,
+	reason = null,
+	scope = 'global',
+	scannedCount = 0,
+	matchedCount = 0,
+	excludedExpiredCount = 0,
+	excludedFilterCount = 0,
+	limit = null,
+} = {}) {
+	const isTruncated = Boolean(truncated);
+	const isDegraded = Boolean(degraded);
+	return {
+		complete: Boolean(complete && !isTruncated && !isDegraded),
+		truncated: isTruncated,
+		degraded: isDegraded,
+		reason: reason || (isDegraded ? 'memory_fallback' : (isTruncated ? 'scan_limit_reached' : null)),
+		scope,
+		scannedCount,
+		matchedCount,
+		excludedExpiredCount,
+		excludedFilterCount,
+		limit,
+	};
+}
+
+function getAlertRecordTimestampMs(record, field = 'updatedAt') {
+	if (!record) return 0;
+	const primary = getTimestampMillis(record[field]);
+	if (primary !== null) return primary;
+	const fallback = field === 'acknowledgedAt'
+		? getTimestampMillis(record.updatedAt)
+		: getTimestampMillis(record.acknowledgedAt);
+	return fallback !== null ? fallback : 0;
+}
+
 async function listAcknowledgements({ alertId, limit } = {}) {
-	if (!isEnabled()) {
-		return { records: [], storage: 'memory' };
-	}
+	const trimmedAlertId = typeof alertId === 'string' && alertId.trim() ? alertId.trim() : null;
+	const scope = trimmedAlertId ? 'alert' : 'global';
 	const maxLimit = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 50, 1000));
+	if (!isEnabled()) {
+		return {
+			records: [],
+			storage: 'memory',
+			coverage: buildCoverage({
+				complete: false,
+				degraded: true,
+				reason: 'feature_disabled',
+				scope,
+				limit: maxLimit,
+			}),
+		};
+	}
+	const nowMs = Date.now();
 	const firestore = getFirestore();
+	let readFailed = false;
 	if (firestore) {
 		try {
-			// Single-field orderBy only: Firestore never merges single-field
-			// indexes, so where('alertId') + orderBy('updatedAt') would need a
-			// composite index and otherwise fail closed. Filter in memory,
-			// mirroring AlertStorageService read filtering.
-			const snapshot = await firestore
-				.collection(COLLECTION_NAME)
-				.orderBy('updatedAt', 'desc')
-				.limit(maxLimit)
-				.get();
-			const records = [];
+			// Single-field filter/order only: never combines where('alertId') with
+			// orderBy('updatedAt'), so no composite index is ever required.
+			// Request maxLimit + 1 to detect truncation without unbounded reads.
+			let query = firestore.collection(COLLECTION_NAME);
+			if (trimmedAlertId) {
+				query = query.where('alertId', '==', trimmedAlertId);
+			} else {
+				query = query.orderBy('updatedAt', 'desc');
+			}
+			const snapshot = await query.limit(maxLimit + 1).get();
+			const rawDocs = [];
 			snapshot.forEach((doc) => {
 				const data = doc.data() || {};
-				if (typeof alertId === 'string' && alertId.trim() && data.alertId !== alertId.trim()) {
-					return;
-				}
-				if (getTimestampMillis(data.expiresAt) !== null && getTimestampMillis(data.expiresAt) <= Date.now()) {
-					return;
-				}
-				records.push(buildSafeRecord({ id: doc.id, ...data }));
+				rawDocs.push({ id: doc.id, ...data });
 			});
-			return { records, storage: 'firestore' };
+			if (trimmedAlertId) {
+				rawDocs.sort((a, b) => getAlertRecordTimestampMs(b, 'updatedAt') - getAlertRecordTimestampMs(a, 'updatedAt'));
+			}
+			const truncated = rawDocs.length > maxLimit;
+			const docsToScan = truncated ? rawDocs.slice(0, maxLimit) : rawDocs;
+			const records = [];
+			let excludedExpiredCount = 0;
+			let excludedFilterCount = 0;
+			for (const data of docsToScan) {
+				if (trimmedAlertId && data.alertId !== trimmedAlertId) {
+					excludedFilterCount += 1;
+					continue;
+				}
+				const expiresMs = getTimestampMillis(data.expiresAt);
+				if (expiresMs !== null && expiresMs <= nowMs) {
+					excludedExpiredCount += 1;
+					continue;
+				}
+				records.push(buildSafeRecord(data));
+			}
+			if (!trimmedAlertId) {
+				records.sort((a, b) => getAlertRecordTimestampMs(b, 'updatedAt') - getAlertRecordTimestampMs(a, 'updatedAt'));
+			}
+			return {
+				records,
+				storage: 'firestore',
+				coverage: buildCoverage({
+					complete: !truncated,
+					truncated,
+					degraded: false,
+					reason: truncated ? 'scan_limit_reached' : null,
+					scope,
+					scannedCount: docsToScan.length,
+					matchedCount: records.length,
+					excludedExpiredCount,
+					excludedFilterCount,
+					limit: maxLimit,
+				}),
+			};
 		} catch (error) {
+			readFailed = true;
 			console.warn('[AlertAcknowledgementService] Failed to list acknowledgements from Firestore, falling back to memory store:', error.message);
 		}
 	}
-	const records = [];
+	const matching = [];
+	let excludedExpiredCount = 0;
+	let excludedFilterCount = 0;
 	for (const stored of memoryStore.values()) {
-		if (typeof alertId === 'string' && alertId.trim() && stored.alertId !== alertId.trim()) {
+		if (trimmedAlertId && stored.alertId !== trimmedAlertId) {
+			excludedFilterCount += 1;
 			continue;
 		}
-		if (getTimestampMillis(stored.expiresAt) !== null && getTimestampMillis(stored.expiresAt) <= Date.now()) {
+		const expiresMs = getTimestampMillis(stored.expiresAt);
+		if (expiresMs !== null && expiresMs <= nowMs) {
+			excludedExpiredCount += 1;
 			continue;
 		}
-		records.push(buildSafeRecord(stored));
+		matching.push(buildSafeRecord(stored));
 	}
-	records.sort((a, b) => {
-		const aTime = a && a.updatedAt ? Date.parse(a.updatedAt) : 0;
-		const bTime = b && b.updatedAt ? Date.parse(b.updatedAt) : 0;
-		return bTime - aTime;
-	});
-	return { records: records.slice(0, maxLimit), storage: 'memory' };
+	matching.sort((a, b) => getAlertRecordTimestampMs(b, 'updatedAt') - getAlertRecordTimestampMs(a, 'updatedAt'));
+	const truncated = matching.length > maxLimit;
+	const records = truncated ? matching.slice(0, maxLimit) : matching;
+	return {
+		records,
+		storage: 'memory',
+		coverage: buildCoverage({
+			complete: false,
+			truncated,
+			degraded: true,
+			reason: readFailed ? 'read_error' : 'memory_fallback',
+			scope,
+			scannedCount: records.length + excludedExpiredCount + excludedFilterCount,
+			matchedCount: records.length,
+			excludedExpiredCount,
+			excludedFilterCount,
+			limit: maxLimit,
+		}),
+	};
 }
 
 async function getAcknowledgementBreakdown(targetAlertId) {
 	if (typeof targetAlertId !== 'string' || !targetAlertId.trim()) {
-		return { alertId: null, total: 0, breakdown: emptyBreakdown(), storage: 'memory' };
+		return {
+			alertId: null,
+			total: 0,
+			breakdown: emptyBreakdown(),
+			storage: 'memory',
+			coverage: buildCoverage({
+				complete: true,
+				truncated: false,
+				degraded: false,
+				reason: null,
+				scope: 'alert',
+				limit: 1000,
+			}),
+		};
 	}
-	const { records, storage } = await listAcknowledgements({ alertId: targetAlertId, limit: 1000 });
+	const { records, storage, coverage } = await listAcknowledgements({ alertId: targetAlertId, limit: 1000 });
 	const breakdown = emptyBreakdown();
 	let total = 0;
 	for (const record of records) {
@@ -380,11 +497,12 @@ async function getAcknowledgementBreakdown(targetAlertId) {
 		breakdown[record.action] += 1;
 		total += 1;
 	}
-	return { alertId: targetAlertId.trim(), total, breakdown, storage };
+	return { alertId: targetAlertId.trim(), total, breakdown, storage, coverage };
 }
 
 async function summarizeAcknowledgements({ symbol, exchange, from, to, limit } = {}) {
 	const breakdown = emptyBreakdown();
+	const effectiveLimit = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 1000, 1000));
 	const resultBase = {
 		total: 0,
 		breakdown,
@@ -392,23 +510,35 @@ async function summarizeAcknowledgements({ symbol, exchange, from, to, limit } =
 		byExchange: {},
 		storage: 'memory',
 		window: {},
+		coverage: buildCoverage({
+			complete: false,
+			degraded: true,
+			reason: 'feature_disabled',
+			scope: 'window',
+			limit: effectiveLimit,
+		}),
 	};
 	if (!isEnabled()) {
 		return resultBase;
 	}
-	const effectiveLimit = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 1000, 1000));
 	const fromMs = from ? Date.parse(from) : Date.now() - (30 * DAY_MS);
 	const toMs = to ? Date.parse(to) : Date.now();
 	const normSymbol = normalizeSymbolField(symbol);
 	const normExchange = normalizeSymbolField(exchange);
 	const nowMs = Date.now();
+	const windowMeta = {
+		from: Number.isFinite(fromMs) ? new Date(fromMs).toISOString() : null,
+		to: Number.isFinite(toMs) ? new Date(toMs).toISOString() : null,
+		limit: effectiveLimit,
+	};
 	const firestore = getFirestore();
-	let storage = 'memory';
+	let readFailed = false;
 	if (firestore) {
 		try {
 			// Single-field range on acknowledgedAt only (no composite index).
 			// Symbol/exchange stay in-memory filters so no where+orderBy
-			// composite is ever required.
+			// composite is ever required. Request effectiveLimit + 1 to detect
+			// truncation without unbounded reads.
 			let query = firestore.collection(COLLECTION_NAME);
 			if (Number.isFinite(fromMs)) {
 				query = query.where('acknowledgedAt', '>=', admin.firestore.Timestamp.fromMillis(fromMs));
@@ -418,25 +548,17 @@ async function summarizeAcknowledgements({ symbol, exchange, from, to, limit } =
 			}
 			const snapshot = await query
 				.orderBy('acknowledgedAt', 'desc')
-				.limit(effectiveLimit)
+				.limit(effectiveLimit + 1)
 				.get();
-			storage = 'firestore';
-			const records = [];
+			const rawDocs = [];
 			snapshot.forEach((doc) => {
 				const data = doc.data() || {};
-				records.push({ id: doc.id, ...data });
+				rawDocs.push({ id: doc.id, ...data });
 			});
-
-			function accumulate(data) {
-				if (!VALID_ACTIONS.has(data.action)) return;
-				const ackMs = getTimestampMillis(data.acknowledgedAt) ?? getTimestampMillis(data.updatedAt);
-				if (Number.isFinite(fromMs) && ackMs !== null && ackMs < fromMs) return;
-				if (Number.isFinite(toMs) && ackMs !== null && ackMs > toMs) return;
-				if (getTimestampMillis(data.expiresAt) !== null && getTimestampMillis(data.expiresAt) <= nowMs) return;
-				if (normSymbol && String(data.symbol || '').toUpperCase() !== normSymbol) return;
-				if (normExchange && String(data.exchange || '').toUpperCase() !== normExchange) return;
-				applyAck(data);
-			}
+			const truncated = rawDocs.length > effectiveLimit;
+			const docsToScan = truncated ? rawDocs.slice(0, effectiveLimit) : rawDocs;
+			let excludedExpiredCount = 0;
+			let excludedFilterCount = 0;
 
 			function applyAck(data) {
 				breakdown[data.action] += 1;
@@ -449,32 +571,90 @@ async function summarizeAcknowledgements({ symbol, exchange, from, to, limit } =
 				}
 			}
 
-			for (const data of records) {
-				accumulate(data);
+			for (const data of docsToScan) {
+				if (!VALID_ACTIONS.has(data.action)) {
+					excludedFilterCount += 1;
+					continue;
+				}
+				const ackMs = getTimestampMillis(data.acknowledgedAt) ?? getTimestampMillis(data.updatedAt);
+				if (Number.isFinite(fromMs) && ackMs !== null && ackMs < fromMs) {
+					excludedFilterCount += 1;
+					continue;
+				}
+				if (Number.isFinite(toMs) && ackMs !== null && ackMs > toMs) {
+					excludedFilterCount += 1;
+					continue;
+				}
+				const expiresMs = getTimestampMillis(data.expiresAt);
+				if (expiresMs !== null && expiresMs <= nowMs) {
+					excludedExpiredCount += 1;
+					continue;
+				}
+				if (normSymbol && String(data.symbol || '').toUpperCase() !== normSymbol) {
+					excludedFilterCount += 1;
+					continue;
+				}
+				if (normExchange && String(data.exchange || '').toUpperCase() !== normExchange) {
+					excludedFilterCount += 1;
+					continue;
+				}
+				applyAck(data);
 			}
 			resultBase.storage = 'firestore';
-			resultBase.window = {
-				from: Number.isFinite(fromMs) ? new Date(fromMs).toISOString() : null,
-				to: Number.isFinite(toMs) ? new Date(toMs).toISOString() : null,
+			resultBase.window = windowMeta;
+			resultBase.coverage = buildCoverage({
+				complete: !truncated,
+				truncated,
+				degraded: false,
+				reason: truncated ? 'scan_limit_reached' : null,
+				scope: 'window',
+				scannedCount: docsToScan.length,
+				matchedCount: resultBase.total,
+				excludedExpiredCount,
+				excludedFilterCount,
 				limit: effectiveLimit,
-			};
+			});
 			return resultBase;
 		} catch (error) {
+			readFailed = true;
 			console.warn('[AlertAcknowledgementService] Failed to summarize acknowledgements from Firestore, falling back to memory store:', error.message);
 		}
 	}
 
-	let total = 0;
-	const bySymbol = {};
-	const byExchange = {};
+	const windowDocs = [];
 	for (const stored of memoryStore.values()) {
-		if (!VALID_ACTIONS.has(stored.action)) continue;
 		const ackMs = getTimestampMillis(stored.acknowledgedAt);
 		if (Number.isFinite(fromMs) && ackMs !== null && ackMs < fromMs) continue;
 		if (Number.isFinite(toMs) && ackMs !== null && ackMs > toMs) continue;
-		if (getTimestampMillis(stored.expiresAt) !== null && getTimestampMillis(stored.expiresAt) <= nowMs) continue;
-		if (normSymbol && String(stored.symbol || '').toUpperCase() !== normSymbol) continue;
-		if (normExchange && String(stored.exchange || '').toUpperCase() !== normExchange) continue;
+		windowDocs.push(stored);
+	}
+	windowDocs.sort((a, b) => getAlertRecordTimestampMs(b, 'acknowledgedAt') - getAlertRecordTimestampMs(a, 'acknowledgedAt'));
+	const truncated = windowDocs.length > effectiveLimit;
+	const docsToScan = truncated ? windowDocs.slice(0, effectiveLimit) : windowDocs;
+
+	let total = 0;
+	let excludedExpiredCount = 0;
+	let excludedFilterCount = 0;
+	const bySymbol = {};
+	const byExchange = {};
+	for (const stored of docsToScan) {
+		if (!VALID_ACTIONS.has(stored.action)) {
+			excludedFilterCount += 1;
+			continue;
+		}
+		const expiresMs = getTimestampMillis(stored.expiresAt);
+		if (expiresMs !== null && expiresMs <= nowMs) {
+			excludedExpiredCount += 1;
+			continue;
+		}
+		if (normSymbol && String(stored.symbol || '').toUpperCase() !== normSymbol) {
+			excludedFilterCount += 1;
+			continue;
+		}
+		if (normExchange && String(stored.exchange || '').toUpperCase() !== normExchange) {
+			excludedFilterCount += 1;
+			continue;
+		}
 		breakdown[stored.action] += 1;
 		total += 1;
 		if (typeof stored.symbol === 'string' && stored.symbol.trim()) {
@@ -490,11 +670,19 @@ async function summarizeAcknowledgements({ symbol, exchange, from, to, limit } =
 		bySymbol,
 		byExchange,
 		storage: 'memory',
-		window: {
-			from: Number.isFinite(fromMs) ? new Date(fromMs).toISOString() : null,
-			to: Number.isFinite(toMs) ? new Date(toMs).toISOString() : null,
+		window: windowMeta,
+		coverage: buildCoverage({
+			complete: false,
+			truncated,
+			degraded: true,
+			reason: readFailed ? 'read_error' : 'memory_fallback',
+			scope: 'window',
+			scannedCount: docsToScan.length,
+			matchedCount: total,
+			excludedExpiredCount,
+			excludedFilterCount,
 			limit: effectiveLimit,
-		},
+		}),
 	};
 }
 
@@ -506,14 +694,26 @@ function _resetForTests() {
 	clearMemoryStore();
 }
 
-function buildEmptyAcknowledgementSummary() {
+function buildEmptyAcknowledgementSummary({ degraded = false, reason = null, limit = null } = {}) {
 	return {
 		total: 0,
 		breakdown: emptyBreakdown(),
 		bySymbol: {},
 		byExchange: {},
 		storage: 'memory',
-		window: { from: null, to: null, limit: null },
+		window: { from: null, to: null, limit },
+		coverage: buildCoverage({
+			complete: !degraded,
+			truncated: false,
+			degraded,
+			reason,
+			scope: 'window',
+			scannedCount: 0,
+			matchedCount: 0,
+			excludedExpiredCount: 0,
+			excludedFilterCount: 0,
+			limit,
+		}),
 	};
 }
 

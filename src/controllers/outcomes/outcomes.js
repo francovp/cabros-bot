@@ -532,13 +532,20 @@ function summarizeOutcomes(req, res) {
 						byExchange: ackSummary.byExchange,
 						storage: ackSummary.storage,
 						window: ackSummary.window,
+						...(ackSummary.coverage ? { coverage: ackSummary.coverage } : {}),
 					};
 				} else {
-					summary.acknowledgementBreakdown = alertAcknowledgementService.buildEmptyAcknowledgementSummary();
+					summary.acknowledgementBreakdown = alertAcknowledgementService.buildEmptyAcknowledgementSummary({
+						degraded: true,
+						reason: 'feature_disabled',
+					});
 				}
 			} catch (ackError) {
 				console.warn('[OutcomesController] Failed to read acknowledgement breakdown:', ackError.message);
-				summary.acknowledgementBreakdown = alertAcknowledgementService.buildEmptyAcknowledgementSummary();
+				summary.acknowledgementBreakdown = alertAcknowledgementService.buildEmptyAcknowledgementSummary({
+					degraded: true,
+					reason: 'read_error',
+				});
 			}
 		}
 

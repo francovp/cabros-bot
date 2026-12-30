@@ -1742,6 +1742,7 @@ function getAcknowledgementBreakdown(req, res) {
 			total: breakdown.total,
 			breakdown: breakdown.breakdown,
 			storage: breakdown.storage,
+			...(breakdown.coverage ? { coverage: breakdown.coverage } : {}),
 		});
 	});
 }
