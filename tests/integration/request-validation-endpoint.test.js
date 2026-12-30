@@ -1,6 +1,7 @@
 'use strict';
 
 const request = require('supertest');
+const { startTestServer, closeTestServer } = require('../helpers/supertestLoopback');
 const app = require('../../app');
 const { getRoutes } = require('../../src/routes');
 const { idempotencyService } = require('../../src/services/storage/IdempotencyService');
@@ -8,6 +9,9 @@ const requestDeadline = require('../../src/lib/requestDeadline');
 const { tradingViewMcpService } = require('../../src/services/tradingview/TradingViewMcpService');
 
 describe('Runtime OpenAPI request validation integration', () => {
+	let server;
+	beforeAll(async () => { server = await startTestServer(app); });
+	afterAll(async () => { await closeTestServer(server); });
 	const originalEnv = process.env;
 	const AUTH = { 'x-api-key': 'test-key' };
 
@@ -51,7 +55,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 	}
 
 	it('rejects POST /api/webhook/alert with missing text as 400 VALIDATION_ERROR', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/alert')
 			.set(AUTH)
 			.send({ channels: ['telegram'] })
@@ -62,7 +66,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 	});
 
 	it('rejects POST /api/webhook/alert with empty string text as 400 VALIDATION_ERROR', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/alert')
 			.set(AUTH)
 			.send({ text: '' })
@@ -73,7 +77,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 	});
 
 	it('rejects whitespace-only text/plain alerts before the handler runs', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/alert')
 			.set(AUTH)
 			.set('content-type', 'text/plain')
@@ -88,7 +92,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 
 	it('rejects malformed query parameters before idempotency reservation', async () => {
 		const reserveSpy = jest.spyOn(idempotencyService, 'reserve');
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/alert?autoTrade=private-query-value')
 			.set(AUTH)
 			.set('x-idempotency-key', 'validation-query-1')
@@ -104,7 +108,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 	});
 
 	it('rejects POST /api/webhook/alert with invalid autoTrade type as 400 VALIDATION_ERROR', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/alert')
 			.set(AUTH)
 			.send({ text: 'Valid alert', autoTrade: 'not-a-bool' })
@@ -115,7 +119,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 	});
 
 	it('rejects POST /api/webhook/message with missing message as 400 VALIDATION_ERROR', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/message')
 			.set(AUTH)
 			.send({ channels: ['telegram'] })
@@ -126,7 +130,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 	});
 
 	it('rejects POST /api/webhook/volume-confirmation with invalid symbol pattern as 400 VALIDATION_ERROR', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set(AUTH)
 			.send({ symbol: 'BTCUSDT' })
@@ -137,7 +141,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 	});
 
 	it('rejects POST /api/webhook/symbol-analysis with unknown property as 400 VALIDATION_ERROR', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/symbol-analysis')
 			.set(AUTH)
 			.send({ symbol: 'BINANCE:BTCUSDT', invalidAdditionalProp: 'not-allowed' })
@@ -148,7 +152,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 	});
 
 	it('rejects POST /api/webhook/symbol-analysis with invalid timeframe enum as 400 VALIDATION_ERROR', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/symbol-analysis')
 			.set(AUTH)
 			.send({ symbol: 'BINANCE:BTCUSDT', timeframe: '999d' })
@@ -159,7 +163,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 	});
 
 	it('rejects POST /api/webhook/expanded-analysis-alert with invalid symbol pattern in array as 400 VALIDATION_ERROR', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/expanded-analysis-alert')
 			.set(AUTH)
 			.send({ symbols: ['NVDA'] })
@@ -170,7 +174,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 	});
 
 	it('rejects POST /api/webhook/market-scanner-alert with invalid scan name enum as 400 VALIDATION_ERROR', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/market-scanner-alert')
 			.set(AUTH)
 			.send({ scans: ['unsupported_scan'] })
@@ -181,7 +185,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 	});
 
 	it('rejects array JSON body on optional object routes as 400 VALIDATION_ERROR', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/expanded-analysis-alert')
 			.set(AUTH)
 			.send([123])
@@ -195,7 +199,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 		const analyzeSpy = jest.spyOn(tradingViewMcpService, 'analyzeSymbolIdentifier').mockResolvedValue({
 			status: 'failed',
 		});
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/expanded-analysis-alert')
 			.set(AUTH)
 			.set('content-type', 'application/octet-stream')
@@ -211,7 +215,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 
 	it('bypasses validation when ENABLE_REQUEST_VALIDATION=false and reaches handler ad-hoc check', async () => {
 		process.env.ENABLE_REQUEST_VALIDATION = 'false';
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set(AUTH)
 			.send({ symbol: 'BTCUSDT' })
@@ -224,7 +228,7 @@ describe('Runtime OpenAPI request validation integration', () => {
 
 	it('enforces API key authentication before request validation', async () => {
 		// Without x-api-key, request should be rejected with 401 UNAUTHORIZED, not reaching validator
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/alert')
 			.send({ text: '' })
 			.expect(401);

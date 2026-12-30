@@ -75,6 +75,7 @@ jest.mock('../../src/services/trading/TradingControlService', () => {
 
 const express = require('express');
 const request = require('supertest');
+const { startTestServer, closeTestServer } = require('../helpers/supertestLoopback');
 const { assertWithinBudget } = require('../helpers/perfBudget');
 const { MainClient } = require('binance');
 const { getRoutes } = require('../../src/routes');
@@ -126,10 +127,11 @@ function restoreEnv(saved) {
 
 describe('Binance orders API', () => {
 	let app;
+	let server;
 	let savedEnv;
 	let client;
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		savedEnv = saveEnv();
 		configureTrading();
 		idempotencyService.clear();
@@ -151,9 +153,11 @@ describe('Binance orders API', () => {
 		app = express();
 		app.use(express.json());
 		app.use('/api', getRoutes(null));
+		server = await startTestServer(app);
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		await closeTestServer(server);
 		restoreEnv(savedEnv);
 		jest.clearAllMocks();
 		mockTradingControl.paused = false;
@@ -164,7 +168,7 @@ describe('Binance orders API', () => {
 	});
 
 	it('requires operator authentication before touching Binance', async () => {
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/orders')
 			.send({ symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', quantity: 0.1, dryRun: true })
 			.expect(401);
@@ -177,7 +181,7 @@ describe('Binance orders API', () => {
 		delete process.env.WEBHOOK_API_KEY;
 		delete process.env.ENABLE_FIREBASE_ADMIN_AUTH;
 
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/orders')
 			.send({ symbol: 'BTCUSDT', side: 'BUY', type: 'LIMIT', quantity: 0.1, price: 100, dryRun: true })
 			.expect(503);
@@ -190,7 +194,7 @@ describe('Binance orders API', () => {
 		process.env.ENABLE_BINANCE_TRADING = 'false';
 
 		const start = process.hrtime.bigint();
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', quantity: 0.1, dryRun: true })
@@ -203,7 +207,7 @@ describe('Binance orders API', () => {
 	});
 
 	it('validates and returns dry-run orders without submitting', async () => {
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.send({
@@ -238,7 +242,7 @@ describe('Binance orders API', () => {
 			fills: [],
 		});
 
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.send({
@@ -289,7 +293,7 @@ describe('Binance orders API', () => {
 			fills: [],
 		});
 
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.send({
@@ -328,7 +332,7 @@ describe('Binance orders API', () => {
 			setupType: 'Breakout',
 		});
 
-		await request(app)
+		await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.send({
@@ -358,7 +362,7 @@ describe('Binance orders API', () => {
 
 	describe('alertId linkage and origin validation (issue #1276)', () => {
 		it('rejects with 400 when alertId is whitespace', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({
@@ -377,7 +381,7 @@ describe('Binance orders API', () => {
 		it('rejects with 409 ALERT_LINK_UNAVAILABLE when alertId is provided but alert storage is disabled', async () => {
 			const alertEnabledSpy = jest.spyOn(AlertStorageService, 'isEnabled').mockReturnValue(false);
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({
@@ -398,7 +402,7 @@ describe('Binance orders API', () => {
 			const alertEnabledSpy = jest.spyOn(AlertStorageService, 'isEnabled').mockReturnValue(true);
 			const alertFirestoreSpy = jest.spyOn(AlertStorageService, 'getFirestore').mockReturnValue(null);
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({
@@ -421,7 +425,7 @@ describe('Binance orders API', () => {
 			const alertFirestoreSpy = jest.spyOn(AlertStorageService, 'getFirestore').mockReturnValue({});
 			const alertDocSpy = jest.spyOn(AlertStorageService, 'getAlertById').mockResolvedValue(null);
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({
@@ -449,7 +453,7 @@ describe('Binance orders API', () => {
 				setupType: 'breakout',
 			});
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({
@@ -477,7 +481,7 @@ describe('Binance orders API', () => {
 
 	it('rejects quantity-based MARKET BUYs above the configured ceiling before submission', async () => {
 		process.env.BINANCE_TRADING_MAX_NOTIONAL = '10';
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.send({
@@ -502,13 +506,13 @@ describe('Binance orders API', () => {
 			dryRun: false,
 		};
 
-		const first = await request(app)
+		const first = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'order-375-1')
 			.send(payload)
 			.expect(201);
-		const second = await request(app)
+		const second = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'order-375-1')
@@ -532,13 +536,13 @@ describe('Binance orders API', () => {
 			dryRun: false,
 		};
 
-		const first = await request(app)
+		const first = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'order-375-timeout')
 			.send(payload)
 			.expect(503);
-		const second = await request(app)
+		const second = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'order-375-timeout')
@@ -551,7 +555,7 @@ describe('Binance orders API', () => {
 	});
 
 	it('requires a stable identifier before live submission', async () => {
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.send({
@@ -592,7 +596,7 @@ describe('Binance orders API', () => {
 			dryRun: false,
 		};
 
-		await request(app)
+		await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'order-375-reconcile')
@@ -600,7 +604,7 @@ describe('Binance orders API', () => {
 			.expect(503);
 		idempotencyService.clear();
 
-		const reconciled = await request(app)
+		const reconciled = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'order-375-reconcile')
@@ -640,7 +644,7 @@ describe('Binance orders API', () => {
 			dryRun: false,
 		};
 
-		await request(app)
+		await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'order-375-reconcile')
@@ -648,7 +652,7 @@ describe('Binance orders API', () => {
 			.expect(503);
 		idempotencyService.clear();
 
-		const reconciled = await request(app)
+		const reconciled = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'order-375-reconcile')
@@ -678,7 +682,7 @@ describe('Binance orders API', () => {
 		});
 		idempotencyService.clear();
 
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'order-375-reconcile')
@@ -699,11 +703,11 @@ describe('Binance orders API', () => {
 	});
 
 	it('exposes Binance trading readiness in status and capabilities', async () => {
-		const status = await request(app)
+		const status = await request(server)
 			.get('/api/status')
 			.set('x-api-key', 'test-key')
 			.expect(200);
-		const capabilities = await request(app)
+		const capabilities = await request(server)
 			.get('/api/capabilities')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -726,7 +730,7 @@ describe('Binance orders API', () => {
 
 	describe('GET /api/trading/binance/orders', () => {
 		it('requires authentication before querying Binance', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders?symbol=BTCUSDT')
 				.expect(401);
 
@@ -738,7 +742,7 @@ describe('Binance orders API', () => {
 			delete process.env.WEBHOOK_API_KEY;
 			delete process.env.ENABLE_FIREBASE_ADMIN_AUTH;
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders?symbol=BTCUSDT')
 				.expect(503);
 
@@ -749,7 +753,7 @@ describe('Binance orders API', () => {
 		it('fails closed when the feature is disabled', async () => {
 			process.env.ENABLE_BINANCE_TRADING = 'false';
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders?symbol=BTCUSDT')
 				.set('x-api-key', 'test-key')
 				.expect(403);
@@ -759,13 +763,13 @@ describe('Binance orders API', () => {
 		});
 
 		it('rejects missing or disallowed symbols with 400', async () => {
-			const missing = await request(app)
+			const missing = await request(server)
 				.get('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.expect(400);
 			expect(missing.body.code).toBe('INVALID_ORDER_REQUEST');
 
-			const disallowed = await request(app)
+			const disallowed = await request(server)
 				.get('/api/trading/binance/orders?symbol=DOGEUSDT')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -789,7 +793,7 @@ describe('Binance orders API', () => {
 				},
 			]);
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders?symbol=BTCUSDT&limit=10')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -834,7 +838,7 @@ describe('Binance orders API', () => {
 				isWorking: true,
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders?symbol=BTCUSDT&orderId=42')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -880,7 +884,7 @@ describe('Binance orders API', () => {
 				request: { origin: 'admin_alert', alertId: 'alert-77', setupType: 'breakout' },
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -914,7 +918,7 @@ describe('Binance orders API', () => {
 				orderReports: [],
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders?symbol=BTCUSDT&orderListId=77')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -933,7 +937,7 @@ describe('Binance orders API', () => {
 				orderReports: [],
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders?symbol=BTCUSDT&orderListId=77')
 				.set('x-api-key', 'test-key')
 				.expect(404);
@@ -945,7 +949,7 @@ describe('Binance orders API', () => {
 		it('returns 404 when order is not found on Binance', async () => {
 			client.getOrder = jest.fn().mockRejectedValue({ code: -2013, message: 'Unknown order sent.' });
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders?symbol=BTCUSDT&orderId=999')
 				.set('x-api-key', 'test-key')
 				.expect(404);
@@ -1011,7 +1015,7 @@ describe('Binance orders API', () => {
 				client.cancelOrder = jest.fn().mockResolvedValue({});
 				const spies = spyOnWriters();
 				try {
-					const response = await request(app)
+					const response = await request(server)
 						.get('/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation')
 						.set('x-api-key', 'test-key')
 						.expect(200);
@@ -1041,7 +1045,7 @@ describe('Binance orders API', () => {
 				client.getOCO = jest.fn().mockRejectedValue(notFound);
 				const spies = spyOnWriters();
 				try {
-					const response = await request(app)
+					const response = await request(server)
 						.get('/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation')
 						.set('x-api-key', 'test-key')
 						.expect(404);
@@ -1066,7 +1070,7 @@ describe('Binance orders API', () => {
 				client.getOCO = jest.fn().mockRejectedValue(timeoutError);
 				const spies = spyOnWriters();
 				try {
-					const response = await request(app)
+					const response = await request(server)
 						.get('/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation')
 						.set('x-api-key', 'test-key')
 						.expect(502);
@@ -1089,7 +1093,7 @@ describe('Binance orders API', () => {
 				client.getOCO = jest.fn().mockResolvedValue(orderListFixture);
 				const spies = spyOnWriters();
 				try {
-					const response = await request(app)
+					const response = await request(server)
 						.get('/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observaton')
 						.set('x-api-key', 'test-key')
 						.expect(400);
@@ -1104,7 +1108,7 @@ describe('Binance orders API', () => {
 			});
 
 			it('rejects mode=observation combined with reconciliation=ambiguous', async () => {
-				const response = await request(app)
+				const response = await request(server)
 					.get('/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation&reconciliation=ambiguous')
 					.set('x-api-key', 'test-key')
 					.expect(400);
@@ -1114,7 +1118,7 @@ describe('Binance orders API', () => {
 			});
 
 			it('still requires authentication in observation mode', async () => {
-				const response = await request(app)
+				const response = await request(server)
 					.get('/api/trading/binance/orders?symbol=BTCUSDT&listClientOrderId=cb-list-77&mode=observation')
 					.expect(401);
 
@@ -1130,7 +1134,7 @@ describe('Binance orders API', () => {
 		});
 
 		it('dry-run order in demo env returns environment:demo and routes to demo-api.binance.com', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.post('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({
@@ -1156,7 +1160,7 @@ describe('Binance orders API', () => {
 		});
 
 		it('capabilities endpoint reports environment:demo when BINANCE_TRADING_ENV=demo', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/capabilities')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -1198,7 +1202,7 @@ describe('Binance orders API', () => {
 		});
 
 		function postBracket(body = bracket) {
-			return request(app).post('/api/trading/binance/orders')
+			return request(server).post('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.set('Idempotency-Key', 'spot-demo-bracket-1634')
 				.send(body);
@@ -1213,7 +1217,7 @@ describe('Binance orders API', () => {
 				return Promise.resolve(report);
 			});
 			client.getAccountTradeList.mockResolvedValue(fills);
-			return request(app).get('/api/trading/binance/orders')
+			return request(server).get('/api/trading/binance/orders')
 				.query({ symbol: list.symbol, listClientOrderId: list.listClientOrderId, mode: 'observation' })
 				.set('x-api-key', 'test-key');
 		}
@@ -1471,7 +1475,7 @@ describe('Binance orders API', () => {
 
 	describe('DELETE /api/trading/binance/orders', () => {
 		it('requires operator authentication before touching Binance', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.delete('/api/trading/binance/orders')
 				.send({ symbol: 'BTCUSDT', orderId: 42 })
 				.expect(401);
@@ -1484,7 +1488,7 @@ describe('Binance orders API', () => {
 			delete process.env.WEBHOOK_API_KEY;
 			delete process.env.ENABLE_FIREBASE_ADMIN_AUTH;
 
-			const response = await request(app)
+			const response = await request(server)
 				.delete('/api/trading/binance/orders')
 				.send({ symbol: 'BTCUSDT', orderId: 42 })
 				.expect(503);
@@ -1496,7 +1500,7 @@ describe('Binance orders API', () => {
 		it('fails closed when the feature is disabled', async () => {
 			process.env.ENABLE_BINANCE_TRADING = 'false';
 
-			const response = await request(app)
+			const response = await request(server)
 				.delete('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT', orderId: 42 })
@@ -1520,7 +1524,7 @@ describe('Binance orders API', () => {
 				secret: 'must-not-leak',
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.delete('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT', orderId: 42 })
@@ -1549,7 +1553,7 @@ describe('Binance orders API', () => {
 				status: 'CANCELED',
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.delete('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT', origClientOrderId: 'cabros-574-2' })
@@ -1568,7 +1572,7 @@ describe('Binance orders API', () => {
 				message: 'Unknown order sent.',
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.delete('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT', orderId: 42 })
@@ -1582,7 +1586,7 @@ describe('Binance orders API', () => {
 		});
 
 		it('returns 400 when the request supplies neither orderId nor origClientOrderId', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.delete('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT' })
@@ -1593,7 +1597,7 @@ describe('Binance orders API', () => {
 		});
 
 		it('returns 400 when the request supplies both orderId and origClientOrderId', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.delete('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT', orderId: 42, origClientOrderId: 'cabros-574-both' })
@@ -1604,7 +1608,7 @@ describe('Binance orders API', () => {
 		});
 
 		it('returns 400 when the symbol is not in the configured allow-list', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.delete('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'ETHUSDT', orderId: 42 })
@@ -1617,7 +1621,7 @@ describe('Binance orders API', () => {
 		it('returns 502 when the Binance provider fails transiently', async () => {
 			client.cancelOrder = jest.fn().mockRejectedValue(new Error('ETIMEDOUT'));
 
-			const response = await request(app)
+			const response = await request(server)
 				.delete('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT', orderId: 42 })
@@ -1655,7 +1659,7 @@ describe('Binance orders API', () => {
 				side: 'BUY',
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.post('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({
@@ -1682,7 +1686,7 @@ describe('Binance orders API', () => {
 		});
 
 		it('records an audit log for dry-run order placement', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.post('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({
@@ -1711,7 +1715,7 @@ describe('Binance orders API', () => {
 		it('records an audit log for order rejection', async () => {
 			client.submitNewOrder = jest.fn().mockRejectedValue(new Error('MIN_NOTIONAL'));
 
-			const response = await request(app)
+			const response = await request(server)
 				.post('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({
@@ -1748,7 +1752,7 @@ describe('Binance orders API', () => {
 				side: 'BUY',
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders?symbol=BTCUSDT&orderId=101')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -1780,7 +1784,7 @@ describe('Binance orders API', () => {
 				side: 'BUY',
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.delete('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT', orderId: 42 })
@@ -1804,7 +1808,7 @@ describe('Binance orders API', () => {
 				message: 'Unknown order sent.',
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.delete('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT', origClientOrderId: 'my-client-order-123' })
@@ -1828,7 +1832,7 @@ describe('Binance orders API', () => {
 				message: 'Unknown order sent.',
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.delete('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT', clientOrderId: 'my-alias-order-456' })
@@ -1864,7 +1868,7 @@ describe('Binance orders API', () => {
 				side: 'BUY',
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.post('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.send({
@@ -1886,7 +1890,7 @@ describe('Binance orders API', () => {
 		it('returns 403 FEATURE_DISABLED when binanceOrderAuditService is disabled', async () => {
 			const isEnabledSpy = jest.spyOn(binanceOrderAuditService, 'isEnabled').mockReturnValue(false);
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders/audit')
 				.set('x-api-key', 'test-key')
 				.expect(403);
@@ -1909,7 +1913,7 @@ describe('Binance orders API', () => {
 			const isEnabledSpy = jest.spyOn(binanceOrderAuditService, 'isEnabled').mockReturnValue(true);
 			const isConfiguredSpy = jest.spyOn(binanceOrderAuditService, 'isConfigured').mockReturnValue(false);
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders/audit')
 				.set('x-api-key', 'test-key')
 				.expect(503);
@@ -1933,7 +1937,7 @@ describe('Binance orders API', () => {
 			const isEnabledSpy = jest.spyOn(binanceOrderAuditService, 'isEnabled').mockReturnValue(true);
 			const isConfiguredSpy = jest.spyOn(binanceOrderAuditService, 'isConfigured').mockReturnValue(true);
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders/audit?from=invalid-date')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -1964,7 +1968,7 @@ describe('Binance orders API', () => {
 				nextBefore: null,
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/orders/audit?symbol=BTCUSDT&status=dry_run&limit=25')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -2031,7 +2035,7 @@ describe('Binance orders API', () => {
 			const isEnabledSpy = jest.spyOn(binanceOrderAuditService, 'isEnabled').mockReturnValue(true);
 			const isConfiguredSpy = jest.spyOn(binanceOrderAuditService, 'isConfigured').mockReturnValue(true);
 
-			const resTooHigh = await request(app)
+			const resTooHigh = await request(server)
 				.get('/api/trading/binance/orders/audit?limit=101')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -2047,14 +2051,14 @@ describe('Binance orders API', () => {
 				requestId: expect.any(String),
 			}));
 
-			const resTooLow = await request(app)
+			const resTooLow = await request(server)
 				.get('/api/trading/binance/orders/audit?limit=0')
 				.set('x-api-key', 'test-key')
 				.expect(400);
 
 			expect(resTooLow.body.code).toBe('INVALID_REQUEST');
 
-			const resInvalid = await request(app)
+			const resInvalid = await request(server)
 				.get('/api/trading/binance/orders/audit?limit=abc')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -2073,7 +2077,7 @@ describe('Binance orders API', () => {
 			timeoutError.code = 'ECONNRESET';
 			client.submitNewOrder.mockRejectedValue(timeoutError);
 
-			await request(app)
+			await request(server)
 				.post('/api/trading/binance/orders')
 				.set('x-api-key', 'test-key')
 				.set('idempotency-key', 'audit-ambiguous-test-key')
@@ -2103,7 +2107,7 @@ describe('Binance orders API', () => {
 
 	describe('POST /api/trading/binance/orders/preview', () => {
 		it('requires authentication before generating a preview', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.post('/api/trading/binance/orders/preview')
 				.send({ symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', quantity: 0.1 })
 				.expect(401);
@@ -2115,7 +2119,7 @@ describe('Binance orders API', () => {
 		it('fails closed when the feature is disabled', async () => {
 			process.env.ENABLE_BINANCE_TRADING = 'false';
 
-			const response = await request(app)
+			const response = await request(server)
 				.post('/api/trading/binance/orders/preview')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', quantity: 0.1 })
@@ -2133,7 +2137,7 @@ describe('Binance orders API', () => {
 				limit: 20,
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.post('/api/trading/binance/orders/preview')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', quantity: 0.1, maxSlippageBps: 75 })
@@ -2149,7 +2153,7 @@ describe('Binance orders API', () => {
 		});
 
 		it('rejects contingent previews before querying Binance', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.post('/api/trading/binance/orders/preview')
 				.set('x-api-key', 'test-key')
 				.send({
@@ -2173,7 +2177,7 @@ describe('Binance orders API', () => {
 		});
 
 		it('rejects preview with 400 when the order does not match the LOT_SIZE filter', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.post('/api/trading/binance/orders/preview')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT', side: 'BUY', type: 'LIMIT', quantity: 0.00015, price: 100 })
@@ -2187,7 +2191,7 @@ describe('Binance orders API', () => {
 		it('rejects preview with 403 when the order exceeds the configured maximum notional', async () => {
 			client.getAvgPrice = jest.fn().mockResolvedValue({ price: '5000' });
 
-			const response = await request(app)
+			const response = await request(server)
 				.post('/api/trading/binance/orders/preview')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', quantity: 0.5 })
@@ -2199,7 +2203,7 @@ describe('Binance orders API', () => {
 
 	describe('GET /api/trading/binance/account/balances', () => {
 		it('requires authentication before querying balances', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/account/balances')
 				.expect(401);
 
@@ -2211,7 +2215,7 @@ describe('Binance orders API', () => {
 			delete process.env.WEBHOOK_API_KEY;
 			delete process.env.ENABLE_FIREBASE_ADMIN_AUTH;
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/account/balances')
 				.set('x-api-key', 'test-key')
 				.expect(503);
@@ -2223,7 +2227,7 @@ describe('Binance orders API', () => {
 		it('fails closed when the feature is disabled', async () => {
 			process.env.ENABLE_BINANCE_TRADING = 'false';
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/account/balances')
 				.set('x-api-key', 'test-key')
 				.expect(403);
@@ -2242,7 +2246,7 @@ describe('Binance orders API', () => {
 				],
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/account/balances?refresh=true')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -2264,7 +2268,7 @@ describe('Binance orders API', () => {
 				],
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/account/balances?asset=BTC&refresh=true')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -2282,7 +2286,7 @@ describe('Binance orders API', () => {
 				],
 			});
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/account/balances?symbol=BTCUSDT&refresh=true')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -2293,7 +2297,7 @@ describe('Binance orders API', () => {
 		});
 
 		it('rejects disallowed asset with 400', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/account/balances?asset=DOGE')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -2302,7 +2306,7 @@ describe('Binance orders API', () => {
 		});
 
 		it('rejects disallowed symbol with 400', async () => {
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/account/balances?symbol=DOGEUSDT')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -2313,7 +2317,7 @@ describe('Binance orders API', () => {
 		it('returns 502 when Binance returns an error or times out without leaking secrets', async () => {
 			client.getAccountInformation = jest.fn().mockRejectedValue(new Error('Network timeout'));
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/account/balances?refresh=true')
 				.set('x-api-key', 'test-key')
 				.expect(502);
@@ -2327,7 +2331,7 @@ describe('Binance orders API', () => {
 			process.env.BINANCE_TRADING_TIMEOUT_MS = '1';
 			client.getAccountInformation = jest.fn().mockReturnValue(new Promise(() => {}));
 
-			const response = await request(app)
+			const response = await request(server)
 				.get('/api/trading/binance/account/balances?refresh=true')
 				.set('x-api-key', 'test-key')
 				.expect(502);
@@ -2341,9 +2345,10 @@ describe('Binance orders API', () => {
 
 describe('Binance runtime kill-switch API', () => {
 	let app;
+	let server;
 	let savedEnv;
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		savedEnv = saveEnv();
 		configureTrading();
 		idempotencyService.clear();
@@ -2355,9 +2360,11 @@ describe('Binance runtime kill-switch API', () => {
 		app = express();
 		app.use(express.json());
 		app.use('/api', getRoutes(null));
+		server = await startTestServer(app);
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		await closeTestServer(server);
 		restoreEnv(savedEnv);
 		mockTradingControl.paused = false;
 		mockTradingControl.unavailable = false;
@@ -2372,7 +2379,7 @@ describe('Binance runtime kill-switch API', () => {
 		mockTradingControl.pausedReason = 'suspected credential leak';
 		mockTradingControl.pausedAt = '2026-08-30T12:00:00Z';
 
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.send({
@@ -2396,7 +2403,7 @@ describe('Binance runtime kill-switch API', () => {
 		mockTradingControl.paused = true;
 		mockTradingControl.pausedBy = 'incident-commander';
 
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.send({
@@ -2417,7 +2424,7 @@ describe('Binance runtime kill-switch API', () => {
 	it('fails closed with 503 TRADING_PAUSED when the pause state is unavailable', async () => {
 		mockTradingControl.unavailable = true;
 
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/orders')
 			.set('x-api-key', 'test-key')
 			.send({
@@ -2436,21 +2443,21 @@ describe('Binance runtime kill-switch API', () => {
 	});
 
 	it('requires admin operator auth to pause Binance submissions', async () => {
-		await request(app)
+		await request(server)
 			.post('/api/trading/binance/pause')
 			.send({ reason: 'test' })
 			.expect(401);
 	});
 
 	it('rejects unauthenticated callers attempting to resume', async () => {
-		await request(app)
+		await request(server)
 			.post('/api/trading/binance/resume')
 			.send({ reason: 'test' })
 			.expect(401);
 	});
 
 	it('accepts operator pause and updates the control state', async () => {
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/pause')
 			.set('x-api-key', 'test-key')
 			.send({ reason: 'strategy rollback' })
@@ -2468,7 +2475,7 @@ describe('Binance runtime kill-switch API', () => {
 		mockTradingControl.pausedBy = 'incident-commander';
 		mockTradingControl.pausedReason = 'previous incident';
 
-		const response = await request(app)
+		const response = await request(server)
 			.post('/api/trading/binance/resume')
 			.set('x-api-key', 'test-key')
 			.send({ reason: 'mitigation complete' })
@@ -2485,7 +2492,7 @@ describe('Binance runtime kill-switch API', () => {
 		mockTradingControl.pausedBy = 'incident-commander';
 		mockTradingControl.pausedReason = 'lockdown';
 
-		const response = await request(app)
+		const response = await request(server)
 			.get('/api/trading/binance/pause')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -2505,7 +2512,7 @@ describe('Binance runtime kill-switch API', () => {
 
 	it('reports a read timeout as blocked without exposing backend details', async () => {
 		mockTradingControl.unavailable = true;
-		const response = await request(app)
+		const response = await request(server)
 			.get('/api/trading/binance/pause')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -2516,7 +2523,7 @@ describe('Binance runtime kill-switch API', () => {
 	});
 
 	it('rejects non-string or >280-char reason on pause/resume with 400 INVALID_CONTROL_REQUEST', async () => {
-		const nonStringPause = await request(app)
+		const nonStringPause = await request(server)
 			.post('/api/trading/binance/pause')
 			.set('x-api-key', 'test-key')
 			.send({ reason: 123 })
@@ -2527,7 +2534,7 @@ describe('Binance runtime kill-switch API', () => {
 			code: 'INVALID_CONTROL_REQUEST',
 		});
 
-		const overlongResume = await request(app)
+		const overlongResume = await request(server)
 			.post('/api/trading/binance/resume')
 			.set('x-api-key', 'test-key')
 			.send({ reason: 'x'.repeat(281) })
@@ -2542,7 +2549,7 @@ describe('Binance runtime kill-switch API', () => {
 	it('reports ready: false and status: unavailable on GET /api/status when control state is unavailable', async () => {
 		mockTradingControl.unavailable = true;
 
-		const response = await request(app)
+		const response = await request(server)
 			.get('/api/status')
 			.set('x-api-key', 'test-key')
 			.expect(200);

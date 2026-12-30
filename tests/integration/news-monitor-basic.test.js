@@ -1,4 +1,5 @@
 const request = require('supertest');
+const { startTestServer, closeTestServer } = require('../helpers/supertestLoopback');
 const app = require('../../app');
 const { getRoutes } = require('../../src/routes');
 const { initializeNotificationServices, resetNotificationManagerForTesting } = require('../../src/controllers/webhooks/handlers/alert/alert');
@@ -8,6 +9,9 @@ jest.mock('../../src/services/grounding/gemini');
 jest.mock('../../src/services/grounding/genaiClient');
 
 describe('News Monitor - Basic Endpoint Integration', () => {
+	let server;
+	beforeAll(async () => { server = await startTestServer(app); });
+	afterAll(async () => { await closeTestServer(server); });
 	let savedEnv;
 	let mockTelegramSendMessage;
 	let mockBot;
@@ -98,7 +102,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 
 	describe('GET /api/news-monitor', () => {
 		it('should accept GET request with default symbols', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/news-monitor').set('x-api-key', 'test-key')
 				.expect(200);
 
@@ -108,7 +112,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should accept GET request with crypto symbols', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/news-monitor?crypto=BTCUSDT,ETHUSD').set('x-api-key', 'test-key')
 				.expect(200);
 
@@ -117,7 +121,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should accept GET request with stock symbols', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/news-monitor?stocks=AAPL,MSFT').set('x-api-key', 'test-key')
 				.expect(200);
 
@@ -125,7 +129,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should include totalDurationMs in response', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/news-monitor').set('x-api-key', 'test-key')
 				.expect(200);
 
@@ -134,7 +138,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should include summary in response', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/news-monitor').set('x-api-key', 'test-key')
 				.expect(200);
 
@@ -149,7 +153,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 
 	describe('POST /api/news-monitor', () => {
 		it('should accept POST request with symbol arrays', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/news-monitor').set('x-api-key', 'test-key')
 				.send({
 					crypto: ['BTCUSDT', 'ETHUSD'],
@@ -162,7 +166,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should return results array with per-symbol status', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/news-monitor').set('x-api-key', 'test-key')
 				.send({
 					crypto: ['BTCUSDT'],
@@ -179,7 +183,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should include alert field in result', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/news-monitor').set('x-api-key', 'test-key')
 				.send({
 					crypto: ['BTCUSDT'],
@@ -193,7 +197,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should include cached property in per-symbol results', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/news-monitor').set('x-api-key', 'test-key')
 				.send({
 					crypto: ['BTCUSDT'],
@@ -208,7 +212,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should use default symbols when empty arrays provided', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/news-monitor').set('x-api-key', 'test-key')
 				.send({
 					crypto: [],
@@ -221,7 +225,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should handle missing request body by using defaults', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/news-monitor').set('x-api-key', 'test-key')
 				.expect(200);
 
@@ -229,7 +233,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should route alerts to requested channels only', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/news-monitor').set('x-api-key', 'test-key')
 				.send({
 					crypto: ['ROUTEBTC'],
@@ -245,7 +249,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 
 	describe('Response Structure', () => {
 		it('should return consistent requestId across requests', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/news-monitor?crypto=BTCUSDT').set('x-api-key', 'test-key');
 
 			if (res.status !== 200) {
@@ -258,7 +262,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should include analysis summary', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/news-monitor').set('x-api-key', 'test-key')
 				.expect(200);
 
@@ -271,7 +275,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should return success: true on valid requests', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/news-monitor').set('x-api-key', 'test-key')
 				.send({
 					crypto: ['BTCUSDT'],
@@ -286,7 +290,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 	describe('Error Handling', () => {
 		it('should handle endpoint when feature disabled', async () => {
 			process.env.ENABLE_NEWS_MONITOR = 'false';
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/news-monitor').set('x-api-key', 'test-key');
 
 			expect([404, 403, 400]).toContain(res.status);
@@ -298,7 +302,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 			const originalGoogleApiKey = process.env.GEMINI_API_KEY;
 			delete process.env.GEMINI_API_KEY;
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/news-monitor').set('x-api-key', 'test-key')
 				.expect(200);
 
@@ -312,7 +316,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 
 	describe('Symbol Handling', () => {
 		it('should process crypto symbols separately', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/news-monitor').set('x-api-key', 'test-key')
 				.send({
 					crypto: ['BTCUSDT', 'ETHUSD'],
@@ -326,7 +330,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should process stock symbols separately', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/news-monitor').set('x-api-key', 'test-key')
 				.send({
 					crypto: [],
@@ -340,7 +344,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should handle mixed crypto and stock symbols', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/news-monitor').set('x-api-key', 'test-key')
 				.send({
 					crypto: ['BTCUSDT'],
@@ -354,7 +358,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 
 	describe('Query Parameters', () => {
 		it('should parse crypto from query string', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/news-monitor?crypto=BTC,ETH').set('x-api-key', 'test-key')
 				.expect(200);
 
@@ -362,7 +366,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should parse stocks from query string', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/news-monitor?stocks=AAPL,MSFT').set('x-api-key', 'test-key')
 				.expect(200);
 
@@ -370,7 +374,7 @@ describe('News Monitor - Basic Endpoint Integration', () => {
 		});
 
 		it('should handle both query parameters together', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/news-monitor?crypto=BTC&stocks=AAPL').set('x-api-key', 'test-key')
 				.expect(200);
 
