@@ -136,4 +136,19 @@ describe('GET /api/public/status', () => {
 		expect(mismatch.headers['x-conditional-get']).toBe('miss');
 		expect(mismatch.body.status.ok).toBe(true);
 	});
+
+	it('does not return 304 for a cached healthy response after shutdown begins', async () => {
+		const lifecycle = require('../../src/lib/processLifecycle');
+		const shutdown = jest.spyOn(lifecycle, 'isShuttingDownForPublicStatus').mockReturnValue(false);
+		try {
+			readyApp();
+			const first = await request(app).get('/api/public/status');
+			shutdown.mockReturnValue(true);
+			const draining = await request(app).get('/api/public/status').set('If-None-Match', first.headers.etag);
+			expect(draining.status).toBe(503);
+			expect(draining.body.status).toMatchObject({ ok: false, shuttingDown: true });
+		} finally {
+			shutdown.mockRestore();
+		}
+	});
 });

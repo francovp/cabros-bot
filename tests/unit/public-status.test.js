@@ -153,6 +153,37 @@ describe('publicStatus controller', () => {
 		expect(res2.body.status.lastUpdated).toBe(res3.body.status.lastUpdated);
 	});
 
+	it('reflects shutdown and bootstrap transitions without refreshing dependencies', () => {
+		jest.useFakeTimers().setSystemTime(new Date('2026-01-01T00:00:00Z'));
+		const lifecycle = require('../../src/lib/processLifecycle');
+		const shutdown = jest.spyOn(lifecycle, 'isShuttingDownForPublicStatus').mockReturnValue(false);
+		const getStatus = jest.fn(makeGetStatus());
+		const handler = getPublicStatus(getStatus);
+		bootstrapReadiness.begin({ telegramRequired: false, newsMonitorRequired: false });
+		const booting = makeRes();
+		handler({}, booting);
+		expect(booting.statusCode).toBe(503);
+		jest.advanceTimersByTime(1000);
+		bootstrapReadiness.markDisabled('telegramBot');
+		bootstrapReadiness.markDisabled('notificationServices');
+		bootstrapReadiness.markDisabled('newsMonitor');
+		const ready = makeRes();
+		handler({}, ready);
+		expect(ready.statusCode).toBe(200);
+		shutdown.mockReturnValue(true);
+		const draining = makeRes();
+		handler({}, draining);
+		expect(draining.statusCode).toBe(503);
+		expect(draining.body.status).toMatchObject({ ok: false, shuttingDown: true });
+		expect(ready.body.status).toMatchObject({ ok: true, shuttingDown: false });
+		expect(getStatus).toHaveBeenCalledTimes(1);
+		jest.advanceTimersByTime(29000);
+		handler({}, makeRes());
+		expect(getStatus).toHaveBeenCalledTimes(2);
+		shutdown.mockRestore();
+		jest.useRealTimers();
+	});
+
 	it('refreshes the snapshot when forceRefresh is requested', () => {
 		const first = readPublicSnapshot({
 			getStatus: makeGetStatus(),
