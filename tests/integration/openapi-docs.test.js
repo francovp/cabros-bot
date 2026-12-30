@@ -1,22 +1,26 @@
 const request = require('supertest');
+const { startTestServer, closeTestServer } = require('../helpers/supertestLoopback');
 const { saveEnv, restoreEnv } = global;
 
 describe('public OpenAPI documentation', () => {
 	let app;
+	let server;
 	let savedEnv;
 
-	beforeAll(() => {
+	beforeAll(async () => {
 		savedEnv = saveEnv();
 		process.env.WEBHOOK_API_KEY = 'must-not-appear-in-docs';
 		app = require('../../app');
+		server = await startTestServer(app);
 	});
 
-	afterAll(() => {
+	afterAll(async () => {
+		await closeTestServer(server);
 		restoreEnv(savedEnv);
 	});
 
 	it('serves the raw contract without API-key authentication', async () => {
-		const response = await request(app).get('/openapi.json');
+		const response = await request(server).get('/openapi.json');
 
 		expect(response.status).toBe(200);
 		expect(response.headers['content-type']).toMatch(/application\/json/);
@@ -59,8 +63,8 @@ describe('public OpenAPI documentation', () => {
 	});
 
 	it('renders self-hosted Swagger UI without API-key authentication', async () => {
-		const page = await request(app).get('/docs');
-		const stylesheet = await request(app).get('/docs/swagger-ui.css');
+		const page = await request(server).get('/docs');
+		const stylesheet = await request(server).get('/docs/swagger-ui.css');
 
 		expect(page.status).toBe(200);
 		expect(page.headers['content-type']).toMatch(/text\/html/);
@@ -72,8 +76,8 @@ describe('public OpenAPI documentation', () => {
 	});
 
 	it('serves the API admin shell and external assets without an API key', async () => {
-		const page = await request(app).get('/admin/');
-		const script = await request(app).get('/admin/admin.js');
+		const page = await request(server).get('/admin/');
+		const script = await request(server).get('/admin/admin.js');
 
 		expect(page.status).toBe(200);
 		expect(page.headers['content-type']).toMatch(/text\/html/);
@@ -94,18 +98,18 @@ describe('public OpenAPI documentation', () => {
 
 	it('serves static admin JS and CSS assets without API-key authentication', async () => {
 		for (const asset of ['admin-request.js', 'vue.runtime.global.prod.js', 'admin-components.js', 'i18n.js']) {
-			const assetRes = await request(app).get(`/admin/${asset}`);
+			const assetRes = await request(server).get(`/admin/${asset}`);
 			expect(assetRes.status).toBe(200);
 			expect(assetRes.headers['content-type']).toMatch(/javascript/);
 		}
 
-		const cssRes = await request(app).get('/admin/admin.css');
+		const cssRes = await request(server).get('/admin/admin.css');
 		expect(cssRes.status).toBe(200);
 		expect(cssRes.headers['content-type']).toMatch(/text\/css/);
 	});
 
 	it('allows only the pinned Firebase Auth browser origins in the admin CSP', async () => {
-		const page = await request(app).get('/admin/');
+		const page = await request(server).get('/admin/');
 		const policy = page.headers['content-security-policy'];
 
 		expect(policy).toContain('script-src \'self\' https://www.gstatic.com');
@@ -119,7 +123,7 @@ describe('public OpenAPI documentation', () => {
 	});
 
 	it('keeps the admin client contract-driven without exposing the configured API key', async () => {
-		const client = await request(app).get('/admin/admin.js');
+		const client = await request(server).get('/admin/admin.js');
 
 		expect(client.status).toBe(200);
 		expect(client.text).toContain('fetchWithTimeout(`${prefix}/openapi.json`');
@@ -128,7 +132,7 @@ describe('public OpenAPI documentation', () => {
 	});
 
 	it('serves the public RUNBOOK.md without API-key authentication', async () => {
-		const response = await request(app).get('/RUNBOOK.md');
+		const response = await request(server).get('/RUNBOOK.md');
 
 		expect(response.status).toBe(200);
 		expect(response.headers['content-type']).toMatch(/text\/markdown/);
@@ -153,7 +157,7 @@ describe('public OpenAPI documentation', () => {
 		});
 
 		it('serves the same bytes that the source asset declares', async () => {
-			const served = await request(app).get('/admin/admin.js');
+			const served = await request(server).get('/admin/admin.js');
 			const source = fs.readFileSync(path.join(__dirname, '../../src/admin/admin.js'), 'utf8');
 
 			expect(served.status).toBe(200);
@@ -177,57 +181,57 @@ describe('public OpenAPI documentation', () => {
 
 		it('serves docs and admin routes even when the global rate limit is exhausted', async () => {
 			// Exhaust rate limit on a non-exempt path that reaches the rate limiter
-			await request(app).get('/api/unregistered-path-for-rate-limit');
-			await request(app).get('/api/unregistered-path-for-rate-limit');
-			const blocked = await request(app).get('/api/unregistered-path-for-rate-limit');
+			await request(server).get('/api/unregistered-path-for-rate-limit');
+			await request(server).get('/api/unregistered-path-for-rate-limit');
+			const blocked = await request(server).get('/api/unregistered-path-for-rate-limit');
 			expect(blocked.status).toBe(429);
 
 			// Public OpenAPI and Swagger UI routes remain accessible
-			const openApiResponse = await request(app).get('/openapi.json');
+			const openApiResponse = await request(server).get('/openapi.json');
 			expect(openApiResponse.status).toBe(200);
 
-			const docsResponse = await request(app).get('/docs');
+			const docsResponse = await request(server).get('/docs');
 			expect(docsResponse.status).toBe(200);
 
-			const docsCssResponse = await request(app).get('/docs/swagger-ui.css');
+			const docsCssResponse = await request(server).get('/docs/swagger-ui.css');
 			expect(docsCssResponse.status).toBe(200);
 
 			// Admin console HTML, auth config, and static JS/CSS remain accessible
-			const adminResponse = await request(app).get('/admin/');
+			const adminResponse = await request(server).get('/admin/');
 			expect(adminResponse.status).toBe(200);
 
-			const adminConfigResponse = await request(app).get('/admin/auth-config');
+			const adminConfigResponse = await request(server).get('/admin/auth-config');
 			expect(adminConfigResponse.status).toBe(200);
 
-			const adminJsResponse = await request(app).get('/admin/admin.js');
+			const adminJsResponse = await request(server).get('/admin/admin.js');
 			expect(adminJsResponse.status).toBe(200);
 
-			const adminCssResponse = await request(app).get('/admin/admin.css');
+			const adminCssResponse = await request(server).get('/admin/admin.css');
 			expect(adminCssResponse.status).toBe(200);
 		});
 
 		it('does not consume the global rate limiter budget when accessing docs or admin routes', async () => {
 			// Make multiple requests to public docs and admin routes
 			for (let i = 0; i < 5; i++) {
-				const openApi = await request(app).get('/openapi.json');
+				const openApi = await request(server).get('/openapi.json');
 				expect(openApi.status).toBe(200);
 
-				const docs = await request(app).get('/docs');
+				const docs = await request(server).get('/docs');
 				expect(docs.status).toBe(200);
 
-				const admin = await request(app).get('/admin/');
+				const admin = await request(server).get('/admin/');
 				expect(admin.status).toBe(200);
 			}
 
 			// The rate limit budget for non-exempt paths is still fresh (limit is 2)
-			const res1 = await request(app).get('/api/fresh-budget-check');
+			const res1 = await request(server).get('/api/fresh-budget-check');
 			expect(res1.status).toBe(404); // reached route handler past rateLimiter
 
-			const res2 = await request(app).get('/api/fresh-budget-check');
+			const res2 = await request(server).get('/api/fresh-budget-check');
 			expect(res2.status).toBe(404);
 
 			// Third non-exempt request hits the limit
-			const res3 = await request(app).get('/api/fresh-budget-check');
+			const res3 = await request(server).get('/api/fresh-budget-check');
 			expect(res3.status).toBe(429);
 		});
 	});

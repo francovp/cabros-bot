@@ -20,6 +20,7 @@ jest.mock('../../src/services/storage/AlertAcknowledgementService', () => ({
 }));
 
 const request = require('supertest');
+const { startTestServer, closeTestServer } = require('../helpers/supertestLoopback');
 const { assertWithinBudget } = require('../helpers/perfBudget');
 const app = require('../../app');
 const { getRoutes } = require('../../src/routes');
@@ -28,6 +29,9 @@ const alertAcknowledgementService = require('../../src/services/storage/AlertAck
 const { encodeAlertPaginationCursor } = require('../../src/services/storage/alertPaginationCursor');
 
 describe('Signal Outcomes API Integration Tests', () => {
+	let server;
+	beforeAll(async () => { server = await startTestServer(app); });
+	afterAll(async () => { await closeTestServer(server); });
 	let savedEnv;
 
 	beforeEach(() => {
@@ -51,7 +55,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 	it('returns 401 when GET /api/outcomes lacks a valid api key', async () => {
 		const start = process.hrtime.bigint();
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/outcomes')
 			.expect(401);
 		const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
@@ -63,7 +67,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 	it('returns 403 when signal outcome tracking is disabled', async () => {
 		signalOutcomeService.isEnabled.mockReturnValue(false);
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/outcomes')
 			.set('x-api-key', 'test-key')
 			.expect(403);
@@ -84,7 +88,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		error.code = 'STORAGE_UNAVAILABLE';
 		signalOutcomeService.listOutcomes.mockRejectedValue(error);
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/outcomes')
 			.set('x-api-key', 'test-key')
 			.expect(503);
@@ -102,42 +106,42 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 	it('returns 400 for invalid query parameters', async () => {
 		// Invalid limit
-		let res = await request(app)
+		let res = await request(server)
 			.get('/api/outcomes?limit=0')
 			.set('x-api-key', 'test-key')
 			.expect(400);
 		expect(res.body.code).toBe('INVALID_REQUEST');
 
 		// Invalid status
-		res = await request(app)
+		res = await request(server)
 			.get('/api/outcomes?status=unknown')
 			.set('x-api-key', 'test-key')
 			.expect(400);
 		expect(res.body.code).toBe('INVALID_REQUEST');
 
 		// Invalid window
-		res = await request(app)
+		res = await request(server)
 			.get('/api/outcomes?window=2h')
 			.set('x-api-key', 'test-key')
 			.expect(400);
 		expect(res.body.code).toBe('INVALID_REQUEST');
 
 		// Invalid before
-		res = await request(app)
+		res = await request(server)
 			.get('/api/outcomes?before=bad-cursor')
 			.set('x-api-key', 'test-key')
 			.expect(400);
 		expect(res.body.code).toBe('INVALID_REQUEST');
 
 		// Invalid from date
-		res = await request(app)
+		res = await request(server)
 			.get('/api/outcomes?from=not-a-date')
 			.set('x-api-key', 'test-key')
 			.expect(400);
 		expect(res.body.code).toBe('INVALID_REQUEST');
 
 		// from > to
-		res = await request(app)
+		res = await request(server)
 			.get('/api/outcomes?from=2026-08-23T20:00:00.000Z&to=2026-08-23T10:00:00.000Z')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -201,7 +205,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 			nextBefore,
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/outcomes?symbol=BTCUSDT&exchange=BINANCE&status=evaluated&window=1h&limit=10')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -280,7 +284,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 			nextBefore: null,
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/outcomes?api-key=test-key')
 			.expect(200);
 
@@ -290,7 +294,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 	describe('GET /api/outcomes/summary', () => {
 		it('returns 401 when request lacks a valid api key', async () => {
 			const start = process.hrtime.bigint();
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary')
 				.expect(401);
 			const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
@@ -302,7 +306,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		it('returns 403 when signal outcome tracking is disabled', async () => {
 			signalOutcomeService.isEnabled.mockReturnValue(false);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary')
 				.set('x-api-key', 'test-key')
 				.expect(403);
@@ -323,7 +327,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 			error.code = 'STORAGE_UNAVAILABLE';
 			signalOutcomeService.summarizeOutcomes.mockRejectedValue(error);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary')
 				.set('x-api-key', 'test-key')
 				.expect(503);
@@ -340,55 +344,55 @@ describe('Signal Outcomes API Integration Tests', () => {
 		});
 
 		it('returns 400 for invalid query parameters', async () => {
-			let res = await request(app)
+			let res = await request(server)
 				.get('/api/outcomes/summary?limit=0')
 				.set('x-api-key', 'test-key')
 				.expect(400);
 			expect(res.body.code).toBe('INVALID_REQUEST');
 
-			res = await request(app)
+			res = await request(server)
 				.get('/api/outcomes/summary?status=unknown')
 				.set('x-api-key', 'test-key')
 				.expect(400);
 			expect(res.body.code).toBe('INVALID_REQUEST');
 
-			res = await request(app)
+			res = await request(server)
 				.get('/api/outcomes/summary?window=2h')
 				.set('x-api-key', 'test-key')
 				.expect(400);
 			expect(res.body.code).toBe('INVALID_REQUEST');
 
-			res = await request(app)
+			res = await request(server)
 				.get('/api/outcomes/summary?from=not-a-date')
 				.set('x-api-key', 'test-key')
 				.expect(400);
 			expect(res.body.code).toBe('INVALID_REQUEST');
 
-			res = await request(app)
+			res = await request(server)
 				.get('/api/outcomes/summary?from=2026-08-23T20:00:00.000Z&to=2026-08-23T10:00:00.000Z')
 				.set('x-api-key', 'test-key')
 				.expect(400);
 			expect(res.body.code).toBe('INVALID_REQUEST');
 
-			res = await request(app)
+			res = await request(server)
 				.get('/api/outcomes/summary?breakdown=unknown')
 				.set('x-api-key', 'test-key')
 				.expect(400);
 			expect(res.body.code).toBe('INVALID_REQUEST');
 
-			res = await request(app)
+			res = await request(server)
 				.get('/api/outcomes/summary?breakdown=symbol&breakdown=setup')
 				.set('x-api-key', 'test-key')
 				.expect(400);
 			expect(res.body.code).toBe('INVALID_REQUEST');
 
-			res = await request(app)
+			res = await request(server)
 				.get('/api/outcomes/summary?setupType=breakout&setupType=mean-reversion')
 				.set('x-api-key', 'test-key')
 				.expect(400);
 			expect(res.body.code).toBe('INVALID_REQUEST');
 
-			res = await request(app)
+			res = await request(server)
 				.get('/api/outcomes/summary?setupType=')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -441,7 +445,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 			};
 			signalOutcomeService.summarizeOutcomes.mockResolvedValue(mockSummary);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary?symbol=BTCUSDT&exchange=BINANCE&setupType=breakout&status=evaluated&window=1h&limit=10&breakdown=symbol,setup')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -495,7 +499,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 			};
 			signalOutcomeService.summarizeOutcomes.mockResolvedValue(emptySummary);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -512,7 +516,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 				totalSignalsReceived: 0,
 			});
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary?api-key=test-key')
 				.expect(200);
 
@@ -520,7 +524,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		});
 
 		it('returns 400 INVALID_REQUEST when groupBy is unsupported', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary?groupBy=symbol')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -532,7 +536,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		});
 
 		it('returns 400 INVALID_REQUEST when more than two groupBy axes are supplied', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary?groupBy=setupType&groupBy=timeframe&groupBy=exchange')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -543,7 +547,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		});
 
 		it('returns 400 INVALID_REQUEST for invalid compare values', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary?compare=last30d')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -555,7 +559,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		});
 
 		it('returns 400 INVALID_REQUEST when compare is combined with from/to', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary?compare=last7d&from=2026-08-20T00:00:00.000Z')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -610,7 +614,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 			};
 			signalOutcomeService.summarizeOutcomes.mockResolvedValue(mockSummary);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary?groupBy=setupType&compare=last7d')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -636,7 +640,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 				window: { from: null, to: null, limit: 1000 },
 			});
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary?includeAcknowledgments=true')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -649,7 +653,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 			signalOutcomeService.summarizeOutcomes.mockResolvedValue({ totalSignalsReceived: 5 });
 			alertAcknowledgementService.isEnabled.mockReturnValue(true);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -661,7 +665,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		it('returns 400 when includeAcknowledgments has an invalid value', async () => {
 			signalOutcomeService.summarizeOutcomes.mockResolvedValue({ totalSignalsReceived: 5 });
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/summary?includeAcknowledgments=yes')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -672,7 +676,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 	describe('GET /api/outcomes/:outcomeId', () => {
 		it('returns 401 when request lacks a valid api key', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/outcome-123')
 				.expect(401);
 
@@ -682,7 +686,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		it('returns 403 when signal outcome tracking is disabled', async () => {
 			signalOutcomeService.isEnabled.mockReturnValue(false);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/outcome-123')
 				.set('x-api-key', 'test-key')
 				.expect(403);
@@ -696,7 +700,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		it('returns 404 when outcomeId does not exist', async () => {
 			signalOutcomeService.getOutcomeById.mockResolvedValue(null);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/unknown-id')
 				.set('x-api-key', 'test-key')
 				.expect(404);
@@ -713,7 +717,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 			error.code = 'STORAGE_UNAVAILABLE';
 			signalOutcomeService.getOutcomeById.mockRejectedValue(error);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/outcome-123')
 				.set('x-api-key', 'test-key')
 				.expect(503);
@@ -753,7 +757,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 				processingTimeMs: 150,
 			});
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/outcome-123')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -791,7 +795,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 	describe('GET /api/outcomes/export', () => {
 		it('returns 401 when request lacks a valid api key', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/export?from=2026-08-23T00:00:00.000Z&to=2026-08-24T00:00:00.000Z')
 				.expect(401);
 
@@ -801,7 +805,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		it('returns 403 when signal outcome tracking is disabled', async () => {
 			signalOutcomeService.isEnabled.mockReturnValue(false);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/export?from=2026-08-23T00:00:00.000Z&to=2026-08-24T00:00:00.000Z')
 				.set('x-api-key', 'test-key')
 				.expect(403);
@@ -813,7 +817,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		});
 
 		it('returns 400 when from/to bounds are missing', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/export?format=jsonl')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -825,7 +829,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		});
 
 		it('returns 400 when window exceeds 31 days', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/export?from=2026-01-01T00:00:00.000Z&to=2026-03-01T00:00:00.000Z')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -834,7 +838,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		});
 
 		it('returns 400 when format is invalid', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/export?format=xlsx&from=2026-08-23T00:00:00.000Z&to=2026-08-24T00:00:00.000Z')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -850,7 +854,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 			error.code = 'STORAGE_UNAVAILABLE';
 			signalOutcomeService.exportOutcomes.mockRejectedValue(error);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/export?from=2026-08-23T00:00:00.000Z&to=2026-08-24T00:00:00.000Z')
 				.set('x-api-key', 'test-key')
 				.expect(503);
@@ -881,7 +885,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 				],
 			});
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/export?format=jsonl&from=2026-08-23T00:00:00.000Z&to=2026-08-24T00:00:00.000Z&symbol=BTCUSDT&exchange=BINANCE&limit=100')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -937,7 +941,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 				],
 			});
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/export?format=csv&from=2026-08-23T00:00:00.000Z&to=2026-08-24T00:00:00.000Z')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -954,7 +958,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 	describe('GET /api/outcomes/trend', () => {
 		it('returns 401 when API key is missing', async () => {
-			await request(app)
+			await request(server)
 				.get('/api/outcomes/trend')
 				.expect(401);
 		});
@@ -962,7 +966,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		it('returns 403 when outcome tracking is disabled', async () => {
 			signalOutcomeService.isEnabled.mockReturnValue(false);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/trend?window=1D')
 				.set('x-api-key', 'test-key')
 				.expect(403);
@@ -971,7 +975,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 		});
 
 		it('returns 400 when window is unsupported', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/trend?window=5m')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -1015,7 +1019,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 				],
 			});
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/trend?window=1D&bucket=all&from=2026-08-01&to=2026-08-20')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -1040,7 +1044,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 			error.code = 'STORAGE_UNAVAILABLE';
 			signalOutcomeService.getOutcomesTrend.mockRejectedValue(error);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/trend?window=1D')
 				.set('x-api-key', 'test-key')
 				.expect(503);
@@ -1051,7 +1055,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 	describe('GET /api/outcomes/leaderboard', () => {
 		it('returns 401 when unauthenticated', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/leaderboard')
 				.expect(401);
 			expect(res.body.error).toContain('Unauthorized');
@@ -1059,7 +1063,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 		it('returns 403 when feature is disabled or Remote Config disables leaderboard', async () => {
 			signalOutcomeService.isEnabled.mockReturnValue(false);
-			const res1 = await request(app)
+			const res1 = await request(server)
 				.get('/api/outcomes/leaderboard')
 				.set('x-api-key', 'test-key')
 				.expect(403);
@@ -1067,7 +1071,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 			signalOutcomeService.isEnabled.mockReturnValue(true);
 			signalOutcomeService.isLeaderboardEnabled.mockReturnValueOnce(false);
-			const res2 = await request(app)
+			const res2 = await request(server)
 				.get('/api/outcomes/leaderboard')
 				.set('x-api-key', 'test-key')
 				.expect(403);
@@ -1079,7 +1083,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 			signalOutcomeService.isEnabled.mockReturnValue(true);
 			signalOutcomeService.isLeaderboardEnabled.mockReturnValue(true);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/leaderboard?sort=bad&minTrades=1001')
 				.set('x-api-key', 'test-key')
 				.expect(400);
@@ -1137,7 +1141,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 				requestId: 'lb-int-req-1',
 			});
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/leaderboard?groupBy=setupType&window=1D&minTrades=10')
 				.set('x-api-key', 'test-key')
 				.set('X-Request-Id', 'lb-int-req-1')
@@ -1156,7 +1160,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 			error.code = 'STORAGE_UNAVAILABLE';
 			signalOutcomeService.getOutcomesLeaderboard.mockRejectedValue(error);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/leaderboard')
 				.set('x-api-key', 'test-key')
 				.expect(503);
@@ -1166,7 +1170,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 	describe('GET /api/outcomes/cooccurrence', () => {
 		it('returns 401 when unauthenticated', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/cooccurrence')
 				.expect(401);
 			expect(res.body.error).toContain('Unauthorized');
@@ -1174,7 +1178,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 
 		it('returns 403 when signal outcome tracking is disabled', async () => {
 			signalOutcomeService.isEnabled.mockReturnValue(false);
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/cooccurrence')
 				.set('x-api-key', 'test-key')
 				.expect(403);
@@ -1194,7 +1198,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 				'enriched=maybe',
 				'from=2026-11-10T00:00:00.000Z&to=2026-11-01T00:00:00.000Z',
 			]) {
-				const res = await request(app)
+				const res = await request(server)
 					.get(`/api/outcomes/cooccurrence?${query}`)
 					.set('x-api-key', 'test-key')
 					.expect(400);
@@ -1253,7 +1257,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 				requestId: 'cooc-int-req-1',
 			});
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/cooccurrence?from=2026-10-29T12:00:00.000Z&to=2026-11-28T12:00:00.000Z&minSamples=20')
 				.set('x-api-key', 'test-key')
 				.set('X-Request-Id', 'cooc-int-req-1')
@@ -1271,7 +1275,7 @@ describe('Signal Outcomes API Integration Tests', () => {
 			error.code = 'STORAGE_UNAVAILABLE';
 			signalOutcomeService.getOutcomesCooccurrence.mockRejectedValue(error);
 
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/outcomes/cooccurrence')
 				.set('x-api-key', 'test-key')
 				.expect(503);

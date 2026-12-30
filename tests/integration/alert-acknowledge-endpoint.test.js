@@ -21,6 +21,7 @@ jest.mock('../../src/services/storage/AlertAcknowledgementService', () => {
 });
 
 const request = require('supertest');
+const { startTestServer, closeTestServer } = require('../helpers/supertestLoopback');
 const app = require('../../app');
 const { getRoutes } = require('../../src/routes');
 const alertStorageService = require('../../src/services/storage/AlertStorageService');
@@ -35,6 +36,9 @@ function restoreEnv(saved) {
 }
 
 describe('Alert Acknowledgement API Integration Tests', () => {
+	let server;
+	beforeAll(async () => { server = await startTestServer(app); });
+	afterAll(async () => { await closeTestServer(server); });
 	let savedEnv;
 
 	beforeEach(() => {
@@ -73,7 +77,7 @@ describe('Alert Acknowledgement API Integration Tests', () => {
 
 	describe('POST /api/alerts/:alertId/acknowledge', () => {
 		it('returns 401 without an API key', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/alert-1/acknowledge')
 				.send({ chatId: '123', action: 'took_trade' })
 				.expect(401);
@@ -83,7 +87,7 @@ describe('Alert Acknowledgement API Integration Tests', () => {
 		it('returns 403 when storage is disabled', async () => {
 			alertStorageService.isEnabled.mockReturnValue(false);
 			ackService.isEnabled.mockReturnValue(false);
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/alert-1/acknowledge')
 				.set('x-api-key', 'test-key')
 				.send({ chatId: '123', action: 'took_trade' })
@@ -93,7 +97,7 @@ describe('Alert Acknowledgement API Integration Tests', () => {
 		});
 
 		it('returns 400 when chatId is missing', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/alert-1/acknowledge')
 				.set('x-api-key', 'test-key')
 				.send({ action: 'took_trade' })
@@ -109,7 +113,7 @@ describe('Alert Acknowledgement API Integration Tests', () => {
 				error.code = 'INVALID_REQUEST';
 				throw error;
 			});
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/alert-1/acknowledge')
 				.set('x-api-key', 'test-key')
 				.send({ chatId: '123', action: 'random' })
@@ -119,7 +123,7 @@ describe('Alert Acknowledgement API Integration Tests', () => {
 
 		it('returns 404 when the stored alert does not exist', async () => {
 			alertStorageService.getAlertById.mockResolvedValue(null);
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/alert-missing/acknowledge')
 				.set('x-api-key', 'test-key')
 				.send({ chatId: '123', action: 'took_trade' })
@@ -139,7 +143,7 @@ describe('Alert Acknowledgement API Integration Tests', () => {
 				updatedAt: '2026-09-02T22:00:00.000Z',
 				storage: 'memory',
 			});
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/alert-1/acknowledge')
 				.set('x-api-key', 'test-key')
 				.send({ chatId: '123', action: 'took_trade' })
@@ -149,7 +153,7 @@ describe('Alert Acknowledgement API Integration Tests', () => {
 
 		it('returns 201 with sanitized acknowledgement on success', async () => {
 			alertStorageService.getAlertById.mockResolvedValue({ id: 'alert-1', symbol: 'BTCUSDT', exchange: 'BINANCE' });
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/alert-1/acknowledge')
 				.set('x-api-key', 'test-key')
 				.send({ chatId: '123456789', action: 'took_trade', notes: 'good setup' })
@@ -197,12 +201,12 @@ describe('Alert Acknowledgement API Integration Tests', () => {
 					updatedAt: '2026-09-02T22:30:00.000Z',
 					storage: 'memory',
 				});
-			const first = await request(app)
+			const first = await request(server)
 				.post('/api/alerts/alert-1/acknowledge')
 				.set('x-api-key', 'test-key')
 				.send({ chatId: '123', action: 'took_trade' })
 				.expect(201);
-			const second = await request(app)
+			const second = await request(server)
 				.post('/api/alerts/alert-1/acknowledge')
 				.set('x-api-key', 'test-key')
 				.send({ chatId: '123', action: 'skipped', notes: 'wait for confirmation' })
@@ -216,7 +220,7 @@ describe('Alert Acknowledgement API Integration Tests', () => {
 
 	describe('GET /api/alerts/:alertId/acknowledgements/breakdown', () => {
 		it('returns 401 without an API key', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/alerts/alert-1/acknowledgements/breakdown')
 				.expect(401);
 			expect(res.body.error).toContain('Unauthorized');
@@ -225,7 +229,7 @@ describe('Alert Acknowledgement API Integration Tests', () => {
 		it('returns 403 when storage is disabled', async () => {
 			alertStorageService.isEnabled.mockReturnValue(false);
 			ackService.isEnabled.mockReturnValue(false);
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/alerts/alert-1/acknowledgements/breakdown')
 				.set('x-api-key', 'test-key')
 				.expect(403);
@@ -233,7 +237,7 @@ describe('Alert Acknowledgement API Integration Tests', () => {
 		});
 
 		it('returns the breakdown with zero-safe counts', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/alerts/alert-1/acknowledgements/breakdown')
 				.set('x-api-key', 'test-key')
 				.expect(200);
@@ -267,7 +271,7 @@ describe('Alert Acknowledgement API Integration Tests', () => {
 				storage: 'firestore',
 				coverage,
 			});
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/alerts/alert-1/acknowledgements/breakdown')
 				.set('x-api-key', 'test-key')
 				.expect(200);

@@ -1,6 +1,7 @@
 /* global jest, describe, it, beforeEach, afterEach, expect */
 
 const request = require('supertest');
+const { startTestServer, closeTestServer } = require('../helpers/supertestLoopback');
 const app = require('../../app');
 const { getRoutes } = require('../../src/routes');
 
@@ -22,6 +23,9 @@ function restoreEnv(snapshot) {
 }
 
 describe('GET /api/demo/* - Demo mode endpoints (GH-802)', () => {
+	let server;
+	beforeAll(async () => { server = await startTestServer(app); });
+	afterAll(async () => { await closeTestServer(server); });
 	let savedEnv;
 
 	beforeEach(() => {
@@ -44,7 +48,7 @@ describe('GET /api/demo/* - Demo mode endpoints (GH-802)', () => {
 	describe('when ENABLE_DEMO_MODE is disabled', () => {
 		it('returns 404 FEATURE_DISABLED for /api/demo/alert', async () => {
 			process.env.ENABLE_DEMO_MODE = 'false';
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/demo/alert?text=preview')
 				.set('x-api-key', 'demo-key');
 			expect(res.status).toBe(404);
@@ -53,7 +57,7 @@ describe('GET /api/demo/* - Demo mode endpoints (GH-802)', () => {
 
 		it('returns 404 FEATURE_DISABLED for /api/demo/outcomes', async () => {
 			process.env.ENABLE_DEMO_MODE = 'false';
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/demo/outcomes')
 				.set('x-api-key', 'demo-key');
 			expect(res.status).toBe(404);
@@ -61,7 +65,7 @@ describe('GET /api/demo/* - Demo mode endpoints (GH-802)', () => {
 
 		it('returns 404 FEATURE_DISABLED for /api/demo/scanner', async () => {
 			process.env.ENABLE_DEMO_MODE = 'false';
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/demo/scanner')
 				.set('x-api-key', 'demo-key');
 			expect(res.status).toBe(404);
@@ -70,7 +74,7 @@ describe('GET /api/demo/* - Demo mode endpoints (GH-802)', () => {
 
 	describe('when ENABLE_DEMO_MODE is enabled', () => {
 		it('returns a synthetic alert with demo meta', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/demo/alert?text=hello&channels=telegram')
 				.set('x-api-key', 'demo-key');
 			expect(res.status).toBe(200);
@@ -83,13 +87,13 @@ describe('GET /api/demo/* - Demo mode endpoints (GH-802)', () => {
 		});
 
 		it('rejects unauthenticated requests', async () => {
-			const res = await request(app).get('/api/demo/alert');
+			const res = await request(server).get('/api/demo/alert');
 			expect(res.status).toBe(401);
 			expect(res.body).toMatchObject({ error: 'Unauthorized: Missing API key' });
 		});
 
 		it('returns synthetic outcomes for a query symbol', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/demo/outcomes?symbol=BINANCE:ETHUSDT')
 				.set('x-api-key', 'demo-key');
 			expect(res.status).toBe(200);
@@ -98,7 +102,7 @@ describe('GET /api/demo/* - Demo mode endpoints (GH-802)', () => {
 		});
 
 		it('returns synthetic scanner output for a query exchange', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/demo/scanner?exchange=nasdaq')
 				.set('x-api-key', 'demo-key');
 			expect(res.status).toBe(200);
@@ -107,7 +111,7 @@ describe('GET /api/demo/* - Demo mode endpoints (GH-802)', () => {
 		});
 
 		it('exposes demo feature flag on /api/status', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.get('/api/status')
 				.set('x-api-key', 'demo-key');
 			expect(res.status).toBe(200);

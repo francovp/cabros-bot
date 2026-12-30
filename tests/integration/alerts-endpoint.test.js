@@ -55,6 +55,7 @@ jest.mock('../../src/services/storage/AlertFeedbackStorageService', () => {
 
 const crypto = require('crypto');
 const request = require('supertest');
+const { startTestServer, closeTestServer } = require('../helpers/supertestLoopback');
 const { assertWithinBudget } = require('../helpers/perfBudget');
 const app = require('../../app');
 const { getRoutes } = require('../../src/routes');
@@ -67,6 +68,9 @@ const { encodeAlertPaginationCursor } = require('../../src/services/storage/aler
 const { idempotencyService } = require('../../src/services/storage/IdempotencyService');
 
 describe('Alerts API Integration Tests', () => {
+	let server;
+	beforeAll(async () => { server = await startTestServer(app); });
+	afterAll(async () => { await closeTestServer(server); });
 	let savedEnv;
 	let mockNotificationManager;
 
@@ -120,7 +124,7 @@ describe('Alerts API Integration Tests', () => {
 
 	it('returns 401 when GET /api/alerts lacks a valid api key', async () => {
 		const start = process.hrtime.bigint();
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts')
 			.expect(401);
 		const durationMs = Number(process.hrtime.bigint() - start) / 1e6;
@@ -152,7 +156,7 @@ describe('Alerts API Integration Tests', () => {
 			nextBefore,
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts?limit=1&before=2026-06-06T13:00:00.000Z&source=webhook&enriched=true')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -241,7 +245,7 @@ describe('Alerts API Integration Tests', () => {
 			nextBefore: null,
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts?limit=10&include=enrichment_summary')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -260,7 +264,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 for invalid include values', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts?include=unknown_field')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -279,7 +283,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 for invalid before cursor values', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts?before=not-a-date')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -302,7 +306,7 @@ describe('Alerts API Integration Tests', () => {
 			nextBefore: null,
 		});
 
-		await request(app)
+		await request(server)
 			.get('/api/alerts?symbol=BTCUSDT&eventCategory=price_surge&exchange=BINANCE')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -321,7 +325,7 @@ describe('Alerts API Integration Tests', () => {
 			nextBefore: null,
 		});
 
-		await request(app)
+		await request(server)
 			.get('/api/alerts?signalClass=breakout,reversal')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -332,7 +336,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 for invalid signalClass filter on GET /api/alerts', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts?signalClass=invalid_class')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -342,7 +346,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 when GET /api/alerts receives invalid filter values', async () => {
-		const emptySymbol = await request(app)
+		const emptySymbol = await request(server)
 			.get('/api/alerts?symbol=')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -356,7 +360,7 @@ describe('Alerts API Integration Tests', () => {
 			requestId: expect.any(String),
 		}));
 
-		const emptyCategory = await request(app)
+		const emptyCategory = await request(server)
 			.get('/api/alerts?eventCategory=')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -370,7 +374,7 @@ describe('Alerts API Integration Tests', () => {
 			requestId: expect.any(String),
 		}));
 
-		const emptyExchange = await request(app)
+		const emptyExchange = await request(server)
 			.get('/api/alerts?exchange=')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -384,7 +388,7 @@ describe('Alerts API Integration Tests', () => {
 			requestId: expect.any(String),
 		}));
 
-		const whitespaceSymbol = await request(app)
+		const whitespaceSymbol = await request(server)
 			.get('/api/alerts?symbol=%20%20%20')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -410,7 +414,7 @@ describe('Alerts API Integration Tests', () => {
 			nextBefore: null,
 		});
 
-		await request(app)
+		await request(server)
 			.get(`/api/alerts?before=${encodeURIComponent(before)}`)
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -426,7 +430,7 @@ describe('Alerts API Integration Tests', () => {
 	it('returns 403 when alert storage is disabled', async () => {
 		alertStorageService.isEnabled.mockReturnValue(false);
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts')
 			.set('x-api-key', 'test-key')
 			.expect(403);
@@ -447,7 +451,7 @@ describe('Alerts API Integration Tests', () => {
 		error.code = 'STORAGE_UNAVAILABLE';
 		alertStorageService.listAlerts.mockRejectedValue(error);
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts')
 			.set('x-api-key', 'test-key')
 			.expect(503);
@@ -473,7 +477,7 @@ describe('Alerts API Integration Tests', () => {
 		error.missingIndex = true;
 		alertStorageService.listAlerts.mockRejectedValue(error);
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts')
 			.set('x-api-key', 'test-key')
 			.expect(503);
@@ -491,7 +495,7 @@ describe('Alerts API Integration Tests', () => {
 		error.category = 'definitely_not_a_real_category';
 		alertStorageService.summarizeAlerts.mockRejectedValue(error);
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary')
 			.set('x-api-key', 'test-key')
 			.expect(503);
@@ -552,7 +556,7 @@ describe('Alerts API Integration Tests', () => {
 			},
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary?from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z&limit=200&source=webhook&enriched=true')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -655,7 +659,7 @@ describe('Alerts API Integration Tests', () => {
 		});
 
 		const start = process.hrtime.bigint();
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -676,7 +680,7 @@ describe('Alerts API Integration Tests', () => {
 		signalOutcomeService.getMetricsSummary.mockResolvedValue(shadowModeMetrics);
 		alertStorageService.summarizeAlerts.mockResolvedValue({ totalAlerts: 1 });
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary?breakdown=Symbol,setup')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -688,7 +692,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('rejects unsupported outcome breakdown values', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary?breakdown=symbol,unknown')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -701,7 +705,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('rejects repeated outcome breakdown query parameters', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary?breakdown=symbol&breakdown=setup')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -728,7 +732,7 @@ describe('Alerts API Integration Tests', () => {
 			enrichment: { evidenceCoverage },
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -764,7 +768,7 @@ describe('Alerts API Integration Tests', () => {
 			enrichment: { sentimentCalibration },
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -777,7 +781,7 @@ describe('Alerts API Integration Tests', () => {
 		signalOutcomeService.getMetricsSummary.mockResolvedValue({ totalSignalsReceived: 99 });
 		alertStorageService.summarizeAlerts.mockResolvedValue({ totalAlerts: 1 });
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary?source=webhook&enriched=true')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -787,7 +791,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 when the summary window is invalid', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary?from=not-a-date')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -809,7 +813,7 @@ describe('Alerts API Integration Tests', () => {
 		error.code = 'INVALID_REQUEST';
 		alertStorageService.summarizeAlerts.mockRejectedValue(error);
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary?from=2026-06-07T00:00:00.000Z&to=2026-06-06T00:00:00.000Z')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -832,7 +836,7 @@ describe('Alerts API Integration Tests', () => {
 			bySymbol: {},
 		});
 
-		await request(app)
+		await request(server)
 			.get('/api/alerts/summary?symbol=BTCUSDT&eventCategory=price_surge&exchange=BINANCE')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -847,7 +851,7 @@ describe('Alerts API Integration Tests', () => {
 	it('passes includeDecisionRollup=true to the summary service', async () => {
 		alertStorageService.summarizeAlerts.mockResolvedValue({ totalAlerts: 0, bySource: {} });
 
-		await request(app)
+		await request(server)
 			.get('/api/alerts/summary?includeDecisionRollup=true')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -858,7 +862,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('rejects non-boolean includeDecisionRollup values', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary?includeDecisionRollup=yes')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -870,7 +874,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 when GET /api/alerts/summary receives invalid filter values', async () => {
-		const emptySymbol = await request(app)
+		const emptySymbol = await request(server)
 			.get('/api/alerts/summary?symbol=')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -884,7 +888,7 @@ describe('Alerts API Integration Tests', () => {
 			requestId: expect.any(String),
 		}));
 
-		const emptyCategory = await request(app)
+		const emptyCategory = await request(server)
 			.get('/api/alerts/summary?eventCategory=')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -898,7 +902,7 @@ describe('Alerts API Integration Tests', () => {
 			requestId: expect.any(String),
 		}));
 
-		const emptyExchange = await request(app)
+		const emptyExchange = await request(server)
 			.get('/api/alerts/summary?exchange=')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -928,7 +932,7 @@ describe('Alerts API Integration Tests', () => {
 			},
 		});
 
-		await request(app)
+		await request(server)
 			.get('/api/alerts/summary?signalClass=breakout')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -939,7 +943,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 for invalid signalClass filter on GET /api/alerts/summary', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary?signalClass=invalid_class')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -953,7 +957,7 @@ describe('Alerts API Integration Tests', () => {
 	it('returns the aggregate-only summary unchanged when interval is omitted', async () => {
 		alertStorageService.summarizeAlerts.mockResolvedValue({ totalAlerts: 3, bySource: {} });
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary?from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -986,7 +990,7 @@ describe('Alerts API Integration Tests', () => {
 			}],
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get(`/api/alerts/summary?from=${from}&to=${to}&interval=${interval}`)
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -1005,7 +1009,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 through the shared error envelope for an unrecognised interval', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary?interval=week')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -1023,7 +1027,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 for an empty interval rather than treating it as omitted', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary?interval=')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -1033,7 +1037,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 through the shared error envelope when the window exceeds the interval cap', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/summary?from=2026-01-01T00:00:00.000Z&to=2026-03-01T00:00:00.000Z&interval=hour')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -1051,7 +1055,7 @@ describe('Alerts API Integration Tests', () => {
 	it('allows a day interval window that an hour interval would reject', async () => {
 		alertStorageService.summarizeAlerts.mockResolvedValue({ totalAlerts: 0, buckets: [] });
 
-		await request(app)
+		await request(server)
 			.get('/api/alerts/summary?from=2026-01-01T00:00:00.000Z&to=2026-03-01T00:00:00.000Z&interval=day')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -1062,7 +1066,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('keeps the adminRead guard and rate limiting in force for interval requests', async () => {
-		await request(app)
+		await request(server)
 			.get('/api/alerts/summary?interval=hour')
 			.expect(401);
 
@@ -1072,7 +1076,7 @@ describe('Alerts API Integration Tests', () => {
 	it('passes signalClass filter to alertStorageService.exportAlerts', async () => {
 		alertStorageService.exportAlerts.mockResolvedValue({ alerts: [] });
 
-		await request(app)
+		await request(server)
 			.get('/api/alerts/export?from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z&signalClass=breakout')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -1083,7 +1087,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 for invalid signalClass filter on GET /api/alerts/export', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/export?from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z&signalClass=invalid_class')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -1113,7 +1117,7 @@ describe('Alerts API Integration Tests', () => {
 			],
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/export?format=jsonl&from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z&limit=2&source=webhook&enriched=true')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -1168,7 +1172,7 @@ describe('Alerts API Integration Tests', () => {
 			],
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/export?format=csv&from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z&limit=1&includeText=true')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -1203,7 +1207,7 @@ describe('Alerts API Integration Tests', () => {
 			}],
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/export?format=csv&from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z&includeDecision=true')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -1215,7 +1219,7 @@ describe('Alerts API Integration Tests', () => {
 
 	it('includes entry-price mirrors in CSV export', async () => {
 		alertStorageService.exportAlerts.mockResolvedValue({ alerts: [{ id: 'priced-alert', currentPrice: 100, priceCurrency: 'USD' }] });
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/export?format=csv&from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z')
 			.set('x-api-key', 'test-key').expect(200);
 		const [header, row] = res.text.trim().split('\n').map(line => line.split(','));
@@ -1249,7 +1253,7 @@ describe('Alerts API Integration Tests', () => {
 			],
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/export?format=csv&from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z&source=news-monitor&includeText=true')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -1271,7 +1275,7 @@ describe('Alerts API Integration Tests', () => {
 			}],
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/export?format=csv&from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z&includeText=true')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -1282,7 +1286,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 when export bounds are missing', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/export?format=jsonl&from=2026-06-06T00:00:00.000Z')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -1300,7 +1304,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 when export format is invalid', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/export?format=xlsx&from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -1318,7 +1322,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 when includeEnrichment flag is invalid', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/export?format=jsonl&from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z&includeEnrichment=maybe')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -1336,7 +1340,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 when includeDecision flag is invalid', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/export?format=jsonl&from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z&includeDecision=maybe')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -1385,7 +1389,7 @@ describe('Alerts API Integration Tests', () => {
 			],
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/export?format=jsonl&from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z&includeEnrichment=true')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -1429,7 +1433,7 @@ describe('Alerts API Integration Tests', () => {
 			],
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/export?format=csv&from=2026-06-06T00:00:00.000Z&to=2026-06-07T00:00:00.000Z&includeEnrichment=true')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -1453,7 +1457,7 @@ describe('Alerts API Integration Tests', () => {
 			useTradingViewData: true,
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/alert-123')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -1479,7 +1483,7 @@ describe('Alerts API Integration Tests', () => {
 	it('returns 404 when the alert id is not found', async () => {
 		alertStorageService.getAlertById.mockResolvedValue(null);
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/missing-alert')
 			.set('x-api-key', 'test-key')
 			.expect(404);
@@ -1500,7 +1504,7 @@ describe('Alerts API Integration Tests', () => {
 		error.code = 'STORAGE_UNAVAILABLE';
 		alertStorageService.getAlertById.mockRejectedValue(error);
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/alert-123')
 			.set('x-api-key', 'test-key')
 			.expect(503);
@@ -1530,7 +1534,7 @@ describe('Alerts API Integration Tests', () => {
 			traderIntent: { side: 'BUY', entry: 100, target: 110, invalidation: 95, horizon: '1h' },
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-123/replay')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-key-1')
@@ -1571,7 +1575,7 @@ describe('Alerts API Integration Tests', () => {
 			source: 'webhook',
 		});
 
-		await request(app)
+		await request(server)
 			.post('/api/alerts/alert-bootstrap/replay')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-bootstrap-key')
@@ -1596,7 +1600,7 @@ describe('Alerts API Integration Tests', () => {
 			source: 'webhook',
 		});
 
-		await request(app)
+		await request(server)
 			.post('/api/alerts/alert-classified/replay')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-classified-key')
@@ -1629,7 +1633,7 @@ describe('Alerts API Integration Tests', () => {
 			source: 'webhook',
 		});
 
-		await request(app)
+		await request(server)
 			.post('/api/alerts/alert-charted/replay')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-charted-key')
@@ -1660,7 +1664,7 @@ describe('Alerts API Integration Tests', () => {
 			useTradingViewData: false,
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-123/replay')
 			.set('x-api-key', 'test-key')
 			.set('x-idempotency-key', 'replay-x-key-1')
@@ -1696,7 +1700,7 @@ describe('Alerts API Integration Tests', () => {
 			return true;
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-123/replay?reEnrich=true')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-key-enrich-query')
@@ -1751,7 +1755,7 @@ describe('Alerts API Integration Tests', () => {
 			return true;
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-123/replay')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-key-enrich-body')
@@ -1783,7 +1787,7 @@ describe('Alerts API Integration Tests', () => {
 		alertHandler.processEnrichment.mockRejectedValue(new Error('Enrichment service timed out'));
 		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-123/replay?reEnrich=true')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-key-enrich-fail')
@@ -1827,7 +1831,7 @@ describe('Alerts API Integration Tests', () => {
 
 		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-123/replay?reEnrich=true')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-key-enrich-disabled')
@@ -1855,7 +1859,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 when replay is missing an idempotency key', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-123/replay')
 			.set('x-api-key', 'test-key')
 			.send({ channels: ['telegram'] })
@@ -1873,7 +1877,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 when replay channels contain unsupported names', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-123/replay')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-key-2')
@@ -1892,7 +1896,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 when replay dryRun in body is not a boolean', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-123/replay')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-key-invalid-dryrun-body')
@@ -1911,7 +1915,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 when replay dryRun in query string is not a boolean', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-123/replay?dryRun=invalid')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-key-invalid-dryrun-query')
@@ -1930,7 +1934,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 when valid body dryRun is combined with invalid query dryRun', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-123/replay?dryRun=invalid')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-key-conflict-dryrun')
@@ -1959,7 +1963,7 @@ describe('Alerts API Integration Tests', () => {
 			source: 'webhook',
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-789-q/replay?dryRun=false')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-explicit-false-query')
@@ -1990,7 +1994,7 @@ describe('Alerts API Integration Tests', () => {
 			whatsappChatId: '222',
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-123/replay')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-dry-key-1')
@@ -2033,7 +2037,7 @@ describe('Alerts API Integration Tests', () => {
 
 		delete process.env.WHATSAPP_CHAT_ID;
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-456/replay?dryRun=true')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-dry-key-2')
@@ -2072,7 +2076,7 @@ describe('Alerts API Integration Tests', () => {
 			source: 'webhook-signal',
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-effective-1/replay')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-effective-key')
@@ -2107,7 +2111,7 @@ describe('Alerts API Integration Tests', () => {
 			deliveryResults: [],
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-effective-2/replay')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-fallback-source')
@@ -2135,7 +2139,7 @@ describe('Alerts API Integration Tests', () => {
 			telegramChatId: '-100999999999',
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-effective-3/replay')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-custom-chat')
@@ -2158,7 +2162,7 @@ describe('Alerts API Integration Tests', () => {
 			source: 'webhook',
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/alert-789/replay')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-explicit-false')
@@ -2178,7 +2182,7 @@ describe('Alerts API Integration Tests', () => {
 	it('returns 404 in dry-run mode when the stored alert does not exist', async () => {
 		alertStorageService.getAlertById.mockResolvedValue(null);
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/alerts/missing/replay')
 			.set('x-api-key', 'test-key')
 			.set('idempotency-key', 'replay-dry-key-3')
@@ -2201,7 +2205,7 @@ describe('Alerts API Integration Tests', () => {
 	it('returns 403 when GET /api/alerts/replays has storage disabled', async () => {
 		alertStorageService.isEnabled.mockReturnValue(false);
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/replays')
 			.set('x-api-key', 'test-key')
 			.expect(403);
@@ -2236,7 +2240,7 @@ describe('Alerts API Integration Tests', () => {
 			nextBefore: null,
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/replays?limit=10')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -2260,7 +2264,7 @@ describe('Alerts API Integration Tests', () => {
 			nextBefore: null,
 		});
 
-		await request(app)
+		await request(server)
 			.get('/api/alerts/replays?alertId=alert-42&limit=5')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -2278,7 +2282,7 @@ describe('Alerts API Integration Tests', () => {
 			id: 'alert-1_replayhash_1234',
 		});
 
-		await request(app)
+		await request(server)
 			.get(`/api/alerts/replays?before=${encodeURIComponent(before)}`)
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -2291,7 +2295,7 @@ describe('Alerts API Integration Tests', () => {
 	});
 
 	it('returns 400 for invalid limit on GET /api/alerts/replays', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/replays?limit=999')
 			.set('x-api-key', 'test-key')
 			.expect(400);
@@ -2305,7 +2309,7 @@ describe('Alerts API Integration Tests', () => {
 		storageError.code = 'STORAGE_UNAVAILABLE';
 		alertStorageService.listReplayAttempts.mockRejectedValue(storageError);
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/replays')
 			.set('x-api-key', 'test-key')
 			.expect(503);
@@ -2345,7 +2349,7 @@ describe('Alerts API Integration Tests', () => {
 		alertStorageService.getAlertById.mockResolvedValue(alertRecord);
 		alertStorageService.getLatestReplayForAlert.mockResolvedValue(lastReplay);
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/alert-1')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -2368,7 +2372,7 @@ describe('Alerts API Integration Tests', () => {
 		});
 		alertStorageService.getLatestReplayForAlert.mockResolvedValue(null);
 
-		const res = await request(app)
+		const res = await request(server)
 			.get('/api/alerts/alert-2')
 			.set('x-api-key', 'test-key')
 			.expect(200);
@@ -2378,7 +2382,7 @@ describe('Alerts API Integration Tests', () => {
 
 	describe('POST /api/alerts/batch/replay', () => {
 		it('returns 401 when request lacks valid api key', async () => {
-			await request(app)
+			await request(server)
 				.post('/api/alerts/batch/replay')
 				.send({ alertIds: ['alert-1'] })
 				.expect(401);
@@ -2386,7 +2390,7 @@ describe('Alerts API Integration Tests', () => {
 
 		it('returns 403 when alert storage is disabled', async () => {
 			alertStorageService.isEnabled.mockReturnValue(false);
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1'], idempotencyKey: 'k-1' })
@@ -2395,7 +2399,7 @@ describe('Alerts API Integration Tests', () => {
 		});
 
 		it('returns 400 when alertIds is missing or empty', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: [], idempotencyKey: 'k-1' })
@@ -2406,7 +2410,7 @@ describe('Alerts API Integration Tests', () => {
 		it('returns 400 when alertIds contains empty or whitespace-only strings', async () => {
 			const badLists = [[''], ['   '], ['alert-1', ''], ['alert-1', '  \t  ']];
 			for (let i = 0; i < badLists.length; i++) {
-				const res = await request(app)
+				const res = await request(server)
 					.post('/api/alerts/batch/replay')
 					.set('x-api-key', 'test-key')
 					.send({ alertIds: badLists[i], idempotencyKey: `k-bad-${i}` })
@@ -2418,7 +2422,7 @@ describe('Alerts API Integration Tests', () => {
 
 		it('returns 400 when alertIds exceeds MAX_BATCH_REPLAY_LIMIT (50)', async () => {
 			const tooMany = Array.from({ length: 51 }, (_, i) => `alert-${i}`);
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: tooMany, idempotencyKey: 'k-1' })
@@ -2427,7 +2431,7 @@ describe('Alerts API Integration Tests', () => {
 		});
 
 		it('returns 400 when idempotency key is missing', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1'] })
@@ -2436,7 +2440,7 @@ describe('Alerts API Integration Tests', () => {
 		});
 
 		it('returns 400 when channels contain invalid names', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1'], idempotencyKey: 'k-1', channels: ['telegram', 'slack'] })
@@ -2445,7 +2449,7 @@ describe('Alerts API Integration Tests', () => {
 		});
 
 		it('returns 400 when batch replay dryRun in body is not a boolean', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1'], idempotencyKey: 'batch-k-invalid-dryrun', dryRun: 'garbage' })
@@ -2463,7 +2467,7 @@ describe('Alerts API Integration Tests', () => {
 		});
 
 		it('returns 400 when batch replay dryRun in query string is not a boolean', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay?dryRun=invalid')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1'], idempotencyKey: 'batch-k-invalid-dryrun-q' })
@@ -2497,7 +2501,7 @@ describe('Alerts API Integration Tests', () => {
 				.mockResolvedValueOnce('replay-doc-1')
 				.mockResolvedValueOnce('replay-doc-2');
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.set('x-idempotency-key', 'batch-k-1')
@@ -2522,7 +2526,7 @@ describe('Alerts API Integration Tests', () => {
 				.mockResolvedValueOnce({ id: 'alert-2', text: 'Live alert' });
 			alertStorageService.saveReplayAttempt.mockResolvedValueOnce('replay-doc-2');
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['missing-alert', 'alert-2'], idempotencyKey: 'batch-k-2' })
@@ -2546,7 +2550,7 @@ describe('Alerts API Integration Tests', () => {
 				telegramChatId: '12345',
 			});
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1'], dryRun: true, idempotencyKey: 'batch-dry-1' })
@@ -2567,7 +2571,7 @@ describe('Alerts API Integration Tests', () => {
 				source: 'webhook',
 			});
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay?dryRun=true')
 				.set('x-api-key', 'test-key')
 				.set('idempotency-key', 'batch-dry-q-1')
@@ -2589,7 +2593,7 @@ describe('Alerts API Integration Tests', () => {
 				signalClass: 'reversal',
 			});
 
-			await request(app)
+			await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.set('idempotency-key', 'batch-signal-class-key')
@@ -2618,7 +2622,7 @@ describe('Alerts API Integration Tests', () => {
 				chartSymbol: 'BTCUSDT',
 			});
 
-			await request(app)
+			await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.set('idempotency-key', 'batch-chart-key')
@@ -2645,7 +2649,7 @@ describe('Alerts API Integration Tests', () => {
 				.mockResolvedValueOnce(null);
 			alertStorageService.saveReplayAttempt.mockResolvedValueOnce('replay-doc-2');
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.set('x-idempotency-key', 'batch-retry-key')
@@ -2671,7 +2675,7 @@ describe('Alerts API Integration Tests', () => {
 			alertStorageService.getReplayAttemptByIdempotencyKey.mockResolvedValueOnce(null);
 			alertStorageService.saveReplayAttempt.mockRejectedValueOnce(new Error('Firestore write quota exceeded'));
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1'], idempotencyKey: 'fail-open-k' })
@@ -2697,7 +2701,7 @@ describe('Alerts API Integration Tests', () => {
 				.mockResolvedValueOnce([{ channel: 'telegram', success: true, messageId: 'tg-2' }]);
 			alertStorageService.saveReplayAttempt.mockResolvedValueOnce('replay-doc-2');
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1', 'alert-2'], idempotencyKey: 'delivery-fail-k' })
@@ -2722,7 +2726,7 @@ describe('Alerts API Integration Tests', () => {
 				.mockResolvedValueOnce([{ channel: 'telegram', success: false, error: 'Chat not found' }])
 				.mockResolvedValueOnce([]);
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1', 'alert-2'], idempotencyKey: 'fail-channels-k' })
@@ -2755,7 +2759,7 @@ describe('Alerts API Integration Tests', () => {
 			mockNotificationManager.sendToChannels.mockResolvedValueOnce([{ channel: 'telegram', success: true, messageId: 'tg-retry' }]);
 			alertStorageService.saveReplayAttempt.mockResolvedValueOnce('replay-doc-new');
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1'], idempotencyKey: 'retry-past-failed-k' })
@@ -2783,7 +2787,7 @@ describe('Alerts API Integration Tests', () => {
 				.mockResolvedValueOnce([{ channel: 'telegram', success: true, messageId: 'tg-2' }]);
 			alertStorageService.saveReplayAttempt.mockResolvedValueOnce('replay-doc-2');
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/replay')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1', 'alert-2'], idempotencyKey: 'reconcile-fail-key' })
@@ -2806,14 +2810,14 @@ describe('Alerts API Integration Tests', () => {
 
 	describe('POST /api/alerts/batch/export', () => {
 		it('returns 401 when lacking valid api key', async () => {
-			await request(app)
+			await request(server)
 				.post('/api/alerts/batch/export')
 				.send({ alertIds: ['alert-1'] })
 				.expect(401);
 		});
 
 		it('returns 400 when alertIds is missing or invalid', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/export')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: [] })
@@ -2823,7 +2827,7 @@ describe('Alerts API Integration Tests', () => {
 
 		it('returns 400 when alertIds contains empty or whitespace-only strings', async () => {
 			for (const badList of [[''], ['   '], ['alert-1', ''], ['alert-1', '  \t  ']]) {
-				const res = await request(app)
+				const res = await request(server)
 					.post('/api/alerts/batch/export')
 					.set('x-api-key', 'test-key')
 					.send({ alertIds: badList })
@@ -2835,7 +2839,7 @@ describe('Alerts API Integration Tests', () => {
 
 		it('returns 400 when alertIds exceeds 1000', async () => {
 			const tooMany = Array.from({ length: 1001 }, (_, i) => `alert-${i}`);
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/export')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: tooMany })
@@ -2844,7 +2848,7 @@ describe('Alerts API Integration Tests', () => {
 		});
 
 		it('returns 400 when format is invalid', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/export')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1'], format: 'xml' })
@@ -2860,7 +2864,7 @@ describe('Alerts API Integration Tests', () => {
 				],
 			});
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/export')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1', 'alert-2'] })
@@ -2879,7 +2883,7 @@ describe('Alerts API Integration Tests', () => {
 				],
 			});
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/export')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1'], format: 'csv' })
@@ -2895,7 +2899,7 @@ describe('Alerts API Integration Tests', () => {
 			error.code = 'STORAGE_UNAVAILABLE';
 			alertStorageService.exportAlertsByIds.mockRejectedValueOnce(error);
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/export')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1'] })
@@ -2907,14 +2911,14 @@ describe('Alerts API Integration Tests', () => {
 
 	describe('POST /api/alerts/batch/delete', () => {
 		it('returns 401 when lacking valid api key', async () => {
-			await request(app)
+			await request(server)
 				.post('/api/alerts/batch/delete')
 				.send({ alertIds: ['alert-1'] })
 				.expect(401);
 		});
 
 		it('returns 400 when alertIds is missing or invalid', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/delete')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: [] })
@@ -2924,7 +2928,7 @@ describe('Alerts API Integration Tests', () => {
 
 		it('returns 400 when alertIds contains empty or whitespace-only strings', async () => {
 			for (const badList of [[''], ['   '], ['alert-1', ''], ['alert-1', '  \t  ']]) {
-				const res = await request(app)
+				const res = await request(server)
 					.post('/api/alerts/batch/delete')
 					.set('x-api-key', 'test-key')
 					.send({ alertIds: badList })
@@ -2936,7 +2940,7 @@ describe('Alerts API Integration Tests', () => {
 
 		it('returns 400 when alertIds exceeds MAX_BATCH_DELETE_LIMIT (500)', async () => {
 			const tooMany = Array.from({ length: 501 }, (_, i) => `alert-${i}`);
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/delete')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: tooMany })
@@ -2947,7 +2951,7 @@ describe('Alerts API Integration Tests', () => {
 		it('deletes batch of alerts and returns deleted count', async () => {
 			alertStorageService.deleteAlerts.mockResolvedValueOnce({ deleted: 3 });
 
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/alerts/batch/delete')
 				.set('x-api-key', 'test-key')
 				.send({ alertIds: ['alert-1', 'alert-2', 'alert-3'] })

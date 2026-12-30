@@ -1,4 +1,5 @@
 const request = require('supertest');
+const { startTestServer, closeTestServer } = require('../helpers/supertestLoopback');
 const { assertWithinBudget } = require('../helpers/perfBudget');
 const app = require('../../app');
 const { getRoutes } = require('../../src/routes');
@@ -14,6 +15,9 @@ jest.mock('../../src/services/tradingview/TradingViewMcpService', () => ({
 }));
 
 describe('Volume confirmation endpoint', () => {
+	let server;
+	beforeAll(async () => { server = await startTestServer(app); });
+	afterAll(async () => { await closeTestServer(server); });
 	const originalEnv = process.env;
 
 	beforeEach(() => {
@@ -48,7 +52,7 @@ describe('Volume confirmation endpoint', () => {
 		});
 
 		const start = process.hrtime.bigint();
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BINANCE:BTCUSDT' })
@@ -84,7 +88,7 @@ describe('Volume confirmation endpoint', () => {
 	});
 
 	it('returns 400 for invalid symbol identifiers', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BTCUSDT' })
@@ -105,7 +109,7 @@ describe('Volume confirmation endpoint', () => {
 	it('returns 502 when TradingView MCP volume confirmation fails', async () => {
 		tradingViewMcpService.callVolumeConfirmation.mockRejectedValueOnce(new Error('MCP unavailable'));
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BINANCE:BTCUSDT', timeframe: '1D' })
@@ -128,7 +132,7 @@ describe('Volume confirmation endpoint', () => {
 			volume_analysis: { volume_ratio: 0.95 },
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'binance:btcusdt', timeframe: '240' })
@@ -148,7 +152,7 @@ describe('Volume confirmation endpoint', () => {
 			volume_analysis: {},
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'NYSE:F' })
@@ -172,7 +176,7 @@ describe('Volume confirmation endpoint', () => {
 			recommendation: { action: 'BUY' },
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BINANCE:BTCUSDT', includeMultiTimeframe: true })
@@ -204,7 +208,7 @@ describe('Volume confirmation endpoint', () => {
 			confidence: 0.8,
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BINANCE:BTCUSDT', side: 'SELL', includeMultiTimeframe: true })
@@ -223,7 +227,7 @@ describe('Volume confirmation endpoint', () => {
 			new Error('MCP multi-timeframe timeout'),
 		);
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BINANCE:BTCUSDT', includeMultiTimeframe: true })
@@ -255,7 +259,7 @@ describe('Volume confirmation endpoint', () => {
 		});
 		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BINANCE:BTCUSDT', includeMultiTimeframe: true })
@@ -279,7 +283,7 @@ describe('Volume confirmation endpoint', () => {
 			volume_analysis: { volume_ratio: 1.6 },
 		});
 
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BINANCE:BTCUSDT', includeMultiTimeframe: true })
@@ -291,7 +295,7 @@ describe('Volume confirmation endpoint', () => {
 	});
 
 	it('rejects a non-boolean includeMultiTimeframe value before calling MCP', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BINANCE:BTCUSDT', includeMultiTimeframe: 'invalid' })
@@ -318,7 +322,7 @@ describe('Volume confirmation endpoint', () => {
 
 			const payload = { symbol: 'BINANCE:BTCUSDT', timeframe: '4h' };
 
-			const first = await request(app)
+			const first = await request(server)
 				.post('/api/webhook/volume-confirmation')
 				.set('x-api-key', 'test-key')
 				.set('idempotency-key', 'vol-key-1')
@@ -329,7 +333,7 @@ describe('Volume confirmation endpoint', () => {
 			expect(first.body.success).toBe(true);
 			expect(tradingViewMcpService.callVolumeConfirmation).toHaveBeenCalledTimes(1);
 
-			const second = await request(app)
+			const second = await request(server)
 				.post('/api/webhook/volume-confirmation')
 				.set('x-api-key', 'test-key')
 				.set('idempotency-key', 'vol-key-1')
@@ -360,14 +364,14 @@ describe('Volume confirmation endpoint', () => {
 				confidence: 0.91,
 			});
 
-			await request(app)
+			await request(server)
 				.post('/api/webhook/volume-confirmation')
 				.set('x-api-key', 'test-key')
 				.set('idempotency-key', 'vol-key-conflict')
 				.send({ symbol: 'BINANCE:BTCUSDT', timeframe: '4h' })
 				.expect(200);
 
-			const conflictRes = await request(app)
+			const conflictRes = await request(server)
 				.post('/api/webhook/volume-confirmation')
 				.set('x-api-key', 'test-key')
 				.set('idempotency-key', 'vol-key-conflict')
@@ -384,7 +388,7 @@ describe('Volume confirmation endpoint', () => {
 		});
 
 		it('returns 400 INVALID_REQUEST when Idempotency-Key is invalid', async () => {
-			const res = await request(app)
+			const res = await request(server)
 				.post('/api/webhook/volume-confirmation')
 				.set('x-api-key', 'test-key')
 				.set('idempotency-key', '   ')
@@ -411,13 +415,13 @@ describe('Volume confirmation endpoint', () => {
 				confidence: 0.8,
 			});
 
-			await request(app)
+			await request(server)
 				.post('/api/webhook/volume-confirmation')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BINANCE:BTCUSDT' })
 				.expect(200);
 
-			await request(app)
+			await request(server)
 				.post('/api/webhook/volume-confirmation')
 				.set('x-api-key', 'test-key')
 				.send({ symbol: 'BINANCE:BTCUSDT' })
@@ -427,7 +431,7 @@ describe('Volume confirmation endpoint', () => {
 		});
 	});
 	it('short-circuits to a dryRun response without calling TradingView MCP when dryRun query is set', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation?dryRun=true')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BINANCE:BTCUSDT', timeframe: '1h' })
@@ -448,7 +452,7 @@ describe('Volume confirmation endpoint', () => {
 		expect(tradingViewMcpService.callVolumeConfirmation).not.toHaveBeenCalled();
 	});
 	it('short-circuits to a dryRun response when dryRun body field is true', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BINANCE:BTCUSDT', dryRun: true })
@@ -463,7 +467,7 @@ describe('Volume confirmation endpoint', () => {
 		expect(tradingViewMcpService.callVolumeConfirmation).not.toHaveBeenCalled();
 	});
 	it('still rejects malformed symbols on the dryRun path before any MCP call', async () => {
-		const res = await request(app)
+		const res = await request(server)
 			.post('/api/webhook/volume-confirmation?dryRun=true')
 			.set('x-api-key', 'test-key')
 			.send({ symbol: 'BTCUSDT' })

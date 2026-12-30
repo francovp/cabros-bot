@@ -1,6 +1,7 @@
 /* global jest, describe, it, beforeEach, afterEach, expect, saveEnv, restoreEnv */
 
 const request = require('supertest');
+const { startTestServer, closeTestServer } = require('../helpers/supertestLoopback');
 const app = require('../../app');
 const { getRoutes } = require('../../src/routes');
 const {
@@ -33,6 +34,9 @@ const RISK_OFF_BURST = [
 ];
 
 describe('Alert burst aggregation endpoint behavior (#1104)', () => {
+	let server;
+	beforeAll(async () => { server = await startTestServer(app); });
+	afterAll(async () => { await closeTestServer(server); });
 	let savedEnv;
 	let telegramSendMessage;
 	let whatsappFetch;
@@ -93,7 +97,7 @@ describe('Alert burst aggregation endpoint behavior (#1104)', () => {
 	});
 
 	function postAlert(text, body = {}) {
-		return request(app)
+		return request(server)
 			.post('/api/webhook/alert')
 			.set('x-api-key', process.env.WEBHOOK_API_KEY)
 			.send({ ...alert(text), ...body });
@@ -185,7 +189,7 @@ describe('Alert burst aggregation endpoint behavior (#1104)', () => {
 			process.env.ENABLE_ALERT_SYNTH_BURST_AGGREGATION = 'true';
 			await Promise.all(RISK_OFF_BURST.map((text) => postAlert(text)));
 
-			const status = await request(app)
+			const status = await request(server)
 				.get('/api/status')
 				.set('x-api-key', process.env.WEBHOOK_API_KEY);
 
