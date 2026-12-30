@@ -23594,6 +23594,74 @@
           }
         }
       },
+      "AcknowledgementCoverage": {
+        "type": "object",
+        "description": "Scan completeness, truncation, and fallback metadata for acknowledgement queries and summaries.",
+        "required": [
+          "complete",
+          "truncated",
+          "degraded",
+          "scope",
+          "scannedCount",
+          "matchedCount",
+          "excludedExpiredCount",
+          "excludedFilterCount"
+        ],
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "description": "True only when the query covered all matching records without truncation or degraded fallback."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when additional records existed beyond the bounded scan limit."
+          },
+          "degraded": {
+            "type": "boolean",
+            "description": "True when served from memory fallback, feature-disabled path, or after a Firestore read error."
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "scan_limit_reached",
+              "memory_fallback",
+              "feature_disabled",
+              "read_error",
+              null
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "alert",
+              "global",
+              "window"
+            ]
+          },
+          "scannedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "matchedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "excludedExpiredCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "excludedFilterCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "nullable": true,
+            "minimum": 1
+          }
+        }
+      },
       "AlertAcknowledgementBreakdownResponse": {
         "type": "object",
         "required": [
@@ -23625,6 +23693,9 @@
               "firestore",
               "memory"
             ]
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/AcknowledgementCoverage"
           }
         }
       },
@@ -23672,6 +23743,9 @@
               "to": null,
               "limit": 1000
             }
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/AcknowledgementCoverage"
           }
         }
       },

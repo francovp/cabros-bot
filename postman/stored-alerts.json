@@ -2669,10 +2669,22 @@
 				},
 				"response": [
 					{
-						"name": "200 OK - Breakdown computed",
+						"name": "200 OK - Breakdown computed (complete)",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"alertId\": \"alert-123\",\n  \"total\": 3,\n  \"breakdown\": {\n    \"took_trade\": 2,\n    \"skipped\": 1,\n    \"no_trade_no_signal\": 0,\n    \"snoozed\": 0\n  },\n  \"storage\": \"firestore\"\n}"
+						"body": "{\n  \"success\": true,\n  \"alertId\": \"alert-123\",\n  \"total\": 3,\n  \"breakdown\": {\n    \"took_trade\": 2,\n    \"skipped\": 1,\n    \"no_trade_no_signal\": 0,\n    \"snoozed\": 0\n  },\n  \"storage\": \"firestore\",\n  \"coverage\": {\n    \"complete\": true,\n    \"truncated\": false,\n    \"degraded\": false,\n    \"reason\": null,\n    \"scope\": \"alert\",\n    \"scannedCount\": 3,\n    \"matchedCount\": 3,\n    \"excludedExpiredCount\": 0,\n    \"excludedFilterCount\": 0,\n    \"limit\": 1000\n  }\n}"
+					},
+					{
+						"name": "200 OK - Breakdown truncated (incomplete scan)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"alertId\": \"alert-123\",\n  \"total\": 1000,\n  \"breakdown\": {\n    \"took_trade\": 700,\n    \"skipped\": 300,\n    \"no_trade_no_signal\": 0,\n    \"snoozed\": 0\n  },\n  \"storage\": \"firestore\",\n  \"coverage\": {\n    \"complete\": false,\n    \"truncated\": true,\n    \"degraded\": false,\n    \"reason\": \"scan_limit_reached\",\n    \"scope\": \"alert\",\n    \"scannedCount\": 1000,\n    \"matchedCount\": 1000,\n    \"excludedExpiredCount\": 0,\n    \"excludedFilterCount\": 0,\n    \"limit\": 1000\n  }\n}"
+					},
+					{
+						"name": "200 OK - Breakdown degraded (memory fallback)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"alertId\": \"alert-123\",\n  \"total\": 0,\n  \"breakdown\": {\n    \"took_trade\": 0,\n    \"skipped\": 0,\n    \"no_trade_no_signal\": 0,\n    \"snoozed\": 0\n  },\n  \"storage\": \"memory\",\n  \"coverage\": {\n    \"complete\": false,\n    \"truncated\": false,\n    \"degraded\": true,\n    \"reason\": \"memory_fallback\",\n    \"scope\": \"alert\",\n    \"scannedCount\": 0,\n    \"matchedCount\": 0,\n    \"excludedExpiredCount\": 0,\n    \"excludedFilterCount\": 0,\n    \"limit\": 1000\n  }\n}"
 					}
 				]
 			},
@@ -2709,10 +2721,22 @@
 				},
 				"response": [
 					{
-						"name": "200 OK - Breakdown computed",
+						"name": "200 OK - Breakdown computed (complete)",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"alertId\": \"alert-123\",\n  \"total\": 3,\n  \"breakdown\": {\n    \"took_trade\": 2,\n    \"skipped\": 1,\n    \"no_trade_no_signal\": 0,\n    \"snoozed\": 0\n  },\n  \"storage\": \"firestore\"\n}"
+						"body": "{\n  \"success\": true,\n  \"alertId\": \"alert-123\",\n  \"total\": 3,\n  \"breakdown\": {\n    \"took_trade\": 2,\n    \"skipped\": 1,\n    \"no_trade_no_signal\": 0,\n    \"snoozed\": 0\n  },\n  \"storage\": \"firestore\",\n  \"coverage\": {\n    \"complete\": true,\n    \"truncated\": false,\n    \"degraded\": false,\n    \"reason\": null,\n    \"scope\": \"alert\",\n    \"scannedCount\": 3,\n    \"matchedCount\": 3,\n    \"excludedExpiredCount\": 0,\n    \"excludedFilterCount\": 0,\n    \"limit\": 1000\n  }\n}"
+					},
+					{
+						"name": "200 OK - Breakdown truncated (incomplete scan)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"alertId\": \"alert-123\",\n  \"total\": 1000,\n  \"breakdown\": {\n    \"took_trade\": 700,\n    \"skipped\": 300,\n    \"no_trade_no_signal\": 0,\n    \"snoozed\": 0\n  },\n  \"storage\": \"firestore\",\n  \"coverage\": {\n    \"complete\": false,\n    \"truncated\": true,\n    \"degraded\": false,\n    \"reason\": \"scan_limit_reached\",\n    \"scope\": \"alert\",\n    \"scannedCount\": 1000,\n    \"matchedCount\": 1000,\n    \"excludedExpiredCount\": 0,\n    \"excludedFilterCount\": 0,\n    \"limit\": 1000\n  }\n}"
+					},
+					{
+						"name": "200 OK - Breakdown degraded (memory fallback)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"alertId\": \"alert-123\",\n  \"total\": 0,\n  \"breakdown\": {\n    \"took_trade\": 0,\n    \"skipped\": 0,\n    \"no_trade_no_signal\": 0,\n    \"snoozed\": 0\n  },\n  \"storage\": \"memory\",\n  \"coverage\": {\n    \"complete\": false,\n    \"truncated\": false,\n    \"degraded\": true,\n    \"reason\": \"memory_fallback\",\n    \"scope\": \"alert\",\n    \"scannedCount\": 0,\n    \"matchedCount\": 0,\n    \"excludedExpiredCount\": 0,\n    \"excludedFilterCount\": 0,\n    \"limit\": 1000\n  }\n}"
 					}
 				],
 				"event": [
@@ -2762,10 +2786,22 @@
 				},
 				"response": [
 					{
-						"name": "200 OK - Breakdown computed",
+						"name": "200 OK - Breakdown computed (complete)",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"alertId\": \"alert-123\",\n  \"total\": 3,\n  \"breakdown\": {\n    \"took_trade\": 2,\n    \"skipped\": 1,\n    \"no_trade_no_signal\": 0,\n    \"snoozed\": 0\n  },\n  \"storage\": \"firestore\"\n}"
+						"body": "{\n  \"success\": true,\n  \"alertId\": \"alert-123\",\n  \"total\": 3,\n  \"breakdown\": {\n    \"took_trade\": 2,\n    \"skipped\": 1,\n    \"no_trade_no_signal\": 0,\n    \"snoozed\": 0\n  },\n  \"storage\": \"firestore\",\n  \"coverage\": {\n    \"complete\": true,\n    \"truncated\": false,\n    \"degraded\": false,\n    \"reason\": null,\n    \"scope\": \"alert\",\n    \"scannedCount\": 3,\n    \"matchedCount\": 3,\n    \"excludedExpiredCount\": 0,\n    \"excludedFilterCount\": 0,\n    \"limit\": 1000\n  }\n}"
+					},
+					{
+						"name": "200 OK - Breakdown truncated (incomplete scan)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"alertId\": \"alert-123\",\n  \"total\": 1000,\n  \"breakdown\": {\n    \"took_trade\": 700,\n    \"skipped\": 300,\n    \"no_trade_no_signal\": 0,\n    \"snoozed\": 0\n  },\n  \"storage\": \"firestore\",\n  \"coverage\": {\n    \"complete\": false,\n    \"truncated\": true,\n    \"degraded\": false,\n    \"reason\": \"scan_limit_reached\",\n    \"scope\": \"alert\",\n    \"scannedCount\": 1000,\n    \"matchedCount\": 1000,\n    \"excludedExpiredCount\": 0,\n    \"excludedFilterCount\": 0,\n    \"limit\": 1000\n  }\n}"
+					},
+					{
+						"name": "200 OK - Breakdown degraded (memory fallback)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"alertId\": \"alert-123\",\n  \"total\": 0,\n  \"breakdown\": {\n    \"took_trade\": 0,\n    \"skipped\": 0,\n    \"no_trade_no_signal\": 0,\n    \"snoozed\": 0\n  },\n  \"storage\": \"memory\",\n  \"coverage\": {\n    \"complete\": false,\n    \"truncated\": false,\n    \"degraded\": true,\n    \"reason\": \"memory_fallback\",\n    \"scope\": \"alert\",\n    \"scannedCount\": 0,\n    \"matchedCount\": 0,\n    \"excludedExpiredCount\": 0,\n    \"excludedFilterCount\": 0,\n    \"limit\": 1000\n  }\n}"
 					}
 				],
 				"event": [
@@ -2814,10 +2850,22 @@
 				},
 				"response": [
 					{
-						"name": "200 OK - Summary with acknowledgement breakdown",
+						"name": "200 OK - Summary with acknowledgement breakdown (complete)",
 						"status": "OK",
 						"code": 200,
-						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"acknowledgementBreakdown\": {\n      \"total\": 12,\n      \"breakdown\": {\"took_trade\": 6, \"skipped\": 4, \"no_trade_no_signal\": 1, \"snoozed\": 1},\n      \"bySymbol\": {\"BTCUSDT\": 12},\n      \"byExchange\": {\"BINANCE\": 12},\n      \"storage\": \"firestore\",\n      \"window\": {\"from\": null, \"to\": null, \"limit\": 1000}\n    }\n  }\n}"
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"acknowledgementBreakdown\": {\n      \"total\": 12,\n      \"breakdown\": {\"took_trade\": 6, \"skipped\": 4, \"no_trade_no_signal\": 1, \"snoozed\": 1},\n      \"bySymbol\": {\"BTCUSDT\": 12},\n      \"byExchange\": {\"BINANCE\": 12},\n      \"storage\": \"firestore\",\n      \"window\": {\"from\": null, \"to\": null, \"limit\": 1000},\n      \"coverage\": {\n        \"complete\": true,\n        \"truncated\": false,\n        \"degraded\": false,\n        \"reason\": null,\n        \"scope\": \"window\",\n        \"scannedCount\": 12,\n        \"matchedCount\": 12,\n        \"excludedExpiredCount\": 0,\n        \"excludedFilterCount\": 0,\n        \"limit\": 1000\n      }\n    }\n  }\n}"
+					},
+					{
+						"name": "200 OK - Summary truncated at zero (incomplete scan)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"acknowledgementBreakdown\": {\n      \"total\": 0,\n      \"breakdown\": {\"took_trade\": 0, \"skipped\": 0, \"no_trade_no_signal\": 0, \"snoozed\": 0},\n      \"bySymbol\": {},\n      \"byExchange\": {},\n      \"storage\": \"firestore\",\n      \"window\": {\"from\": \"2026-11-30T00:00:00.000Z\", \"to\": \"2026-12-30T00:00:00.000Z\", \"limit\": 1000},\n      \"coverage\": {\n        \"complete\": false,\n        \"truncated\": true,\n        \"degraded\": false,\n        \"reason\": \"scan_limit_reached\",\n        \"scope\": \"window\",\n        \"scannedCount\": 1000,\n        \"matchedCount\": 0,\n        \"excludedExpiredCount\": 0,\n        \"excludedFilterCount\": 1000,\n        \"limit\": 1000\n      }\n    }\n  }\n}"
+					},
+					{
+						"name": "200 OK - Summary degraded (read error fallback)",
+						"status": "OK",
+						"code": 200,
+						"body": "{\n  \"success\": true,\n  \"summary\": {\n    \"acknowledgementBreakdown\": {\n      \"total\": 0,\n      \"breakdown\": {\"took_trade\": 0, \"skipped\": 0, \"no_trade_no_signal\": 0, \"snoozed\": 0},\n      \"bySymbol\": {},\n      \"byExchange\": {},\n      \"storage\": \"memory\",\n      \"window\": {\"from\": null, \"to\": null, \"limit\": null},\n      \"coverage\": {\n        \"complete\": false,\n        \"truncated\": false,\n        \"degraded\": true,\n        \"reason\": \"read_error\",\n        \"scope\": \"window\",\n        \"scannedCount\": 0,\n        \"matchedCount\": 0,\n        \"excludedExpiredCount\": 0,\n        \"excludedFilterCount\": 0,\n        \"limit\": null\n      }\n    }\n  }\n}"
 					}
 				]
 			},

@@ -246,5 +246,32 @@ describe('Alert Acknowledgement API Integration Tests', () => {
 			});
 			expect(ackService.getAcknowledgementBreakdown).toHaveBeenCalledWith('alert-1');
 		});
+
+		it('exposes coverage metadata when provided by the acknowledgement service', async () => {
+			const coverage = {
+				complete: false,
+				truncated: true,
+				degraded: false,
+				reason: 'scan_limit_reached',
+				scope: 'alert',
+				scannedCount: 1000,
+				matchedCount: 1000,
+				excludedExpiredCount: 0,
+				excludedFilterCount: 0,
+				limit: 1000,
+			};
+			ackService.getAcknowledgementBreakdown.mockResolvedValueOnce({
+				alertId: 'alert-1',
+				total: 1000,
+				breakdown: { took_trade: 1000, skipped: 0, no_trade_no_signal: 0, snoozed: 0 },
+				storage: 'firestore',
+				coverage,
+			});
+			const res = await request(app)
+				.get('/api/alerts/alert-1/acknowledgements/breakdown')
+				.set('x-api-key', 'test-key')
+				.expect(200);
+			expect(res.body.coverage).toEqual(coverage);
+		});
 	});
 });

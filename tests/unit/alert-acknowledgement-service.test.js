@@ -374,5 +374,200 @@ describe('AlertAcknowledgementService', () => {
 			});
 			expect(r).toBeNull();
 		});
+
+		function createInMemoryFirestore(docs) {
+			function makeQuery(state = {}) {
+				return {
+					where(field, op, value) {
+						return makeQuery({
+							...state,
+							filters: [...(state.filters || []), { field, op, value }],
+						});
+					},
+					orderBy(field, direction = 'asc') {
+						return makeQuery({ ...state, order: { field, direction } });
+					},
+					limit(count) {
+						return makeQuery({ ...state, limit: count });
+					},
+					async get() {
+						const toMs = (val) => {
+							if (val && typeof val.toMillis === 'function') return val.toMillis();
+							if (val && typeof val.toDate === 'function') return val.toDate().getTime();
+							if (typeof val === 'string') return Date.parse(val);
+							return typeof val === 'number' ? val : 0;
+						};
+						let result = [...docs];
+						for (const filter of state.filters || []) {
+							result = result.filter((doc) => {
+								const raw = doc.data[filter.field];
+								if (filter.op === '==') return raw === filter.value;
+								if (filter.op === '>=') return toMs(raw) >= toMs(filter.value);
+								if (filter.op === '<=') return toMs(raw) <= toMs(filter.value);
+								return true;
+							});
+						}
+						if (state.order) {
+							const { field, direction } = state.order;
+							result.sort((a, b) => {
+								const diff = toMs(a.data[field]) - toMs(b.data[field]);
+								return direction === 'desc' ? -diff : diff;
+							});
+						}
+						if (Number.isInteger(state.limit)) {
+							result = result.slice(0, state.limit);
+						}
+						return {
+							size: result.length,
+							forEach(cb) {
+								result.forEach((doc) => cb({ id: doc.id, data: () => doc.data }));
+							},
+						};
+					},
+				};
+			}
+			return {
+				collection: jest.fn(() => ({
+					...makeQuery(),
+					doc: jest.fn(() => mockDoc),
+				})),
+			};
+		}
+
+		it('filters by alertId before limiting in Firestore so target alert after unrelated cap is found completely', async () => {
+			const future = new Date(Date.now() + 86400000).toISOString();
+			const docs = [
+				{ id: 'u1', data: { alertId: 'other-1', chatId: 'secret-1', action: 'skipped', symbol: 'ETHUSDT', exchange: 'BINANCE', updatedAt: '2026-12-29T12:00:00Z', acknowledgedAt: '2026-12-29T12:00:00Z', expiresAt: future } },
+				{ id: 'u2', data: { alertId: 'other-2', chatId: 'secret-2', action: 'snoozed', symbol: 'SOLUSDT', exchange: 'BINANCE', updatedAt: '2026-12-29T11:00:00Z', acknowledgedAt: '2026-12-29T11:00:00Z', expiresAt: future } },
+				{ id: 't1', data: { alertId: 'alert-A', chatId: 'secret-3', action: 'took_trade', symbol: 'BTCUSDT', exchange: 'BINANCE', updatedAt: '2026-12-29T10:00:00Z', acknowledgedAt: '2026-12-29T10:00:00Z', expiresAt: future } },
+			];
+			alertStorageService.getFirestore.mockReturnValue(createInMemoryFirestore(docs));
+
+			const res = await ackService.listAcknowledgements({ alertId: 'alert-A', limit: 2 });
+			expect(res.storage).toBe('firestore');
+			expect(res.records).toHaveLength(1);
+			expect(res.records[0].alertId).toBe('alert-A');
+			expect(res.records[0].action).toBe('took_trade');
+			expect(res.records[0].chatId).toBeUndefined();
+			expect(res.coverage).toEqual({
+				complete: true,
+				truncated: false,
+				degraded: false,
+				reason: null,
+				scope: 'alert',
+				scannedCount: 1,
+				matchedCount: 1,
+				excludedExpiredCount: 0,
+				excludedFilterCount: 0,
+				limit: 2,
+			});
+		});
+
+		it('finds target alert in getAcknowledgementBreakdown even after 1000 unrelated records', async () => {
+			const future = new Date(Date.now() + 86400000).toISOString();
+			const docs = [];
+			for (let i = 0; i < 1000; i += 1) {
+				docs.push({
+					id: `other-${i}`,
+					data: {
+						alertId: `other-${i}`,
+						chatId: `secret-${i}`,
+						action: 'skipped',
+						updatedAt: new Date(Date.now() - i * 1000).toISOString(),
+						expiresAt: future,
+					},
+				});
+			}
+			docs.push({
+				id: 'target-1',
+				data: {
+					alertId: 'alert-A',
+					chatId: 'secret-target',
+					action: 'took_trade',
+					updatedAt: '2026-12-20T00:00:00Z',
+					expiresAt: future,
+				},
+			});
+			alertStorageService.getFirestore.mockReturnValue(createInMemoryFirestore(docs));
+
+			const result = await ackService.getAcknowledgementBreakdown('alert-A');
+			expect(result.storage).toBe('firestore');
+			expect(result.total).toBe(1);
+			expect(result.breakdown.took_trade).toBe(1);
+			expect(result.coverage.complete).toBe(true);
+			expect(result.coverage.truncated).toBe(false);
+			expect(result.coverage.scope).toBe('alert');
+		});
+
+		it('marks filtered summarizeAcknowledgements as incomplete instead of misleading complete zero when window scan hits cap', async () => {
+			const future = new Date(Date.now() + 86400000).toISOString();
+			const now = Date.now();
+			const docs = [
+				{ id: 'u1', data: { alertId: 'other-1', action: 'skipped', symbol: 'ETHUSDT', exchange: 'BINANCE', acknowledgedAt: new Date(now - 1000).toISOString(), expiresAt: future } },
+				{ id: 'u2', data: { alertId: 'other-2', action: 'snoozed', symbol: 'SOLUSDT', exchange: 'BINANCE', acknowledgedAt: new Date(now - 2000).toISOString(), expiresAt: future } },
+				{ id: 't1', data: { alertId: 'alert-A', action: 'took_trade', symbol: 'BTCUSDT', exchange: 'BINANCE', acknowledgedAt: new Date(now - 3000).toISOString(), expiresAt: future } },
+			];
+			alertStorageService.getFirestore.mockReturnValue(createInMemoryFirestore(docs));
+
+			const summary = await ackService.summarizeAcknowledgements({ symbol: 'BTCUSDT', limit: 2 });
+			expect(summary.storage).toBe('firestore');
+			expect(summary.total).toBe(0);
+			expect(summary.coverage).toEqual({
+				complete: false,
+				truncated: true,
+				degraded: false,
+				reason: 'scan_limit_reached',
+				scope: 'window',
+				scannedCount: 2,
+				matchedCount: 0,
+				excludedExpiredCount: 0,
+				excludedFilterCount: 2,
+				limit: 2,
+			});
+		});
+
+		it('marks expired records in coverage metadata and reports genuine empty Firestore query as complete zero', async () => {
+			const past = new Date(Date.now() - 86400000).toISOString();
+			alertStorageService.getFirestore.mockReturnValue(createInMemoryFirestore([
+				{ id: 'exp-1', data: { alertId: 'alert-A', action: 'took_trade', symbol: 'BTCUSDT', exchange: 'BINANCE', updatedAt: new Date().toISOString(), acknowledgedAt: new Date().toISOString(), expiresAt: past } },
+			]));
+			const listRes = await ackService.listAcknowledgements({ alertId: 'alert-A', limit: 5 });
+			expect(listRes.records).toHaveLength(0);
+			expect(listRes.coverage.complete).toBe(true);
+			expect(listRes.coverage.excludedExpiredCount).toBe(1);
+
+			alertStorageService.getFirestore.mockReturnValue(createInMemoryFirestore([]));
+			const emptySummary = await ackService.summarizeAcknowledgements({ symbol: 'BTCUSDT', limit: 5 });
+			expect(emptySummary.total).toBe(0);
+			expect(emptySummary.coverage.complete).toBe(true);
+			expect(emptySummary.coverage.truncated).toBe(false);
+			expect(emptySummary.coverage.degraded).toBe(false);
+		});
+
+		it('enforces limit and marks memory fallback degraded when Firestore fails', async () => {
+			await ackService.saveAcknowledgement({ alertId: 'a1', chatId: '1', action: 'took_trade', symbol: 'BTCUSDT', exchange: 'BINANCE' });
+			await ackService.saveAcknowledgement({ alertId: 'a2', chatId: '2', action: 'skipped', symbol: 'BTCUSDT', exchange: 'BINANCE' });
+			await ackService.saveAcknowledgement({ alertId: 'a3', chatId: '3', action: 'took_trade', symbol: 'BTCUSDT', exchange: 'BINANCE' });
+			alertStorageService.getFirestore.mockReturnValue({
+				collection: jest.fn(() => {
+					const q = {
+						where: () => q,
+						orderBy: () => q,
+						limit: () => q,
+						get: jest.fn().mockRejectedValue(new Error('firestore boom')),
+					};
+					return q;
+				}),
+			});
+
+			const summary = await ackService.summarizeAcknowledgements({ symbol: 'BTCUSDT', limit: 2 });
+			expect(summary.storage).toBe('memory');
+			expect(summary.total).toBe(2);
+			expect(summary.coverage.complete).toBe(false);
+			expect(summary.coverage.truncated).toBe(true);
+			expect(summary.coverage.degraded).toBe(true);
+			expect(summary.coverage.reason).toBe('read_error');
+			expect(summary.coverage.limit).toBe(2);
+		});
 	});
 });
