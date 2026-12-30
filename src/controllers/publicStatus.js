@@ -5,7 +5,6 @@ const PUBLIC_STATUS_CACHE_MS = 30000;
 
 let cachedSnapshot = null;
 let cachedAt = 0;
-let cachedReady = false;
 
 function channelReady(channel) {
 	return Boolean(channel && channel.enabled);
@@ -69,21 +68,19 @@ function readPublicSnapshot({ getStatus, now = Date.now() } = {}) {
 
 function getCachedPublicSnapshot({ getStatus, forceRefresh = false } = {}) {
 	const now = Date.now();
-	if (!forceRefresh && cachedSnapshot && now - cachedAt < PUBLIC_STATUS_CACHE_MS) {
-		return { snapshot: cachedSnapshot, ready: cachedReady };
+	if (forceRefresh || !cachedSnapshot || now - cachedAt >= PUBLIC_STATUS_CACHE_MS) {
+		cachedSnapshot = readPublicSnapshot({ getStatus, now });
+		cachedAt = now;
 	}
-	const snapshot = readPublicSnapshot({ getStatus, now });
-	const ready = Boolean(snapshot && snapshot.status && snapshot.status.ok);
-	cachedSnapshot = snapshot;
-	cachedAt = now;
-	cachedReady = ready;
+	const shuttingDown = getShutdownStatus();
+	const ready = bootstrapReadiness.getStatus().ready === true && !shuttingDown;
+	const snapshot = { ...cachedSnapshot, status: { ...cachedSnapshot.status, ok: ready, shuttingDown } };
 	return { snapshot, ready };
 }
 
 function resetPublicStatusCacheForTesting() {
 	cachedSnapshot = null;
 	cachedAt = 0;
-	cachedReady = false;
 }
 
 function getPublicStatus(getStatus) {

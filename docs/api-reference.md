@@ -302,6 +302,8 @@ When configured, `featureFlags.binanceTrading` and `dependencies.binanceTrading`
 
 Public, unauthenticated, secrets-free status snapshot for external monitoring widgets, status pages, and trader self-checks. No API key is required and the endpoint is mounted before the global rate limiter so monitoring traffic never consumes the ordinary bucket. The endpoint returns:
 
+`status.lastUpdated` timestamps the cached dependency and channel snapshot (up to 30 seconds old); `status.ok` and `status.shuttingDown` reflect the current process lifecycle on each response.
+
 ```json
 {
   "service": { "name": "cabros-bot", "version": "0.1.0" },
